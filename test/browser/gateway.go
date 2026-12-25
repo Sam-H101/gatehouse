@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -32,6 +35,29 @@ type Installation struct {
 	DB  *testdb.DB // to put something into the database first, or to look at what an action has changed
 	App *app.App
 	log *safeBuffer
+	ca  string
+}
+
+// Client is how a program on the same machine reaches the installation at Origin: it trusts the authority of the certificate, as
+// docs/getting-started.md says.
+func (in *Installation) Client(t testing.TB) *http.Client {
+	t.Helper()
+	pem, err := os.ReadFile(in.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		t.Fatal("the certificate of the authority cannot be read")
+	}
+	tr := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, network, in.App.Addr().String())
+		},
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second}
 }
 
 // Gateway starts the program as "gatehouse serve" does, with a database of its own. People sign in at the test provider, see Tab.SignIn, and
@@ -49,6 +75,7 @@ func Gateway(t testing.TB, change ...func(*config.Config)) *Installation {
 	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{ServerNames: []string{"gatehouse.localhost"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
+	in.ca = filepath.Join(dir, "server", "ca.crt")
 	master := make([]byte, 32)
 	_, _ = rand.Read(master)
 	list, err := json.Marshal(networks(t, provider.Hostname())) // YAML reads JSON

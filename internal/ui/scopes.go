@@ -23,7 +23,7 @@ var scopes = []Scope{
 	{core.ScopeCodeRead, "Read stored code", "Search and read stored code", ""},
 	{core.ScopeCodeRun, "Run stored tools", "Run stored tools", "Code that people here have reviewed and published."},
 	{core.ScopeOffline, "Stay connected", "Stay connected without asking again each time", ""},
-	{core.ScopeAdmin, "Administrate", "Use the administration, the audit log and the account", "Whoever has the token can do there what its owner can."},
+	{core.ScopeAdmin, "Administrate", "Use the administration and the audit log", "As far as the roles of the agent allow it, and those of the person for whom it acts. The account of that person stays closed to it."},
 }
 
 // ScopeOf returns the words for a scope. One that is not known here speaks for itself.

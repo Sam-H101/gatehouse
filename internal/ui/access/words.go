@@ -80,18 +80,6 @@ type meaning struct {
 	Terms []phrase // each one has to hold
 }
 
-func (m meaning) String() string {
-	s := may + " "
-	if m.Deny {
-		s = mayNot + " "
-	}
-	s += m.What.String()
-	for _, t := range m.Terms {
-		s += "; " + t.String()
-	}
-	return s
-}
-
 // deed is an action of the policy, or a family of them, in plain words.
 type deed struct {
 	Action core.Action

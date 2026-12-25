@@ -30,14 +30,17 @@ func TestNewNeedsEverything(t *testing.T) {
 	if _, err := New(Options{Services: whole}); err == nil {
 		t.Error("nobody authenticates")
 	}
+	if _, err := New(Options{Services: whole, Authenticate: authenticate}); err == nil {
+		t.Error("nobody counts")
+	}
 	whole.Clients = nil
-	if _, err := New(Options{Services: whole, Authenticate: authenticate}); err == nil || !strings.Contains(err.Error(), "Clients") {
+	if _, err := New(Options{Services: whole, Authenticate: authenticate, AtOnce: &authn.AtOnce{}}); err == nil || !strings.Contains(err.Error(), "Clients") {
 		t.Errorf("a service is missing: %v", err)
 	}
 	whole.Clients = s
 	nameless := operations()
 	nameless[0].calls = ""
-	if _, err := build(Options{Services: whole, Authenticate: authenticate}, nameless); err == nil || !strings.Contains(err.Error(), "which method of the service layer") {
+	if _, err := build(Options{Services: whole, Authenticate: authenticate, AtOnce: &authn.AtOnce{}}, nameless); err == nil || !strings.Contains(err.Error(), "which method of the service layer") {
 		t.Errorf("an operation that does not name its method: %v", err)
 	}
 }
@@ -330,9 +333,9 @@ func TestTooManyAtOnce(t *testing.T) {
 				t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
 			}
 		}
-		start(slowAtOnce, "/audit/export")
+		start(2, "/audit/export")
 		limited("/audit/export")
-		start(atOnce-slowAtOnce, "/users")
+		start(8, "/users")
 		limited("/users")
 		// Somebody else is not concerned.
 		wg.Go(func() {
@@ -343,11 +346,16 @@ func TestTooManyAtOnce(t *testing.T) {
 		synctest.Wait()
 		close(release)
 		wg.Wait()
-		if len(w.api.running.n) != 0 {
-			t.Errorf("still counted: %v", w.api.running.n)
+		// Nothing is counted any more, and what somebody does at the pages counts here.
+		release = make(chan struct{})
+		for range 9 {
+			if _, err := w.atOnce.Enter(t.Context(), script, false, 0); err != nil {
+				t.Fatal(err)
+			}
 		}
-		w.block = nil
-		start(1, "/audit/export")
+		start(1, "/users")
+		limited("/users")
+		close(release)
 		wg.Wait()
 	})
 }

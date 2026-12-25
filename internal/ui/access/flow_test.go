@@ -139,6 +139,7 @@ func TestDraftSurvivesASignIn(t *testing.T) {
 	tab.Follow("Remove grant 3")
 	tab.Follow("Edit grant 1")
 	tab.Fill("With what", "files_delete")
+	tab.See("Can use the tool files_delete") // the page has asked what that means, so it asks for nothing more when the session is gone
 	tab.Fill("Description", "Not saved yet.")
 	a.sessions.Clear()
 	tab.Expect(http.StatusUnauthorized)
@@ -154,6 +155,121 @@ func TestDraftSurvivesASignIn(t *testing.T) {
 	}
 	tab.Follow("Review the changes")
 	tab.See("Removed Can never use any tool", "Removed Can use the tool files_read", "Added Can use the tool files_delete", "Not saved yet.")
+}
+
+// A role takes many steps. The button of the browser that goes back leads to a page of ours and not to an error of the browser, and nothing of the work
+// is lost by leaving: the page asks, and offers the draft to whoever comes back.
+func TestDraftSurvivesThatSomebodyLeaves(t *testing.T) {
+	t.Parallel()
+	w := small()
+	tab := open(t, newApp(t, w))
+	const offer = "You have not finished this"
+	begin := func() {
+		t.Helper()
+		tab.Open(ui.RolesPath)
+		tab.Follow("New role")
+		tab.Miss(offer)
+		tab.Fill("Name", "half-done")
+		tab.Follow("Add a grant")
+		tab.Fill("With what", "whoami")
+		tab.Follow("Done")
+		tab.See("Can use the tool whoami")
+	}
+	begin()
+
+	tab.Leave(tab.Back)
+	tab.See("New role", offer, "What you entered just now is still in this tab.")
+	if v := tab.Value("Name"); v != "" {
+		t.Errorf("the page has the name %q before anybody has asked for the draft", v)
+	}
+	tab.Follow("Go on with your draft")
+	tab.See("What you entered is back. Nothing was saved yet.", "Can use the tool whoami")
+	if v := tab.Value("Name"); v != "half-done" {
+		t.Errorf("the name is %q", v)
+	}
+	tab.Leave(tab.Reload)
+	tab.See(offer)
+	tab.Follow("Go on with your draft")
+
+	// What was typed after the last step is kept as well.
+	tab.Fill("Description", "Typed at the end.")
+	tab.Leave(func() { tab.In("#menu").Follow("Roles") })
+	tab.Follow("New role")
+	tab.Follow("Go on with your draft")
+	if v := tab.Value("Description"); v != "Typed at the end." {
+		t.Errorf("the description is %q", v)
+	}
+	// It belongs to its own page.
+	tab.Leave(func() { tab.Open(ui.RolePath(w.named("file-reader").ID) + "/edit") })
+	tab.Miss(offer)
+	tab.Open(ui.NewPath("role"))
+	tab.See(offer)
+	tab.Click("Begin again")
+	tab.Miss(offer)
+	tab.Open(ui.NewPath("role")) // nothing was entered, so nothing asks
+	tab.Miss(offer)
+
+	begin()
+	tab.Leave(func() { tab.Follow("Cancel") })
+	begin() // sees no offer
+	tab.Follow("Create role")
+	tab.See("The role half-done was created.")
+	tab.Open(ui.NewPath("role"))
+	tab.Miss(offer)
+
+	// The next person at the same browser does not get it.
+	tab.Fill("Name", "secret-plan")
+	tab.Leave(func() { tab.Open(ui.RolesPath) })
+	tab.Eval(`sessionStorage.setItem("gatehouse.drafts", sessionStorage.getItem("gatehouse.drafts").replaceAll(document.documentElement.dataset.person, "somebody-else"))`)
+	tab.Open(ui.NewPath("role"))
+	tab.Miss(offer)
+	if len(w.changes()) != 1 {
+		t.Errorf("%q", w.changes())
+	}
+}
+
+// The answer to a form that was refused is a page like any other: going back to it, or loading it again, sends nothing.
+func TestBackToARefusedForm(t *testing.T) {
+	t.Parallel()
+	w := small()
+	tab := open(t, newApp(t, w))
+	tab.Open(ui.NewPath("group"))
+	tab.Fill("Name", "Support") // there is one
+	tab.Expect(http.StatusConflict)
+	tab.Follow("Create group")
+	tab.See("Check what you entered")
+	if tried := w.changes(); len(tried) != 1 {
+		t.Fatalf("the form was sent %d times", len(tried))
+	}
+	tab.In("#menu").Follow("Groups")
+	tab.Back()
+	tab.See("New group")
+	tab.Miss("Check what you entered")
+	tab.Reload()
+	tab.See("New group")
+	if more := w.changes(); len(more) > 0 {
+		t.Errorf("the form was sent again: %q", more)
+	}
+}
+
+// The field shows a name as soon as somebody has typed it. The list has to follow when they go on to the next field, chosen or not.
+func TestTypedNameInAFilter(t *testing.T) {
+	t.Parallel()
+	tab := open(t, newApp(t, small()))
+	list := tab.In("#bindings")
+	tab.Open(ui.BindingsPath)
+	list.See("Engineering", "Nightly report")
+	tab.Fill("Person, group or agent", "nightly")
+	list.See("Engineering") // half a name is no filter
+	tab.Press(browser.TabKey)
+	list.Miss("Engineering")
+	list.See("Nightly report")
+	tab.Expect(http.StatusBadRequest)
+	tab.Fill("Person, group or agent", "Zoe")
+	tab.Press(browser.TabKey)
+	list.See("Nothing was looked up", "Nothing fits “Zoe”.")
+	tab.Fill("Person, group or agent", "")
+	list.See("Engineering")
 }
 
 // Everything works without scripts, with more pages.
@@ -184,6 +300,28 @@ func TestWithoutScripts(t *testing.T) {
 	if c := w.changes(); !slices.Equal(c, []string{"CreateRole plain", "SetUserActive false"}) {
 		t.Errorf("%q", c)
 	}
+}
+
+// Another site opens a filled in form between the two clicks of a double click.
+func TestNoRoleByAClickThatWasMeantForAnotherPage(t *testing.T) {
+	t.Parallel()
+	w := small()
+	before := len(w.bindings)
+	tab := open(t, newApp(t, w))
+	path := ui.NewPath("binding") + "?role=" + w.named("administrator").ID.String() + "&who=user:" + bob.String()
+	tab.Lure(path, "Give the role")
+	tab.See("Another website has sent you here", "Bob Example", "administrator", "Everywhere")
+	tab.Miss("Give the role")
+	tab.Screens("access-binding-from-elsewhere")
+	tab.Walk()
+	tab.Lure(ui.PersonPath(bob)+"/end-sessions", "Sign out everywhere")
+	tab.See("Another website has sent you here")
+	if c := w.changes(); len(w.bindings) != before || len(c) > 0 {
+		t.Fatalf("a click that was meant for another page has changed something: %q", c)
+	}
+	tab.Open(path)
+	tab.Follow("Give the role")
+	tab.See("Bob Example now has the role administrator.")
 }
 
 func TestDisableInTheDialog(t *testing.T) {

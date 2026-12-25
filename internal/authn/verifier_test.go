@@ -18,7 +18,10 @@ import (
 	"uuid"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/jackc/pgx/v5"
 
+	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/authn/db"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
@@ -49,11 +52,12 @@ type bench struct {
 	theirs *ecdsa.PrivateKey // of the external one
 	source *fakeKeySource
 	db     *testdb.DB
+	audit  *fakeAudit
 }
 
 func newBench(t *testing.T, change func(*config.Config)) *bench {
 	t.Helper()
-	b := &bench{t: t, clock: newClock(time.Now()), limits: &fakeLimiter{}, key: newECKey(t), theirs: newECKey(t), db: testdb.New(t)}
+	b := &bench{t: t, clock: newClock(time.Now()), limits: &fakeLimiter{}, key: newECKey(t), theirs: newECKey(t), db: testdb.New(t), audit: &fakeAudit{}}
 	b.snap = &fakeSnapshot{
 		tokens: map[[sha256.Size]byte]snapshot.Token{}, revoked: map[string]bool{},
 		snap: &snapshot.Snapshot{
@@ -84,6 +88,7 @@ func newBench(t *testing.T, change func(*config.Config)) *bench {
 		Config: c, Pool: b.db.Pool, Snapshot: b.snap, Limits: b.limits, Keys: fakeKeys{"k1": b.key.Public()},
 		Client:       plainClient,
 		ExternalKeys: from(b.source), Now: b.clock.now, Log: quiet(),
+		Audit: b.audit, RequestID: func(context.Context) uuid.UUID { return requestID },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -236,6 +241,125 @@ func FuzzValidAPIToken(f *testing.F) {
 	})
 }
 
+// Somebody who should not have a token may be using it. Whoever looks after the installation has to find out which one it is, and the caller
+// must not.
+func TestRefusedAPITokenIsNamed(t *testing.T) {
+	b := newBench(t, func(c *config.Config) { c.Limits.FailuresPerMinute = 1000 })
+	var log strings.Builder
+	b.v.o.Log = slog.New(slog.NewTextHandler(&log, nil))
+	ids := map[string]uuid.UUID{}
+	living := func(change snapshot.Token) string {
+		text := b.add(change)
+		ids[text] = b.snap.tokens[sha256.Sum256([]byte(text))].ID
+		return text
+	}
+	b.exec(`INSERT INTO iam.users (id, display_name) VALUES ($1, 'Alice')`, alice)
+	b.exec(`INSERT INTO iam.agents (id, slug, name) VALUES ($1, 'helper', 'Helper')`, helper)
+	former := func(expires time.Duration, revoked bool) string { // the snapshot has no such token
+		n := NewAPIToken()
+		ids[n.Text] = uuid.NewV7()
+		b.exec(`INSERT INTO iam.api_tokens (id, name, secret_hash, hint, agent_id, user_id, scopes, created_at, expires_at, revoked_at)
+			VALUES ($1, 'x', $2, $3, $4, $5, '{mcp}', now() - interval '2 days', now() + $6, CASE WHEN $7 THEN now() END)`,
+			ids[n.Text], n.Hash[:], n.Hint, helper, alice, expires, revoked)
+		return n.Text
+	}
+	near := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	for name, c := range map[string]struct {
+		text, reason string
+		user, agent  uuid.UUID
+	}{
+		"another network":         {living(snapshot.Token{Agent: helper, User: alice, Networks: near}), "another_network", alice, helper},
+		"expired":                 {living(snapshot.Token{Agent: helper, User: alice, ExpiresAt: b.clock.now()}), "token_expired", alice, helper},
+		"expired long ago":        {former(-24*time.Hour, false), "token_expired", alice, helper},
+		"revoked":                 {former(24*time.Hour, true), "token_revoked", alice, helper},
+		"revoked, and expired":    {former(-24*time.Hour, true), "token_revoked", alice, helper},
+		"disabled person":         {living(snapshot.Token{Agent: helper, User: bob}), "user_disabled", bob, helper},
+		"disabled agent":          {living(snapshot.Token{Agent: older, User: alice}), "agent_disabled", alice, older},
+		"helper without a person": {living(snapshot.Token{Agent: helper}), "agent_needs_person", uuid.UUID{}, helper},
+	} {
+		b.audit.events = nil
+		log.Reset()
+		b.refused(name, c.text)
+		want := audit.Event{
+			OccurredAt: b.clock.now(), RequestID: requestID, Action: "iam.token.refuse", Resource: "tokens", Decision: audit.Deny, Status: audit.Refused,
+			Reason: c.reason, Token: ids[c.text], User: c.user, Agent: c.agent, SourceIP: caller,
+		}
+		if got := b.audit.events; len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+			t.Errorf("%s: the audit log has %+v, want %+v", name, got, want)
+		}
+		if line := log.String(); !strings.Contains(line, "token="+ids[c.text].String()) || !strings.Contains(line, "agent="+c.agent.String()) || strings.Contains(line, c.text) {
+			t.Errorf("%s: the log says %s", name, line)
+		}
+	}
+
+	// Of a text that never was a token there is nothing to say, and nobody can fill the audit log with inventions.
+	b.audit.events = nil
+	good := living(snapshot.Token{Agent: helper, User: alice})
+	for name, text := range map[string]string{"unknown": NewAPIToken().Text, "typing error": good[:len(good)-1] + "x", "words": "hello", "nothing": ""} {
+		b.refused(name, text)
+	}
+	if _, err := b.check(good); err != nil || len(b.audit.events) != 0 {
+		t.Errorf("%v, and the audit log has %+v", err, b.audit.events)
+	}
+
+	// An audit log that is down changes nothing for the caller.
+	b.audit.setFail(errors.New("down"))
+	b.refused("without an audit log", former(24*time.Hour, true))
+	b.v.o.Audit = nil
+	b.refused("without any", former(24*time.Hour, true))
+}
+
+// A flood ends in the audit log where it ends in the log.
+func TestRefusedAPITokensAreLimited(t *testing.T) {
+	b := newBench(t, func(c *config.Config) { c.Limits.FailuresPerMinute = 3 })
+	text := b.add(snapshot.Token{Agent: helper, User: alice, ExpiresAt: b.clock.now()})
+	for range 10 {
+		b.refused("an expired token", text)
+	}
+	if n := len(b.audit.of("iam.token.refuse")); n != 3 {
+		t.Errorf("%d events for 10 attempts, and the limit is 3", n)
+	}
+}
+
+// An access token is known by its client and its grant.
+func TestRefusedAccessTokenIsNamed(t *testing.T) {
+	b := newBench(t, nil)
+	var log strings.Builder
+	b.v.o.Log = slog.New(slog.NewTextHandler(&log, nil))
+	b.snap.revoked["grant-1"] = true
+	b.refused("after its grant was revoked", b.own(nil))
+	if line := log.String(); !strings.Contains(line, "client="+clientID) || !strings.Contains(line, "grant=grant-1") {
+		t.Errorf("the log says %s", line)
+	}
+	log.Reset()
+	b.refused("signed by a stranger", sign(t, jose.ES256, newECKey(t), map[string]any{"kid": "k1", "typ": "at+jwt"}, b.ownClaims()))
+	if line := log.String(); !strings.Contains(line, "bearer token refused") || strings.Contains(line, "grant-1") {
+		t.Errorf("the log believes a forged token: %s", line)
+	}
+}
+
+// The replica that signed a token and the one that gets it are two machines, and no two clocks are the same.
+func TestOwnAccessTokenOnAReplicaWithAnotherClock(t *testing.T) {
+	b := newBench(t, func(c *config.Config) { c.Limits.FailuresPerMinute = 1000 })
+	fresh := b.own(nil)
+	signed := b.clock.now()
+	for behind, works := range map[time.Duration]bool{
+		0: true, 4 * time.Second: true, 6 * time.Second: true, 30 * time.Second: true, 59 * time.Second: true, 62 * time.Second: false, time.Hour: false,
+	} {
+		b.clock.add(signed.Add(-behind).Sub(b.clock.now()))
+		if _, err := b.check(fresh); (err == nil) != works {
+			t.Errorf("%s behind: %v", behind, err)
+		}
+	}
+	// A clock that is ahead ends a token early, never late.
+	for ahead, works := range map[time.Duration]bool{599 * time.Second: true, 604 * time.Second: true, 607 * time.Second: false, 650 * time.Second: false} {
+		b.clock.add(signed.Add(ahead).Sub(b.clock.now()))
+		if _, err := b.check(fresh); (err == nil) != works {
+			t.Errorf("%s after it was signed, for ten minutes: %v", ahead, err)
+		}
+	}
+}
+
 func (b *bench) own(change map[string]any) string {
 	return sign(b.t, jose.ES256, b.key, map[string]any{"kid": "k1", "typ": "at+jwt"}, merge(b.ownClaims(), change))
 }
@@ -315,8 +439,8 @@ func TestOwnAccessTokenAttacks(t *testing.T) {
 		"empty audience":            b.own(map[string]any{"aud": []string{}}),
 		"expired":                   b.own(map[string]any{"exp": now - 6}),
 		"no expiry":                 b.own(map[string]any{"exp": nil}),
-		"not valid yet":             b.own(map[string]any{"nbf": now + 60}),
-		"issued in the future":      b.own(map[string]any{"iat": now + 60}),
+		"not valid yet":             b.own(map[string]any{"nbf": now + 70}),
+		"issued in the future":      b.own(map[string]any{"iat": now + 70}),
 		"no iat":                    b.own(map[string]any{"iat": nil}),
 		"no jti":                    b.own(map[string]any{"jti": nil}),
 		"no subject":                b.own(map[string]any{"sub": nil}),
@@ -740,6 +864,13 @@ func TestScopeIntersection(t *testing.T) {
 	}
 }
 
+// noTokens stands for a database in which there never was a token.
+type noTokens struct{}
+
+func (noTokens) FormerToken(context.Context, []byte) (db.FormerTokenRow, error) {
+	return db.FormerTokenRow{}, pgx.ErrNoRows
+}
+
 func FuzzAuthenticate(f *testing.F) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	v := &Verifier{
@@ -747,7 +878,7 @@ func FuzzAuthenticate(f *testing.F) {
 			Config: config.Default(), Snapshot: &fakeSnapshot{snap: &snapshot.Snapshot{}}, Limits: &fakeLimiter{}, Keys: fakeKeys{"k1": key.Public()},
 			Now: time.Now, Log: quiet(),
 		},
-		issuer: ourIssuer, audience: ourMCP,
+		issuer: ourIssuer, audience: ourMCP, former: noTokens{},
 	}
 	f.Add(NewAPIToken().Text)
 	f.Add("eyJhbGciOiJub25lIn0.e30.")

@@ -113,9 +113,9 @@ For people who write one, or who want to find out why theirs does not work.
 | Finding the way | The answer 401 names the resource metadata (RFC 9728), and that names the authorization server with its own metadata (RFC 8414) |
 | Who the program is | An `https` address of a Client ID Metadata Document as `client_id`. Or an ID that an administrator made, with a secret, with a key of its own, or for a program without either. Registration by the program itself (RFC 7591) is off, unless the operator has switched it on |
 | Asking | Authorization code with PKCE and `S256`. `resource` is required and is the address of Gatehouse for assistants, exactly as the metadata has it, without a `/` at the end |
-| Redirect address | Exactly one of those in the description. For a program on the same computer, `http://127.0.0.1`, `http://[::1]` or `http://localhost` with any port |
+| Redirect address | Exactly one of those in the description. For a program on the same computer, `http://127.0.0.1`, `http://[::1]` or `http://localhost` with any port. A description with an address that browsers could read in two ways, such as one with a user name or without a host, is refused as a whole |
 | The answer | `iss` names the authorization server. Programs should compare it |
-| Staying connected | The scope `offline_access`. Every refresh token works once and brings a new one. Whoever sends an old one again ends the connection, because it could have been stolen |
+| Staying connected | The scope `offline_access`. Every refresh token works once and brings a new one. Whoever sends an old one again ends the connection, because it could have been stolen. After 503 with `temporarily_unavailable`, wait as long as `Retry-After` says and send the same request again |
 | One more scope | The answer 403 with `insufficient_scope` names everything that the call needs. The program sends the person to the browser again, with the old and the new scopes |
 
 Tokens in an address (`?access_token=`) are never accepted.
@@ -136,5 +136,5 @@ Tokens in an address (`?access_token=`) are never accepted.
 | The page after the sign-in cannot be opened | The program waits at an address of your computer, and nothing listens there any more. Start again from the program |
 | `400`, unsupported protocol version | The program is too old for Gatehouse |
 
-If you need help, give your administrator the time and the number of the request, which most error pages show. With it they find what happened in the
-audit log.
+If you need help, give your administrator the time and the number of the request, which most error pages show. With it they find a call or a change in the
+audit log, and everything else in the log of Gatehouse.

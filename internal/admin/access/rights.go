@@ -1,12 +1,15 @@
 package access
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 	"uuid"
+
+	"github.com/jackc/pgx/v5"
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
@@ -129,6 +132,27 @@ func (x *change) covers(gifts ...gift) error {
 	return nil
 }
 
+// keepsLogOpen lets only an administrator make a role that can refuse the audit log, or give one to somebody. A deny counts more than every allow,
+// so a role that is given in one project takes the events of this project out of what an auditor of the whole installation sees. Whoever
+// administers the project could hide in this way what they do there.
+func (x *change) keepsLogOpen(role string, grants []authz.Grant) error {
+	if !authz.Refuses(grants, core.AuditRead, "audit") {
+		return nil
+	}
+	ok, err := x.isAdministrator(x.now.Add(time.Microsecond))
+	if err != nil || ok {
+		return err
+	}
+	what, field := "this role refuses", "grants"
+	if role != "" {
+		what, field = "the role "+role+" refuses", ""
+	}
+	e := core.Errorf(core.Forbidden, "%s the audit log as well (audit:read), and only somebody who has the role administrator everywhere can hide it from others; "+
+		"name the actions that it has to refuse, such as tool:call, in place of all of them", what)
+	e.Field = field
+	return e
+}
+
 // everything is what a role could refuse whose grants cannot be read. Whoever has it is refused everything.
 var everything = []authz.Grant{{Action: "*", Resource: "**"}}
 
@@ -240,6 +264,67 @@ func (x *change) keepsAdministrator(do func() error) error {
 	}
 	return conflict("this would refuse something to the last administrator who is allowed everything, and then nobody could undo it; " +
 		"first give the role administrator to another person whom it does not concern")
+}
+
+// isAdministrator reports whether the caller holds the built-in administrator role everywhere, at least until a moment. When an agent acts for a
+// person, both have to.
+func (x *change) isAdministrator(until time.Time) (bool, error) {
+	for _, id := range []uuid.UUID{x.p.UserID, x.p.AgentID} {
+		if id == (uuid.UUID{}) {
+			continue
+		}
+		if ok, err := x.administers(id, until); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// Join puts somebody who signs in into groups of their provider that have roles, for authn.SignInOptions. Nobody is asked here, and nobody can be
+// refused the sign-in for it: the provider decides who is in its groups. But a role can refuse something, and then the last administrator who is
+// allowed everything would lose that with the next sign-in, although no change by hand can do it. Such a group is left out and returned, and the
+// dashboard shows it until a later sign-in makes the membership.
+//
+// tx should hold the lock of the policy. What the second look at the administrators sees cannot change any more until tx ends (ops.state).
+func Join(ctx context.Context, tx pgx.Tx, user uuid.UUID, groups []uuid.UUID, now time.Time) (left []uuid.UUID, err error) {
+	x := &change{ctx: ctx, tx: tx, q: db.New(tx), now: asStored(now)}
+	var refusing []uuid.UUID
+	for _, g := range groups {
+		roles, err := x.q.Given(ctx, db.GivenParams{Subject: &g, Now: x.now})
+		if err != nil {
+			return nil, fmt.Errorf("read the roles of a group: %w", err)
+		}
+		if slices.ContainsFunc(roles, func(r db.GivenRow) bool { return len(lifted(r.Name, r.Grants, core.NoProject, r.ExpiresAt).grants) > 0 }) {
+			refusing = append(refusing, g)
+		} else if _, err := x.q.AddMember(ctx, db.AddMemberParams{GroupID: g, UserID: user}); err != nil {
+			return nil, fmt.Errorf("store: %w", err)
+		}
+	}
+	// After the others, which may make this person an administrator.
+	for _, g := range refusing {
+		before, err := x.standing()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := x.q.AddMember(ctx, db.AddMemberParams{GroupID: g, UserID: user}); err != nil {
+			return nil, fmt.Errorf("store: %w", err)
+		}
+		after, err := x.standing()
+		if err != nil {
+			return nil, err
+		}
+		if after >= before {
+			continue
+		}
+		if _, err := x.q.RemoveMember(ctx, db.RemoveMemberParams{GroupID: g, UserID: user}); err != nil {
+			return nil, fmt.Errorf("store: %w", err)
+		}
+		if err := x.q.LeaveOut(ctx, db.LeaveOutParams{GroupID: g, UserID: user}); err != nil {
+			return nil, fmt.Errorf("store: %w", err)
+		}
+		left = append(left, g)
+	}
+	return left, nil
 }
 
 // administers reports whether a person or an agent holds the built-in administrator role everywhere, at least until a moment.

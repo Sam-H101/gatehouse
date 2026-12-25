@@ -283,6 +283,10 @@ func (f *fixtures) Withdraw(context.Context, *core.Principal, uuid.UUID) error {
 	return core.Missing("call")
 }
 
+func (f *fixtures) Refusal(context.Context, *core.Principal, uuid.UUID) error {
+	return core.Missing("call")
+}
+
 func (f *fixtures) Signer(keys.Purpose) (string, crypto.Signer, error) {
 	return "", nil, errors.New("there is no signing key")
 }

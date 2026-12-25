@@ -11,11 +11,21 @@ import (
 //		@ui.InputField(ui.Field{Name: "slug", Label: "Slug", Hint: "Small letters, digits and hyphens. It never changes.", Value: in.Slug, Required: true})
 //	}
 templ Form(action, submit, cancel string) {
+	@plainForm(action, cancel, submitButton(submit)) {
+		{ children... }
+	}
+}
+
+templ submitButton(text string) {
+	<button type="submit">{ text }</button>
+}
+
+templ plainForm(action, cancel string, submit templ.Component) {
 	<form method="post" action={ action } class="form">
 		@formToken(sceneOf(ctx).token)
 		{ children... }
 		<div class="buttons">
-			<button type="submit">{ submit }</button>
+			@submit
 			if cancel != "" {
 				<a class="button quiet" href={ cancel }>Cancel</a>
 			}
@@ -28,13 +38,28 @@ templ Form(action, submit, cancel string) {
 //
 // The names of its fields are free, except for StepField. enter is the step of the Enter key.
 //
+// Our script keeps what was entered in this tab, until it is saved or a link with data-drop is used, and offers it to whoever comes back to the page.
+//
 //	@ui.DraftForm(ui.NewPath("role"), "close") {
 //		@ui.HiddenField("draft", draft)
 //		@ui.StepButton(ui.Step{Do: "add", Text: "Add a grant", Icon: "plus"})
 //		@ui.StepButton(ui.Step{Do: "save", Text: "Create role", Main: true})
 //	}
 templ DraftForm(action, enter string) {
-	<form method="post" action={ action } class="draft" novalidate data-draft>
+	{{ draft := "begun" }}
+	if sceneOf(ctx).answer {
+		{{ draft = "going" }}
+	}
+	<div data-offer hidden>
+		@Notice(Wait, "You have not finished this") {
+			<p>What you entered <time data-time="ago"></time> is still in this tab. Nothing of it was saved.</p>
+			<div class="buttons">
+				<button type="button" data-go-on>Go on with your draft</button>
+				<button type="button" class="quiet" data-begin-again>Begin again</button>
+			</div>
+		}
+	</div>
+	<form method="post" action={ action } class="draft" novalidate data-draft={ draft }>
 		@formToken(sceneOf(ctx).token)
 		// A browser takes the first button of a form for the Enter key.
 		<button type="submit" name={ StepField } value={ enter } hidden></button>
@@ -61,29 +86,21 @@ templ StepButton(s Step) {
 }
 
 // AnswerForm asks for a decision. Its answers have the same weight: the page must not decide for the person. field says which one it was. The form is
-// about a page that somebody has read, so it does not come back by itself after a sign-in.
+// about a page that somebody has read, so it does not come back by itself after a sign-in. Its buttons are DecidingButtons, so the handler has to look
+// at Again.
 //
 //	@ui.AnswerForm(path, "decision", []ui.Hidden{{"question", id}}, ui.Answer{Value: "allow", Text: "Allow"}, ui.Answer{Value: "deny", Text: "Refuse"})
 templ AnswerForm(action, field string, fields []Hidden, answers ...Answer) {
 	<form method="post" action={ action } class="form" data-forget>
 		@formToken(sceneOf(ctx).token)
 		@hidden(fields)
+		@onceMore()
 		<div class="buttons even">
 			for _, a := range answers {
-				<button type="submit" name={ field } value={ a.Value } class="quiet">{ a.Text }</button>
+				@DecidingButton(a.Text, "quiet", field, a.Value)
 			}
 		</div>
 	</form>
-}
-
-// Stopped tells what to do when the browser does not go where the answer to a form leads. The policy of a page holds for every redirect after its
-// form (httpx.AllowFormTarget), also for one that an assistant adds, and a browser stops there without a word. Nobody sees it before that happens.
-templ Stopped(title string) {
-	<div data-stopped hidden role="alert" tabindex="-1">
-		@Notice(Warn, title) {
-			{ children... }
-		}
-	</div>
 }
 
 // Fold is a part of a form that most people leave alone. Open it when something in it is set.
@@ -422,22 +439,24 @@ templ PairsField(f, left, right Field, pairs []Pair) {
 	</fieldset>
 }
 
+// half is one side of a pair. On a wide screen its label is only said, because the same words are above the columns.
 templ half(f Field, value string) {
-	<input
-		type="text"
-		name={ f.Name }
-		value={ value }
-		aria-label={ f.Label }
-		autocomplete="off"
-		spellcheck="false"
-		placeholder={ f.Label }
-		if f.List != "" {
-			list={ f.List }
-		}
-		if f.Code {
-			class="mono"
-		}
-	/>
+	<label>
+		<span class="caption">{ f.Label }</span>
+		<input
+			type="text"
+			name={ f.Name }
+			value={ value }
+			autocomplete="off"
+			spellcheck="false"
+			if f.List != "" {
+				list={ f.List }
+			}
+			if f.Code {
+				class="mono"
+			}
+		/>
+	</label>
 }
 
 // TimeField is a date with a time. The person enters it in their own zone, and the form sends UTC. Without our script it is UTC for both.

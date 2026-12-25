@@ -21,17 +21,22 @@ func open(t *testing.T, a *app) *browser.Tab {
 // The pictures of every page, with nothing in it, with some and with what does not want to fit.
 func TestScreens(t *testing.T) {
 	a := newApp(t)
-	tab := open(t, a)
+	// Every page has a tab of its own. They begin when this function has ended, so what they show has to be there for good by then.
 	shoot := func(path, name string) {
-		t.Helper()
-		tab.Open(path)
-		tab.Screens("clients-" + name)
-		tab.Walk()
+		a := a
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tab := open(t, a)
+			tab.Open(path)
+			tab.Screens("clients-" + name)
+			tab.Walk()
+		})
 	}
 	shoot("/clients", "none")
 	shoot("/clients/requests", "requests-none")
 	shoot("/account/assistants", "consents-none")
 
+	a = newApp(t)
 	c := fill(t, a)
 	fillRequests(t, a)
 	fillConsents(t, a, admin.Ref{ID: alice})
@@ -53,6 +58,9 @@ func TestScreens(t *testing.T) {
 	shoot(ui.ApproveClientPath(self(t, "Notes for Linux", "http://127.0.0.1/cb")), "approve-self")
 	shoot(ui.ApproveClientPath("some-id-from-elsewhere"), "approve-impossible")
 
+	a = newApp(t)
+	fill(t, a)
+	fillRequests(t, a)
 	h := a.add(admin.Client{
 		Name: strings.NewReplacer("\u202e", "", "\u2066", "").Replace(hostileName), ClientID: "https://" + strings.Repeat("very-long-name.", 12) + "example/" + strings.Repeat("path-without-end/", 40) + "client.json", Kind: "metadata", Live: 123456,
 		Approved: true, Agent: admin.Ref{ID: helper.ID, Slug: helper.Slug, Name: strings.Repeat("Donaudampfschiffahrtsgesellschaft", 3)},

@@ -160,7 +160,7 @@ func TestListUsesIndexes(t *testing.T) {
 		"since an hour": {f: Filter{From: today()}},
 	} {
 		x := &explain{DBTX: f.admin}
-		if _, err := (&Reader{x, c.scope}).List(t.Context(), c.f, c.cursor, 50); err != nil {
+		if _, err := (&Reader{DB: x, Scope: c.scope}).List(t.Context(), c.f, c.cursor, 50); err != nil {
 			t.Fatal(err)
 		}
 		if x.read > 2000 {

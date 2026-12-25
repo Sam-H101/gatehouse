@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -373,6 +375,45 @@ func TestCommandsTogether(t *testing.T) {
 	}
 	if code, out, errs := verify("--keys", keys); code != 1 || !strings.Contains(errs, "not as the gateway wrote it") {
 		t.Errorf("a changed line: %d\n%s%s", code, out, errs)
+	}
+}
+
+// asProgram makes the test program be gatehouse, with its own arguments: only a process of its own can get a signal.
+const asProgram = "GATEHOUSE_TEST_AS_PROGRAM"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(asProgram) != "" {
+		_ = os.Unsetenv(asProgram) // the configuration refuses variables that it does not know
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+// Docker Compose sends SIGTERM twice, and the second one must not cut the end short.
+func TestSecondSIGTERM(t *testing.T) {
+	d := testdb.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	p := exec.CommandContext(ctx, os.Args[0], "serve", "--config", writeConfig(t, d.App)) //nolint:gosec // this very program
+	p.Env = []string{asProgram + "=1", "GATEHOUSE_HTTP_ADMIN_LISTEN=127.0.0.1:0", "GATEHOUSE_SHUTDOWN_DELAY=1s"}
+	var log buffer
+	p.Stderr = &log
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"started", "shutting down"} {
+		for !strings.Contains(log.String(), `"msg":"`+line+`"`) {
+			if ctx.Err() != nil {
+				t.Fatalf("no %q:\n%s", line, log.String())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := p.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Wait(); err != nil || !strings.Contains(log.String(), `"msg":"stopped"`) {
+		t.Errorf("%v\n%s", err, log.String())
 	}
 }
 

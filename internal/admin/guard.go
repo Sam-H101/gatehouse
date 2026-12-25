@@ -2,27 +2,28 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
+	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
+	"example.com/gatehouse/internal/store"
 	"example.com/gatehouse/internal/telemetry"
 )
 
@@ -83,6 +84,14 @@ func (g *Guard) Can(p *core.Principal, action core.Action, resource string, proj
 	return g.May(p, action, resource, project) == nil
 }
 
+// Account finds out whose account the caller may read: their own. Changes of it go through Change, which asks the same.
+func (g *Guard) Account(p *core.Principal) (uuid.UUID, error) {
+	if err := g.May(p, core.AccountManage, "account", core.NoProject); err != nil {
+		return uuid.UUID{}, err
+	}
+	return p.UserID, nil
+}
+
 func (g *Guard) ask(p *core.Principal, action core.Action, resource string, project uuid.UUID) (authz.Decision, error) {
 	if p == nil {
 		return authz.Decision{Reason: authz.NoUserGrant}, core.Errorf(core.Unauthenticated, "authentication is required")
@@ -111,6 +120,11 @@ func Ask(policy authz.Authorizer, p *core.Principal, action core.Action, resourc
 		// Such a grant promises something that only the path of a tool call can keep. authz refuses to store one.
 		d.Allowed, d.Reason = false, "only_with_conditions"
 		return d, core.Errorf(core.Forbidden, "the role that allows this demands a confirmation or a limit, which works for tool calls only")
+	case action == core.AccountManage && (!p.HasUser() || p.HasAgent() || p.Credential != core.Session):
+		// An account belongs to a person at a browser. A token that acts for somebody must not be able to make itself another one, to end the
+		// sessions of the person, or to take back what they allowed other programs.
+		d.Allowed, d.Reason = false, "account_is_personal"
+		return d, core.Errorf(core.Forbidden, "an account is there for a person who has signed in, and not for an agent")
 	}
 	return d, nil
 }
@@ -139,6 +153,8 @@ type Change struct {
 	Resource string // "roles/reader", as in docs/architecture.md
 	Project  uuid.UUID
 	Detail   any // what was asked for, without secrets; it goes into the audit log
+	// Names are filled in while the change runs, as soon as they are known. The event of its end has them, also when the change fails.
+	Names *Names
 
 	// Routine changes need no fresh sign-in: those that only take rights away or concern nothing but the caller's comfort.
 	Routine bool
@@ -149,7 +165,8 @@ type Change struct {
 
 // Change runs do in a transaction. Before it, the policy is asked and the audit log has the request; after it, the log has the outcome.
 // What do returns goes there as well, so it must hold no secret. Rules that depend on what is stored belong into do, which gets some seconds
-// and must do nothing but use the transaction: it is rolled back when do fails or the caller goes away.
+// and must do nothing but use the transaction: it is rolled back when do fails or the caller goes away. A change whose Detail does not fit into
+// an event is refused as Invalid: nobody could find out later what it was.
 //
 // The caller hears nil only when the change is committed. An error of the kind Unavailable means that nothing was changed.
 func (g *Guard) Change(ctx context.Context, p *core.Principal, c Change, do func(ctx context.Context, tx pgx.Tx) (outcome any, err error)) error {
@@ -188,9 +205,12 @@ func (g *Guard) change(ctx context.Context, p *core.Principal, c Change, do func
 		if p == nil || !core.Is(err, core.Forbidden) && !core.Is(err, core.MissingScope) && !core.Is(err, core.NeedsSignIn) {
 			return err // nobody was refused anything: the policy cannot be read
 		}
-		about.Needed = c.Action
+		about.Asked, about.Needed = brief(about.Asked), c.Action
 		event.Status, event.Decision, event.Detail = audit.Refused, audit.Deny, about.json()
 		return errors.Join(err, g.Audit.Log(ctx, event))
+	}
+	if n := len(about.whole()); n > audit.MaxDetail {
+		return core.Errorf(core.Invalid, "this change has %d KiB, and the audit log keeps at most %d KiB of one change; make it smaller", (n+1023)>>10, audit.MaxDetail>>10)
 	}
 
 	leave, err := g.enter(ctx, c.Policy)
@@ -198,8 +218,13 @@ func (g *Guard) change(ctx context.Context, p *core.Principal, c Change, do func
 		return err
 	}
 	defer leave()
-	if err := g.Audit.LogSync(ctx, event); err != nil {
-		if errors.Is(err, audit.ErrUnconfirmed) { // the start may still be stored, and then it needs an end
+	err = g.Audit.LogSync(ctx, event)
+	begun := err == nil || errors.Is(err, audit.ErrUnconfirmed) // the start is stored, or may still be, and then it needs an end
+	if err == nil {
+		err = ctx.Err() // the caller went away meanwhile
+	}
+	if err != nil {
+		if begun {
 			event.OccurredAt, event.Status, event.Reason, event.Concludes = g.now(), audit.Refused, "audit_unavailable", true
 			if ctx.Err() != nil {
 				event.Reason = "cancelled"
@@ -211,6 +236,9 @@ func (g *Guard) change(ctx context.Context, p *core.Principal, c Change, do func
 
 	event.Concludes, event.Status, event.Reason = true, audit.Failed, "panic" // unless we get further than that
 	defer func() {
+		if c.Names != nil && *c.Names != (Names{}) {
+			about.Names = c.Names
+		}
 		event.OccurredAt, event.Detail = g.now(), about.json()
 		if logged := g.Audit.Log(ctx, event); logged != nil {
 			// The log has the start, and what was done stands. Telling the caller that it failed would make them do it again.
@@ -273,7 +301,7 @@ func (g *Guard) enter(ctx context.Context, policy bool) (leave func(), err error
 	return leave, nil
 }
 
-// run makes the transaction. A nil error means that it is committed, errUnknown that nobody can say, and every other that it was
+// run makes the transaction. A nil error means that it is committed, store.ErrUnknown that nobody can say, and every other that it was
 // rolled back.
 func (g *Guard) run(ctx context.Context, policy bool, do func(context.Context, pgx.Tx) (any, error)) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.times.working)
@@ -304,65 +332,12 @@ func (g *Guard) run(ctx context.Context, policy bool, do func(context.Context, p
 	if err != nil {
 		return nil, fmt.Errorf("the outcome for the audit log: %w", err)
 	}
-	return outcome, g.commit(ctx, tx)
-}
-
-var errUnknown = errors.New("it is not known whether the transaction was committed")
-
-// commit ends the transaction and knows what became of it, also when the answer is lost.
-func (g *Guard) commit(ctx context.Context, tx pgx.Tx) error {
-	var id *string
-	if err := tx.QueryRow(ctx, `SELECT pg_current_xact_id_if_assigned()::text`).Scan(&id); err != nil {
-		return fmt.Errorf("before the commit: %w", err)
-	}
-	// A commit that is interrupted may have happened or not. So from here on it does not matter whether the caller is still there.
-	ctx = context.WithoutCancel(ctx)
-	answer, cancel := context.WithTimeout(ctx, g.times.committing)
-	defer cancel()
-	err := tx.Commit(answer)
-	switch {
-	case err == nil:
-		return nil
-	case id == nil, errors.Is(err, pgx.ErrTxCommitRollback):
-		return fmt.Errorf("commit: %w", err) // there was nothing to commit, or the database says that it did not
-	}
-	committed, asked := g.committed(ctx, *id)
-	switch {
-	case asked != nil:
-		return fmt.Errorf("%w: %w: %w", errUnknown, err, asked)
-	case committed:
-		return nil
-	}
-	return fmt.Errorf("commit: %w", err)
-}
-
-// committed asks the database what became of a transaction.
-func (g *Guard) committed(ctx context.Context, id string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, g.times.asking)
-	defer cancel()
-	for wait := 20 * time.Millisecond; ; wait = min(2*wait, 500*time.Millisecond) {
-		var status *string
-		err := g.Pool.QueryRow(ctx, `SELECT pg_xact_status($1::text::xid8)`, id).Scan(&status)
-		switch {
-		case err != nil:
-		case status == nil:
-			return false, errors.New("the database does not remember the transaction")
-		case *status == "committed":
-			return true, nil
-		case *status == "aborted":
-			return false, nil
-		}
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			return false, errors.Join(ctx.Err(), err)
-		}
-	}
+	return outcome, store.Commit(ctx, g.Pool, tx, g.times.committing, g.times.asking)
 }
 
 // failed turns the error of a change into what the caller hears, and puts the reason into the event.
 func (g *Guard) failed(ctx context.Context, c Change, err error, event *audit.Event) error {
-	if errors.Is(err, errUnknown) {
+	if errors.Is(err, store.ErrUnknown) {
 		event.Reason = "outcome_unknown"
 		g.log().ErrorContext(ctx, "it is not known whether a change was made", "event", c.Event, "resource", c.Resource, "error", err)
 		// Not Unavailable, which would invite clients to repeat it.
@@ -379,7 +354,7 @@ func (g *Guard) failed(ctx context.Context, c Change, err error, event *audit.Ev
 		event.Reason = "cancelled"
 		return err
 	}
-	if passing(err) {
+	if store.Passing(err) {
 		event.Reason = string(core.Unavailable)
 		e := core.Errorf(core.Unavailable, "the database did not finish the change, and nothing was changed; try again").Because(err)
 		e.RetryAfter = time.Second
@@ -387,21 +362,6 @@ func (g *Guard) failed(ctx context.Context, c Change, err error, event *audit.Ev
 	}
 	event.Reason = string(core.Internal)
 	return err
-}
-
-// passing reports whether a transaction failed for a reason that can be gone the next time.
-func passing(err error) bool {
-	if pe, ok := errors.AsType[*pgconn.PgError](err); ok {
-		switch pe.Code {
-		case "40001", "40P01", "55P03", "57014", "25P03", "25P04": // conflicts with others and limits of time
-			return true
-		}
-		return slices.ContainsFunc([]string{"08", "53", "57P"}, func(class string) bool { return strings.HasPrefix(pe.Code, class) })
-	}
-	_, connecting := errors.AsType[*pgconn.ConnectError](err)
-	_, network := errors.AsType[net.Error](err)
-	return connecting || network || pgconn.SafeToRetry(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
 // fresh demands a recent sign-in from a person at a browser. A token has no sign-in: the scope "admin", which only an administrator can
@@ -430,12 +390,67 @@ func (g *Guard) log() *slog.Logger {
 // detail is what the audit log says about a change.
 type detail struct {
 	Asked   json.RawMessage `json:"asked,omitempty"`
+	Names   *Names          `json:"names,omitempty"`
 	Needed  core.Action     `json:"needed,omitempty"` // what the caller had no right to, so that "why was this denied?" can ask again
 	Outcome json.RawMessage `json:"outcome,omitempty"`
 	Error   string          `json:"error,omitempty"` // what the caller was told
 }
 
+// json is the detail of an event. The log would replace all of a detail that is too long. Here only a part goes: first what was asked for, which
+// the event of the start has, and then the outcome.
 func (d *detail) json() json.RawMessage {
+	b := d.whole()
+	short := *d
+	for _, part := range []*json.RawMessage{&short.Asked, &short.Outcome} {
+		if len(b) <= audit.MaxDetail {
+			break
+		}
+		if len(*part) > 0 {
+			*part = fmt.Appendf(nil, `{"omitted_bytes":%d}`, len(*part))
+			b = short.whole()
+		}
+	}
+	return b
+}
+
+// mostRefused bounds what the log keeps of a request that was refused before anything began. Everybody with an account can send such requests, as
+// often as they like, and the log keeps for years what they write into it.
+const mostRefused = 1 << 10
+
+// brief is what stays of a long request: its short values, how many entries its lists have, and the size and the hash of the whole.
+func brief(asked json.RawMessage) json.RawMessage {
+	if len(asked) <= mostRefused {
+		return asked
+	}
+	sum := sha256.Sum256(asked)
+	out := map[string]any{"whole_bytes": len(asked), "whole_sha256": hex.EncodeToString(sum[:])}
+	var members map[string]json.RawMessage
+	_ = json.Unmarshal(asked, &members) // of anything but an object the size and the hash are enough
+	for name, value := range members {
+		var entries []json.RawMessage
+		if value[0] == '[' && json.Unmarshal(value, &entries) == nil {
+			members[name] = fmt.Appendf(nil, `{"entries":%d}`, len(entries))
+		}
+	}
+	room := mostRefused - 150 // for the size and the hash
+	for _, name := range slices.SortedFunc(maps.Keys(members), func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(members[a]), len(members[b])), cmp.Compare(a, b))
+	}) {
+		if room -= len(name) + len(members[name]) + 4; room < 0 {
+			break // the rest is longer still
+		}
+		if _, taken := out[name]; !taken {
+			out[name] = members[name]
+		}
+	}
+	b, err := inJSON(out)
+	if err != nil {
+		return nil // cannot happen: every part was JSON before
+	}
+	return b
+}
+
+func (d *detail) whole() json.RawMessage {
 	b, err := inJSON(d)
 	if err != nil {
 		return nil // cannot happen: two valid documents and a text
@@ -443,7 +458,8 @@ func (d *detail) json() json.RawMessage {
 	return b
 }
 
-// inJSON leaves < > & as they are. Escaped, a role would take several times its size and might not fit into an event any more.
+// inJSON leaves < > & as they are. Escaped, a role would take several times its size and might not fit into an event any more. U+2028 and U+2029
+// are escaped, as in the grants of a role (authz.FormatGrants): whoever reads the log could not see them otherwise.
 func inJSON(v any) (json.RawMessage, error) {
 	if v == nil {
 		return nil, nil

@@ -15,6 +15,9 @@ import (
 const (
 	beatEvery = 5 * time.Second
 	beatStale = 3 * beatEvery // a replica that was not seen for this long does not count
+	// clockApart is how much the clock of this machine may differ from the one of the database. Replicas compare times that others wrote: with
+	// clocks a minute apart they refuse the access tokens of each other.
+	clockApart = time.Second
 )
 
 // replicas tells the others that this process is alive and knows how many there are. While Valkey is down, every replica
@@ -27,10 +30,12 @@ type replicas struct {
 	log   *slog.Logger
 	count atomic.Int64
 	bad   bool // the last beat failed; for logging changes only
+	apart bool // the clocks differed at the last beat; the same
+	now   func() time.Time
 }
 
 func newReplicas(pool *pgxpool.Pool, name, version string, log *slog.Logger) *replicas {
-	r := &replicas{q: db.New(pool), boot: uuid.NewV7(), name: name, ver: version, log: log}
+	r := &replicas{q: db.New(pool), boot: uuid.NewV7(), name: name, ver: version, log: log, now: time.Now}
 	r.count.Store(1)
 	return r
 }
@@ -42,15 +47,35 @@ func (r *replicas) alive() int { return int(r.count.Load()) }
 func (r *replicas) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, beatEvery)
 	defer cancel()
-	if err := r.q.Beat(ctx, db.BeatParams{BootID: r.boot, Name: r.name, Version: r.ver}); err != nil {
+	asked, began := r.now(), time.Now()
+	theirs, err := r.q.Beat(ctx, db.BeatParams{BootID: r.boot, Name: r.name, Version: r.ver})
+	if err != nil {
 		return err
 	}
+	r.compare(ctx, asked, theirs, time.Since(began))
 	n, err := r.q.CountReplicas(ctx, beatStale.Seconds())
 	if err != nil {
 		return err
 	}
 	r.count.Store(max(n, 1))
 	return nil
+}
+
+// compare warns when the clocks of this machine and of the database are apart. The database read its clock at some moment between asked and the
+// answer, so a slow answer alone is no difference.
+func (r *replicas) compare(ctx context.Context, asked, theirs time.Time, took time.Duration) {
+	behind := theirs.Sub(asked) // negative: this machine is ahead
+	if behind > 0 {
+		behind = max(0, behind-took)
+	}
+	if apart := behind.Abs() > clockApart; apart != r.apart {
+		if r.apart = apart; apart {
+			r.log.WarnContext(ctx, "the clock of this machine differs from the one of the database; synchronise the clocks of all machines, or replicas refuse each other's access tokens",
+				"behind", behind.Round(time.Millisecond).String())
+		} else {
+			r.log.InfoContext(ctx, "the clock of this machine agrees with the one of the database again")
+		}
+	}
 }
 
 // run beats until ctx ends and then takes this replica off the list, so that the others count right at once.

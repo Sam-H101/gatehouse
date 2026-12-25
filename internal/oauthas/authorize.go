@@ -39,8 +39,9 @@ type question struct {
 	ar     oauth2.AuthorizeRequester
 	st     *standing
 	scopes []string // what the client can get, with offline_access if it has asked for that
-	fresh  []string // of these, what the person has not allowed yet
+	fresh  []string // of these, what the person has not allowed yet; offline_access when they have not agreed to a lasting connection
 	before bool     // the person has allowed this client something, with the same redirect addresses
+	lasts  bool     // the client gets refresh tokens, see stays
 }
 
 // pending is a question that waits for the person. It says what the page has shown, because the answer is about that.
@@ -48,6 +49,7 @@ type pending struct {
 	Query  string    `json:"query"`
 	Agent  uuid.UUID `json:"agent"`
 	Scopes []string  `json:"scopes"`
+	Lasts  bool      `json:"lasts"`
 }
 
 type (
@@ -82,7 +84,6 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	to := a.ar.GetRedirectURI()
 	// A code makes a right that lasts. So it needs a recent sign-in, like an API token: whoever has a stolen session, or sits at a browser
 	// that was left open, must not be able to turn it into one.
 	enough := s.o.Config.Auth.FreshSignIn
@@ -93,7 +94,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// Nothing proves who listens at a loopback address or behind an app's own scheme: any program on the computer can start this and wait
 	// there. For these the person decides each time (RFC 8252, section 8.6), and the page says that nothing in it is new.
-	if a.before && len(a.fresh) == 0 && to.Scheme == "https" {
+	if a.before && len(a.fresh) == 0 && proven(a.ar.GetRedirectURI()) {
 		s.answerWithCode(ctx, w, p, a, "authorize")
 		return
 	}
@@ -167,6 +168,12 @@ func (s *Server) examine(w http.ResponseWriter, r *http.Request, p *core.Princip
 		s.refuseQuestion(ctx, w, p, q, ar, err)
 		return nil
 	}
+	// The library looks at the scheme of an address and compares it with those of the client. Whatever let an odd one through: nobody is sent to an
+	// address that a browser reads in another way than the page that asks.
+	if err := s.addresses.Redirect(ar.GetRedirectURI().String()); err != nil {
+		s.refuseQuestion(ctx, w, p, q, nil, oauth2.ErrInvalidRequest.WithHintf("The redirect address %s.", err))
+		return nil
+	}
 	// The library takes a request without a resource and gives it the default one. Clients that name none could be talking to somebody else.
 	if to := ar.GetRequestedResource(); len(to) != 1 || to[0] != s.resource {
 		s.refuseQuestion(ctx, w, p, q, ar, oauth2.ErrInvalidTarget.WithHintf("The parameter 'resource' must be %s.", s.resource))
@@ -190,6 +197,9 @@ func (s *Server) examine(w http.ResponseWriter, r *http.Request, p *core.Princip
 		if !a.before || !slices.Contains(st.Consented, scope) {
 			a.fresh = append(a.fresh, scope)
 		}
+	}
+	if a.lasts = s.stays(a) > 0; a.lasts && (!a.before || !st.Lasting) {
+		a.fresh = append(a.fresh, core.ScopeOffline)
 	}
 	return a
 }
@@ -230,7 +240,11 @@ func (s *Server) block(w http.ResponseWriter, r *http.Request, p *core.Principal
 	}
 	e := s.event(ctx, eventBlocked).By(p)
 	e.Decision, e.Status, e.Reason = audit.Deny, audit.Refused, string(b.Why)
-	s.log(ctx, e, detail{Client: id})
+	about := detail{Client: id}
+	if st.known {
+		about.Name = st.Name // and not what a program calls itself
+	}
+	s.log(ctx, e, about)
 	s.figures.answered("authorize", "blocked")
 	s.o.Pages.ShowBlocked(w, r, b)
 }
@@ -240,10 +254,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request, p *core.Principal, 
 	ctx := r.Context()
 	secret, until := rand.Text(), s.o.Now().Add(transactionLife)
 	to := a.ar.GetRedirectURI()
-	kept, err := json.Marshal(pending{Query: query, Agent: a.st.AgentID, Scopes: a.scopes})
-	if err == nil {
-		err = httpx.AllowFormTarget(w, to) // the library has compared it with those of the client
-	}
+	kept, err := json.Marshal(pending{Query: query, Agent: a.st.AgentID, Scopes: a.scopes, Lasts: a.lasts})
 	if err == nil {
 		err = s.store.q(ctx).StartTransaction(ctx, db.StartTransactionParams{
 			IDHash: transactionHash(secret), SessionID: p.CredentialID, UserID: p.UserID, Query: string(kept), ExpiresAt: until,
@@ -256,7 +267,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request, p *core.Principal, 
 	id := a.ar.GetClient().GetID()
 	c := Consent{
 		Client: a.st.Name, ClientID: id, ClientHost: clientHost(id), Agent: a.st.AgentName, Person: p.UserName, Before: a.before,
-		Local: to.Scheme != "https", Stays: s.stays(a), Action: consentPath, Transaction: secret, Expires: until,
+		Local: !proven(to), Stays: s.stays(a), StaysNew: slices.Contains(a.fresh, core.ScopeOffline), Action: consentPath, Transaction: secret, Expires: until,
 	}
 	if to.Scheme == "https" || to.Scheme == "http" {
 		c.RedirectHost = to.Host
@@ -266,7 +277,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request, p *core.Principal, 
 	for _, scope := range rights(a.scopes) {
 		c.Scopes = append(c.Scopes, Scope{scope, slices.Contains(a.fresh, scope)})
 	}
-	s.log(ctx, s.event(ctx, eventShow).By(p), detail{Client: id, Scopes: a.scopes, New: a.fresh, Redirect: origin(to)})
+	s.log(ctx, s.event(ctx, eventShow).By(p), detail{Client: id, Name: a.st.Name, Scopes: a.scopes, New: a.fresh, Stays: a.lasts, Redirect: origin(to)})
 	s.figures.answered("authorize", "page")
 	s.o.Pages.ShowConsent(w, r, c)
 }
@@ -305,14 +316,14 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, r, "consent", core.Errorf(core.Invalid, "the form could not be read").Because(err))
 		return
 	}
-	decision := r.PostForm.Get(DecisionField)
-	if decision != Allow && decision != Deny {
+	decision, again := r.PostForm.Get(DecisionField), r.PostForm.Has(httpx.AgainField)
+	if decision != Allow && decision != Deny && !again {
 		s.fail(w, r, "consent", http.StatusBadRequest, "invalid_request", "Choose whether the assistant may connect.")
 		return
 	}
 	if decision == Allow && !s.signedIn(p, s.o.Config.Auth.FreshSignIn) {
-		// Not a redirect: it would go on to the provider, and the policy of the consent page lets its form lead to the client only. The
-		// browser would stop without a word.
+		// Not a redirect: it would go on to the provider, and the policy of the consent page lets its form lead to us only. The browser
+		// would stop without a word.
 		s.fail(w, r, "consent", http.StatusUnauthorized, "sign_in", "You signed in too long ago to allow this.")
 		return
 	}
@@ -339,22 +350,28 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
-	about := detail{Client: a.ar.GetClient().GetID(), Scopes: shown.Scopes, Redirect: origin(a.ar.GetRedirectURI())}
+	if again { // from a browser without scripts: the page asks a second time
+		s.ask(w, r, p, a, shown.Query)
+		return
+	}
+	about := detail{Client: a.ar.GetClient().GetID(), Name: a.st.Name, Scopes: shown.Scopes, Redirect: origin(a.ar.GetRedirectURI())}
+	back := &onward{ResponseWriter: w, show: func(to string) { s.o.Pages.ShowReturn(w, r, Return{Client: a.st.Name, To: to}) }}
 	if decision == Deny {
 		e := s.event(ctx, eventDeny).By(p)
 		e.Agent = a.st.AgentID
 		s.log(ctx, e, about)
 		s.figures.answered("consent", "access_denied")
-		s.provider.WriteAuthorizeError(approved(ctx, a), w, a.ar, oauth2.ErrAccessDenied.WithHint("The person refused."))
+		s.provider.WriteAuthorizeError(approved(ctx, a), back, a.ar, oauth2.ErrAccessDenied.WithHint("The person refused."))
 		return
 	}
 	// What the person has read is what counts, and only as much of it as is still possible.
 	a.scopes = slices.DeleteFunc(a.scopes, func(scope string) bool { return !slices.Contains(shown.Scopes, scope) })
+	a.lasts = a.lasts && shown.Lasts
 	if a.st.AgentID != shown.Agent || len(rights(a.scopes)) == 0 {
 		s.fail(w, r, "consent", http.StatusConflict, "access_denied", changed)
 		return
 	}
-	about.Scopes = a.scopes
+	about.Scopes, about.Stays = a.scopes, a.lasts
 	e := s.event(ctx, eventGive).By(p)
 	e.Agent = a.st.AgentID
 	if err := s.begin(ctx, &e, about); err != nil {
@@ -362,8 +379,8 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := s.store.q(ctx).KeepConsent(ctx, db.KeepConsentParams{
-		ClientID: about.Client, AgentID: a.st.AgentID, UserID: p.UserID, Resource: s.resource, Scopes: rights(a.scopes), RedirectsHash: redirectsHash(a.ar),
-		Now: s.o.Now(),
+		ClientID: about.Client, AgentID: a.st.AgentID, UserID: p.UserID, Resource: s.resource, Scopes: rights(a.scopes), Lasting: a.lasts,
+		RedirectsHash: redirectsHash(a.ar), Now: s.o.Now(),
 	})
 	switch {
 	case err != nil:
@@ -376,7 +393,34 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.end(ctx, e, audit.OK, "")
-	s.answerWithCode(ctx, w, p, a, "consent")
+	s.answerWithCode(ctx, back, p, a, "consent")
+}
+
+// onward answers a form with a page of ours that goes on to the client, where the library redirects. Browsers apply form-action of a page to every
+// redirect after its form, also to one that the client adds, so the policy would have to allow any address.
+type onward struct {
+	http.ResponseWriter
+	show func(to string)
+	led  bool
+}
+
+func (o *onward) WriteHeader(status int) {
+	to := o.Header().Get("Location")
+	if status/100 != 3 || to == "" {
+		o.ResponseWriter.WriteHeader(status)
+		return
+	}
+	o.led = true
+	o.Header().Del("Location")
+	o.Header().Set("Refresh", "0; url="+to)
+	o.show(to)
+}
+
+func (o *onward) Write(b []byte) (int, error) {
+	if o.led {
+		return len(b), nil
+	}
+	return o.ResponseWriter.Write(b)
 }
 
 const changed = "An administrator has just changed this assistant. Start again from the assistant."
@@ -395,9 +439,10 @@ func (s *Server) answerWithCode(ctx context.Context, w http.ResponseWriter, p *c
 	a.ar.GrantResource(s.resource)
 	sess := newSession(p.UserID, a.st.AgentID)
 	sess.about(p.UserID.String(), a.ar.GetID())
-	sess.Stays = s.stays(a) > 0
+	sess.Stays = a.lasts
 	resp, err := s.provider.NewAuthorizeResponse(ctx, a.ar, sess)
 	if err != nil {
+		err = temporary(err)
 		s.o.Log.ErrorContext(ctx, "no code could be made", "client_id", a.ar.GetClient().GetID(), "error", short(err.Error()))
 		s.figures.answered(endpoint, code(err))
 		s.provider.WriteAuthorizeError(ctx, w, a.ar, err)
@@ -412,6 +457,7 @@ func (s *Server) answerWithCode(ctx context.Context, w http.ResponseWriter, p *c
 // refuseQuestion answers a request that has a mistake. It goes to the client only when an administrator has approved the client and the
 // redirect address is one of the client's. Everything else stays on a page of ours.
 func (s *Server) refuseQuestion(ctx context.Context, w http.ResponseWriter, p *core.Principal, q url.Values, ar oauth2.AuthorizeRequester, err error) {
+	err = temporary(err)
 	reason := code(err)
 	client := q.Get("client_id")
 	if !plainID(client) {
@@ -432,11 +478,11 @@ func (s *Server) refuseQuestion(ctx context.Context, w http.ResponseWriter, p *c
 }
 
 // approvedOnly lets the library redirect an error to a client that examine has found approved in this very request, and to nobody else.
-type approvedOnly struct{}
+type approvedOnly struct{ addresses grants.Addresses }
 
-func (approvedOnly) TrustAuthorizeErrorRedirectURI(ctx context.Context, r oauth2.AuthorizeRequester, _ error) bool {
+func (a approvedOnly) TrustAuthorizeErrorRedirectURI(ctx context.Context, r oauth2.AuthorizeRequester, _ error) bool {
 	id, ok := ctx.Value(approvedKey{}).(string)
-	return ok && r.GetClient() != nil && r.GetClient().GetID() == id
+	return ok && r.GetClient() != nil && r.GetClient().GetID() == id && r.GetRedirectURI() != nil && a.addresses.Redirect(r.GetRedirectURI().String()) == nil
 }
 
 // errorPages shows what cannot go to the client. The library's own text can quote the request, and a link could then put any words on a
@@ -474,6 +520,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, endpoint string, s
 // failed shows an error of ours.
 func (s *Server) failed(w http.ResponseWriter, r *http.Request, endpoint string, err error) {
 	e := core.Public(err)
+	if e.Kind == core.Internal && outage(err) {
+		e = unavailable("Gatehouse cannot reach its database at the moment; try again in a moment", err)
+	}
 	outcome := "invalid_request"
 	switch e.Kind {
 	case core.Limited:

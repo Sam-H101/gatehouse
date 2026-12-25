@@ -1,6 +1,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/snapshot"
 )
 
 const (
@@ -46,6 +48,27 @@ func tokenOf(r *db.TokensRow) admin.Token {
 	return out
 }
 
+// tokensOf adds how many tools each token can use at the moment.
+func (s *Service) tokensOf() (func(*db.TokensRow) admin.Token, error) {
+	snap, err := s.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	return func(r *db.TokensRow) admin.Token {
+		out := tokenOf(r)
+		if out.RevokedAt.IsZero() && out.ExpiresAt.After(s.now()) {
+			out.Tools = new(s.usable(snap, value(r.UserID), r.AgentID, r.Scopes))
+		}
+		return out
+	}, nil
+}
+
+// usable is how many tools an API token with these scopes can use at the moment.
+func (s *Service) usable(snap *snapshot.Snapshot, user, agent uuid.UUID, scopes []string) int {
+	p := &core.Principal{UserID: user, AgentID: agent, AgentOnly: user == uuid.UUID{}, Credential: core.APIToken, Scopes: scopes}
+	return len(snap.Policy.VisibleTools(p, s.now()))
+}
+
 // Tokens lists the tokens of everybody, the newest first.
 func (s *Service) Tokens(ctx context.Context, p *core.Principal, f admin.TokenFilter) (admin.Page[admin.Token], error) {
 	if err := s.may(p, "tokens", core.NoProject, core.AdminRead, core.AdminTokens); err != nil {
@@ -66,7 +89,11 @@ func (s *Service) Token(ctx context.Context, p *core.Principal, id uuid.UUID) (*
 	if len(rows) == 0 {
 		return nil, core.Missing("token")
 	}
-	out := tokenOf(&rows[0])
+	full, err := s.tokensOf()
+	if err != nil {
+		return nil, err
+	}
+	out := full(&rows[0])
 	return &out, nil
 }
 
@@ -81,7 +108,11 @@ func (s *Service) tokens(ctx context.Context, f admin.TokenFilter) (admin.Page[a
 	if err != nil {
 		return admin.Page[admin.Token]{}, fmt.Errorf("list tokens: %w", err)
 	}
-	return page(&at, rows, tokenOf, func(r *db.TokensRow) string { return place("", r.ID) }), nil
+	full, err := s.tokensOf()
+	if err != nil {
+		return admin.Page[admin.Token]{}, err
+	}
+	return page(&at, rows, full, func(r *db.TokensRow) string { return place("", r.ID) }), nil
 }
 
 // cleanToken checks what was asked for and turns Life into Expires.
@@ -175,12 +206,14 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 	id, secret := uuid.NewV7(), authn.NewAPIToken()
 	out := &admin.CreatedToken{}
 	err := s.change(ctx, p, c, func(x *change) (any, error) {
+		x.names.Token, x.names.Until = &admin.Ref{ID: id, Name: n.Name}, n.Expires
 		agent, err := x.q.LockAgentByID(ctx, n.Agent)
 		if agent, err = found(agent, err, "agent"); core.Is(err, core.NotFound) {
 			return nil, invalid("agent", "there is no such agent")
 		} else if err != nil {
 			return nil, err
 		}
+		x.names.Agent = &admin.Ref{ID: agent.ID, Slug: agent.Slug, Name: agent.Name}
 		switch {
 		case !agent.Active:
 			return nil, invalid("agent", "the agent is disabled")
@@ -226,7 +259,14 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 		if err != nil {
 			return nil, err
 		}
-		out.Token = tokenOf(row)
+		full, err := s.tokensOf()
+		if err != nil {
+			return nil, err
+		}
+		out.Token = full(row)
+		if out.User != nil {
+			x.names.Kind, x.names.Subject = authz.UserSubject, out.User
+		}
 		return map[string]any{"id": id, "agent": agent.Slug}, nil
 	})
 	if err != nil {
@@ -239,21 +279,13 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 // opensAdministration is the rule for the scope admin: only an administrator gives it, and not beyond the end of their own role. When an agent acts for
 // a person here, both have to be one.
 func (x *change) opensAdministration(until time.Time) error {
-	for _, id := range []uuid.UUID{x.p.UserID, x.p.AgentID} {
-		if id == (uuid.UUID{}) {
-			continue
-		}
-		ok, err := x.administers(id, until)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			e := core.Errorf(core.Forbidden, "only somebody who has the role administrator everywhere, for as long as the token lives, can give it the scope admin")
-			e.Field = "scopes"
-			return e
-		}
+	ok, err := x.isAdministrator(until)
+	if err != nil || ok {
+		return err
 	}
-	return nil
+	e := core.Errorf(core.Forbidden, "only somebody who has the role administrator everywhere, for as long as the token lives, can give it the scope admin")
+	e.Field = "scopes"
+	return e
 }
 
 // RevokeToken ends a token. The replicas hear of it within a second.
@@ -262,7 +294,7 @@ func (s *Service) RevokeToken(ctx context.Context, p *core.Principal, id uuid.UU
 }
 
 func (s *Service) revokeToken(ctx context.Context, p *core.Principal, c admin.Change, id uuid.UUID, owner *uuid.UUID) error {
-	c.Event, c.Routine, c.Detail = "iam.token.revoke", true, about{ID: &id}
+	c.Event, c.Routine, c.Detail, c.Names = "iam.token.revoke", true, about{ID: &id}, &admin.Names{}
 	return s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		q := db.New(tx)
 		now, err := q.LockToken(ctx, id)
@@ -271,6 +303,11 @@ func (s *Service) revokeToken(ctx context.Context, p *core.Principal, c admin.Ch
 		}
 		if owner != nil && value(now.UserID) != *owner {
 			return nil, core.Missing("token")
+		}
+		c.Names.Token = &admin.Ref{ID: id, Name: now.Name}
+		c.Names.Agent = &admin.Ref{ID: now.AgentID, Slug: now.AgentSlug, Name: now.AgentName}
+		if now.UserID != nil {
+			c.Names.Kind, c.Names.Subject = authz.UserSubject, &admin.Ref{ID: *now.UserID, Name: now.UserName}
 		}
 		if now.RevokedAt != nil {
 			return "was so already", nil
@@ -284,19 +321,15 @@ func (s *Service) revokeToken(ctx context.Context, p *core.Principal, c admin.Ch
 
 // ---- The caller's own account ----
 
-// account finds out whose account this is about.
-func (s *Service) account(p *core.Principal) (uuid.UUID, error) {
-	if err := s.guard.May(p, core.AccountManage, "account", core.NoProject); err != nil {
-		return uuid.UUID{}, err
-	}
-	// A token that acts for somebody must not be able to make itself another one, or to end the sessions of the person.
-	if !p.HasUser() || p.HasAgent() || p.Credential != core.Session {
-		return uuid.UUID{}, core.Errorf(core.Forbidden, "an account is there for a person who has signed in, and not for an agent")
-	}
-	return p.UserID, nil
-}
-
 var mine = admin.Change{Action: core.AccountManage, Resource: "account"}
+
+// whoever is the person that the caller claims to be. The guard decides about them, and refuses a caller that is nobody.
+func whoever(p *core.Principal) (user uuid.UUID) {
+	if p != nil {
+		user = p.UserID
+	}
+	return user
+}
 
 // policyViewer is what authz.Policy can say about one side of a call.
 type policyViewer interface {
@@ -314,7 +347,7 @@ func viewer(policy authz.Authorizer) (policyViewer, error) {
 
 // Me says who the caller is and what they may do.
 func (s *Service) Me(ctx context.Context, p *core.Principal) (*admin.Me, error) {
-	id, err := s.account(p)
+	id, err := s.guard.Account(p)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +383,7 @@ func (s *Service) Me(ctx context.Context, p *core.Principal) (*admin.Me, error) 
 
 // MySessions lists the browser sessions of the caller.
 func (s *Service) MySessions(ctx context.Context, p *core.Principal) ([]admin.Session, error) {
-	id, err := s.account(p)
+	id, err := s.guard.Account(p)
 	if err != nil {
 		return nil, err
 	}
@@ -370,14 +403,10 @@ func (s *Service) MySessions(ctx context.Context, p *core.Principal) ([]admin.Se
 
 // EndMySession signs the caller out in one browser.
 func (s *Service) EndMySession(ctx context.Context, p *core.Principal, id uuid.UUID) error {
-	user, err := s.account(p)
-	if err != nil {
-		return err
-	}
 	c := mine
 	c.Event, c.Routine, c.Detail = "session.end", true, about{ID: &id}
 	return s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
-		n, err := db.New(tx).EndSession(ctx, db.EndSessionParams{UserID: user, ID: id})
+		n, err := db.New(tx).EndSession(ctx, db.EndSessionParams{UserID: p.UserID, ID: id})
 		if err != nil {
 			return nil, fmt.Errorf("end a session: %w", err)
 		}
@@ -390,16 +419,12 @@ func (s *Service) EndMySession(ctx context.Context, p *core.Principal, id uuid.U
 
 // EndMyOtherSessions signs the caller out everywhere but here.
 func (s *Service) EndMyOtherSessions(ctx context.Context, p *core.Principal) (int, error) {
-	user, err := s.account(p)
-	if err != nil {
-		return 0, err
-	}
 	c := mine
 	c.Event, c.Routine = "session.end_others", true
 	var n int64
-	err = s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
+	err := s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		var err error
-		n, err = authn.EndAll(ctx, tx, user, p.CredentialID)
+		n, err = authn.EndAll(ctx, tx, p.UserID, p.CredentialID)
 		return map[string]int64{"ended_sessions": n}, err
 	})
 	if err != nil {
@@ -410,7 +435,7 @@ func (s *Service) EndMyOtherSessions(ctx context.Context, p *core.Principal) (in
 
 // MyTokens lists the tokens that act for the caller.
 func (s *Service) MyTokens(ctx context.Context, p *core.Principal, f admin.TokenFilter) (admin.Page[admin.Token], error) {
-	user, err := s.account(p)
+	user, err := s.guard.Account(p)
 	if err != nil {
 		return admin.Page[admin.Token]{}, err
 	}
@@ -418,36 +443,37 @@ func (s *Service) MyTokens(ctx context.Context, p *core.Principal, f admin.Token
 	return s.tokens(ctx, f)
 }
 
-// AgentsForMe lists the agents that the caller can make a token for: with a person behind it, an agent can do no more than that person.
-func (s *Service) AgentsForMe(ctx context.Context, p *core.Principal) ([]admin.Ref, error) {
-	if _, err := s.account(p); err != nil {
+// AgentsForMe lists the agents that the caller can make a token for: with a person behind it, an agent can do no more than that person. Those
+// that have no tool in common with the caller come last.
+func (s *Service) AgentsForMe(ctx context.Context, p *core.Principal) ([]admin.MyAgent, error) {
+	user, err := s.guard.Account(p)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := s.q.ActiveAgents(ctx, mostShown)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}
-	out := make([]admin.Ref, len(rows))
-	for i, r := range rows {
-		out[i] = admin.Ref(r)
+	snap, err := s.snapshot()
+	if err != nil {
+		return nil, err
 	}
+	out := make([]admin.MyAgent, len(rows))
+	for i, r := range rows {
+		out[i] = admin.MyAgent{Ref: admin.Ref(r), Tools: s.usable(snap, user, r.ID, core.TokenScopes)}
+	}
+	slices.SortStableFunc(out, func(a, b admin.MyAgent) int { return cmp.Compare(min(b.Tools, 1), min(a.Tools, 1)) })
 	return out, nil
 }
 
 // CreateMyToken makes a token with which an agent acts for the caller.
 func (s *Service) CreateMyToken(ctx context.Context, p *core.Principal, n admin.NewToken) (*admin.CreatedToken, error) {
-	user, err := s.account(p)
-	if err != nil {
-		return nil, err
-	}
+	user := whoever(p)
 	return s.createToken(ctx, p, mine, n, &user)
 }
 
 // RevokeMyToken ends a token that acts for the caller, whoever made it.
 func (s *Service) RevokeMyToken(ctx context.Context, p *core.Principal, id uuid.UUID) error {
-	user, err := s.account(p)
-	if err != nil {
-		return err
-	}
+	user := whoever(p)
 	return s.revokeToken(ctx, p, mine, id, &user)
 }

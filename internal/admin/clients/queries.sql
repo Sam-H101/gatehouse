@@ -79,12 +79,13 @@ DELETE FROM oauth.client_requests WHERE client_id = @client_id;
 SELECT EXISTS (SELECT FROM iam.users WHERE id = @id);
 
 -- name: Consents :many
--- Somebody has as many as there are clients that they use, so there are no pages. The limit is for the unexpected.
+-- Somebody has as many as there are clients that they use, so there are no pages. The limit is for the unexpected. The agent is the one that the
+-- person agreed to.
 SELECT s.client_id, s.resource, s.scopes, s.granted_at, c.name AS client_name, a.id AS agent_id, a.slug AS agent_slug, a.name AS agent_name,
   g.used_at, g.live
 FROM oauth.consents s
 LEFT JOIN oauth.clients c ON c.client_id = s.client_id AND c.issuer = ''
-LEFT JOIN iam.agents a ON a.id = c.agent_id
+LEFT JOIN iam.agents a ON a.id = s.agent_id
 CROSS JOIN LATERAL (
   SELECT coalesce(max(g.used_at), '0001-01-01 00:00:00+00')::timestamptz AS used_at, count(*) FILTER (WHERE -- year 1 is Go's zero time
        g.created_at > @began_after::timestamptz AND g.used_at > @used_after::timestamptz
@@ -93,6 +94,11 @@ CROSS JOIN LATERAL (
   FROM oauth.grants g WHERE g.user_id = s.user_id AND g.client_id = s.client_id AND g.revoked_at IS NULL) g
 WHERE s.user_id = @user_id
 ORDER BY s.granted_at DESC, s.client_id, s.resource LIMIT 500;
+
+-- name: Named :one
+-- How a client and a person are called. Those that are gone have no name.
+SELECT coalesce(c.id, '00000000-0000-0000-0000-000000000000')::uuid AS client_row, coalesce(c.name, '')::text AS client_name, coalesce(u.display_name, '')::text AS user_name
+FROM (SELECT) one LEFT JOIN oauth.clients c ON c.client_id = @client_id::text AND c.issuer = '' LEFT JOIN iam.users u ON u.id = @user_id::uuid;
 
 -- name: DeleteConsent :execrows
 DELETE FROM oauth.consents WHERE user_id = @user_id AND client_id = @client_id AND resource = @resource;

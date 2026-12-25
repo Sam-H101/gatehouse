@@ -13,12 +13,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/internal/ui/ops"
 )
@@ -44,7 +46,7 @@ func only(may ...core.Action) func(*world) { return func(w *world) { w.may = may
 
 func TestNewWantsItsParts(t *testing.T) {
 	a, _ := start(t)
-	full := ops.Options{UI: new(ui.UI), Audit: a.world, Decisions: a.world, System: a.world, Account: a.world, Endpoint: endpoint}
+	full := ops.Options{UI: new(ui.UI), Audit: a.world, Decisions: a.world, System: a.world, Account: a.world, Endpoint: endpoint, TokenMax: time.Hour}
 	if _, err := ops.New(full); err != nil {
 		t.Errorf("all that is required: %v", err)
 	}
@@ -121,6 +123,7 @@ func TestErrorsAreShown(t *testing.T) {
 		{"Tool", "/account"},
 		{"MyTokens", "/account/tokens"},
 		{"AgentsForMe", "/new/account-token"},
+		{"AgentsForMe", "/account/connect"},
 		{"MySessions", "/account/sessions"},
 		{"Queue", "/approvals"},
 		{"Waiting", "/confirm/" + id(109).String()},
@@ -131,7 +134,9 @@ func TestErrorsAreShown(t *testing.T) {
 		{"Events", "/audit"},
 		{"Users", "/audit?person=x&person_text=bob"},
 		{"Follow", "/audit/live"},
-		{"Values", "/audit/export"},
+		{"LeftOut", "/audit"},
+		{"LeftOut", "/audit/live"},
+		{"LeftOut", "/audit/export"},
 		{"Event", "/audit/" + id(10_119).String()},
 		{"Dashboard", "/system"},
 		{"Settings", "/system/settings"},
@@ -157,14 +162,67 @@ func TestStartOfAnAdministrator(t *testing.T) {
 	_, v := start(t)
 	v.get("/").is(200, "Dashboard", "A process is silent", "Waiting for you 2 calls", "New clients 1 to approve", "Calls 8 954", "Denied 581 6.5 %", "Failed 60 0.7 %", "Most used tools", "3 900",
 		"Latest denied calls", "None of the person's roles allows it.", "gateway-7c9f-qq81m", "Silent", "Runs").
-		has(`href="/audit?from=2026-05-03T12%3A00%3A00Z&amp;outcome=denied"`)
+		has(`href="/audit?action=tool%3Acall&amp;from=2026-05-03T12%3A00%3A00Z&amp;outcome=denied"`)
+
+	// A call that did not run is never done. The policy denied two, and one waits for a person: that makes three, as in the log.
+	_, v = start(t, func(w *world) {
+		w.dashboard.Hours = []admin.Hour{{Start: noon, Calls: 10, Denied: 2, Refused: 1, Failed: 1}}
+	})
+	v.get("/").is(200, "Calls 10", "Denied 3 30 %", "Failed 1 10 %", "6 done, 3 denied, 1 failed")
+
+	// What was refused outside a call has no tool, and the row says what it was.
+	_, v = start(t, func(w *world) {
+		w.dashboard.Denials = []admin.AuditEvent{{Entry: audit.Entry{ID: id(1), Event: audit.Event{
+			OccurredAt: noon, Action: "iam.token.refuse", Resource: "tokens", Decision: audit.Deny, Status: audit.Refused, Reason: "another_network", User: alice, Agent: helper,
+		}}, UserName: "Alice Example", AgentName: "Helper"}}
+	})
+	v.get("/").is(200, "Latest denied calls", "API token refused", "The token was used from a network that it is not meant for.")
 
 	// Whoever may see the dashboard and nothing else gets no links into walls.
 	_, v = start(t, only(core.AdminRead))
 	v.get("/").is(200, "Calls 8 954").not("Waiting for you", "Latest denied calls").hasNot(`href="/audit`, ui.NewPath("agent"))
 
 	_, v = start(t, asEmpty)
-	v.get("/").is(200, "No calls in the last 24 hours", "Connect an assistant", "Nothing was denied").not("Most used tools", "%")
+	v.get("/").is(200, "Nothing was denied").not("Most used tools", "%")
+}
+
+// Somebody who has just installed Gatehouse is led to the first call, one step after the other: each page of the way used to need something that
+// only a page after it explained.
+func TestFirstStepsOfAnAdministrator(t *testing.T) {
+	const guide = "Next steps"
+	mainButton := regexp.MustCompile(`<a href="([^"]*)" class="button"`)
+	nobody := func(w *world) { w.agents, w.tokens, w.consents = nil, nil, nil }
+	for name, c := range map[string]struct {
+		change func(*world)
+		done   int
+		next   string
+	}{
+		"nothing is there": {nobody, 0, "/new/agent"},
+		"an agent":         {func(w *world) { nobody(w); w.agents = []admin.MyAgent{{Ref: admin.Ref{ID: helper, Name: "Helper"}}} }, 1, "/new/binding"},
+		"an agent with rights": {func(w *world) {
+			nobody(w)
+			w.agents = []admin.MyAgent{{Ref: admin.Ref{ID: helper, Name: "Helper"}, Tools: 1}}
+		}, 2, "/account/connect"},
+	} {
+		_, v := start(t, asEmpty, c.change)
+		page := v.get("/").is(200, guide, "Create an agent", "Give a role to the agent and to yourself", "Connect an assistant")
+		if n := strings.Count(page.main, "Done"); n != c.done {
+			t.Errorf("%s: %d steps are done", name, n)
+		}
+		if m := mainButton.FindAllStringSubmatch(page.body, -1); len(m) != 1 || m[0][1] != c.next {
+			t.Errorf("%s: the main button leads to %q", name, m)
+		}
+	}
+
+	_, v := start(t, asEmpty, func(w *world) { w.consents = []admin.Consent{{Live: 1}} }) // all is done, and it is a quiet day
+	v.get("/").is(200, "No calls in the last 24 hours", "Connect an assistant").not(guide)
+	_, v = start(t, asEmpty, nobody, only(core.AdminRead)) // who may only look cannot do the steps
+	v.get("/").is(200, "No calls in the last 24 hours").not(guide)
+	_, v = start(t, nobody) // there are calls: the installation works, whoever looks at it
+	v.get("/").is(200).not(guide)
+
+	_, v = start(t, nobody)
+	v.get("/new/account-token").is(200, "There is no agent yet", "Create an agent").has(`href="/new/agent"`).hasNot(`name="scopes"`)
 }
 
 func TestStartOfEverybodyElse(t *testing.T) {
@@ -204,17 +262,37 @@ func TestStartOfEverybodyElse(t *testing.T) {
 
 func TestAccount(t *testing.T) {
 	_, v := start(t)
-	v.get("/account").is(200, "Alice Example", "alice@example.com", "engineering, gatehouse-admins", "administrator Everything, including people, roles and settings.", "Group gatehouse-admins",
-		"Project Handbook", "No end", "See all 10 tools", "Read the audit log", "Change files in workspaces").not("whoami")
+	v.get("/account").is(200, "Alice Example", "alice@example.com", "engineering, gatehouse-admins", "administrator Everything, including people, groups, agents and roles.", "Group gatehouse-admins",
+		"Project Handbook", "No end", "See all 10 tools", "Read the audit log").not("whoami")
 	_, v = start(t, func(w *world) { w.tools = w.tools[1:] }) // it went away in between
 	v.get("/account").is(200, "api_tickets_list").not("api_tickets_create")
 	_, v = start(t, asNewcomer)
 	v.get("/account").is(200, "None of your roles gives you a tool.", "You have no role yet.", "Groups None")
 }
 
+// What the account says that somebody can do here has a page, and the page opens.
+func TestDutiesHavePages(t *testing.T) {
+	links := regexp.MustCompile(`<li><a href="([^"]*)">([^<]*)</a></li>`)
+	for _, action := range core.Actions[1:] {
+		_, v := start(t, asMember, only(action))
+		_, list, found := strings.Cut(v.get("/account").is(200).body, "What you can do here yourself")
+		for _, m := range links.FindAllStringSubmatch(list, -1) {
+			if own := slices.ContainsFunc(ops.Menu, func(e ui.Entry) bool { return strings.HasPrefix(m[1], e.Path) }); own { // the others belong to other packages
+				v.get(m[1]).is(200)
+			}
+		}
+		if found && len(links.FindAllString(list, -1)) == 0 {
+			t.Errorf("with %s there is a list without a link", action)
+		}
+	}
+	_, v := start(t)
+	v.get("/account").is(200, "What you can do here yourself").not("Change settings", "Set up workspaces", "Review stored code") // no page does this
+}
+
 func TestTokens(t *testing.T) {
 	a, v := start(t)
-	v.get("/account/tokens").is(200, "Laptop ends in a7Qx Works", "Ends soon", "only from 198.51.100.0/24, 2001:db8:12::/48", "4 minutes ago from 192.0.2.17", "Connect, Read files, Read repositories").not("First try")
+	v.get("/account/tokens").is(200, "Laptop ends in a7Qx Works", "Ends soon", "only from 198.51.100.0/24, 2001:db8:12::/48", "4 minutes ago from 192.0.2.17", "Connect, Read files, Read repositories",
+		"for 7 tools Helper", "No tools Night build").not("First try")
 	v.get("/account/tokens?ended=true").is(200, "First try", "Revoked")
 	v.get("/account/tokens/" + id(51).String() + "/revoke").is(http.StatusSeeOther)
 
@@ -229,7 +307,71 @@ func TestTokens(t *testing.T) {
 	_, v = start(t, asNewcomer)
 	v.get("/account/tokens").is(200, "No tokens that work", "How to connect an assistant")
 	v.get("/account/tokens?ended=true").is(200, "You have never made an API token.")
-	v.get("/new/account-token").is(200, "There is no assistant to make a token for").hasNot("<form method=\"post\" action=\"/new/account-token\"")
+	v.get("/new/account-token").is(200, "There is no agent to make a token for", "Ask an administrator").hasNot("<form method=\"post\" action=\"/new/account-token\"")
+}
+
+// Before and after somebody makes a token, the pages say what it is good for. A token without rights otherwise looks like any other, and the
+// assistant only says that there are no tools.
+func TestTokensWithoutUse(t *testing.T) {
+	const (
+		nothing = "No assistant can do anything for you at the moment"
+		after   = "This token can do nothing at the moment"
+	)
+	form := func(agent uuid.UUID, scope string) []string {
+		return []string{"name", "Laptop 2", "agent", agent.String(), "scopes", scope, "life", "month"}
+	}
+	_, v := start(t)
+	v.get("/new/account-token").is(200, "Helper (helper): 9 tools", "Night build (night-build): can do nothing for you at the moment").not(nothing)
+	v.get("/account/connect").is(200).not(nothing)
+	v.post("/new/account-token", form(helper, core.ScopeMCP)...).is(200, "Your new API token", "At the moment 9 tools").not(after)
+	v.post("/new/account-token", form(night, core.ScopeMCP)...).is(200, "Your new API token", after, "a role of the agent Night build")
+	v.post("/new/account-token", form(night, core.ScopeAdmin)...).is(200, "Your new API token").not(after) // it is not for tools
+
+	_, v = start(t, func(w *world) { w.agents = w.agents[1:] })
+	v.get("/new/account-token").is(200, nothing, "Give the role that is missing").has(`name="scopes"`, `href="/new/binding"`) // for whom the role comes later
+	v.get("/account/connect").is(200, nothing)
+	_, v = start(t, asNewcomer)
+	v.get("/account/connect").is(200, nothing, "Ask an administrator which of the two is missing")
+}
+
+// Whoever follows the recommended way finds the texts for it, and not those that want a token.
+func TestConnect(t *testing.T) {
+	_, v := start(t)
+	page := v.get("/account/connect").is(200, "claude mcp add --transport http gatehouse "+endpoint+" Visual Studio Code", "codex mcp login gatehouse", "choose “Add client”, then “Needs an ID”")
+	signIn, token, ok := strings.Cut(page.main, "With an API token")
+	if !ok || strings.Contains(signIn, "GATEHOUSE_TOKEN") || !strings.Contains(token, "GATEHOUSE_TOKEN") {
+		t.Errorf("the texts are not where their way is explained:\n%s", page.main)
+	}
+	for _, client := range []string{"Claude Code", "Visual Studio Code", "Cursor", "Codex", "Other programs"} {
+		if !strings.Contains(signIn, client) || !strings.Contains(token, client) {
+			t.Errorf("%s is missing in one of the two", client)
+		}
+	}
+	_, v = start(t, asMember)
+	v.get("/account/connect").is(200, "If the program asks for a client ID", "ask an administrator").hasNot(`href="/clients"`)
+}
+
+// A log with a hole must not look like a whole one.
+func TestLeftOutProjects(t *testing.T) {
+	const title = "Not every project is in this log"
+	pages := []string{"/audit", "/audit/live", "/audit/export"}
+	_, v := start(t)
+	for _, path := range pages {
+		v.get(path).is(200).not(title)
+	}
+	_, v = start(t, func(w *world) { w.leftOut = []admin.Ref{{ID: docs, Slug: "handbook", Name: "Handbook"}} })
+	for _, path := range pages {
+		v.get(path).is(200, title, "A role forbids you to read the audit log of the project Handbook", "missing here and in an export")
+		v.get(path + "?project=" + docs.String()).is(200).not(title) // nothing is missing in what the filter shows
+	}
+	_, v = start(t, func(w *world) {
+		for i := range 12 {
+			w.leftOut = append(w.leftOut, admin.Ref{ID: id(300 + i), Name: fmt.Sprintf("P%02d", i)})
+		}
+	})
+	for _, path := range pages {
+		v.get(path).is(200, title, "P09 and 2 more. Their events").has("P00</bdi>, <bdi>P01</bdi>, <bdi>P02").not("P10")
+	}
 }
 
 // What is more than a page is reached, and nothing twice.
@@ -241,7 +383,7 @@ func TestPagesOfLists(t *testing.T) {
 	}{
 		"/account/tokens": {regexp.MustCompile(`ends in <code>`), 132},
 		"/tools":          {regexp.MustCompile(`href="/tools/[^"]+"><code>`), 142},
-		"/approvals":      {regexp.MustCompile(`href="/confirm/[^"]+"><code>`), 123},
+		"/approvals":      {regexp.MustCompile(`href="/confirm/[^"]+"><code>`), 124},
 		"/audit":          {regexp.MustCompile(`href="/audit/0[^"]+"`), 130},
 	} {
 		n, pages := 0, 0
@@ -262,7 +404,7 @@ func TestPagesOfLists(t *testing.T) {
 
 func TestNewToken(t *testing.T) {
 	a, v := start(t)
-	v.get("/new/account-token").is(200, "Choose an assistant", "Helper (helper)", "Use the administration").has(`name="_token"`)
+	v.get("/new/account-token").is(200, "Choose an agent", "Helper (helper)", "Use the administration and the audit log").has(`name="_token"`)
 
 	made := v.post("/new/account-token", "name", " Laptop 2 ", "agent", helper.String(), "scopes", core.ScopeMCP, "scopes", core.ScopeFilesRead, "life", "month", "networks", "192.0.2.7", "networks", "", "networks", "2001:db8::/32")
 	made.is(200, "Your new API token", "It is shown only once", "Claude Code").has(tokenText).not(tokenText)
@@ -285,7 +427,7 @@ func TestNewToken(t *testing.T) {
 		says string
 	}{
 		"no name":            {[]string{"name", "", "agent", helper.String(), "scopes", core.ScopeMCP, "life", "week"}, "Enter a name."},
-		"no assistant":       {[]string{"name", "Keep me", "agent", "", "scopes", core.ScopeMCP, "life", "week"}, "Choose an assistant."},
+		"no agent":           {[]string{"name", "Keep me", "agent", "", "scopes", core.ScopeMCP, "life", "week"}, "Choose an agent."},
 		"an unknown one":     {[]string{"name", "Keep me", "agent", id(77).String(), "scopes", core.ScopeMCP, "life", "week"}, "There is no such agent."},
 		"no scope":           {[]string{"name", "Keep me", "agent", helper.String(), "life", "week"}, "Choose at least one thing that it may do."},
 		"no date":            {[]string{"name", "Keep me", "agent", helper.String(), "scopes", core.ScopeMCP, "life", "until"}, "Enter the day on which the token ends."},
@@ -315,7 +457,26 @@ func TestNewToken(t *testing.T) {
 	_, v = start(t, asMember)
 	v.get("/new/account-token").is(200).not("Use the administration")
 	_, v = start(t, func(w *world) { w.agents = w.agents[:1] })
-	v.get("/new/account-token").is(200).not("Choose an assistant")
+	v.get("/new/account-token").is(200).not("Choose an agent")
+	_, v = start(t)
+	v.get("/new/account-token?agent=" + night.String()).is(200).has(`value="` + night.String() + `" selected`)
+	v.get("/new/account-token?agent=x").is(200, "Choose an agent")
+}
+
+// The form offers only what the configuration allows, and begins with something that it does.
+func TestNewTokenKnowsTheLongestLife(t *testing.T) {
+	const day = 24 * time.Hour
+	for most, c := range map[time.Duration]struct{ begins, offers, not string }{
+		30 * day:  {"month", "30 days", "90 days"},
+		7 * day:   {"week", "7 days", "30 days"},
+		time.Hour: {"until", "Until a date", "1 day"},
+	} {
+		v := newApp(t, newWorld(noon), func(o *ops.Options) { o.TokenMax = most }).visitor(t)
+		page := v.get("/new/account-token").is(200, c.offers).not(c.not)
+		if got := regexp.MustCompile(`name="life"[^>]* value="([^"]*)"[^>]* checked`).FindStringSubmatch(page.body); len(got) != 2 || got[1] != c.begins {
+			t.Errorf("at most %v: the form begins with %q", most, got)
+		}
+	}
 }
 
 // The page with the form is behind the wrapper that asks for a recent sign-in. The form itself is not: what was entered would be lost.
@@ -356,10 +517,24 @@ func TestSessions(t *testing.T) {
 
 func TestQueue(t *testing.T) {
 	_, v := start(t)
-	v.get("/approvals").is(200, "files_delete", "You", "Bob Example", "Nobody: it acts on its own", "Project Handbook", "in 13 minutes").not("Denied", "Allowed")
-	v.get("/approvals?show=all").is(200, "Allowed and made 1 hour ago", "Denied", "Too late").not("Decide until")
+	v.get("/approvals").is(200, "files_delete", "Desk Assistant Acts as Helper You", "Desk Assistant Acts as Helper Bob Example", "Nobody: it acts on its own", "Project Handbook", "in 13 minutes").not("Denied", "Allowed")
+	v.get("/approvals?show=all").is(200, "Allowed and made 1 hour ago", "Denied", "Too late", "files_write Waits for somebody else Acts as Helper You").not("Decide until", "Your calls that wait")
+	// A call that somebody else has to approve is no decision of the person who waits for it, and they have to find it all the same.
+	mine := "Your calls that wait for somebody else"
+	v.get("/approvals").is(200, mine, "Possible until files_write Acts as Helper 9 minutes ago in 6 minutes").has(ui.ConfirmPath(id(106)))
 	_, v = start(t, asMember)
-	v.get("/approvals").is(200, "files_delete").not("Bob Example", "Night build")
+	v.get("/approvals").is(200, "files_delete", mine).not("Bob Example", "Night build")
+	_, v = start(t, func(w *world) { w.waiting = w.waiting[3:4] })
+	v.get("/approvals").is(200, "Nothing waits for you", mine).not("All calls has them")
+	v.get("/").not("1 call", "waits for you")
+	_, v = start(t, func(w *world) {
+		for i := range 20 {
+			x := w.waiting[3]
+			x.ID = id(200 + i)
+			w.waiting = append(w.waiting, x)
+		}
+	})
+	v.get("/approvals").is(200, "There are more. All calls has them.")
 	_, v = start(t, asNewcomer)
 	v.get("/approvals").is(200, "Nothing waits for you")
 	v.get("/approvals?show=all").is(200, "No calls yet")
@@ -368,15 +543,22 @@ func TestQueue(t *testing.T) {
 func TestCallPage(t *testing.T) {
 	_, v := start(t)
 	path := func(n int) string { return "/confirm/" + id(n).String() }
-	v.get(path(109)).is(200, "Confirm a call", "This call waits for your decision.", "Helper", "Works for You", "files_delete - Delete a file", "The file is kept in the history", "Can delete or overwrite",
+	v.get(path(109)).is(200, "Confirm a call", "This call waits for your decision.", "Assistant Desk Assistant Acts as Helper Works for You", "files_delete - Delete a file", "The file is kept in the history", "Can delete or overwrite",
 		`"path": "drafts/old plan.md"`, "Allow this call once", "Deny", "4 May 2026, 11:58:00 UTC").has(`<bdi>Helper</bdi>`, `name="decision" value="approve"`, `name="_token"`)
 	v.get(path(108)).is(200, "Approve a call", "Bob Example", "Approve this call once", `It prints \u202e42\u202c pages of nothing.`)
-	v.get(path(107)).is(200, "Nobody: it acts on its own", "Handbook")
-	v.get(path(106)).is(200, "you cannot approve a call that is made for you").hasNot(`name="decision"`)
+	v.get(path(107)).is(200, "Nobody: it acts on its own", "Handbook", "Acts as Night build").not("Assistant") // an API token: no program is known
+	v.get(path(106)).is(200, "you cannot approve a call that is made for you", "Link for an approver https://gatehouse.example.com"+path(106)).hasNot(`name="decision"`)
+	for _, n := range []int{109, 108, 107, 105, 104} {
+		v.get(path(n)).is(200).not("Link for an approver")
+	}
 	for n, says := range map[int]string{105: "the assistant has made it", 104: "This call was denied.", 103: "It is too late for a decision"} {
 		v.get(path(n)).is(200, says).hasNot(`name="decision"`)
 	}
-	v.get(path(105)).is(200, "by you")
+	v.get(path(105)).is(200, "Decided by You")
+	v.get(path(104)).is(200).not("Can be asked again") // that was yesterday
+	_, denied := start(t, asDenied)
+	denied.get(path(106)).is(200, "The assistant is told so when it makes the call again.", "Decided by Bob Example", "Use the test project instead.", "Can be asked again After 4 May 2026").
+		hasNot(`name="decision"`).not("Link for an approver")
 	for _, x := range []string{"x", id(1).String(), strings.Repeat("0", 5000)} {
 		v.get("/confirm/" + x).is(404)
 	}
@@ -391,7 +573,7 @@ func TestCallPage(t *testing.T) {
 	v.get(path(108)).is(404)
 
 	_, v = start(t, func(w *world) { w.tools = nil; w.waiting[0].AgentName, w.waiting[1].UserName = "", "" })
-	v.get(path(109)).is(200, "files_delete", "an assistant that is gone").not("Effect", "Delete a file")
+	v.get(path(109)).is(200, "files_delete", "Acts as an agent that is gone").not("Effect", "Delete a file")
 	v.get(path(108)).is(200, "A person who is gone")
 }
 
@@ -461,13 +643,21 @@ func shows(t *testing.T, name string, page answer) {
 func TestDecide(t *testing.T) {
 	path := "/confirm/" + id(109).String()
 	a, v := start(t)
-	v.post(path, "decision", "approve", "comment", " fine\r\nby me ").is(200, "This call was allowed.", "fine", "by you").hasNot(`name="decision"`)
+	v.post(path, "decision", "approve", "comment", " fine\r\nby me ").is(200, "This call was allowed.", "fine", "Decided by You").hasNot(`name="decision"`)
 	v.post("/confirm/"+id(108).String(), "decision", "deny").is(200, "This call was denied.")
 	if got := a.changed(); !slices.Equal(got, []string{`decide ` + id(109).String() + ` true "fine\nby me"`, `decide ` + id(108).String() + ` false ""`}) {
 		t.Errorf("%q", got)
 	}
 	// It was decided meanwhile, by a second click or by somebody else.
 	v.post(path, "decision", "deny").is(409, "This call no longer waits for a decision", "This call was allowed.")
+
+	// Without our script the first button leads to the question once more, with what was entered.
+	a, v = start(t)
+	v.post(path, httpx.AgainField, "1", "comment", "Keep me").is(200, "Press the button once more", "This call waits for your decision.").has("Keep me", `name="decision"`).hasNot("<noscript>")
+	v.post("/system/keys/oauth_hmac/rotate", httpx.AgainField, "1", "how", "overlap").is(200, "Press the button once more")
+	if got := a.changed(); len(got) > 0 {
+		t.Errorf("the first button did %q", got)
+	}
 
 	for name, form := range map[string][]string{"nothing chosen": {"comment", "Keep me"}, "something else": {"decision", "Approve", "comment", "Keep me"}} {
 		a, v = start(t)
@@ -514,7 +704,7 @@ func TestAuditFilters(t *testing.T) {
 	for query, want := range map[string]audit.Filter{
 		"outcome=denied":  {Status: audit.Refused},
 		"outcome=failed":  {Status: audit.Failed},
-		"outcome=started": {Status: audit.Started},
+		"outcome=started": {Status: audit.Started}, "outcome=open": {Status: audit.Started}, "outcome=open&starts=on": {Status: audit.Started}, "starts=on": {},
 		"outcome=done&action=tool%3Acall&tool=files_read":      {Status: audit.OK, Action: "tool:call", Tool: "files_read"},
 		"person=" + bob.String() + "&agent=" + helper.String(): {User: bob, Agent: helper},
 		"person_text=bob":                                           {User: bob},
@@ -523,6 +713,8 @@ func TestAuditFilters(t *testing.T) {
 		"from=2026-05-04T11%3A00%3A00Z&to=2026-05-04T11%3A30%3A00Z": {From: noon.Add(-time.Hour), To: noon.Add(-30 * time.Minute)},
 		"from=2026-05-04T11%3A00&q=ignored&something=else&x":        {From: noon.Add(-time.Hour)},
 	} {
+		// A start whose end is in the log says nothing new. Whoever asks for starts, or for one request, sees it.
+		want.Once = !strings.Contains(query, "request=") && !strings.Contains(query, "started") && query != "starts=on"
 		v.get("/audit?" + query).is(200)
 		if a.filter.From.Equal(want.From) && a.filter.To.Equal(want.To) { // whatever the zone
 			a.filter.From, a.filter.To = want.From, want.To
@@ -532,7 +724,8 @@ func TestAuditFilters(t *testing.T) {
 		}
 	}
 	for query, says := range map[string]string{
-		"outcome=Denied": "Choose one of the outcomes", "from=2026-05-04T11%3A00%3A00Z&to=2026-05-04T11%3A00%3A00Z": "The end must be after the beginning.", "person_text=nobody": "nobody", "from=yesterday": "", "request=x": "",
+		"outcome=Denied": "Choose one of the outcomes", "from=2026-05-04T11%3A00%3A00Z&to=2026-05-04T11%3A00%3A00Z": "The end must be after the beginning.", "person_text=nobody": "nobody", "from=yesterday": "",
+		"request=0189": "This is not the number of a request.",
 	} {
 		a.set(func() { a.filter = audit.Filter{Tool: "untouched"} })
 		v.get("/audit?"+query).is(400, says)
@@ -541,7 +734,10 @@ func TestAuditFilters(t *testing.T) {
 		}
 	}
 	v.get("/audit?outcome=started").is(200, "No event fits")
-	v.get("/audit?request="+id(20_119).String()).is(200, "Only what belongs to the request", "files_delete")
+	// The number of a request is on every error page, so there is a field for it.
+	v.get("/audit").has(`name="request"`)
+	v.get("/audit?request=+"+strings.ToUpper(id(20_119).String())+"+").is(200, "files_delete").has(`value="` + strings.ToUpper(id(20_119).String()) + `"`)
+	v.get("/audit?request="+id(1).String()).is(200, "Nothing here belongs to this request", "A page that was refused or that failed is in the log of the gateways").not("No event fits")
 	// The way to the other pages keeps the filter.
 	v.get("/audit?outcome=denied&person="+bob.String()).has(`href="/audit/live?outcome=denied&amp;person=`+bob.String(), `href="/audit/export?outcome=denied&amp;person=`+bob.String(), "Bob Example")
 	// What the log no longer knows is still chosen.
@@ -557,12 +753,36 @@ func TestAuditFilters(t *testing.T) {
 	}
 }
 
+// Something that changes data has one line in the list, that of its end, and the page of the end has what only the start says.
+func TestStarts(t *testing.T) {
+	a, v := start(t, asStarts)
+	began, ended, lost := ui.EventPath(id(11_000)), ui.EventPath(id(11_001)), ui.EventPath(id(11_002))
+	for _, path := range []string{"/audit", "/audit/live"} {
+		v.get(path).is(200, "files_write Alice Example through Helper Done 80 ms", "files_write Alice Example through Helper Began, end unknown").has(ended, lost).hasNot(began)
+		v.get(path+"?starts=on").is(200, "files_write Alice Example through Helper Started", "Began, end unknown").has(began, ended, lost)
+		v.get(path+"?request="+id(21_000).String()).is(200, "Started").has(began, ended).hasNot(lost)
+	}
+	v.get("/audit?outcome=open").is(200, "Began, end unknown").has(lost).hasNot(began, ended)
+	v.get("/audit").has(`name="starts"`).hasNot("checked", "starts=on")
+	v.get("/audit?starts=on").has("checked", `href="/audit/live?starts=on"`, "Show starts as well")
+
+	v.get(ended).is(200, "Done", "Began 4 May 2026", "Arguments of the call", `"path": "notes.md"`).has(`href="` + began + `"`)
+	v.get(began).is(200, "Started", "This was written down before anything changed. See how it ended").has(`</a>: Done.`, `href="`+ended+`"`)
+	v.get(lost).is(200, "Began, end unknown", "The log does not say how this ended.", `"path": "lost.md"`).not("See how it ended")
+
+	v.get("/audit/export?outcome=done").is(200, "Starts are in it even when the list leaves them out.")
+	a.set(func() { a.export = func(to io.Writer) error { _, err := io.WriteString(to, "{}\n"); return err } })
+	if v.post("/audit/export").is(200); a.filter.Once {
+		t.Error("an export leaves something out")
+	}
+}
+
 func TestEvent(t *testing.T) {
 	_, v := start(t)
 	e := "/audit/" + id(10_119).String()
 	v.get(e).is(200, "Tool call: files_delete", "Denied", "None of the person's roles allows it.", "See which roles were looked at", "45 ms", "212 bytes in, 5.2 KiB out", "Bob Example", "192.0.2.17", `"path": "plan.md"`,
 		`"tool_version": 3`, "7 / 120", "412", "00000009000000000000000000000000", id(20_119).String()).has(`href="` + ui.WhyPath(id(10_119)) + `"`)
-	v.get("/audit/"+id(10_111).String()).is(200, "Role changed (policy.role.update)", "None: in the web interface", `"needed"`, "Done").not("Arguments of the call", "See which roles", "Took")
+	v.get("/audit/"+id(10_111).String()).is(200, "Role changed policy.role.update", "None: in the web interface", `"needed"`, "Done").not("Arguments of the call", "See which roles", "Took")
 	v.get("/audit/"+id(10_128).String()).is(200, "Unknown client refused", "Nobody").not("Details", "See which roles")
 	v.get("/audit/x").is(404)
 	v.get("/audit/" + id(1).String()).is(404)
@@ -574,7 +794,7 @@ func TestEvent(t *testing.T) {
 			w.events[i].Detail, w.events[i].Status = json.RawMessage(detail), audit.Started
 		}
 	})
-	v.get("/audit/"+id(10_000).String()).is(200, "aws key (1), gatehouse token (2)", "Started", "The log has this before something changes.")
+	v.get("/audit/"+id(10_000).String()).is(200, "aws key (1), gatehouse token (2)", "Started")
 	v.get("/audit/"+id(10_001).String()).is(200, `"a text"`)
 	v.get("/audit/"+id(10_002).String()).is(200, "Details")
 	v.get("/audit/" + id(10_003).String()).is(200).not("Details")
@@ -705,6 +925,39 @@ func TestSystem(t *testing.T) {
 	for _, path := range []string{"/system", "/system/settings", "/system/keys", "/system/audit", "/system/keys/audit_signing/rotate"} {
 		v.get(path).is(403)
 	}
+}
+
+// Every link of the menu and every tab opens for whoever sees it.
+func TestSystemOpensForWhoeverSeesIt(t *testing.T) {
+	const entry = `href="/system"`
+	tabs := regexp.MustCompile(`<a[^>]* href="(/system[^"]*)"`)
+	for action, c := range map[core.Action]struct{ says, not string }{
+		core.AdminRead:        {"Everything looks right", "Check of the audit log"},
+		core.AdminMaintenance: {"Signing keys", "Settings"},
+	} {
+		_, v := start(t, asEmpty, only(action))
+		v.get("/account").is(200).has(entry)
+		a := v.get("/system")
+		if a.code == http.StatusSeeOther {
+			a = v.get(a.Get("Location"))
+		}
+		a.is(200, c.says).not(c.not)
+		_, bar, _ := strings.Cut(a.body, `class="tabs"`)
+		bar, _, _ = strings.Cut(bar, "</nav>")
+		found := tabs.FindAllStringSubmatch(bar, -1)
+		if len(found) < 2 {
+			t.Errorf("%s: %d tabs", action, len(found))
+		}
+		for _, m := range found {
+			if m[1] != "/system" || action == core.AdminRead {
+				v.get(m[1]).is(200)
+			}
+		}
+	}
+	_, v := start(t, only(core.AuditRead))
+	v.get("/account").is(200).hasNot(entry)
+	_, v = start(t, only(core.AdminRead))
+	v.get("/system/keys/oauth_hmac/rotate").is(403)
 }
 
 func TestSettings(t *testing.T) {

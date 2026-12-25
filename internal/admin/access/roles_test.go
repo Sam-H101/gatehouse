@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,68 @@ func TestBuiltInRoles(t *testing.T) {
 			return err
 		})
 		w.refused(r.name+" deleted", core.Forbidden, func() error { return w.DeleteRole(t.Context(), w.as(alice), role) })
+	}
+}
+
+// The largest role that is accepted is in the audit log word for word, whatever characters it is made of, and it is a role that works.
+func TestTheLargestRoleIsInTheLog(t *testing.T) {
+	t.Parallel()
+	for name, pad := range map[string]string{
+		"letters": "x", "two bytes": "ä", "line separators": "\u2028", "paragraph separators": "\u2029", "signs of HTML": "&", "quotes": `"`, "short patterns": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := setup(t)
+			writer, err := audit.Open(t.Context(), w.d.Pool, audit.Options{Replica: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close(context.Background())
+			grants := make([]authz.Grant, 80)
+			first := []string{"p"}
+			if pad == "" {
+				first = slices.Repeat(first, 120) // one by one it would take long
+			}
+			for i := range grants {
+				grants[i] = authz.Grant{Action: "tool:call", Resource: "tool/files_read", Where: map[string]authz.OneOrMany{"path": first}}
+			}
+			size := 0
+			for _, long := range []int{50, 1} { // patterns of this length, as long as the role may have one more
+				for i := 0; ; i++ {
+					where := grants[i%len(grants)].Where
+					was := where["path"]
+					where["path"] = append(slices.Clone(was), "p"+strings.Repeat(pad, long))
+					text, err := authz.FormatGrants(grants)
+					if err != nil {
+						where["path"] = was
+						break
+					}
+					size = len(text)
+				}
+			}
+			if size < authz.MaxGrantsBytes-100 {
+				t.Fatalf("the role is not large: %d bytes", size)
+			}
+			role, err := w.CreateRole(t.Context(), w.as(alice), admin.RoleEdit{Name: strings.Repeat("r", 63), Description: strings.Repeat("\"", 1000), Grants: grants})
+			w.done("the largest role", err)
+			if role.Broken != "" || !reflect.DeepEqual(role.Grants, grants) {
+				t.Errorf("the role does not come back: %s", role.Broken)
+			}
+			e := w.log.last()
+			if err := writer.LogSync(t.Context(), e); err != nil {
+				t.Fatal(err)
+			}
+			var kept struct {
+				Asked struct{ Grants []authz.Grant }
+			}
+			page, err := (&audit.Reader{DB: w.d.Pool}).List(t.Context(), audit.Filter{Action: "policy.role.create"}, "", 1)
+			if err != nil || len(page.Events) != 1 {
+				t.Fatal(page, err)
+			}
+			if err := json.Unmarshal(page.Events[0].Detail, &kept); err != nil || !reflect.DeepEqual(kept.Asked.Grants, grants) {
+				t.Errorf("the log has %.200s: %v", page.Events[0].Detail, err)
+			}
+		})
 	}
 }
 

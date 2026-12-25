@@ -30,24 +30,39 @@ type eventFilter struct {
 	Person  ui.Picked `form:"person"`
 	Agent   ui.Picked `form:"agent"`
 	Project ui.Picked `form:"project"`
-	Request uuid.UUID `form:"request"`
+	Request string    `form:"request"` // as somebody typed it; resolve says what is wrong with it
+	Starts  bool      `form:"starts"`  // also those whose end is in the log
 }
 
-// outcomes are the choices of the filter. They are the words of outcome.
+// outcomes are the choices of the filter. They are the words of outcome and outcomeOf.
 var outcomes = []struct {
 	value, text string
 	status      audit.Status
+	once        bool
 }{
-	{"done", "Done", audit.OK}, {"denied", "Denied", audit.Refused}, {"failed", "Failed", audit.Failed}, {"started", "Started", audit.Started},
+	{"done", "Done", audit.OK, false},
+	{"denied", "Denied", audit.Refused, false},
+	{"failed", "Failed", audit.Failed, false},
+	{"started", "Started", audit.Started, false},
+	{"open", unfinished, audit.Started, true},
 }
+
+// once reports whether a list leaves out the starts whose ends it has: they say the same twice. Whoever asks for starts, or for all of one
+// request, gets them. An export always has everything.
+func (f *eventFilter) once() bool { return !f.Starts && f.Request == "" && f.Outcome != "started" }
 
 // resolve turns names into ids and the whole into a filter for the service.
 func (f *eventFilter) resolve(ctx context.Context, p *core.Principal, people People) (out audit.Filter, err error) {
-	out = audit.Filter{From: f.From, To: f.To, Action: f.Action, Tool: f.Tool, Request: f.Request}
+	out = audit.Filter{From: f.From, To: f.To, Action: f.Action, Tool: f.Tool}
+	if f.Request = strings.TrimSpace(f.Request); f.Request != "" {
+		if out.Request, err = uuid.Parse(f.Request); err != nil {
+			return out, ui.Faults{{Field: "request", Text: "This is not the number of a request. Copy all of it from the error page, from an event or from the header X-Request-Id."}}
+		}
+	}
 	if f.Outcome != "" {
 		for _, o := range outcomes {
 			if o.value == f.Outcome {
-				out.Status = o.status
+				out.Status, out.Once = o.status, o.once
 			}
 		}
 		if out.Status == "" {
@@ -80,7 +95,7 @@ func (f *eventFilter) resolve(ctx context.Context, p *core.Principal, people Peo
 
 // query is the filter as part of an address.
 func (f *eventFilter) query() url.Values {
-	q := url.Values{"action": {f.Action}, "tool": {f.Tool}, "outcome": {f.Outcome}}
+	q := url.Values{"action": {f.Action}, "tool": {f.Tool}, "outcome": {f.Outcome}, "request": {f.Request}}
 	for name, t := range map[string]time.Time{"from": f.From, "to": f.To} {
 		if !t.IsZero() {
 			q.Set(name, t.UTC().Format(time.RFC3339))
@@ -93,13 +108,15 @@ func (f *eventFilter) query() url.Values {
 			q.Set(name+"_for", x.Text)
 		}
 	}
-	if f.Request != (uuid.UUID{}) {
-		q.Set("request", f.Request.String())
+	if f.Starts {
+		q.Set("starts", "on")
 	}
 	return q
 }
 
-func (f *eventFilter) active() bool { return ui.With("", f.query()) != "" }
+func (f *eventFilter) active() bool {
+	return ui.With("", f.query()) != "" || f.Person.Text+f.Agent.Text+f.Project.Text != ""
+}
 
 // name fills in the names of what a link chose by its id alone, as far as the events say them.
 func (f *eventFilter) name(events []admin.AuditEvent) {
@@ -162,8 +179,9 @@ type eventList struct {
 	Actions, Tools []string
 	Page           admin.Page[admin.AuditEvent]
 	Paging         ui.Paging
-	Later          bool   // not the first page
-	Wrong          string // what is wrong with the filter, so that nothing was looked up
+	LeftOut        []admin.Ref // projects that the reader may not see
+	Later          bool        // not the first page
+	Wrong          string      // what is wrong with the filter, so that nothing was looked up
 }
 
 func (s *Screens) events(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
@@ -184,14 +202,26 @@ func (s *Screens) events(w http.ResponseWriter, r *http.Request, p *core.Princip
 		v.Wrong = sentence(core.Public(err).Message)
 		return s.ui.Retry(w, r, err, view())
 	}
+	f.Once = f.Once || v.Filter.once()
 	q := ui.Listing(r)
 	q.Search = ""
 	if v.Page, err = s.o.Audit.Events(ctx, p, f, q); err != nil {
 		return err
 	}
+	if v.LeftOut, err = s.leftOut(ctx, p, &f); err != nil {
+		return err
+	}
 	v.Filter.name(v.Page.Items)
 	v.Paging, v.Later = ui.Pages(r, v.Page.Next), q.After != ""
 	return s.ui.Show(w, r, view())
+}
+
+// leftOut names the projects that are missing in what a filter shows. With a project in the filter nothing is.
+func (s *Screens) leftOut(ctx context.Context, p *core.Principal, f *audit.Filter) ([]admin.Ref, error) {
+	if f.Project != core.NoProject {
+		return nil, nil
+	}
+	return s.o.Audit.LeftOut(ctx, p)
 }
 
 // options make a list to choose from, with what the filter has now even if the log knows it no longer.
@@ -227,9 +257,20 @@ type record struct {
 
 func open(e *admin.AuditEvent) *record {
 	x := &record{AuditEvent: e, Rest: e.Detail}
-	var parts map[string]json.RawMessage
-	if json.Unmarshal(e.Detail, &parts) != nil {
+	parts := map[string]json.RawMessage{}
+	if len(e.Detail) > 0 && json.Unmarshal(e.Detail, &parts) != nil {
 		return x // a text or a list; it is shown as it is
+	}
+	// The arguments of a call stand in its first event only, and the lists show the last one.
+	if e.Other != nil && e.Other.Status == audit.Started {
+		var start map[string]json.RawMessage
+		if json.Unmarshal(e.Other.Detail, &start) == nil {
+			for _, name := range []string{"args", "args_sha256"} {
+				if parts[name] == nil && start[name] != nil {
+					parts[name] = start[name]
+				}
+			}
+		}
 	}
 	var masked map[string]int
 	if json.Unmarshal(parts["masked"], &masked) == nil {
@@ -237,12 +278,7 @@ func open(e *admin.AuditEvent) *record {
 			x.Masked = append(x.Masked, ui.Visible(kind)+" ("+strconv.Itoa(masked[kind])+")")
 		}
 	}
-	if x.Args = parts["args"]; x.Args == nil {
-		if len(parts) == 0 {
-			x.Rest = nil
-		}
-		return x
-	}
+	x.Args = parts["args"]
 	delete(parts, "args")
 	if x.Rest = nil; len(parts) > 0 {
 		x.Rest, _ = jsonv2.Marshal(parts, jsonv2.Deterministic(true)) // it was JSON before. This one leaves < and > as they are
@@ -268,9 +304,12 @@ func (s *Screens) event(w http.ResponseWriter, r *http.Request, p *core.Principa
 	if err != nil {
 		return err
 	}
-	title := deed(e.Action)
+	told := tell(&e.Entry)
+	title := told.happened(&e.Entry)
 	if e.Tool != "" {
 		title += ": " + ui.Visible(e.Tool)
+	} else if about := told.about(e.Action).text(); about != "" {
+		title += ": " + about
 	}
 	return s.ui.Show(w, r, ui.View{Title: title, Crumbs: []ui.Link{{Text: "Audit log", Path: ui.AuditPath}}, Body: eventPage(open(e))})
 }
@@ -282,21 +321,26 @@ func (s *Screens) askExport(w http.ResponseWriter, r *http.Request, p *core.Prin
 	if err := ui.DecodeQuery(r, &f); err != nil {
 		return err
 	}
-	if _, err := f.resolve(r.Context(), p, s.o.People); err != nil {
+	want, err := f.resolve(r.Context(), p, s.o.People)
+	if err != nil {
 		return err
 	}
 	// Whoever may not read the log learns it here and not after sending the form.
-	if _, _, err := s.o.Audit.Values(r.Context(), p); err != nil {
+	missing, err := s.o.Audit.LeftOut(r.Context(), p)
+	if err != nil {
 		return err
 	}
-	return s.ui.Show(w, r, exportView(&f))
+	if want.Project != core.NoProject {
+		missing = nil
+	}
+	return s.ui.Show(w, r, exportView(&f, missing))
 }
 
-func exportView(f *eventFilter) ui.View {
+func exportView(f *eventFilter, missing []admin.Ref) ui.View {
 	f.name(nil)
 	return ui.View{
 		Title: "Export the audit log", Lead: "A file for another program, or to keep.", Crumbs: []ui.Link{{Text: "Audit log", Path: ui.With(ui.AuditPath, f.query())}},
-		Body: exportPage(f),
+		Body: exportPage(f, missing),
 	}
 }
 
@@ -316,7 +360,7 @@ func (s *Screens) export(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if started(w) {
 		return err // the browser sees that the file is not complete
 	}
-	return s.ui.Retry(w, r, err, exportView(&in))
+	return s.ui.Retry(w, r, err, exportView(&in, nil))
 }
 
 // exportName says which time a file is about: "gatehouse-audit-2026-01-01-to-2026-01-31.jsonl".
@@ -395,6 +439,7 @@ func (s *Screens) live(w http.ResponseWriter, r *http.Request, p *core.Principal
 	if err != nil {
 		return err
 	}
+	want.Once = want.Once || f.once()
 	now := s.o.Now()
 	restart := ui.With(auditLivePath, f.query())
 	cursor, since := r.URL.Query().Get("cursor"), now
@@ -420,8 +465,12 @@ func (s *Screens) live(w http.ResponseWriter, r *http.Request, p *core.Principal
 		return s.ui.Part(w, r, moreEvents(page.Items, next))
 	}
 	f.name(page.Items)
+	missing, err := s.leftOut(ctx, p, &want)
+	if err != nil {
+		return err
+	}
 	return s.ui.Show(w, r, ui.View{
 		Title: "Audit log, live", Lead: "The newest events, the latest at the top.", Crumbs: []ui.Link{{Text: "Audit log", Path: ui.With(ui.AuditPath, f.query())}},
-		Actions: liveActions(restart), Body: livePageBody(&f, page.Items, next),
+		Actions: liveActions(restart), Body: livePageBody(&f, page.Items, next, missing),
 	})
 }

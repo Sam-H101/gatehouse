@@ -16,7 +16,6 @@ import (
 	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/api"
 	"example.com/gatehouse/internal/approvals"
-	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
@@ -47,14 +46,12 @@ type services struct {
 func (g *gateway) services(w web) (s services, err error) {
 	c := w.c
 	guard := &admin.Guard{Pool: g.pool, Snapshots: g.holder, Audit: g.audit, Fresh: c.Auth.FreshSignIn, CatchUp: g.holder.CatchUp, Log: g.log}
-	if s.access, err = access.New(access.Options{
-		Guard: guard, Sessions: g.sessions, Events: &audit.Reader{DB: g.pool}, TokenMax: c.Auth.APITokenMax,
-	}); err != nil {
-		return s, err
-	}
 	if s.ops, err = adminops.New(adminops.Options{
 		Guard: guard, Config: c, Approvals: w.waiting, Keys: g.keys, Stream: g.streamer, Peers: g.peerStates,
 	}); err != nil {
+		return s, err
+	}
+	if s.access, err = access.New(access.Options{Guard: guard, Sessions: g.sessions, Events: s.ops, TokenMax: c.Auth.APITokenMax}); err != nil {
 		return s, err
 	}
 	s.clients, err = adminclients.New(guard, c)
@@ -64,8 +61,8 @@ func (g *gateway) services(w web) (s services, err error) {
 func (g *gateway) peerStates() []adminops.Peer {
 	var out []adminops.Peer
 	for _, p := range g.peers {
-		if known, up, since := p.state(); known {
-			out = append(out, adminops.Peer{Role: p.role, Up: up, Since: since})
+		if state, known := p.state(); known {
+			out = append(out, state)
 		}
 	}
 	return out
@@ -100,7 +97,9 @@ func (g *gateway) handler(w web) (http.Handler, error) {
 	}
 	g.figures = s.ops
 
-	t := &table{mux: http.NewServeMux(), sessions: g.sessions, settle: g.settled, limit: authn.LimitRequests(g.limits, c.Limits, nil, ui.Refuse)}
+	running := &authn.AtOnce{} // of the pages and of the REST API together
+	rate, atOnce := authn.LimitRequests(g.limits, c.Limits, nil, ui.Refuse), running.Pages(ui.Refuse)
+	t := &table{mux: http.NewServeMux(), sessions: g.sessions, settle: g.settled, limit: func(h http.Handler) http.Handler { return rate(atOnce(h)) }}
 	t.add(c.MCP.Path, Proof, endpoint)
 	resource.Routes(t.all(Public))
 	handle, done := t.named(signInRoutes)
@@ -117,6 +116,7 @@ func (g *gateway) handler(w web) (http.Handler, error) {
 		Authenticate: func(h http.Handler) http.Handler {
 			return g.sessions.SessionOrToken(g.verifier)(g.settled(authn.LimitRequests(g.limits, c.Limits, nil, nil)(h)))
 		},
+		AtOnce: running,
 	})
 	if err != nil {
 		return nil, err
@@ -152,7 +152,7 @@ func (g *gateway) pages(t *table, w web, s services, endpoint string) error {
 	}
 	if g.screens, err = opsui.New(opsui.Options{
 		UI: pages, Audit: s.ops, Decisions: s.ops, System: s.ops, Account: s.access, Endpoint: endpoint, Consents: s.clients, OAuth: c.OAuth.Enabled,
-		People: s.access, Fresh: g.sessions.RequireFresh, Log: g.log,
+		TokenMax: c.Auth.APITokenMax, People: s.access, Fresh: g.sessions.RequireFresh, Log: g.log,
 	}); err != nil {
 		return err
 	}

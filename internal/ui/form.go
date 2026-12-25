@@ -27,6 +27,19 @@ type Fault struct {
 	Text  string // a sentence for the person
 }
 
+// at says what is wrong together with where: "Short name: use small letters." Texts of Decode begin with the name of the field in the form, and get
+// the label instead.
+func (x Fault) at(label string) string {
+	text, named := strings.CutPrefix(x.Text, heading(x.Field)+": ")
+	switch {
+	case label == "":
+		return x.Text
+	case !named:
+		text = strings.TrimPrefix(text, label+": ")
+	}
+	return label + ": " + text
+}
+
 // Faults is everything that is wrong with a form. It is an error of the kind core.Invalid.
 type Faults []Fault
 
@@ -175,7 +188,7 @@ var (
 )
 
 func decode(form url.Values, into any, strict bool) error {
-	d := decoder{form: form, known: map[string]bool{httpx.FormTokenField: true}}
+	d := decoder{form: form, known: map[string]bool{httpx.FormTokenField: true, httpx.AgainField: true}}
 	v := reflect.ValueOf(into)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("ui: a form goes into a pointer to a struct, not into %T", into)

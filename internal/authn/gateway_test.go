@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -41,6 +42,7 @@ type gateway struct {
 	limits   *fakeLimiter
 	box      *fakeBox
 	clock    *clock
+	log      *logged // of the sign-in
 	base     string
 	addr     string // where the server really listens
 }
@@ -53,7 +55,7 @@ func plainClient([]netip.Prefix, bool) (*http.Client, error) {
 
 func newGateway(t *testing.T, base string, issuers []config.Issuer, keys NewKeySource, change func(*config.Config)) *gateway {
 	t.Helper()
-	g := &gateway{t: t, db: testdb.New(t), cfg: config.Default(), audit: &fakeAudit{}, limits: &fakeLimiter{}, box: &fakeBox{}, clock: newClock(time.Now()), base: base}
+	g := &gateway{t: t, db: testdb.New(t), cfg: config.Default(), audit: &fakeAudit{}, limits: &fakeLimiter{}, box: &fakeBox{}, clock: newClock(time.Now()), log: &logged{}, base: base}
 	g.cfg.PublicURL = base
 	g.cfg.Auth.Issuers = issuers
 	g.cfg.Limits.SignInsPerMinute = 1000
@@ -73,7 +75,7 @@ func newGateway(t *testing.T, base string, issuers []config.Issuer, keys NewKeyS
 	g.signIn, err = NewSignIn(SignInOptions{
 		Config: g.cfg, Pool: g.db.Pool, Sessions: g.sessions, Secrets: g.box, Audit: g.audit, Limits: g.limits,
 		Client: client, Keys: keys, RequestID: func(context.Context) uuid.UUID { return requestID },
-		SourceIP: source, Now: g.clock.now, Log: quiet(),
+		SourceIP: source, Now: g.clock.now, Log: slog.New(slog.NewTextHandler(g.log, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)

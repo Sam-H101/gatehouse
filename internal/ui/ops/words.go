@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
@@ -34,6 +35,7 @@ var deeds = map[string]string{ //nolint:gosec // G101: names of actions and no c
 	"iam.agent.delete":             "Agent deleted",
 	"iam.token.create":             "New API token",
 	"iam.token.revoke":             "API token revoked",
+	"iam.token.refuse":             "API token refused",
 	"policy.role.create":           "New role",
 	"policy.role.update":           "Role changed",
 	"policy.role.delete":           "Role deleted",
@@ -42,7 +44,7 @@ var deeds = map[string]string{ //nolint:gosec // G101: names of actions and no c
 	"policy.project.create":        "New project",
 	"policy.project.update":        "Project changed",
 	"policy.project.delete":        "Project deleted",
-	"policy.restore":               "Built-in roles restored",
+	"policy.restore":               "Administrator made from the command line",
 	"approval.approve":             "Call allowed by a person",
 	"approval.deny":                "Call denied by a person",
 	"approval.withdraw":            "Question withdrawn",
@@ -75,7 +77,7 @@ func deed(action string) string {
 }
 
 // reasons are why something was refused or failed, as sentences. Those of the policy come first.
-var reasons = map[string]string{
+var reasons = map[string]string{ //nolint:gosec // G101: sentences about tokens, and no tokens
 	string(authz.NoUserGrant):      "None of the person's roles allows it.",
 	string(authz.NoAgentGrant):     "None of the agent's roles allows it.",
 	string(authz.UserCondition):    "A role of the person allows it, but not with these arguments, from this network or at this time.",
@@ -104,9 +106,11 @@ var reasons = map[string]string{
 	"idempotency_key":      "The same key was used for another call.",
 	"needs_confirmation":   "The person had to confirm it first.",
 	"needs_approval":       "Somebody had to approve it first.",
+	"denied_by_person":     "A person had denied the same call a short while before.",
 	"decision_unavailable": "The question to a person could not be stored.",
 	"audit_unavailable":    "The audit log could not be written.",
 	"cancelled":            "The caller ended it.",
+	"receiver_gone":        "The receiver of the answer had gone, or read it too slowly.",
 	"timeout":              "It took too long.",
 	"panic":                "The tool broke.",
 	"no_result":            "The tool gave no answer.",
@@ -117,14 +121,20 @@ var reasons = map[string]string{
 	"replayed":             "The answer of the same call before was given again.",
 	"internal":             "Something inside Gatehouse failed.",
 
+	"account_is_personal":  "An account is managed by the person, in a browser. A token cannot do it.",
 	"only_with_conditions": "The role that allows it demands a confirmation or a limit, and that works for calls of tools only.",
+	"agent_may_not":        "The agent may not do this.",
 
-	"sign_in_too_old": "The last sign-in was too long ago.",
-	"outcome_unknown": "The database stopped answering, so nobody knows whether the change was made.",
-	"another_person":  "Somebody else signed in than the person who was asked to.",
-	"no_new_proof":    "The sign-in provider did not ask the person again who they are.",
-	"not_approved":    "No administrator has approved this client yet.",
-	"refused":         "An administrator has refused this client.",
+	"sign_in_too_old":    "The last sign-in was too long ago.",
+	"outcome_unknown":    "The database stopped answering, so nobody knows whether the change was made.",
+	"another_person":     "Somebody else signed in than the person who was asked to.",
+	"last_administrator": "A role of the group forbids something, and nobody would have been left who is allowed everything.",
+	"token_expired":      "The token had expired.",
+	"token_revoked":      "The token had been revoked.",
+	"another_network":    "The token was used from a network that it is not meant for.",
+	"no_new_proof":       "The sign-in provider did not ask the person again who they are.",
+	"not_approved":       "No administrator has approved this client yet.",
+	"refused":            "An administrator has refused this client.",
 
 	// The codes of OAuth.
 	"invalid_request":           "The request of the client had a mistake.",
@@ -197,6 +207,17 @@ func outcome(e *audit.Entry) (ui.Tone, string) {
 		return ui.Good, "Done"
 	}
 	return ui.Plain, ui.Visible(string(e.Status))
+}
+
+// unfinished is what stands in place of an outcome when the log has the start of something and not its end.
+const unfinished = "Began, end unknown"
+
+// outcomeOf is outcome for an event of which it is known whether it has ended.
+func outcomeOf(e *admin.AuditEvent) (ui.Tone, string) {
+	if e.Open {
+		return ui.Wait, unfinished
+	}
+	return outcome(&e.Entry)
 }
 
 // lasted writes a length of time for a person, with two or three figures: "38 ms", "1.4 s", "2 min 5 s".

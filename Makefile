@@ -79,7 +79,7 @@ test-short: ## Run the tests that need no service
 	$(GO) go test -short $(PKG)
 
 screens: env ## Open every page in a browser and check it; the pictures go to dist/screens
-	GO_DOCKER_ARGS="-e CI=1" $(GO) go test -count=1 ./test/browser/...
+	GO_DOCKER_ARGS="-e CI=1" $(GO) go test -count=1 ./internal/ui/... ./test/browser/... ./test/oauth-browser/...
 
 fuzz: env ## Run every fuzz test for FUZZTIME
 	$(GO) bash scripts/fuzz.sh $(FUZZTIME) $(PART)

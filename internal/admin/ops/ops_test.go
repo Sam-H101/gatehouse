@@ -48,6 +48,7 @@ var (
 	carol  = id(3)  // reads the log and decides, in the project one only
 	dave   = id(4)  // admin:read, and nothing about the log
 	erin   = id(5)  // can call files_read
+	frank  = id(6)  // looks after the installation, and reads nothing else
 	gone   = id(9)  // was deleted
 	helper = id(20) // an agent
 	left   = id(29) // an agent that was deleted
@@ -92,7 +93,7 @@ func policy(t testing.TB) *authz.Policy {
 	for _, u := range []struct {
 		id   uuid.UUID
 		name string
-	}{{alice, "Alice"}, {bob, "Bob"}, {carol, "Carol"}, {dave, "Dave"}, {erin, "Erin"}} {
+	}{{alice, "Alice"}, {bob, "Bob"}, {carol, "Carol"}, {dave, "Dave"}, {erin, "Erin"}, {frank, "Frank"}} {
 		src.Users = append(src.Users, authz.Subject{ID: u.id, Name: u.name})
 	}
 	const watch = `[{"action":"audit:read","resource":"audit"},{"action":"admin:approvals","resource":"approvals"}]`
@@ -102,6 +103,7 @@ func policy(t testing.TB) *authz.Policy {
 	bind(4, authz.UserSubject, carol, one, watch)
 	bind(5, authz.UserSubject, dave, core.NoProject, `[{"action":"admin:read","resource":"**"}]`)
 	bind(6, authz.UserSubject, erin, core.NoProject, `[{"action":"tool:call","resource":"tool/files_read"}]`)
+	bind(8, authz.UserSubject, frank, core.NoProject, `[{"action":"admin:maintenance","resource":"**"}]`)
 	bind(7, authz.AgentSubject, helper, core.NoProject, `[{"action":"*","resource":"**"}]`)
 	p, err := authz.Compile(src)
 	if err != nil {
@@ -369,7 +371,12 @@ func isKind(t testing.TB, what string, err error, kind core.Kind) {
 }
 
 func TestNewNeedsItsParts(t *testing.T) {
-	g := &admin.Guard{Pool: &pgxpool.Pool{}, Snapshots: &source{}, Audit: &recorder{}}
+	pool, err := pgxpool.New(t.Context(), "postgres://db.example.com/gatehouse") // it connects with the first question
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	g := &admin.Guard{Pool: pool, Snapshots: &source{}, Audit: &recorder{}}
 	whole := Options{Guard: g, Config: config.Default(), Approvals: &approvals.DB{}, Keys: &ring{}}
 	if _, err := New(whole); err != nil {
 		t.Error(err)

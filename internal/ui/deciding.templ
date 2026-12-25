@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"net/http"
+	"strings"
+
+	"example.com/gatehouse/internal/authn"
+	"example.com/gatehouse/internal/httpx"
+)
+
+// Deciding goes around the form of a page that a link can open with everything filled in, so that one click decides something. Another site can open
+// such a page between the two clicks of a double click, and then the second one lands on our button: row 2.21 of docs/threat-model.md.
+//
+// Somebody whom another site has sent here sees facts first, and a link to go on. facts can be nil when the page shows them anyway. The buttons in
+// the form are DecidingButtons, and its handler shows the page again when Again says so.
+//
+//	@ui.Deciding(nil) {
+//		@ui.PlainForm(path, false) {
+//			@ui.DecidingButton("Deny", "quiet", "decision", "deny")
+//		}
+//	}
+templ Deciding(facts templ.Component) {
+	if sceneOf(ctx).foreign != "" {
+		if facts != nil {
+			@facts
+		}
+		@Notice(Wait, "Another website has sent you here") {
+			<p>Nothing has been changed yet. Read what this is about before you go on.</p>
+		}
+		// A form can wait in this tab for the page behind the link, after a sign-in at the provider.
+		<div class="buttons" data-keep>
+			<a class="button" href={ sceneOf(ctx).foreign } data-late>Continue</a>
+		</div>
+	} else {
+		@onceMore()
+		{ children... }
+	}
+}
+
+// DecidingForm is a Form inside Deciding.
+templ DecidingForm(facts templ.Component, action, submit, cancel string) {
+	@Deciding(facts) {
+		@plainForm(action, cancel, DecidingButton(submit, "", "", "")) {
+			{ children... }
+		}
+	}
+}
+
+// DecidingButton sends a form on which one click decides. It can be pressed once the page has been in front of the person for a moment, which our script
+// finds out. Without the script it leads to the same page once more.
+templ DecidingButton(text, class, name, value string) {
+	if sceneOf(ctx).again {
+		@decidingButton(text, name, value, templ.Attributes{"class": class})
+	} else {
+		<noscript>
+			@decidingButton(text, httpx.AgainField, "1", templ.Attributes{"class": class})
+		</noscript>
+		@decidingButton(text, name, value, templ.Attributes{"class": strings.TrimSpace(class + " needs-script"), "disabled": true, "data-late": true})
+	}
+}
+
+templ decidingButton(text, name, value string, more templ.Attributes) {
+	<button
+		type="submit"
+		if name != "" {
+			name={ name }
+			value={ value }
+		}
+		{ more... }
+	>
+		{ text }
+	</button>
+}
+
+templ onceMore() {
+	if sceneOf(ctx).again && len(sceneOf(ctx).faults) == 0 {
+		@Notice(Wait, "Press the button once more") {
+			<p>Your browser runs no scripts. So Gatehouse asks a second time: a click that was meant for another page must not change anything here.</p>
+		}
+	}
+}
+
+// Again reports whether a form came from a DecidingButton without our script. Its handler then changes nothing and shows the page again, with what was
+// entered. There the button decides.
+func Again(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.PostForm.Has(httpx.AgainField)
+}
+
+// foreign is the address of the page when another site has opened it, and "" otherwise. Old browsers do not say it. For them the other rules of
+// Deciding have to do.
+func foreign(r *http.Request) string {
+	if site := r.Header.Get("Sec-Fetch-Site"); r.Method != http.MethodGet || site != "cross-site" && site != "same-site" {
+		return ""
+	}
+	return authn.LocalPath(r.URL.RequestURI())
+}

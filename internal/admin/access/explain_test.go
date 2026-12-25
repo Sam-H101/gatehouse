@@ -2,6 +2,7 @@ package access
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -136,7 +137,7 @@ func TestSimulateForOneself(t *testing.T) {
 	w.bind(authz.AgentSubject, helper, roleEvery, nil, time.Time{})
 	q := admin.Question{User: frank, Agent: helper, Resource: "tool/files_read"}
 	a, err := w.Simulate(ctx, w.as(frank), q)
-	if err != nil || !a.Allowed || len(a.Steps) == 0 {
+	if err != nil || !a.Allowed || !a.AgentHidden || len(a.Steps) == 0 {
 		t.Fatalf("%+v, %v", a, err)
 	}
 	for _, s := range a.Steps {
@@ -147,6 +148,45 @@ func TestSimulateForOneself(t *testing.T) {
 	if full, err := w.Simulate(ctx, w.as(erin), q); err != nil || len(full.Steps) <= len(a.Steps) {
 		t.Errorf("an auditor sees %+v, %v", full, err)
 	}
+	// What the agent lacks is one answer, whatever it is.
+	w.role(id(0x60), "stop", nil, grantNoFiles)
+	w.role(id(0x61), "only-one", nil, `[{"action":"tool:call","resource":"tool/files_read"}]`)
+	var hidden string
+	for name, change := range map[string]string{
+		"no role":  `DELETE FROM policy.bindings WHERE agent_id = $1`,
+		"a deny":   `INSERT INTO policy.bindings (role_id, agent_id) SELECT id, $1 FROM policy.roles WHERE name IN ('stop', 'every-tool') ON CONFLICT DO NOTHING`,
+		"disabled": `UPDATE iam.agents SET status = 'disabled' WHERE id = $1`,
+	} {
+		w.exec(`UPDATE iam.agents SET status = 'active' WHERE id = $1`, helper)
+		w.exec(change, helper)
+		a, err := w.Simulate(ctx, w.as(frank), admin.Question{User: frank, Agent: helper, Resource: "tool/files_write"})
+		if err != nil || a.Allowed || a.Reason != agentMayNot || len(a.Steps) == 0 {
+			t.Fatalf("%s: %+v, %v", name, a, err)
+		}
+		a.PolicyVersion = 0
+		b, _ := json.Marshal(a)
+		if hidden == "" {
+			hidden = string(b)
+		}
+		if string(b) != hidden {
+			t.Errorf("%s: %s, and before %s", name, b, hidden)
+		}
+	}
+	// A tool that none of their roles gives them is like one that does not exist, also when the arguments are wrong for it.
+	w.exec(`DELETE FROM policy.bindings WHERE user_id = $1`, frank)
+	w.bind(authz.UserSubject, frank, w.builtIn("connect"), nil, time.Time{})
+	for _, args := range []map[string]any{nil, {}, {"bad": 1}, {"workspace": "one", "path": "X"}} {
+		answer := func(tool string) string {
+			a, err := w.Simulate(ctx, w.as(frank), admin.Question{User: frank, Agent: helper, Resource: "tool/" + tool, Args: args})
+			b, _ := json.Marshal(a)
+			return fmt.Sprint(string(b), err)
+		}
+		if known, unknown := answer("files_read"), answer("files_real"); known != unknown {
+			t.Errorf("%v: a hidden tool says %s, and one that does not exist %s", args, known, unknown)
+		}
+	}
+	w.bind(authz.UserSubject, frank, roleFiles, nil, time.Time{})
+	w.exec(`UPDATE iam.agents SET status = 'active' WHERE id = $1`, helper)
 	for name, c := range map[string]struct {
 		p    *core.Principal
 		q    admin.Question

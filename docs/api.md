@@ -29,20 +29,24 @@ For a script that runs without a person, make a headless agent of its own with a
 
 | Area | Reading | Changing |
 |---|---|---|
-| People, groups, agents, projects | `admin:read` or `admin:access` | `admin:access` |
+| People, groups, agents and their warnings, projects | `admin:read` or `admin:access` | `admin:access` |
 | Roles and bindings | `admin:read` or `admin:access` | `admin:access` |
-| Simulations, explanations, the matrix, warnings about agents | `admin:read` | |
-| API tokens of others | `admin:tokens` | `admin:tokens` |
-| OAuth clients, their requests and consents | `admin:clients` | `admin:clients` |
+| Simulations, explanations, the matrix | `admin:read` | |
+| API tokens of others | `admin:read` or `admin:tokens` | `admin:tokens` |
+| OAuth clients, their requests and consents | `admin:read` or `admin:clients` | `admin:clients` |
 | Audit log | `audit:read` | |
-| Dashboard, settings, keys | `admin:read` | `admin:maintenance` to replace a key |
+| Dashboard, settings | `admin:read` | |
+| Signing keys | `admin:read` or `admin:maintenance` | `admin:maintenance` |
 | Checking a day of the audit log | | `admin:maintenance` |
 | Calls that wait for a person | `admin:approvals` for those of others | not possible here |
-| Own account, below `/me` | `account:manage` | `account:manage` |
+| Own account, below `/me` | `account:manage`, with the session of a browser | the same |
+
+So `admin:read` alone shows the whole administration apart from the audit log. The text of a token and the secret of a client are never shown again,
+not even to an administrator.
 
 Nobody can give away more than they have. An agent that gives a role to others therefore has to hold everything that this role allows, and a
-token with the scope `admin` can only be made by a holder of the role `administrator`. An agent has no account, so everything below `/me` needs a
-token that belongs to a person.
+token with the scope `admin` can only be made by a holder of the role `administrator`. Everything below `/me` is for a person at a browser. A
+token is refused there, also one that acts for the person: it must not be able to make itself another one.
 
 Treat the token like the password of an administrator. Give it a short life, and the networks from which it will be used. Do not write it on a
 command line, where other users of the machine can see it.
@@ -64,15 +68,14 @@ a role or a binding, a missing `project` means **everywhere**, not "unknown".
 |---|---|---|
 | `GET` | Reads | 200 |
 | `POST` | Creates something, or asks for something to be done | 201 with the new thing and its address in `Location`; 200 or 204 when nothing is created |
-| `PATCH` | Changes the members that are in the body and leaves all others. Null takes a member away where the description allows it. A list replaces the whole old list | 204, or 200 with the new state for roles and OAuth clients |
+| `PATCH` | Changes the members that are in the body and leaves all others. Null takes a member away where the description allows it. A list replaces the whole old list | 200 with the new state; 204 for a person |
 | `PUT` | Puts a person into a group. Doing it again changes nothing | 204 |
 | `DELETE` | Removes, revokes or ends | 204, or 200 with the number of sessions that ended |
 
-`Location` of a token or a binding is an address for `DELETE` only. To read them, use the lists.
-
 **Changes at the same time.** A change to a role needs the header `If-Match` with the `revision` that you have read, in quotation marks. If
-somebody else was faster, you get 409 and nothing happens: read the role again and decide again. Other things have no revision. A `PATCH` reads
-them, applies your change and writes them, so do not let two scripts change the same agent, group, project or client at the same time.
+somebody else was faster, you get 409 and nothing happens: read the role again and decide again. For an agent, a group, a project or a client, the
+members that your `PATCH` does not name keep the values that they have at that moment. If somebody else changes the same thing while the request runs,
+you get 409 as well, and can send it again.
 
 **Lists** come in pages. `limit` is 50 unless you say otherwise, and at most 200. If the answer has `next`, there may be more: send its value as
 `cursor`, with the same other parameters. The last page can be empty. `search` looks for a part of a name, slug or address, so compare the result
@@ -99,16 +102,20 @@ one() { # each '/roles?search=connect' | one '.name == "connect"'
 of the path: `DELETE /client-requests?client_id=…`.
 
 **Limits.** `limits.requests_per_minute` counts the requests of each caller, together with those to the web pages. On top of that, one caller can have
-10 requests running at once on each gateway, and only 2 of them can be exports or checks of the audit log. What is too much gets 429
-with `Retry-After`. A body can have 64 KiB, that of a role more. A request ends after 30 seconds, a check of the audit log after 10 minutes and an
-export after 30 minutes.
+10 requests running at once on each gateway, and only 2 of them can be exports or checks of the audit log. A caller is a person with their browser and all
+of their tokens, or an agent that works on its own. What is too much gets 429 with `Retry-After`. A body can have 64 KiB, that of a role more. A
+request ends after 30 seconds, a check of the audit log after 10 minutes and an export after 30 minutes.
+
+Searches in the audit log and exports share a part of the connections to the database, so that they cannot hold up the calls of tools. When many people
+search at once, a request waits a few seconds for its turn and then gets 503 with `Retry-After`. A short time (`from` and `to`) makes a search fast.
 
 **Repeating requests.** `Idempotency-Key` is refused with 400 where something is created. To answer the same request again with the same token or client
 secret, Gatehouse would have to store the secret, and it keeps only a hash. After a broken answer, look into the list. If a token or a client is there and
 its secret did not reach you, delete it and create another one.
 
 **Nothing is cached.** Every answer has `Cache-Control: no-store`. The header `X-Request-Id` names the request. The events that it caused have the same id in the
-audit log: `GET /audit/events?request=…`.
+audit log: `GET /audit/events?request=…`. What changes something has two events there, one with the status `started` and one with the end. `GET /audit/events/{id}`
+names the other one of the two as `other_id`. A start with `"open":true` has no end in the log.
 
 ## Errors
 
@@ -286,7 +293,12 @@ tail -n 1 "audit-$DAY.jsonl"
 ```
 
 `jq -e` ends with an error when there are findings. The last line of the file is not an event: it says how the export ended. If it is missing, or curl ends
-with an error, the file is not complete. The export and the check are events in the log as well.
+with an error, the file is not complete. It also says `"complete":false` when a role forbids the caller to read the log of some projects, and names them
+under `left_out_projects`. `GET /audit/events` has the same member. A slow receiver is no problem as long as it takes everything within the 30 minutes. If it
+stops reading or goes away, the event of the export in the log has the reason `receiver_gone`. Export a shorter time then, or look at the time limits of a
+proxy in between. The export and the check are events in the log as well. The members of a line are those of
+`GET /audit/events/{id}`, except that `duration_us`, in microseconds, takes the place of `duration_seconds`, and that `open` and `other_id` are missing: the
+archive and the event stream have the same lines.
 
 The filters of `GET /audit/events` work for the export too. To see what was denied to one agent:
 
@@ -294,4 +306,5 @@ The filters of `GET /audit/events` work for the export too. To see what was deni
 each "/audit/events?agent=$AGENT&decision=deny&from=${DAY}T00:00:00Z" | jq -r '"\(.occurred_at)\t\(.tool // .action)\t\(.reason)"'
 ```
 
-`GET /audit/events/{id}/explanation` then says which grant decided, and whether the policy has changed since.
+`GET /audit/events/{id}/explanation` then says which grant decided, and whether the policy has changed since. It shows what is in the event, so it needs
+`audit:read` for its project as well, and is written into the log like every other reading.

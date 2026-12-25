@@ -37,6 +37,9 @@ func TestRegistrationRefusals(t *testing.T) {
 		"https:///cb", "https://user@app.example.com/cb", "https://app.example.com/cb#x", "https://app.example.com/\\cb", "https://app.example.com:/cb",
 		"HTTPS://app.example.com/cb", "https://app.example.com/a b", "https://app.example.com/\u00e9", "https://app.example.com/\x00",
 		"javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "myapp:/cb", "com.example.app:cb", "javascript.x:alert(1)",
+		// What an approval would refuse, or what a person would read differently from a browser.
+		"https://app.example.com/cb?code=x", "https://app.example.com/cb?st%61te=x", "https://2130706433/cb", "https://127.1/cb", "https://a,b/cb",
+		"https://gatehouse.example.com;attacker.example.net/cb", "https://app.example.com:99999/cb", "https://app.example.com:0443/cb",
 	} {
 		if id, err := (Registration{Name: "x", RedirectURIs: []string{"https://ok.example.com/cb", a}}).ClientID(); !errors.Is(err, ErrRedirect) {
 			t.Errorf("%q: %q, %v", a, id, err)

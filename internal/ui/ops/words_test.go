@@ -192,11 +192,16 @@ func TestBrowserNames(t *testing.T) {
 // The ready texts work as they stand, and none of them has a token in it: people put such files into repositories.
 func TestGuides(t *testing.T) {
 	const address = "https://gatehouse.example.com/mcp"
-	for _, g := range ops.Guides(address) {
+	withToken, withSignIn := ops.Guides(address), ops.SignIns(address)
+	for i, g := range slices.Concat(withToken, withSignIn) {
 		if g.Client == "" || g.How == "" || g.Place == "" || strings.Count(g.Text, address) != 1 {
 			t.Errorf("%+v", g)
 		}
-		if strings.Contains(g.Text, "gh_") || !strings.Contains(g.Text, "GATEHOUSE_TOKEN") && !strings.Contains(g.Text, "${input:") {
+		if signs := i >= len(withToken); signs {
+			if strings.Contains(g.Text, "GATEHOUSE_TOKEN") || strings.Contains(g.Text, "uthorization") || !strings.Contains(g.How, "ign") || g.Client != withToken[i-len(withToken)].Client {
+				t.Errorf("%s: a sign-in needs the address only, and a word on how it begins: %+v", g.Client, g)
+			}
+		} else if strings.Contains(g.Text, "gh_") || !strings.Contains(g.Text, "GATEHOUSE_TOKEN") && !strings.Contains(g.Text, "${input:") {
 			t.Errorf("%s: where does the token come from? %s", g.Client, g.Text)
 		}
 		if strings.HasPrefix(g.Text, "{") {
@@ -206,7 +211,8 @@ func TestGuides(t *testing.T) {
 			}
 		}
 	}
-	for _, g := range ops.Guides(`https://gatehouse.example.com/$(id)'"`) { // an address of a configuration cannot run anything
+	const odd = `https://gatehouse.example.com/$(id)'"`
+	for _, g := range slices.Concat(ops.Guides(odd), ops.SignIns(odd)) { // an address of a configuration cannot run anything
 		if g.Client == "Claude Code" && !strings.Contains(g.Text, `'https://gatehouse.example.com/$(id)'\''"'`) {
 			t.Errorf("%s", g.Text)
 		}

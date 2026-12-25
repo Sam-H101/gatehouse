@@ -1,0 +1,276 @@
+POST /account/assistants/withdraw
+    oauth.consent.withdraw started account {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"}}
+    oauth.consent.withdraw ok account {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"},"names":{"kind":"user","subject":{"id":"id-1","name":"Administrator"},"client":{"id":"id-2","name":"name-1"}},"outcome":{"revoked_grants":0,"withdrawn_consents":1}}
+POST /account/sessions/others/end
+    session.end_others started account {}
+    session.end_others ok account {"outcome":{"ended_sessions":0}}
+POST /account/sessions/{id}/end
+    session.end started account {"asked":{"id":"id-1"}}
+    session.end ok account {"asked":{"id":"id-1"}}
+POST /account/tokens/{id}/revoke
+    iam.token.revoke started account {"asked":{"id":"id-1"}}
+    iam.token.revoke ok account {"asked":{"id":"id-1"},"names":{"kind":"user","subject":{"id":"id-2","name":"Administrator"},"agent":{"id":"id-3","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-3","hint":"abcd","name":"x","user":"id-2"}}
+POST /agents/{slug}/delete
+    iam.agent.delete started agents/name-1 {}
+    iam.agent.delete ok agents/name-1 {"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"bindings":[],"clients":[],"id":"id-1","name":"name-1","revoked_grants":0,"tokens":[],"withdrawn_consents":0}}
+POST /agents/{slug}/disable
+    iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"name-1","description":"","active":false,"headless":false,"discovery":false,"revision":1}}
+    iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"name-1","description":"","active":false,"headless":false,"discovery":false,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}
+POST /agents/{slug}/edit
+    iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1}}
+    iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}
+POST /agents/{slug}/enable
+    iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}
+    iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":false,"headless":false,"discovery":false,"revision":1}}}
+POST /api/v1/agents
+    iam.agent.create started agents/name-1 {"asked":{"slug":"name-1","name":"New","description":"","active":true,"headless":false,"discovery":false}}
+    iam.agent.create ok agents/name-1 {"asked":{"slug":"name-1","name":"New","description":"","active":true,"headless":false,"discovery":false},"outcome":{"id":"id-1"}}
+DELETE /api/v1/agents/{slug}
+    iam.agent.delete started agents/name-1 {}
+    iam.agent.delete ok agents/name-1 {"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"bindings":[],"clients":[],"id":"id-1","name":"name-1","revoked_grants":0,"tokens":[],"withdrawn_consents":0}}
+PATCH /api/v1/agents/{slug}
+    iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1}}
+    iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}
+GET /api/v1/audit/export
+    audit.export started audit {"asked":{"to":"time"}}
+    audit.export ok audit {"asked":{"to":"time"},"outcome":{"type":"end","events":"some","complete":true}}
+POST /api/v1/audit/verifications
+    audit.verify started maintenance {"asked":{"day":"day"}}
+    audit.verify ok maintenance {"asked":{"day":"day"},"outcome":{"events":"some","findings":0}}
+POST /api/v1/bindings
+    policy.binding.create started bindings {"asked":{"role":"id-1","kind":"user","subject":"id-2"}}
+    policy.binding.create ok bindings {"asked":{"role":"id-1","kind":"user","subject":"id-2"},"names":{"role":{"id":"id-1","name":"name-1"},"kind":"user","subject":{"id":"id-2","name":"name-2"}},"outcome":{"id":"id-3","role":"name-1"}}
+DELETE /api/v1/bindings/{id}
+    policy.binding.delete started bindings {"asked":{"expires_at":null,"id":"id-1","kind":"user","role":"name-1","subject":"id-2"}}
+    policy.binding.delete ok bindings {"asked":{"expires_at":null,"id":"id-1","kind":"user","role":"name-1","subject":"id-2"},"names":{"role":{"id":"id-3","name":"name-1"},"kind":"user","subject":{"id":"id-2","name":"name-2"}}}
+DELETE /api/v1/client-requests
+    oauth.client_request.dismiss started clients {"asked":{"client_id":"https://client.example.com/name-1.json"}}
+    oauth.client_request.dismiss ok clients {"asked":{"client_id":"https://client.example.com/name-1.json"}}
+POST /api/v1/clients
+    oauth.client.create started clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code"],"auth_method":"none"}}
+    oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code"],"auth_method":"none"},"names":{"client":{"id":"id-1","name":"New"}}}
+DELETE /api/v1/clients/{id}
+    oauth.client.delete started clients {"asked":{"id":"id-1"}}
+    oauth.client.delete ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic","revoked_grants":0}}
+PATCH /api/v1/clients/{id}
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"},"revoked_grants":0}}
+POST /api/v1/clients/{id}/secret
+    oauth.client.secret started clients {"asked":{"id":"id-1"}}
+    oauth.client.secret ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"revoked_grants":0}}
+POST /api/v1/groups
+    iam.group.create started groups/id-1 {"asked":{"name":"name-1"}}
+    iam.group.create ok groups/id-1 {"asked":{"name":"name-1"},"names":{"group":{"id":"id-1","name":"name-1"}}}
+DELETE /api/v1/groups/{id}
+    iam.group.delete started groups/id-1 {}
+    iam.group.delete ok groups/id-1 {"names":{"group":{"id":"id-1","name":"name-1"}},"outcome":{"bindings":[],"description":"","issuer":"","members":[],"name":"name-1"}}
+PATCH /api/v1/groups/{id}
+    iam.group.update started groups/id-1 {"asked":{"name":"name-1","description":"Changed","revision":1}}
+    iam.group.update ok groups/id-1 {"asked":{"name":"name-1","description":"Changed","revision":1},"names":{"group":{"id":"id-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"}}}
+DELETE /api/v1/groups/{id}/members/{user}
+    iam.membership.delete started groups/id-1 {"asked":{"user":"id-2"}}
+    iam.membership.delete ok groups/id-1 {"asked":{"user":"id-2"},"names":{"kind":"user","subject":{"id":"id-2","name":"name-1"},"group":{"id":"id-1","name":"name-2"}},"outcome":{"changed":true,"group":"name-2"}}
+PUT /api/v1/groups/{id}/members/{user}
+    iam.membership.create started groups/id-1 {"asked":{"user":"id-2"}}
+    iam.membership.create ok groups/id-1 {"asked":{"user":"id-2"},"names":{"kind":"user","subject":{"id":"id-2","name":"name-1"},"group":{"id":"id-1","name":"name-2"}},"outcome":{"changed":true,"group":"name-2"}}
+POST /api/v1/keys/{purpose}/rotations
+    key.rotate started maintenance {"asked":{"purpose":"state_seal","immediately":true}}
+    key.rotate ok maintenance {"asked":{"purpose":"state_seal","immediately":true},"outcome":{"key":"id-1","from":"time"}}
+DELETE /api/v1/me/consents
+    oauth.consent.withdraw started account {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"}}
+    oauth.consent.withdraw ok account {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"},"names":{"kind":"user","subject":{"id":"id-1","name":"Administrator"},"client":{"id":"id-2","name":"name-1"}},"outcome":{"revoked_grants":0,"withdrawn_consents":1}}
+DELETE /api/v1/me/sessions
+    session.end_others started account {}
+    session.end_others ok account {"outcome":{"ended_sessions":0}}
+DELETE /api/v1/me/sessions/{id}
+    session.end started account {"asked":{"id":"id-1"}}
+    session.end ok account {"asked":{"id":"id-1"}}
+POST /api/v1/me/tokens
+    iam.token.create started account {"asked":{"name":"new","agent":"id-1","user":"id-2","scopes":["mcp"],"networks":[],"expires_at":"time"}}
+    iam.token.create ok account {"asked":{"name":"new","agent":"id-1","user":"id-2","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"kind":"user","subject":{"id":"id-2","name":"Administrator"},"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-3","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-3"}}
+DELETE /api/v1/me/tokens/{id}
+    iam.token.revoke started account {"asked":{"id":"id-1"}}
+    iam.token.revoke ok account {"asked":{"id":"id-1"},"names":{"kind":"user","subject":{"id":"id-2","name":"Administrator"},"agent":{"id":"id-3","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-3","hint":"abcd","name":"x","user":"id-2"}}
+POST /api/v1/projects
+    policy.project.create started projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
+    policy.project.create ok projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
+DELETE /api/v1/projects/{slug}
+    policy.project.delete started projects/name-1 {}
+    policy.project.delete ok projects/name-1 {"outcome":{"bindings":[],"description":"","id":"id-1","name":"name-1","roles":[]}}
+PATCH /api/v1/projects/{slug}
+    policy.project.update started projects/name-1 {"asked":{"name":"Changed","description":"","revision":1}}
+    policy.project.update ok projects/name-1 {"asked":{"name":"Changed","description":"","revision":1},"outcome":{"before":{"id":"id-1","name":"name-1"}}}
+POST /api/v1/roles
+    policy.role.create started roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
+    policy.role.create ok roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]},"outcome":{"id":"id-1"}}
+DELETE /api/v1/roles/{id}
+    policy.role.delete started roles/name-1 {"asked":{"id":"id-1"}}
+    policy.role.delete ok roles/name-1 {"asked":{"id":"id-1"},"outcome":{"bindings":[],"description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
+PATCH /api/v1/roles/{id}
+    policy.role.update started roles/name-1 {"asked":{"name":"name-1","description":"Changed","grants":[{"action":"tool:call","resource":"tool/whoami"}],"revision":1}}
+    policy.role.update ok roles/name-1 {"asked":{"name":"name-1","description":"Changed","grants":[{"action":"tool:call","resource":"tool/whoami"}],"revision":1},"outcome":{"before":{"description":"","name":"name-1","revision":1},"id":"id-1"}}
+POST /api/v1/tokens
+    iam.token.create started tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"}}
+    iam.token.create ok tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-2","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-2"}}
+DELETE /api/v1/tokens/{id}
+    iam.token.revoke started tokens {"asked":{"id":"id-1"}}
+    iam.token.revoke ok tokens {"asked":{"id":"id-1"},"names":{"agent":{"id":"id-2","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-2","hint":"abcd","name":"x","user":null}}
+PATCH /api/v1/users/{id}
+    iam.user.disable started users/id-1 {}
+    iam.user.disable ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":0,"revoked_grants":0}}
+DELETE /api/v1/users/{id}/consents
+    oauth.consent.withdraw started clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"}}
+    oauth.consent.withdraw ok clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"},"names":{"kind":"user","subject":{"id":"id-1","name":"name-2"},"client":{"id":"id-2","name":"name-1"}},"outcome":{"revoked_grants":0,"withdrawn_consents":1}}
+DELETE /api/v1/users/{id}/sessions
+    iam.user.end_sessions started users/id-1 {}
+    iam.user.end_sessions ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":1}}
+POST /audit/export
+    audit.export started audit {"asked":{"to":"time"}}
+    audit.export ok audit {"asked":{"to":"time"},"outcome":{"type":"end","events":"some","complete":true}}
+POST /bindings/{id}/remove
+    policy.binding.delete started bindings {"asked":{"expires_at":null,"id":"id-1","kind":"user","role":"name-1","subject":"id-2"}}
+    policy.binding.delete ok bindings {"asked":{"expires_at":null,"id":"id-1","kind":"user","role":"name-1","subject":"id-2"},"names":{"role":{"id":"id-3","name":"name-1"},"kind":"user","subject":{"id":"id-2","name":"name-2"}}}
+POST /clients/requests/approve
+    oauth.client.create started clients {"asked":{"id":"id-1","client_id":"https://client.example.com/name-1.json","kind":"metadata","name":"New","agent":"id-2","approved":true,"scopes":["mcp"],"auth_method":"none"}}
+    oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"https://client.example.com/name-1.json","kind":"metadata","name":"New","agent":"id-2","approved":true,"scopes":["mcp"],"auth_method":"none"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /clients/requests/dismiss
+    oauth.client_request.dismiss started clients {"asked":{"client_id":"https://client.example.com/name-1.json"}}
+    oauth.client_request.dismiss ok clients {"asked":{"client_id":"https://client.example.com/name-1.json"}}
+POST /clients/{id}/block
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"takes":["approved"],"before":{"approved":true},"revoked_grants":0}}
+POST /clients/{id}/delete
+    oauth.client.delete started clients {"asked":{"id":"id-1"}}
+    oauth.client.delete ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic","revoked_grants":0}}
+POST /clients/{id}/edit
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"},"revoked_grants":0}}
+POST /clients/{id}/secret
+    oauth.client.secret started clients {"asked":{"id":"id-1"}}
+    oauth.client.secret ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"revoked_grants":0}}
+POST /clients/{id}/unblock
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"gives":["approved"],"before":{"approved":false},"revoked_grants":0}}
+POST /confirm/{id}
+    approval.approve started approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"}}
+    approval.approve ok approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"},"outcome":{}}
+POST /groups/{id}/add
+    iam.membership.create started groups/id-1 {"asked":{"user":"id-2"}}
+    iam.membership.create ok groups/id-1 {"asked":{"user":"id-2"},"names":{"kind":"user","subject":{"id":"id-2","name":"name-1"},"group":{"id":"id-1","name":"name-2"}},"outcome":{"changed":true,"group":"name-2"}}
+POST /groups/{id}/delete
+    iam.group.delete started groups/id-1 {}
+    iam.group.delete ok groups/id-1 {"names":{"group":{"id":"id-1","name":"name-1"}},"outcome":{"bindings":[],"description":"","issuer":"","members":[],"name":"name-1"}}
+POST /groups/{id}/edit
+    iam.group.update started groups/id-1 {"asked":{"name":"name-1","description":"","revision":1}}
+    iam.group.update ok groups/id-1 {"asked":{"name":"name-1","description":"","revision":1},"names":{"group":{"id":"id-1","name":"name-2"}},"outcome":{"before":{"name":"name-2"}}}
+POST /groups/{id}/remove/{user}
+    iam.membership.delete started groups/id-1 {"asked":{"user":"id-2"}}
+    iam.membership.delete ok groups/id-1 {"asked":{"user":"id-2"},"names":{"kind":"user","subject":{"id":"id-2","name":"name-1"},"group":{"id":"id-1","name":"name-2"}},"outcome":{"changed":true,"group":"name-2"}}
+POST /new/account-token
+    iam.token.create started account {"asked":{"name":"new","agent":"id-1","user":"id-2","scopes":["mcp"],"networks":[],"expires_at":"time"}}
+    iam.token.create ok account {"asked":{"name":"new","agent":"id-1","user":"id-2","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"kind":"user","subject":{"id":"id-2","name":"Administrator"},"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-3","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-3"}}
+POST /new/agent
+    iam.agent.create started agents/name-1 {"asked":{"slug":"name-1","name":"New","description":"","active":true,"headless":false,"discovery":false}}
+    iam.agent.create ok agents/name-1 {"asked":{"slug":"name-1","name":"New","description":"","active":true,"headless":false,"discovery":false},"outcome":{"id":"id-1"}}
+POST /new/binding
+    policy.binding.create started bindings {"asked":{"role":"id-1","kind":"user","subject":"id-2"}}
+    policy.binding.create ok bindings {"asked":{"role":"id-1","kind":"user","subject":"id-2"},"names":{"role":{"id":"id-1","name":"name-1"},"kind":"user","subject":{"id":"id-2","name":"name-2"}},"outcome":{"id":"id-3","role":"name-1"}}
+POST /new/client
+    oauth.client.create started clients {"asked":{"id":"id-1","client_id":"https://client.example.com/name-1","kind":"metadata","name":"New","agent":"id-2","approved":true,"scopes":["mcp"],"auth_method":"none"}}
+    oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"https://client.example.com/name-1","kind":"metadata","name":"New","agent":"id-2","approved":true,"scopes":["mcp"],"auth_method":"none"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /new/client/registered
+    oauth.client.create started clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code"],"auth_method":"none"}}
+    oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code"],"auth_method":"none"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /new/client/service
+    oauth.client.create started clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"}}
+    oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /new/group
+    iam.group.create started groups/id-1 {"asked":{"name":"name-1"}}
+    iam.group.create ok groups/id-1 {"asked":{"name":"name-1"},"names":{"group":{"id":"id-1","name":"name-1"}}}
+POST /new/project
+    policy.project.create started projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
+    policy.project.create ok projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
+POST /new/role
+    policy.role.create started roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
+    policy.role.create ok roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]},"outcome":{"id":"id-1"}}
+POST /new/token
+    iam.token.create started tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"}}
+    iam.token.create ok tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-2","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-2"}}
+POST /people/{id}/assistants/withdraw
+    oauth.consent.withdraw started clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"}}
+    oauth.consent.withdraw ok clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"},"names":{"kind":"user","subject":{"id":"id-1","name":"name-2"},"client":{"id":"id-2","name":"name-1"}},"outcome":{"revoked_grants":0,"withdrawn_consents":1}}
+POST /people/{id}/disable
+    iam.user.disable started users/id-1 {}
+    iam.user.disable ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":0,"revoked_grants":0}}
+POST /people/{id}/enable
+    iam.user.enable started users/id-1 {}
+    iam.user.enable ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":0,"revoked_grants":0}}
+POST /people/{id}/end-sessions
+    iam.user.end_sessions started users/id-1 {}
+    iam.user.end_sessions ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":1}}
+POST /projects/{slug}/delete
+    policy.project.delete started projects/name-1 {}
+    policy.project.delete ok projects/name-1 {"outcome":{"bindings":[],"description":"","id":"id-1","name":"name-1","roles":[]}}
+POST /projects/{slug}/edit
+    policy.project.update started projects/name-1 {"asked":{"name":"Changed","description":"","revision":1}}
+    policy.project.update ok projects/name-1 {"asked":{"name":"Changed","description":"","revision":1},"outcome":{"before":{"id":"id-1","name":"name-1"}}}
+POST /roles/{id}/delete
+    policy.role.delete started roles/name-1 {"asked":{"id":"id-1"}}
+    policy.role.delete ok roles/name-1 {"asked":{"id":"id-1"},"outcome":{"bindings":[],"description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
+POST /roles/{id}/edit
+    policy.role.update started roles/name-1 {"asked":{"name":"name-1","description":"Changed","grants":[{"action":"tool:call","resource":"tool/whoami"}],"revision":1}}
+    policy.role.update ok roles/name-1 {"asked":{"name":"name-1","description":"Changed","grants":[{"action":"tool:call","resource":"tool/whoami"}],"revision":1},"outcome":{"before":{"description":"","name":"name-1","revision":1},"id":"id-1"}}
+POST /system/audit
+    audit.verify started maintenance {"asked":{"day":"day"}}
+    audit.verify ok maintenance {"asked":{"day":"day"},"outcome":{"events":"some","findings":0}}
+POST /system/keys/{purpose}/rotate
+    key.rotate started maintenance {"asked":{"purpose":"state_seal","immediately":true}}
+    key.rotate ok maintenance {"asked":{"purpose":"state_seal","immediately":true},"outcome":{"key":"id-1","from":"time"}}
+POST /tokens/{id}/revoke
+    iam.token.revoke started tokens {"asked":{"id":"id-1"}}
+    iam.token.revoke ok tokens {"asked":{"id":"id-1"},"names":{"agent":{"id":"id-2","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-2","hint":"abcd","name":"x","user":null}}
+PATCH /api/v1/agents/{slug}, an agent with everything
+    iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"For the tests","active":false,"headless":true,"discovery":true,"revision":1}}
+    iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"For the tests","active":false,"headless":true,"discovery":true,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}
+DELETE /api/v1/agents/{slug}, an agent with everything
+    iam.agent.delete started agents/name-1 {}
+    iam.agent.delete ok agents/name-1 {"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"bindings":[{"id":"id-2","role":"name-2","kind":"agent","subject":"id-1"}],"clients":["name-3"],"id":"id-1","name":"name-1","revoked_grants":1,"tokens":[{"id":"id-3","name":"x","user":"id-4"}],"withdrawn_consents":1}}
+PATCH /api/v1/users/{id}, a person with everything
+    iam.user.disable started users/id-1 {}
+    iam.user.disable ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":1,"revoked_grants":1}}
+PATCH /api/v1/groups/{id}, a group with a member and a role
+    iam.group.update started groups/id-1 {"asked":{"name":"name-1","description":"Changed","revision":1}}
+    iam.group.update ok groups/id-1 {"asked":{"name":"name-1","description":"Changed","revision":1},"names":{"group":{"id":"id-1","name":"name-2"}},"outcome":{"before":{"name":"name-2"}}}
+DELETE /api/v1/groups/{id}, a group with a member and a role
+    iam.group.delete started groups/id-1 {}
+    iam.group.delete ok groups/id-1 {"names":{"group":{"id":"id-1","name":"name-1"}},"outcome":{"bindings":[{"id":"id-2","role":"name-2","kind":"group","subject":"id-1"}],"description":"","issuer":"","members":["id-3"],"name":"name-1"}}
+PATCH /api/v1/projects/{slug}, a project with a role in it
+    policy.project.update started projects/name-1 {"asked":{"name":"Changed","description":"For the tests","revision":1}}
+    policy.project.update ok projects/name-1 {"asked":{"name":"Changed","description":"For the tests","revision":1},"outcome":{"before":{"id":"id-1","name":"name-1"}}}
+DELETE /api/v1/projects/{slug}, a project with a role in it
+    policy.project.delete started projects/name-1 {}
+    policy.project.delete ok projects/name-1 {"outcome":{"bindings":[{"id":"id-1","role":"name-2","kind":"user","subject":"id-2","project":"id-3"}],"description":"","id":"id-3","name":"name-1","roles":[{"id":"id-4","name":"name-3","grants":[{"action":"tool:call","resource":"tool/whoami"}]}]}}
+POST /api/v1/bindings, a role in a project, for some time
+    policy.binding.create started bindings in a project {"asked":{"role":"id-1","project":"id-2","kind":"group","subject":"id-3","expires_at":"time"}}
+    policy.binding.create ok bindings in a project {"asked":{"role":"id-1","project":"id-2","kind":"group","subject":"id-3","expires_at":"time"},"names":{"role":{"id":"id-1","name":"name-1"},"kind":"group","subject":{"id":"id-3","name":"name-2"},"project":{"id":"id-2","slug":"name-3","name":"name-3"},"until":"time"},"outcome":{"id":"id-4","role":"name-1"}}
+DELETE /api/v1/bindings/{id}, a role in a project, for some time
+    policy.binding.delete started bindings in a project {"asked":{"expires_at":"time","id":"id-1","kind":"group","role":"name-1","subject":"id-2"}}
+    policy.binding.delete ok bindings in a project {"asked":{"expires_at":"time","id":"id-1","kind":"group","role":"name-1","subject":"id-2"},"names":{"role":{"id":"id-3","name":"name-1"},"kind":"group","subject":{"id":"id-2","name":"name-2"},"project":{"id":"id-4","slug":"name-3","name":"name-3"},"until":"time"}}
+PATCH /api/v1/roles/{id}, a role that somebody has
+    policy.role.update started roles/name-1 {"asked":{"name":"name-2","description":"Changed","grants":[{"action":"tool:call","resource":"tool/ledger_*","confirm":"approval"},{"effect":"deny","action":"audit:read","resource":"**"}],"revision":1}}
+    policy.role.update ok roles/name-1 {"asked":{"name":"name-2","description":"Changed","grants":[{"action":"tool:call","resource":"tool/ledger_*","confirm":"approval"},{"effect":"deny","action":"audit:read","resource":"**"}],"revision":1},"outcome":{"before":{"description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}],"name":"name-1","revision":1},"id":"id-1"}}
+DELETE /api/v1/roles/{id}, a role that somebody has
+    policy.role.delete started roles/name-1 {"asked":{"id":"id-1"}}
+    policy.role.delete ok roles/name-1 {"asked":{"id":"id-1"},"outcome":{"bindings":[{"id":"id-2","role":"name-1","kind":"user","subject":"id-3"},{"id":"id-4","role":"name-1","kind":"agent","subject":"id-5"}],"description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
+PATCH /api/v1/clients/{id}, a client that people use
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp","files:read"],"redirect_uris":["https://client.example.com/other"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"Changed","agent":"id-2","approved":true,"scopes":["mcp","files:read"],"redirect_uris":["https://client.example.com/other"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"gives":["agent","scopes","redirect_uris"],"takes":["agent","redirect_uris"],"before":{"agent":"id-3","name":"name-1","redirect_uris":["https://client.example.com/callback"],"scopes":["mcp"]},"revoked_grants":1,"withdrawn_consents":1}}
+PATCH /api/v1/clients/{id}, a client that people use, to be blocked
+    oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
+    oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":false,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"takes":["approved"],"before":{"approved":true},"revoked_grants":1}}
+POST /api/v1/clients/{id}/secret, a client that people use
+    oauth.client.secret started clients {"asked":{"id":"id-1"}}
+    oauth.client.secret ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"revoked_grants":1}}
+DELETE /api/v1/clients/{id}, a client that people use
+    oauth.client.delete started clients {"asked":{"id":"id-1"}}
+    oauth.client.delete ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic","revoked_grants":1,"withdrawn_consents":1}}

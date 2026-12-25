@@ -16,6 +16,7 @@ import (
 
 	fjose "authelia.com/provider/jose"
 	"authelia.com/provider/oauth2"
+	"authelia.com/provider/oauth2/handler/cimd"
 	"github.com/jackc/pgx/v5"
 
 	"example.com/gatehouse/internal/httpx"
@@ -88,6 +89,19 @@ func (v localhostToo) ValidateClientRegistrationMetadata(ctx context.Context, c 
 		}
 	}
 	return v.next.ValidateClientRegistrationMetadata(ctx, c, m)
+}
+
+// sameRules holds the redirect addresses of a document to the rules for those that an administrator types in. The library looks at their scheme
+// only, and takes some where a browser goes to another host than the consent page would show, or to none at all.
+type sameRules struct{ addresses grants.Addresses }
+
+func (v sameRules) ValidateClientRegistrationMetadata(_ context.Context, _ oauth2.Client, m *oauth2.ClientRegistrationMetadata) error {
+	for _, a := range m.RedirectURIs {
+		if err := v.addresses.Redirect(a); err != nil {
+			return oauth2.ErrInvalidRedirectURI.WithHintf("The redirect address %q %s.", short(a), err)
+		}
+	}
+	return nil
 }
 
 // ---- Fetching ----
@@ -164,7 +178,31 @@ func life(h http.Header, now time.Time) time.Duration {
 
 // ---- Keeping ----
 
+// GetClientIDMetadataDocument is where it turns out whether the library has to ask the host of a document. Then the request gives its place back.
 func (s *store) GetClientIDMetadataDocument(ctx context.Context, id string) (*oauth2.ClientIDMetadataDocumentRecord, error) {
+	doc, err := s.document(ctx, id)
+	v, _ := ctx.Value(visitKey{}).(*visit)
+	if err != nil && !errors.Is(err, oauth2.ErrNotFound) || v == nil || v.begun { // begun: the library looks again after it has asked
+		return doc, err
+	}
+	v.begun = true
+	now := time.Now() // the clock of the library
+	if doc != nil && now.Before(doc.ExpiresAt) {
+		return doc, nil
+	}
+	var full error
+	if v.done, full = s.s.waitFor(ctx, id); full == nil {
+		return doc, err
+	}
+	if doc != nil && !doc.MustRevalidate && now.Before(doc.ExpiresAt.Add(cimd.DefaultStaleGracePeriod)) {
+		// So many wait already that one more changes nothing. The old copy serves, as it does while the host is down.
+		doc.ExpiresAt = now.Add(time.Minute)
+		return doc, nil
+	}
+	return nil, full
+}
+
+func (s *store) document(ctx context.Context, id string) (*oauth2.ClientIDMetadataDocumentRecord, error) {
 	row, err := s.q(ctx).Document(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, oauth2.ErrNotFound
@@ -175,6 +213,9 @@ func (s *store) GetClientIDMetadataDocument(ctx context.Context, id string) (*oa
 	m := &oauth2.ClientRegistrationMetadata{}
 	if err := json.Unmarshal(row.Metadata, m); err != nil { // our own text; the type of the library implements the interface of this package
 		return nil, fmt.Errorf("read a client document: %w", err)
+	}
+	if (sameRules{s.s.addresses}).ValidateClientRegistrationMetadata(ctx, nil, m) != nil {
+		return nil, oauth2.ErrNotFound // kept by a version that had other rules, or under another public_url: it is fetched and judged anew
 	}
 	return &oauth2.ClientIDMetadataDocumentRecord{
 		ID: id, Domain: row.Domain, Metadata: m, FetchedAt: row.FetchedAt, ExpiresAt: row.ExpiresAt, MustRevalidate: row.MustRevalidate,

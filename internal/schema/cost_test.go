@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -84,17 +85,14 @@ func TestWorstCalls(t *testing.T) {
 		}
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		start := time.Now()
-		_, err = s.Decode(json.RawMessage(tc.in))
-		d := time.Since(start)
+		d, err := cost(s, tc.in)
 		runtime.ReadMemStats(&after)
 		mb := (after.TotalAlloc - before.TotalAlloc) >> 20
 		t.Logf("%-32s %5d ms, %4d MB allocated, load %+v: %.60v", tc.name, d.Milliseconds(), mb, s.load, err)
 		const limit = 5 * time.Second               // about ten times what it takes without the race detector
 		for try := 1; try < 3 && d > limit; try++ { // a busy machine is slow once, a missing bound every time
-			start = time.Now()
-			_, _ = s.Decode(json.RawMessage(tc.in))
-			d = min(d, time.Since(start))
+			again, _ := cost(s, tc.in)
+			d = min(d, again)
 		}
 		if d > limit {
 			t.Errorf("%s took %v", tc.name, d)
@@ -103,6 +101,18 @@ func TestWorstCalls(t *testing.T) {
 			t.Errorf("%s allocated %d MB", tc.name, mb)
 		}
 	}
+}
+
+// cost is the processor time of one check. The time on the clock would depend on what else the machine does.
+func cost(s *Schema, in string) (time.Duration, error) {
+	used := func() time.Duration {
+		var u syscall.Rusage
+		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	start := used()
+	_, err := s.Decode(json.RawMessage(in))
+	return used() - start, err
 }
 
 func TestExpensiveCallsDoNotPileUp(t *testing.T) {

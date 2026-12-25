@@ -384,8 +384,8 @@ func (s *services) MyTokens(c ctx, p who, f admin.TokenFilter) (admin.Page[admin
 	return answer[admin.Page[admin.Token]](s, c, p, "Account.MyTokens", f)
 }
 
-func (s *services) AgentsForMe(c ctx, p who) ([]admin.Ref, error) {
-	return answer[[]admin.Ref](s, c, p, "Account.AgentsForMe")
+func (s *services) AgentsForMe(c ctx, p who) ([]admin.MyAgent, error) {
+	return answer[[]admin.MyAgent](s, c, p, "Account.AgentsForMe")
 }
 
 func (s *services) CreateMyToken(c ctx, p who, n admin.NewToken) (*admin.CreatedToken, error) {
@@ -402,6 +402,10 @@ func (s *services) Events(c ctx, p who, f audit.Filter, l admin.Listing) (admin.
 
 func (s *services) Event(c ctx, p who, id uuid.UUID) (*admin.AuditEvent, error) {
 	return answer[*admin.AuditEvent](s, c, p, "AuditLog.Event", id)
+}
+
+func (s *services) LeftOut(c ctx, p who) ([]admin.Ref, error) {
+	return answer[[]admin.Ref](s, c, p, "AuditLog.LeftOut")
 }
 
 func (s *services) Export(c ctx, p who, f audit.Filter, w io.Writer) error {
@@ -518,6 +522,7 @@ type world struct {
 	api     *API
 	handler http.Handler
 	routes  []string
+	atOnce  authn.AtOnce
 }
 
 // authenticate stands in for authn: a cookie is Alice at her browser, and the token "script" is an agent. It leaves the cross-site check
@@ -542,7 +547,7 @@ func newWorld(t testing.TB, way ...func(http.Handler) http.Handler) *world {
 	w := &world{services: s}
 	way = append(way, authenticate)
 	var err error
-	w.api, err = New(Options{Services: Services{s, s, s, s, s, s, s, s, s}, Authenticate: way[0]})
+	w.api, err = New(Options{Services: Services{s, s, s, s, s, s, s, s, s}, Authenticate: way[0], AtOnce: &w.atOnce})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,18 +56,6 @@ func TestSettings(t *testing.T) {
 	}
 }
 
-func TestWithoutCredentials(t *testing.T) {
-	for in, want := range map[string]string{
-		"": "", "plain": "plain", "a@b": "a@b", "https://example.com/a@b": "https://example.com/a@b", "https://example.com?a@b": "https://example.com?a@b",
-		"https://u:p@example.com": "https://[secret]@example.com", "https://token@example.com, tcp://u:p%40@h:1": "https://[secret]@example.com, tcp://[secret]@h:1",
-		"https://u:p@x@example.com": "https://[secret]@example.com",
-	} {
-		if got := withoutCredentials(in); got != want {
-			t.Errorf("%q: %q", in, got)
-		}
-	}
-}
-
 func TestKeys(t *testing.T) {
 	w := setup(t)
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -78,6 +66,9 @@ func TestKeys(t *testing.T) {
 	}
 	_, err = w.Keys(t.Context(), session(bob))
 	isKind(t, "without the right", err, core.Forbidden)
+	if list, err := w.Keys(t.Context(), session(frank)); err != nil || len(list) != 1 { // who may replace a key has to see which there are
+		t.Errorf("for whoever maintains: %+v, %v", list, err)
+	}
 }
 
 func TestRotateKey(t *testing.T) {
@@ -378,6 +369,9 @@ func TestDashboard(t *testing.T) {
 	w := setup(t)
 	w.call("files_read", one)
 	w.spread()
+	// Refused for another reason than the policy, and denied without being a call.
+	w.store(audit.Event{Action: "tool:call", Tool: "files_read", Project: one, User: erin, Agent: helper, Status: audit.Refused, Reason: "confirmation_required"})
+	w.store(audit.Event{Action: "iam.token.refuse", Resource: "tokens", User: erin, Decision: audit.Deny, Status: audit.Refused})
 	w.drain(w.Service)
 	w.wait(erin, one, core.ConfirmApproval)
 	w.wait(alice, one, core.ConfirmApproval)
@@ -386,14 +380,14 @@ func TestDashboard(t *testing.T) {
 	w.exec(`INSERT INTO ops.replicas (boot_id, name, version, started_at, seen_at) VALUES (gen_random_uuid(), 'b', '1.0', now(), now()), (gen_random_uuid(), 'a', '1.1', now(), now())`)
 
 	d := w.dashboard(session(alice))
-	calls, denied := int64(0), int64(0)
+	calls, denied, refused := int64(0), int64(0), int64(0)
 	for _, h := range d.Hours {
-		calls, denied = calls+h.Calls, denied+h.Denied
+		calls, denied, refused = calls+h.Calls, denied+h.Denied, refused+h.Refused
 	}
-	if len(d.Hours) != 24 || calls != 5 || denied != 4 || len(d.Tools) != 1 || d.Tools[0].Tool != "files_read" || time.Since(d.AsOf) > time.Minute {
+	if len(d.Hours) != 24 || calls != 6 || denied != 4 || refused != 1 || len(d.Tools) != 1 || d.Tools[0].Tool != "files_read" || time.Since(d.AsOf) > time.Minute {
 		t.Errorf("%+v", d)
 	}
-	if len(d.Denials) != 4 || d.Denials[0].UserName != "Erin" || d.Waiting != 1 || d.Requests != 1 {
+	if len(d.Denials) != 5 || d.Denials[0].Reason != "confirmation_required" || d.Denials[0].UserName != "Erin" || d.Waiting != 1 || d.Requests != 1 {
 		t.Errorf("%d denied, %d wait, %d requests", len(d.Denials), d.Waiting, d.Requests)
 	}
 	if len(d.Replicas) != 2 || d.Replicas[0].Name != "a" || d.Replicas[1].Version != "1.0" {
@@ -422,7 +416,7 @@ func TestDashboard(t *testing.T) {
 		isKind(t, who.String(), err, core.Forbidden)
 	}
 	// With a token, nothing can be decided.
-	if d := w.dashboard(token(alice, uuid.UUID{})); d.Waiting != 0 || len(d.Denials) != 4 {
+	if d := w.dashboard(token(alice, uuid.UUID{})); d.Waiting != 0 || len(d.Denials) != 5 {
 		t.Errorf("%+v", d)
 	}
 	w.exec(`UPDATE tools.approvals SET expires_at = now() - interval '1 second'`)
@@ -575,11 +569,14 @@ func TestNotices(t *testing.T) {
 		"never counted":           {func(h *health) { h.asOf = time.Time{} }, "warning figures_late: not been counted yet"},
 		"counted long ago":        {func(h *health) { h.asOf = h.now.Add(-50 * time.Hour) }, "warning figures_late: are 2 days old"},
 		"a broken role":           {func(h *health) { h.broken = []authz.RoleError{{Name: "reader"}, {Name: "writer"}} }, "error broken_roles: reader, writer."},
+		"left out of a group":     {func(h *health) { h.leftOut = []string{"Alice (operations)"} }, "warning membership_left_out: names: Alice (operations)."},
 		"an old key":              {func(h *health) { h.keys[0].ChangedAt = h.now.AddDate(0, 0, -92) }, "warning keys_old: oauth_signing"},
 		"an old key, by choice":   {func(h *health) { h.keys[0].ChangedAt, h.rotation = h.now.AddDate(0, 0, -92), 0 }, ""},
-		"a peer":                  {func(h *health) { h.peers[0] = Peer{Role: "datanode", Since: h.now} }, "error peer_down: the role datanode since 2026-05-06 07:08 UTC. Its"},
-		"a peer from the start":   {func(h *health) { h.peers[0] = Peer{Role: "executor"} }, "error peer_down: the role executor. Its"},
-		"a silent replica":        {func(h *health) { h.replicas[0].SeenAt = h.now.Add(-time.Minute) }, "warning replica_silent: a."},
+		"a peer":                  {func(h *health) { h.peers[0] = Peer{Role: "datanode", Seen: true, Since: h.now} }, "error peer_down: the role datanode since 2026-05-06 07:08 UTC. Its"},
+		"peers from the start": {func(h *health) {
+			h.peers = []Peer{{Role: "executor", Since: h.now}, {Role: "datanode", Since: h.now}}
+		}, "warning peer_unseen: replica started: executor, datanode. Their tools do not work. Start them, or, if you do not need them, remove internal.executor_addr, internal.datanode_addr from"},
+		"a silent replica": {func(h *health) { h.replicas[0].SeenAt = h.now.Add(-time.Minute) }, "warning replica_silent: a."},
 		"a silent, older replica": {func(h *health) {
 			h.replicas = append(h.replicas, admin.Replica{Name: "b", Version: "0", SeenAt: h.now.Add(-time.Hour)})
 		}, "warning replica_silent: b."},
@@ -631,7 +628,7 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	}
 	w.drain(w.Service)
 	s := w.replica()
-	s.o.Peers = func() []Peer { return []Peer{{Role: "executor"}} }
+	s.o.Peers = func() []Peer { return []Peer{{Role: "executor", Seen: true}} }
 	var err error
 	if s.o.Stream, err = audit.NewStreamer(w.Pool, w.ring, audit.StreamOptions{To: "stdout", Stdout: io.Discard}); err != nil {
 		t.Fatal(err)
@@ -645,6 +642,8 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	})
 	w.snaps.snap = &broken
 	w.snaps.mu.Unlock()
+	w.exec(`INSERT INTO iam.groups (id, name) VALUES ($1, 'operations')`, id(103))
+	w.exec(`INSERT INTO iam.left_out (group_id, user_id) VALUES ($1, $2)`, id(103), alice)
 	d, err := s.Dashboard(t.Context(), session(dave))
 	if err != nil {
 		t.Fatal(err)
@@ -653,7 +652,7 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	for _, n := range d.Notices {
 		codes = append(codes, n.Code)
 	}
-	if want := []string{"broken_roles", "peer_down", "keys_old", "database_unverified"}; !slices.Equal(codes, want) {
+	if want := []string{"broken_roles", "peer_down", "membership_left_out", "keys_old", "database_unverified"}; !slices.Equal(codes, want) {
 		t.Errorf("%+v, want %q", d.Notices, want)
 	}
 	raw, _ := json.Marshal(d.Notices)

@@ -39,6 +39,7 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/keys"
+	"example.com/gatehouse/internal/oauthas/grants"
 	"example.com/gatehouse/internal/ratelimit"
 	"example.com/gatehouse/internal/snapshot"
 )
@@ -50,6 +51,9 @@ const (
 	pageWait   = 20 * time.Second // for everything behind a page, the fetch of a document included
 	tokenWait  = 15 * time.Second
 	retryAfter = 5 * time.Second
+
+	// keysLife is how long a key still works that a client has taken out of its key set, on each replica.
+	keysLife = 5 * time.Minute
 )
 
 // Options is what Server needs. Everything after CrossSite may be left out.
@@ -69,6 +73,8 @@ type Options struct {
 	Metrics prometheus.Registerer
 	Now     func() time.Time
 	Log     *slog.Logger
+
+	keysLife time.Duration // for tests, which cannot wait for the real one
 }
 
 // Server is the authorization server. Its issuer is public_url.
@@ -81,8 +87,11 @@ type Server struct {
 	store    *store
 	figures  *figures
 	gate     *gate
+	crowd    crowd
 	metadata []byte
 	origins  httpx.Origins
+	// addresses are the rules for where a person is sent with a code.
+	addresses grants.Addresses
 }
 
 // New builds the server. It makes no request and asks no database.
@@ -95,6 +104,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
+	}
+	if o.keysLife == 0 {
+		o.keysLife = keysLife
 	}
 	resource, err := authn.NewResource(o.Config)
 	if err != nil {
@@ -113,7 +125,8 @@ func New(o Options) (*Server, error) {
 	}
 	s := &Server{
 		o: o, issuer: public.String(), host: public.Host, resource: resource.Address(), figures: newFigures(o.Metrics),
-		gate: newGate(o.Pool.Config().MaxConns),
+		gate:      newGate(o.Pool.Config().MaxConns),
+		addresses: grants.Addresses{Scheme: public.Scheme, Hosts: append([]string{public.Host}, o.Config.HTTP.AllowedHosts...)},
 		origins: httpx.Origins{
 			Allow: append([]string{o.Config.PublicURL}, o.Config.HTTP.AllowedOrigins...), Methods: []string{http.MethodPost},
 			Headers: []string{"authorization", "content-type", "mcp-protocol-version"}, Expose: []string{"Retry-After", "X-Request-Id"},
@@ -166,7 +179,7 @@ func (s *Server) newProvider() (*oauth2.Fosite, error) {
 		ProtectedResources:            []string{s.resource},
 		TokenEndpointAuthMethods:      []string{authNone, authKey, authBasic, authForm},
 
-		AuthorizeErrorRedirectPolicy:        approvedOnly{},
+		AuthorizeErrorRedirectPolicy:        approvedOnly{s.addresses},
 		AuthorizeErrorFieldResponseStrategy: errorPages{s},
 
 		// The guard of httpx is in the client that both use. A second one would only disagree with it.
@@ -189,17 +202,18 @@ func (s *Server) newProvider() (*oauth2.Fosite, error) {
 
 	// These try once. Only their type is needed, what they send goes through our own client with its guard.
 	documents, others := oauth2.NewSpecialUseAddressGuardedHTTPClient(), oauth2.NewSpecialUseAddressGuardedHTTPClient()
-	documents.HTTPClient, others.HTTPClient = minimumLife(s.o.Client, s.figures, s.o.Log), s.o.Client
-	fetcher := oauth2.NewDefaultJWKSFetcherStrategy(oauth2.JWKSFetcherWithHTTPClient(others))
+	documents.HTTPClient = rememberSilence(minimumLife(s.o.Client, s.figures, s.o.Log), nil)
+	others.HTTPClient = rememberSilence(s.o.Client, s.o.Log)
+	fetcher := patientKeys{oauth2.NewDefaultJWKSFetcherStrategy(oauth2.JWKSFetcherWithHTTPClient(others), oauth2.JKWKSFetcherWithDefaultTTL(s.o.keysLife)), s}
 	cfg.HTTPClient, cfg.JWKSFetcherStrategy = others, fetcher
 	resolver, err := cimd.NewResolver(cimd.Config{
 		Storage: s.store, HTTPClient: documents, ValidatorConfig: cfg, Scopes: allScopes, Filter: documentFilter{s.resource}, Policy: s.mayFetch,
-		Validators: []oauth2.ClientRegistrationValidator{localhostToo{rfc7591.NewLocalMetadataDocumentValidator(cfg)}},
+		Validators: []oauth2.ClientRegistrationValidator{localhostToo{rfc7591.NewLocalMetadataDocumentValidator(cfg)}, sameRules{s.addresses}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	cfg.ClientIDMetadataDocumentResolver = resolver
+	cfg.ClientIDMetadataDocumentResolver = patientResolver{resolver}
 	cfg.ClientIDMetadataDocumentHTTPClient = documents
 	cfg.ClientIDMetadataDocumentJWKSFetcherStrategy = fetcher
 	cfg.ClientIDMetadataDocumentReservedIdentifiers = []string{s.resource}

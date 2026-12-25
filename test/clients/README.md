@@ -10,10 +10,11 @@ STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # a tool that needs no argum
 ```
 
 1. An administrator signs in, makes the agent `assistant`, and approves the clients through the REST API.
-2. A client that nobody approved is refused, and the administrator finds it in the list of requests. A person who presses *Deny* gives nothing.
-3. All clients run side by side: they connect, list the tools, call `whoami`, wait until the access token has ended and call it again without the
+2. A client that nobody approved is refused, and the administrator finds it in the list of requests. A person who presses *Refuse* gives nothing.
+3. The official conformance suite runs its two scenarios for authorization servers: the metadata, and one whole authorization code flow.
+4. All clients run side by side: they connect, list the tools, call `whoami`, wait until the access token has ended and call it again without the
    person. With `STEP_UP_TOOL` they then call a tool that needs one more scope, and the person allows that too.
-4. The administrator blocks a client, and it is refused.
+5. The administrator blocks a client, and it is refused.
 
 `dist/clients-check/logs` has what each client printed, with everything that it sent to the authorization server except for secrets, and the log of the
 gateway. `CLIENTS_KEEP=1` leaves the stopped containers and the images.
@@ -25,9 +26,10 @@ gateway. `CLIENTS_KEEP=1` leaves the stopped containers and the images.
 | `golang` | Client with `github.com/modelcontextprotocol/go-sdk` in the version of `go.mod` |
 | `typescript` | Client with `@modelcontextprotocol/client` 2.6.0, and with `@modelcontextprotocol/sdk` 1.32.3 when `SDK=1` |
 | `python` | Client with `mcp` 2.4.1 |
-| `person` | A person with a browser: follows redirects, signs in, presses a button. It keeps the rules of browsers that decide whether a sign-in works: `form-action`, `SameSite` and `Sec-Fetch-Site` |
+| `person` | A person with a browser: follows redirects, signs in, presses a button. It keeps the rules of browsers that decide whether a sign-in works: `form-action`, `SameSite` and `Sec-Fetch-Site`. It runs no scripts, so the consent page asks it twice |
 | `browser` | The command that the clients open addresses with |
 | `approve` | The administrator |
+| [`../conformance/runner`](../conformance/runner) | The conformance suite. `authorization.sh` starts the scenarios that are used here |
 | `documents` | The web site where the clients describe themselves, and the proxy through which the gateway gets there |
 
 The gateway fetches the document of a client only from public addresses, so it cannot reach a site in a Compose network directly. Here it uses the

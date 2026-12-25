@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"uuid"
@@ -13,16 +14,18 @@ import (
 
 // Queue returns the calls that the caller can decide, the newest first and without their arguments: confirmations of their own calls, and
 // calls of others that wait for an approval in the projects for which the caller holds admin:approvals. Their own calls that somebody
-// else has to approve are never in it. Of f it uses Mode, Waiting, Before and Limit.
+// else has to approve are there only when Which of the filter asks for them, because they are nothing to decide. Of f it uses Which, Mode,
+// Waiting, Before and Limit.
 //
-// With the mode "approval" a caller who may approve nothing is refused. Without a mode they get their own confirmations.
+// With the mode "approval" a caller who may approve nothing is refused, unless they ask for their own calls. Without a mode they get their own
+// confirmations.
 func (s *Service) Queue(ctx context.Context, p *core.Principal, f approvals.Filter) (admin.Page[admin.Waiting], error) {
 	var page admin.Page[admin.Waiting]
 	if p == nil {
 		return page, core.Errorf(core.Unauthenticated, "authentication is required")
 	}
 	r, snap, err := s.approves(p)
-	if err != nil && (f.Mode == core.ConfirmApproval || !without(err)) {
+	if err != nil && (f.Mode == core.ConfirmApproval && f.Which == approvals.ToDecide || !without(err)) {
 		return page, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, askLimit)
@@ -60,7 +63,28 @@ func (s *Service) approves(p *core.Principal) (approvals.Reach, *snapshot.Snapsh
 func describe(snap *snapshot.Snapshot, r *approvals.Record) admin.Waiting {
 	w := admin.Waiting{Record: *r, ProjectName: named(r.Project, snap.Projects[r.Project].Name)}
 	w.UserName, w.AgentName = names(snap)(r.User, r.Agent)
+	w.DeciderName, _ = names(snap)(r.DecidedBy, uuid.UUID{})
+	w.ClientName = clientName(snap, r.Client)
 	return w
+}
+
+// clientName finds the name that an administrator gave a client. Several authorization servers can use the same id. Then it stays the id: the
+// name of another program would mislead whoever decides about a call.
+func clientName(snap *snapshot.Snapshot, id string) string {
+	if id == "" {
+		return ""
+	}
+	name := ""
+	for k, c := range snap.Clients {
+		if k.ClientID != id {
+			continue
+		}
+		if name != "" {
+			return id
+		}
+		name = c.Name
+	}
+	return cmp.Or(name, id)
 }
 
 func (s *Service) approver(p *core.Principal) approvals.Approver {
@@ -124,7 +148,10 @@ func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d
 		if r, err = s.o.Approvals.Decide(ctx, p, id, d, may); err != nil {
 			return nil, unavailable(err)
 		}
-		return nil, nil
+		// The call is deleted after some weeks. Whoever looks into a decision later has only this event.
+		return struct {
+			Comment string `json:"comment,omitempty"`
+		}{r.Comment}, nil
 	}); err != nil {
 		return nil, err
 	}

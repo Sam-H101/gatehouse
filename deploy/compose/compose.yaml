@@ -118,6 +118,7 @@ services:
       # The same port inside and outside, so that the public address also works from other containers.
       GATEHOUSE_PUBLIC_URL: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}
       GATEHOUSE_HTTP_LISTEN: ":${GATEHOUSE_PORT:-8443}"
+      GATEHOUSE_HTTP_ALLOWED_HOSTS: gatehouse.localhost:${GATEHOUSE_PORT_2:-8444} # the port of the second gateway
       GATEHOUSE_TELEMETRY_OTLP: ${GATEHOUSE_OTLP:-}
       SSL_CERT_DIR: /trust/mock-api # besides the usual authorities, which come from a file
     ports: ["127.0.0.1:${GATEHOUSE_PORT:-8443}:${GATEHOUSE_PORT:-8443}"]

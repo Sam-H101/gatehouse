@@ -18,6 +18,19 @@ func parse(t testing.TB, text string) []authz.Grant {
 	return grants
 }
 
+// String puts the parts of a card into one line. The page shows them in elements of their own.
+func (m meaning) String() string {
+	s := may + " "
+	if m.Deny {
+		s = mayNot + " "
+	}
+	s += m.What.String()
+	for _, t := range m.Terms {
+		s += "; " + t.String()
+	}
+	return s
+}
+
 func TestExplain(t *testing.T) {
 	for _, x := range []struct{ grant, want string }{
 		{`{"action":"tool:call","resource":"tool/files_read"}`, "Can use the tool “files_read”"},

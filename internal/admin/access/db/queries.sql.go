@@ -265,6 +265,70 @@ func (q *Queries) Bindings(ctx context.Context, arg BindingsParams) ([]BindingsR
 	return items, nil
 }
 
+const bindingsLost = `-- name: BindingsLost :many
+SELECT b.id, r.name AS role_name, b.user_id, b.group_id, b.agent_id, b.project_id, count(*) OVER () AS total,
+  (CASE WHEN b.expires_at IS NULL OR b.expires_at = 'infinity' THEN '0001-01-01 00:00:00+00' ELSE greatest(b.expires_at, '1970-01-01 00:00:00+00') END)::timestamptz AS expires_at
+FROM policy.bindings b JOIN policy.roles r ON r.id = b.role_id
+WHERE b.role_id = $1::uuid OR b.group_id = $2::uuid OR b.agent_id = $3::uuid
+  OR b.project_id = $4::uuid OR r.project_id = $4::uuid
+ORDER BY b.id LIMIT $5
+`
+
+type BindingsLostParams struct {
+	RoleID    *uuid.UUID
+	GroupID   *uuid.UUID
+	AgentID   *uuid.UUID
+	ProjectID *uuid.UUID
+	MaxRows   int32
+}
+
+type BindingsLostRow struct {
+	ID        uuid.UUID
+	RoleName  string
+	UserID    *uuid.UUID
+	GroupID   *uuid.UUID
+	AgentID   *uuid.UUID
+	ProjectID *uuid.UUID
+	Total     int64
+	ExpiresAt time.Time
+}
+
+// The bindings that go away with a role, a group, an agent or a project, for the audit log. total counts them all.
+func (q *Queries) BindingsLost(ctx context.Context, arg BindingsLostParams) ([]BindingsLostRow, error) {
+	rows, err := q.db.Query(ctx, bindingsLost,
+		arg.RoleID,
+		arg.GroupID,
+		arg.AgentID,
+		arg.ProjectID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BindingsLostRow{}
+	for rows.Next() {
+		var i BindingsLostRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RoleName,
+			&i.UserID,
+			&i.GroupID,
+			&i.AgentID,
+			&i.ProjectID,
+			&i.Total,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clientsOf = `-- name: ClientsOf :many
 SELECT id, client_id, name, issuer FROM oauth.clients WHERE agent_id = $1 ORDER BY lower(name), id LIMIT $2
 `
@@ -404,6 +468,33 @@ func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const forgetConsents = `-- name: ForgetConsents :execrows
+DELETE FROM oauth.consents WHERE client_id = ANY($1::text[]) OR agent_id = $2::uuid
+`
+
+type ForgetConsentsParams struct {
+	ClientIds []string
+	AgentID   uuid.UUID
+}
+
+// What people allowed the clients of an agent.
+func (q *Queries) ForgetConsents(ctx context.Context, arg ForgetConsentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetConsents, arg.ClientIds, arg.AgentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const forgetDocuments = `-- name: ForgetDocuments :exec
+DELETE FROM oauth.documents WHERE client_id = ANY($1::text[])
+`
+
+func (q *Queries) ForgetDocuments(ctx context.Context, clientIds []string) error {
+	_, err := q.db.Exec(ctx, forgetDocuments, clientIds)
+	return err
 }
 
 const given = `-- name: Given :many
@@ -774,6 +865,22 @@ func (q *Queries) IsAdministrator(ctx context.Context, arg IsAdministratorParams
 	return exists, err
 }
 
+const leaveOut = `-- name: LeaveOut :exec
+
+INSERT INTO iam.left_out (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type LeaveOutParams struct {
+	GroupID uuid.UUID
+	UserID  uuid.UUID
+}
+
+// ---- Sign-in ----
+func (q *Queries) LeaveOut(ctx context.Context, arg LeaveOutParams) error {
+	_, err := q.db.Exec(ctx, leaveOut, arg.GroupID, arg.UserID)
+	return err
+}
+
 const lockAgent = `-- name: LockAgent :one
 SELECT id, name, description, (status = 'active')::boolean AS active, headless, (tool_mode = 'discovery')::boolean AS discovery, revision
 FROM iam.agents WHERE slug = $1 FOR UPDATE
@@ -938,14 +1045,19 @@ func (q *Queries) LockRole(ctx context.Context, id uuid.UUID) (LockRoleRow, erro
 }
 
 const lockToken = `-- name: LockToken :one
-SELECT name, hint, agent_id, user_id, revoked_at FROM iam.api_tokens WHERE id = $1 FOR UPDATE
+SELECT t.name, t.hint, t.agent_id, a.slug AS agent_slug, a.name AS agent_name, t.user_id, coalesce(u.display_name, '')::text AS user_name, t.revoked_at
+FROM iam.api_tokens t JOIN iam.agents a ON a.id = t.agent_id LEFT JOIN iam.users u ON u.id = t.user_id
+WHERE t.id = $1 FOR UPDATE OF t
 `
 
 type LockTokenRow struct {
 	Name      string
 	Hint      string
 	AgentID   uuid.UUID
+	AgentSlug string
+	AgentName string
 	UserID    *uuid.UUID
+	UserName  string
 	RevokedAt *time.Time
 }
 
@@ -956,7 +1068,10 @@ func (q *Queries) LockToken(ctx context.Context, id uuid.UUID) (LockTokenRow, er
 		&i.Name,
 		&i.Hint,
 		&i.AgentID,
+		&i.AgentSlug,
+		&i.AgentName,
 		&i.UserID,
+		&i.UserName,
 		&i.RevokedAt,
 	)
 	return i, err
@@ -976,6 +1091,41 @@ func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (LockUserRow, erro
 	var i LockUserRow
 	err := row.Scan(&i.DisplayName, &i.Active)
 	return i, err
+}
+
+const membersLost = `-- name: MembersLost :many
+SELECT user_id, count(*) OVER () AS total FROM iam.memberships WHERE group_id = $1 ORDER BY user_id LIMIT $2
+`
+
+type MembersLostParams struct {
+	GroupID uuid.UUID
+	MaxRows int32
+}
+
+type MembersLostRow struct {
+	UserID uuid.UUID
+	Total  int64
+}
+
+// Who loses the roles of a group with it, for the audit log. total counts them all.
+func (q *Queries) MembersLost(ctx context.Context, arg MembersLostParams) ([]MembersLostRow, error) {
+	rows, err := q.db.Query(ctx, membersLost, arg.GroupID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MembersLostRow{}
+	for rows.Next() {
+		var i MembersLostRow
+		if err := rows.Scan(&i.UserID, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const membersOf = `-- name: MembersOf :many
@@ -1046,10 +1196,11 @@ func (q *Queries) OpenTokens(ctx context.Context, arg OpenTokensParams) (int64, 
 }
 
 const ownClientsOf = `-- name: OwnClientsOf :many
-SELECT client_id FROM oauth.clients WHERE agent_id = $1 AND issuer = ''
+SELECT client_id FROM oauth.clients WHERE agent_id = $1 AND issuer = '' ORDER BY client_id FOR UPDATE
 `
 
-// Those of the built-in authorization server, whose grants do not go away with the client.
+// Those of the built-in authorization server, whose grants do not go away with the client. Whoever changes a client locks it first and ends its
+// grants then, and so does this: in another order, the two would wait for each other.
 func (q *Queries) OwnClientsOf(ctx context.Context, agentID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, ownClientsOf, agentID)
 	if err != nil {
@@ -1554,6 +1705,50 @@ func (q *Queries) Roles(ctx context.Context, arg RolesParams) ([]RolesRow, error
 	return items, nil
 }
 
+const rolesLost = `-- name: RolesLost :many
+SELECT id, name, description, grants, count(*) OVER () AS total FROM policy.roles WHERE project_id = $1 ORDER BY name, id LIMIT $2
+`
+
+type RolesLostParams struct {
+	ProjectID *uuid.UUID
+	MaxRows   int32
+}
+
+type RolesLostRow struct {
+	ID          uuid.UUID
+	Name        string
+	Description string
+	Grants      json.RawMessage
+	Total       int64
+}
+
+// The roles that go away with a project, for the audit log. total counts them all.
+func (q *Queries) RolesLost(ctx context.Context, arg RolesLostParams) ([]RolesLostRow, error) {
+	rows, err := q.db.Query(ctx, rolesLost, arg.ProjectID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RolesLostRow{}
+	for rows.Next() {
+		var i RolesLostRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Grants,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sameBinding = `-- name: SameBinding :one
 SELECT b.id,
   (CASE WHEN b.expires_at IS NULL OR b.expires_at = 'infinity' THEN '0001-01-01 00:00:00+00' ELSE greatest(b.expires_at, '1970-01-01 00:00:00+00') END)::timestamptz AS expires_at
@@ -1714,6 +1909,50 @@ func (q *Queries) Tokens(ctx context.Context, arg TokensParams) ([]TokensRow, er
 	return items, nil
 }
 
+const tokensLost = `-- name: TokensLost :many
+SELECT id, name, user_id, count(*) OVER () AS total FROM iam.api_tokens
+WHERE agent_id = $1 AND revoked_at IS NULL AND expires_at > $2::timestamptz ORDER BY id LIMIT $3
+`
+
+type TokensLostParams struct {
+	AgentID uuid.UUID
+	Now     time.Time
+	MaxRows int32
+}
+
+type TokensLostRow struct {
+	ID     uuid.UUID
+	Name   string
+	UserID *uuid.UUID
+	Total  int64
+}
+
+// The tokens that end with an agent, for the audit log. total counts them all.
+func (q *Queries) TokensLost(ctx context.Context, arg TokensLostParams) ([]TokensLostRow, error) {
+	rows, err := q.db.Query(ctx, tokensLost, arg.AgentID, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TokensLostRow{}
+	for rows.Next() {
+		var i TokensLostRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.UserID,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateAgent = `-- name: UpdateAgent :exec
 UPDATE iam.agents SET name = $1, description = $2, status = CASE WHEN $3::boolean THEN 'active' ELSE 'disabled' END,
   headless = $4, tool_mode = CASE WHEN $5::boolean THEN 'discovery' ELSE 'direct' END, revision = revision + 1
@@ -1797,7 +2036,8 @@ func (q *Queries) UpdateRole(ctx context.Context, arg UpdateRoleParams) error {
 const users = `-- name: Users :many
 
 SELECT u.id, u.display_name, lower(u.display_name)::text AS sort_name, coalesce(u.email, '')::text AS email, (u.status = 'active')::boolean AS active, u.created_at,
-  coalesce((SELECT max(s.created_at) FROM iam.sessions s WHERE s.user_id = u.id), '0001-01-01 00:00:00+00')::timestamptz AS last_sign_in
+  coalesce(greatest((SELECT l.at FROM iam.last_sign_ins l WHERE l.user_id = u.id), (SELECT max(s.created_at) FROM iam.sessions s WHERE s.user_id = u.id)),
+    '0001-01-01 00:00:00+00')::timestamptz AS last_sign_in
 FROM iam.users u
 WHERE ($1::uuid IS NULL OR u.id = $1::uuid)
   AND ($2::text = '%' OR u.display_name ILIKE $2::text OR u.email ILIKE $2::text)
@@ -1824,6 +2064,7 @@ type UsersRow struct {
 }
 
 // ---- People ----
+// The sessions are asked as well because a replica of the version before notes no sign-in. The zero time: nobody knows.
 func (q *Queries) Users(ctx context.Context, arg UsersParams) ([]UsersRow, error) {
 	rows, err := q.db.Query(ctx, users,
 		arg.ID,

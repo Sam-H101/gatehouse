@@ -17,9 +17,17 @@ import (
 func TestMyConsents(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
-	v.get("/account/assistants").has(t, "You have not allowed any assistant")
+	const connect = `href="/account/connect"`
+	none := v.get("/account/assistants")
+	none.has(t, "You have not allowed any assistant", "Connect an assistant")
+	if n := strings.Count(main(none.body), connect); n != 2 {
+		t.Errorf("without an assistant, %d buttons lead to connecting one, and not one beside the title and one in the list", n)
+	}
 	fillConsents(t, a, admin.Ref{ID: alice})
 	got := v.get("/account/assistants")
+	if n := strings.Count(main(got.body), connect); n != 1 {
+		t.Errorf("%d buttons lead to connecting another assistant", n)
+	}
 	got.has(t, "Desk Assistant", "assistant.example", "Connected", "Not connected", "Connect, Read files, Change files", "Team helper", "No agent", "gone.example.net", "Not registered here any more", "https://old.example.com/mcp")
 	got.hasNot(t, `href="/agents/`) // people without a role cannot open it
 
@@ -59,7 +67,9 @@ func TestConsentsOfAPerson(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
 	path := ui.PersonConsentsPath(bob)
-	v.get(path).has(t, "No assistants", "Assistants of Bob Example", `href="/people/`+bob.String()+`"`)
+	none := v.get(path)
+	none.has(t, "No assistants", "Assistants of Bob Example", `href="/people/`+bob.String()+`"`)
+	none.hasNot(t, "Connect an assistant") // nobody can do that for somebody else
 	fillConsents(t, a, admin.Ref{ID: bob})
 	v.get(path).has(t, "Desk Assistant", `href="/agents/team-helper"`)
 	got := v.post(path+"/withdraw", "client_id", published, "resource", endpoint)
@@ -90,10 +100,13 @@ func TestConsentPage(t *testing.T) {
 	got.hasNot(t, "Allow this only if you have just started it yourself", "Run something", `<nav`, "New</")
 
 	// The same weight for both answers: nothing but the text and the value is different.
+	if n := strings.Count(got.body, "<noscript>"); n != 2 || strings.Count(got.body, "data-late disabled") != 2 {
+		t.Errorf("a button decides at once: %d", n)
+	}
 	page := strings.NewReplacer(`value="allow"`, "", `value="deny"`, "", ">Allow<", "><", ">Refuse<", "><").Replace(got.body)
 	_, page, _ = strings.Cut(page, `<div class="buttons even">`)
-	buttons := strings.SplitN(page, "</button>", 3)
-	if len(buttons) != 3 || strings.TrimSpace(buttons[0]) != strings.TrimSpace(buttons[1]) {
+	buttons := strings.SplitN(page, "</noscript>", 3)
+	if last, _, _ := strings.Cut(buttons[len(buttons)-1], "</div>"); len(buttons) != 3 || strings.Join(strings.Fields(buttons[0]), " ") != strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(buttons[1]), strings.TrimSpace(last))), " ") {
 		t.Errorf("the answers differ: %q", buttons)
 	}
 
@@ -113,13 +126,34 @@ func TestConsentPage(t *testing.T) {
 	}
 }
 
+// The page after the answer leads on by itself (oauthas sets the header for that). Its link is for browsers that wait before they open an app, so
+// it has to lead to a scheme of an app as well.
+func TestReturnPage(t *testing.T) {
+	a := newApp(t)
+	v := a.visitor(t)
+	for name, x := range map[string]struct{ to, want string }{
+		"web": {`https://assistant.example/cb?code=a&state="b"`, `href="https://assistant.example/cb?code=a&amp;state=&#34;b&#34;"`},
+		"app": {"com.example.pocket:/cb?code=a", `href="com.example.pocket:/cb?code=a"`},
+	} {
+		got := v.get(a.show("return-"+name, func(p oauthas.Pages, w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Refresh", "0; url="+x.to)
+			p.ShowReturn(w, r, oauthas.Return{Client: "Desk\u202e", To: x.to})
+		}))
+		got.has(t, x.want, `Desk\u202e`, "If nothing happens, go on by hand.")
+		got.hasNot(t, "<nav", "<form")
+		if got.status != http.StatusOK || got.header.Get("Refresh") != "0; url="+x.to || got.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v", name, got.status, got.header)
+		}
+	}
+}
+
 func TestConsentPageWarns(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
 	const warning = "Allow this only if you have just started it yourself"
 	v.get(a.consent("loopback", func(c *oauthas.Consent) { c.Local, c.RedirectHost = true, "127.0.0.1:49152" })).has(t, warning, "this computer", "127.0.0.1:49152")
 	v.get(a.consent("app", func(c *oauthas.Consent) { c.Local, c.RedirectHost, c.RedirectScheme = true, "", "com.example.app" })).has(t, warning, "com.example.app:", "an app on this device")
-	short := v.get(a.consent("short", func(c *oauthas.Consent) { c.Stays = 0 }))
+	short := v.get(a.consent("short", func(c *oauthas.Consent) { c.Stays, c.StaysNew = 0, false }))
 	short.has(t, "Do this for a short time only")
 	short.hasNot(t, "Stay connected")
 }
@@ -156,12 +190,19 @@ func fact(body, name string) string {
 func TestConsentPageShowsWhatIsNew(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
-	more := v.get(a.consent("more", func(c *oauthas.Consent) { c.Before, c.Scopes = true, scopes("mcp", "+code:run") }))
+	more := v.get(a.consent("more", func(c *oauthas.Consent) { c.Before, c.StaysNew, c.Scopes = true, false, scopes("mcp", "+code:run") }))
 	more.has(t, "It now wants more, and that is marked as new.")
 	if n := strings.Count(more.body, "New</"); n != 1 {
 		t.Errorf("%d things are marked as new\n%s", n, main(more.body))
 	}
-	v.get(a.consent("same", func(c *oauthas.Consent) { c.Before, c.Scopes = true, scopes("mcp") })).has(t, "Nothing is new.")
+	v.get(a.consent("same", func(c *oauthas.Consent) { c.Before, c.StaysNew, c.Scopes = true, false, scopes("mcp") })).has(t, "Nothing is new.")
+	// The rights are the same. New is that the assistant stays connected.
+	stays := v.get(a.consent("stays", func(c *oauthas.Consent) { c.Before, c.StaysNew, c.Scopes = true, true, scopes("mcp") }))
+	stays.has(t, "It now wants more, and that is marked as new.")
+	stays.hasNot(t, "Nothing is new.")
+	if _, line, _ := strings.Cut(stays.body, "Stay connected for up to 90 days, without asking you again"); strings.Count(stays.body, "New</") != 1 || !strings.Contains(line, "New</") {
+		t.Errorf("the lasting connection is not marked as new\n%s", main(stays.body))
+	}
 }
 
 // When it is not certain what the agent can do, the page says the rule and invents nothing.
@@ -181,6 +222,10 @@ func TestConsentPageWithoutTools(t *testing.T) {
 	unknown("another-agent", func(c *oauthas.Consent) { c.Agent = "Changed a moment ago" })
 	withTools(t, a, 0)
 	v.get(a.consent("nothing", nil)).has(t, "At the moment that is nothing")
+	withTools(t, a, 1)
+	v.get(a.consent("one", nil)).has(t, "At the moment 1 tool, which only reads")
+	withTools(t, a, 2)
+	v.get(a.consent("two", nil)).has(t, "At the moment 2 tools, of which 1 can change something")
 	withTools(t, a, 1100)
 	got := v.get(a.consent("many", nil))
 	got.has(t, "880 tools, of which 220 can change something", "20 more", "460 more")

@@ -38,7 +38,7 @@ func TestTheChecksFindFaults(t *testing.T) {
 		`</main></body></html>`
 	const body = `</head><body><main><h1>A page</h1>`
 	nothing := func(*Tab) {}
-	walk := func(b *Tab) { b.Walk() }
+	walk, unsaid := func(b *Tab) { b.Walk() }, func(b *Tab) { b.findings("here", "unsaid") }
 	axe := func(b *Tab) {
 		for _, x := range b.Axe() {
 			b.t.Errorf("%s", x)
@@ -64,7 +64,7 @@ func TestTheChecksFindFaults(t *testing.T) {
 		{"a picture that is not there", start + body + `<img alt="x" src="/nowhere.png">` + end, nothing, "/nowhere.png was answered with 404"},
 		{"a script that fails", start + `<script src="/throw.js" defer></script>` + body + end, nothing, "a script failed: Uncaught Error: broken"},
 		{"a word in the console", start + `<script src="/warn.js" defer></script>` + body + end, nothing, "the console has: \"careful\""},
-		{"a dialog of the browser", start + `<script src="/alert.js" defer></script>` + body + end, nothing, "a dialog of the browser: hello"},
+		{"a dialog of the browser", start + `<script src="/alert.js" defer></script>` + body + end, nothing, "a dialog of the browser: alert hello"},
 		{"a field without a label", start + body + `<input class="fine" type="text">` + end, axe, "label: "},
 		{"grey on white", start + body + `<p class="pale">Hard to read</p>` + end, axe, "color-contrast: "},
 		{"too wide", start + body + `<div class="broad">x</div>` + end, func(b *Tab) { b.findings("here", "wide") }, "too wide: the page is"},
@@ -72,6 +72,8 @@ func TestTheChecksFindFaults(t *testing.T) {
 			b.Show(Phone, false)
 			b.findings("here", "small")
 		}, "too small for a finger: "},
+		{"a name for screen readers only", start + body + `<label><span class="unseen">City</span><input class="fine" type="text"></label>` + end, unsaid, "nobody can see: the name of input “City”"},
+		{"a hint for screen readers only", start + body + `<label for="c">City</label><p id="h" class="unseen">Where you live</p><input class="fine" type="text" id="c" aria-describedby="h">` + end, unsaid, "nobody can see: “Where you live” about input#c “City”"},
 		{"a hidden focus", start + body + `<button class="bare">A button</button>` + end, walk, "does not show that it has the focus"},
 		{"something in the way", start + body + `<button class="fine">A button</button><div class="cover"></div>` + end, walk, "lies below"},
 		{"no name", start + body + `<button class="fine"></button>` + end, walk, "has no name"},
@@ -84,7 +86,7 @@ func TestTheChecksFindFaults(t *testing.T) {
 				files := map[string][2]string{
 					"/icon.svg": {"image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"/>`},
 					"/page.css": {"text/css", `.fine { min-width: 60px; min-height: 60px; display: inline-block; } :focus-visible { outline: 3px solid #00f; } .bare:focus-visible { outline: none; }
-.pale { color: #ccc; } .broad { width: 3000px; } .cover { position: fixed; inset: 0; }`},
+.pale { color: #ccc; } .broad { width: 3000px; } .cover { position: fixed; inset: 0; } .unseen { position: absolute; clip-path: inset(50%); }`},
 					"/throw.js": {"text/javascript", `throw new Error("broken");`},
 					"/warn.js":  {"text/javascript", `console.warn("careful");`},
 					"/alert.js": {"text/javascript", `alert("hello");`},

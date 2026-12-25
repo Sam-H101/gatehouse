@@ -40,11 +40,16 @@
     return answers(e, x, y) ? { x, y } : { error: `${describe(e)} lies below ${describe(document.elementFromPoint(x, y)) || "nothing"}` };
   };
 
+  const calm = () => !document.documentElement.matches(".script:not(.settled)"); // see app.js: it refuses what comes sooner
+
   switch (what) {
+    case "calm":
+      return calm() ? {} : { error: "nobody has had time to read the page yet" };
     case "click": {
       const { error, hit } = find("a[href], button, summary, input, select, textarea, [role=option]");
       if (error) return { error };
       if (hit.disabled) return { error: describe(hit) + " is disabled" };
+      if ((hit.type === "submit" && hit.form?.method === "post" || hit.matches("[data-late]")) && !calm()) return { error: "nobody has had time to read the page yet" };
       return steady(hit);
     }
     case "field": {
@@ -107,6 +112,25 @@
       const held = (e) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (/auto|scroll|clip|hidden/.test(getComputedStyle(p).overflowX)) return true; return false; };
       return { list: [`the page is ${over} px too wide`, ...[...document.body.querySelectorAll("*")]
         .filter((e) => shown(e) && e.getBoundingClientRect().right > innerWidth + 1 && !held(e)).slice(-4).map(describe)] };
+    }
+    case "unsaid": { // what only a screen reader gets to know about a field: how it is called, and what it is for
+      const bare = (e) => { for (let p = e; p; p = p.parentElement) if (getComputedStyle(p).clipPath === "inset(50%)") return false; return shown(e); };
+      const seen = (e) => { // its words, and not only the element: a label can lie around its field
+        const words = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+        while (words.nextNode()) if (plain(words.currentNode.data) && !words.currentNode.parentElement.closest("select, textarea, .optional") && bare(words.currentNode.parentElement)) return true;
+        return false;
+      };
+      const list = [];
+      for (const e of document.querySelectorAll("input:not([type=hidden]), select, textarea")) {
+        if (!shown(e) || e.closest("dialog:not(:modal)")) continue;
+        const many = e.closest("[data-many]"), above = many?.querySelector(many.dataset.many === "pairs" ? ".heads" : "legend");
+        if (![...e.labels, ...(above ? [above] : [])].some(seen)) list.push(`the name of ${describe(e)}`);
+        for (const id of (e.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)) {
+          const about = document.getElementById(id);
+          if (about && plain(about.textContent) && !seen(about)) list.push(`“${plain(about.textContent)}” about ${describe(e)}`);
+        }
+      }
+      return { list };
     }
     case "small": { // what a finger does not hit. A link in the middle of a text may be small.
       if (!matchMedia("(pointer: coarse)").matches) return { list: ["the browser does not say that it is used by touch"] };

@@ -5,10 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
-	"sync/atomic"
 	"time"
 	"uuid"
 
@@ -28,22 +28,25 @@ const (
 	perClient       = 600 // from one source
 	perClientBurst  = 150
 	registerASource = 60
-
-	placeWait     = 3 * time.Second
-	waitsForPlace = 50 // for each place
 )
+
+// pauseAgain is when a client may ask again whose agent is disabled.
+const pauseAgain = time.Minute
+
+// errPaused: the agent of the client is disabled. Everything that the client has works again when somebody enables it.
+var errPaused = errors.New("the agent is disabled")
 
 // token gives out access tokens, for a code, a refresh token or the credential of an agent on its own.
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	begun := time.Now()
 	defer func() { s.figures.seconds.Observe(time.Since(begun).Seconds()) }()
-	leave, ok := s.admit(w, r, "token")
+	p, ok := s.admit(w, r, "token")
 	if !ok {
 		return
 	}
-	defer leave()
+	defer p.leave()
 	// The work outlives the connection: a client that hangs up must not stop the revocation that follows a replay.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), tokenWait)
+	ctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(r.Context()), placeKey{}, p), tokenWait)
 	defer cancel()
 
 	ctx = because(ctx, eventReuse, "a code or refresh token was used twice")
@@ -68,6 +71,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := s.provider.NewAccessResponse(ctx, ar)
+	if errors.Is(err, errReplaced) {
+		err = oauth2.ErrInvalidClient.WithHint("The client was changed at this very moment.").WithWrap(err)
+	}
+	err = temporary(err)
 	done(err)
 	if err != nil {
 		s.refuseToken(ctx, w, r, ar, err)
@@ -112,7 +119,7 @@ func (s *Server) forAgent(ctx context.Context, ar oauth2.AccessRequester) (done 
 		ar.GrantScope(scope)
 	}
 	ar.GrantResource(s.resource)
-	return s.beginGrant(ctx, ar, sess, scopes)
+	return s.beginGrant(ctx, ar, st, sess, scopes)
 }
 
 // forPerson looks again at everything that a grant rests on, and ends the grant when a part is gone.
@@ -131,8 +138,12 @@ func (s *Server) forPerson(ctx context.Context, ar oauth2.AccessRequester, refre
 		}
 		return nil, oauth2.ErrInvalidGrant.WithHint(sentence(why))
 	}
+	if st.paused() {
+		// Not invalid_grant: the client would throw away what works again tomorrow.
+		return nil, oauth2.ErrTemporarilyUnavailable.WithHint("The agent of this client is disabled at the moment.").WithWrap(errPaused)
+	}
 	if !refresh {
-		return s.beginGrant(ctx, ar, sess, ar.GetGrantedScopes())
+		return s.beginGrant(ctx, ar, st, sess, st.GrantScopes) // the library puts them into the request later
 	}
 	// This token only: the refresh token keeps what the person has agreed to, so that a right that comes back needs no new consent.
 	scopes, err := s.cut(ar.GetGrantedScopes(), st, sess.User)
@@ -159,15 +170,15 @@ func (s *Server) forPerson(ctx context.Context, ar oauth2.AccessRequester, refre
 		}
 		e := s.event(ctx, eventRefresh)
 		e.User, e.Agent = sess.User, sess.Agent
-		s.log(ctx, e, detail{Client: ar.GetClient().GetID(), Grant: ar.GetID(), Scopes: scopes})
+		s.log(ctx, e, detail{Client: ar.GetClient().GetID(), Name: st.Name, Grant: ar.GetID(), Scopes: scopes})
 	}, nil
 }
 
 // beginGrant writes that a client is about to get its first token. Without that line it gets none.
-func (s *Server) beginGrant(ctx context.Context, ar oauth2.AccessRequester, sess *session, scopes []string) (done func(error), err error) {
+func (s *Server) beginGrant(ctx context.Context, ar oauth2.AccessRequester, st *standing, sess *session, scopes []string) (done func(error), err error) {
 	e := s.event(ctx, eventCreate)
 	e.User, e.Agent = sess.User, sess.Agent
-	if err := s.begin(ctx, &e, detail{Client: ar.GetClient().GetID(), Grant: ar.GetID(), Scopes: scopes}); err != nil {
+	if err := s.begin(ctx, &e, detail{Client: ar.GetClient().GetID(), Name: st.Name, Grant: ar.GetID(), Scopes: scopes}); err != nil {
 		return nil, oauth2.ErrTemporarilyUnavailable.WithWrap(err)
 	}
 	return func(err error) {
@@ -182,14 +193,20 @@ func (s *Server) beginGrant(ctx context.Context, ar oauth2.AccessRequester, sess
 // refuseToken answers with an error and notes it. The log gets the error code and the hint and never the debug text, which can quote what was
 // sent.
 func (s *Server) refuseToken(ctx context.Context, w http.ResponseWriter, r *http.Request, ar oauth2.AccessRequester, err error) {
+	err = temporary(err)
 	rfc := oauth2.ErrorToRFC6749Error(err)
 	client := claimedClient(r)
-	if rfc.CodeField >= http.StatusInternalServerError {
+	outcome, again := rfc.ErrorField, retryAfter
+	paused := errors.Is(err, errPaused)
+	if paused {
+		outcome, again = string(AgentDisabled), pauseAgain
+	}
+	if rfc.CodeField >= http.StatusInternalServerError && !paused && !errors.Is(err, errHost) {
 		s.o.Log.ErrorContext(ctx, "the token endpoint could not answer", "client_id", client, "reason", rfc.ErrorField, "error", causeOf(rfc))
 	} else if s.mayNote(ctx, httpx.ClientAddr(ctx)) {
-		s.o.Log.InfoContext(ctx, "token request refused", "client_id", client, "reason", rfc.ErrorField, "hint", short(rfc.HintField))
+		s.o.Log.InfoContext(ctx, "token request refused", "client_id", client, "reason", outcome, "hint", short(rfc.HintField))
 		e := s.event(ctx, eventRefuse)
-		e.Decision, e.Status, e.Reason = audit.Deny, audit.Refused, rfc.ErrorField
+		e.Decision, e.Status, e.Reason = audit.Deny, audit.Refused, outcome
 		if ar != nil {
 			if sess, err := sessionOf(ar); err == nil {
 				e.User, e.Agent = sess.User, sess.Agent
@@ -197,9 +214,12 @@ func (s *Server) refuseToken(ctx context.Context, w http.ResponseWriter, r *http
 		}
 		s.log(ctx, e, detail{Client: client, Endpoint: "token"})
 	}
-	s.figures.answered("token", rfc.ErrorField)
+	if paused {
+		outcome = "blocked"
+	}
+	s.figures.answered("token", outcome)
 	if rfc.CodeField == http.StatusServiceUnavailable {
-		w.Header().Set("Retry-After", httpx.RetryAfter(retryAfter))
+		w.Header().Set("Retry-After", httpx.RetryAfter(again))
 	}
 	s.provider.WriteAccessError(ctx, w, ar, err)
 }
@@ -214,20 +234,23 @@ func causeOf(rfc *oauth2.RFC6749Error) string {
 
 // revoke ends the grant of a token (RFC 7009). The whole grant, whichever of its tokens is named.
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
-	leave, ok := s.admit(w, r, "revoke")
+	p, ok := s.admit(w, r, "revoke")
 	if !ok {
 		return
 	}
-	defer leave()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), tokenWait)
+	defer p.leave()
+	ctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(r.Context()), placeKey{}, p), tokenWait)
 	defer cancel()
 	ctx = because(ctx, eventRevoke, "revoked by the client")
-	err := s.provider.NewRevocationRequest(ctx, r.WithContext(ctx))
+	err := temporary(s.provider.NewRevocationRequest(ctx, r.WithContext(ctx)))
 	outcome := "ok"
 	if err != nil {
 		rfc := oauth2.ErrorToRFC6749Error(err)
 		outcome = rfc.ErrorField
-		if rfc.CodeField >= http.StatusInternalServerError {
+		if rfc.CodeField == http.StatusServiceUnavailable {
+			w.Header().Set("Retry-After", httpx.RetryAfter(retryAfter))
+		}
+		if rfc.CodeField >= http.StatusInternalServerError && !errors.Is(err, errHost) {
 			s.o.Log.ErrorContext(ctx, "the revocation endpoint could not answer", "client_id", claimedClient(r), "error", causeOf(rfc))
 		} else if s.mayNote(ctx, httpx.ClientAddr(ctx)) {
 			s.o.Log.InfoContext(ctx, "revocation request refused", "client_id", claimedClient(r), "reason", outcome, "hint", short(rfc.HintField))
@@ -237,13 +260,13 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	s.provider.WriteRevocationResponse(ctx, w, err)
 }
 
-// ---- Who may ask, and how many at a time ----
+// ---- Who may ask ----
 
 // admit does what both endpoints for clients begin with. It is false when it has answered.
-func (s *Server) admit(w http.ResponseWriter, r *http.Request, endpoint string) (leave func(), ok bool) {
+func (s *Server) admit(w http.ResponseWriter, r *http.Request, endpoint string) (p *place, ok bool) {
 	noStore(w)
 	source := ratelimit.AddrKey(httpx.ClientAddr(r.Context()))
-	refuse := func(err error) (func(), bool) {
+	refuse := func(err error) (*place, bool) {
 		s.refuseEarly(w, r, endpoint, err)
 		return nil, false
 	}
@@ -269,10 +292,10 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, endpoint string) 
 	if err := s.limit(r.Context(), ratelimit.Rate{Key: client, PerMinute: perClient, Burst: perClientBurst}); err != nil {
 		return refuse(err)
 	}
-	if leave, ok = s.gate.enter(r.Context()); !ok {
+	if p = (&place{gate: s.gate}); !p.enter(r.Context()) {
 		return refuse(unavailable("too many requests at the same time", nil))
 	}
-	return leave, true
+	return p, true
 }
 
 func (s *Server) limit(ctx context.Context, rate ratelimit.Rate) error {
@@ -330,40 +353,4 @@ func answer(w http.ResponseWriter, status int, code, description string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(b)
-}
-
-// gate lets a limited number of token requests work at the same time. Each needs a connection to the database for as long as it works, and a
-// second one for the revocation after a replay. Without a limit, a crowd of clients that come back after an outage would take all
-// connections from the calls of people, and requests that hold one while they wait for the other would block each other.
-type gate struct {
-	places  chan struct{}
-	waiting atomic.Int64
-	wait    time.Duration
-}
-
-func newGate(connections int32) *gate {
-	return &gate{places: make(chan struct{}, max(connections/4, 1)), wait: placeWait}
-}
-
-// enter waits a moment for a place. It is false when too many others wait, when it takes too long, and when the client has gone.
-func (g *gate) enter(ctx context.Context) (leave func(), ok bool) {
-	leave = func() { <-g.places }
-	select {
-	case g.places <- struct{}{}:
-		return leave, true
-	default:
-	}
-	defer g.waiting.Add(-1)
-	if g.waiting.Add(1) > int64(cap(g.places))*waitsForPlace {
-		return nil, false
-	}
-	t := time.NewTimer(g.wait)
-	defer t.Stop()
-	select {
-	case g.places <- struct{}{}:
-		return leave, true
-	case <-t.C:
-	case <-ctx.Done():
-	}
-	return nil, false
 }

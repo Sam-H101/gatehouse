@@ -49,7 +49,17 @@ func (f Field) id() string {
 	return fieldID(f.Name)
 }
 
-func (f Field) fault(ctx context.Context) string { return sceneOf(ctx).faults.For(f.Name) }
+func (f Field) fault(ctx context.Context) string {
+	s := sceneOf(ctx)
+	if s.labels != nil {
+		s.labels[f.Name] = f.Label
+	}
+	x := Fault{f.Name, s.faults.For(f.Name)}
+	if strings.HasPrefix(x.Text, heading(f.Name)+": ") {
+		return x.at(f.Label)
+	}
+	return x.Text
+}
 
 // about is the aria-describedby of a field.
 func (f Field) about(ctx context.Context) string {

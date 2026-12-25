@@ -45,7 +45,7 @@ func (s *Screens) myConsents(w http.ResponseWriter, r *http.Request, p *core.Pri
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "My assistants", Lead: "Programs that you have allowed to act for you.",
+		Title: "My assistants", Lead: "Programs that you have allowed to act for you.", Actions: consentsActions(),
 		Body: consentList(allowed{list: list, path: ui.ConsentsPath, own: true, endpoint: s.Endpoint}),
 	})
 }

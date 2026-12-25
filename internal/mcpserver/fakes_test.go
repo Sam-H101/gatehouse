@@ -344,6 +344,15 @@ func (w *world) Withdraw(_ context.Context, p *core.Principal, id uuid.UUID) err
 	return nil
 }
 
+func (w *world) Refusal(_ context.Context, p *core.Principal, id uuid.UUID) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if x := w.rows[id]; x == nil || x.who != p.Key() || x.status != approvals.Denied {
+		return core.Missing("call")
+	}
+	return core.Errorf(core.Forbidden, "a person denied this call. They wrote: not on a Friday").Because(approvals.ErrDenied)
+}
+
 func (w *world) decide(id uuid.UUID, st approvals.Status) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

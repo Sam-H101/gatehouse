@@ -54,7 +54,8 @@ type world struct {
 	tokens    []admin.Token
 	consents  []admin.Consent
 	sessions  []admin.Session
-	agents    []admin.Ref
+	agents    []admin.MyAgent
+	leftOut   []admin.Ref // projects that are missing in the log
 	waiting   []admin.Waiting
 	tools     []admin.Tool
 	events    []admin.AuditEvent
@@ -166,7 +167,7 @@ func (w *world) MyTokens(_ context.Context, _ *core.Principal, f admin.TokenFilt
 	return out, nil
 }
 
-func (w *world) AgentsForMe(context.Context, *core.Principal) ([]admin.Ref, error) {
+func (w *world) AgentsForMe(context.Context, *core.Principal) ([]admin.MyAgent, error) {
 	done, err := w.enter("AgentsForMe")
 	if err != nil {
 		return nil, err
@@ -199,7 +200,7 @@ func (w *world) CreateMyToken(_ context.Context, _ *core.Principal, n admin.NewT
 	}
 	for _, a := range w.agents {
 		if a.ID == n.Agent {
-			t.Agent = a
+			t.Agent, t.Tools = a.Ref, new(a.Tools)
 		}
 	}
 	if t.Agent.Name == "" {
@@ -243,9 +244,10 @@ func (w *world) Queue(_ context.Context, p *core.Principal, f approvals.Filter) 
 	}
 	defer done()
 	for _, x := range w.waiting {
-		mine := x.User == p.UserID && x.Mode == core.ConfirmUser
-		if !mine && (!slices.Contains(w.may, core.AdminApprovals) || x.User == p.UserID) || f.Waiting && x.Status != approvals.Pending ||
-			f.Before != (uuid.UUID{}) && x.ID.String() >= f.Before.String() {
+		asked := x.User == p.UserID && x.Mode == core.ConfirmApproval
+		decides := x.User == p.UserID && x.Mode == core.ConfirmUser || x.User != p.UserID && slices.Contains(w.may, core.AdminApprovals)
+		listed := asked && f.Which != approvals.ToDecide || decides && f.Which != approvals.Asked
+		if !listed || f.Waiting && x.Status != approvals.Pending || f.Before != (uuid.UUID{}) && x.ID.String() >= f.Before.String() {
 			continue
 		}
 		if len(out.Items) == f.Limit {
@@ -328,7 +330,7 @@ func (w *world) Settings(context.Context, *core.Principal) ([]config.Setting, er
 }
 
 func (w *world) Keys(context.Context, *core.Principal) ([]admin.Key, error) {
-	done, err := w.enter("Keys", core.AdminRead)
+	done, err := w.enter("Keys", core.AdminRead, core.AdminMaintenance)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +417,8 @@ func (w *world) Tool(_ context.Context, _ *core.Principal, name string) (*admin.
 func fits(e *admin.AuditEvent, f *audit.Filter) bool {
 	return (f.From.IsZero() || !e.LoggedAt.Before(f.From)) && (f.To.IsZero() || e.LoggedAt.Before(f.To)) && (f.User == uuid.UUID{} || e.User == f.User) &&
 		(f.Agent == uuid.UUID{} || e.Agent == f.Agent) && (f.Project == uuid.UUID{} || e.Project == f.Project) && (f.Request == uuid.UUID{} || e.RequestID == f.Request) &&
-		(f.Tool == "" || e.Tool == f.Tool) && (f.Action == "" || e.Action == f.Action) && (f.Status == "" || e.Status == f.Status)
+		(f.Tool == "" || e.Tool == f.Tool) && (f.Action == "" || e.Action == f.Action) && (f.Status == "" || e.Status == f.Status) &&
+		(!f.Once || e.Status != audit.Started || e.Open)
 }
 
 func (w *world) Events(_ context.Context, _ *core.Principal, f audit.Filter, l admin.Listing) (out admin.Page[admin.AuditEvent], err error) {
@@ -438,6 +441,15 @@ func (w *world) Events(_ context.Context, _ *core.Principal, f audit.Filter, l a
 		}
 	}
 	return out, nil
+}
+
+func (w *world) LeftOut(context.Context, *core.Principal) ([]admin.Ref, error) {
+	done, err := w.enter("LeftOut", core.AuditRead)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return slices.Clone(w.leftOut), nil
 }
 
 func (w *world) Follow(_ context.Context, _ *core.Principal, f audit.Filter, l admin.Listing) (out admin.Page[admin.AuditEvent], err error) {
@@ -569,7 +581,7 @@ func newApp(t testing.TB, w *world, change ...func(*ops.Options)) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := ops.Options{UI: pages, Audit: w, Decisions: w, System: w, Account: w, Endpoint: endpoint, Consents: w, People: w, OAuth: true, Now: w.now}
+	o := ops.Options{UI: pages, Audit: w, Decisions: w, System: w, Account: w, Endpoint: endpoint, TokenMax: 365 * 24 * time.Hour, Consents: w, People: w, OAuth: true, Now: w.now}
 	for _, f := range change {
 		f(&o)
 	}
@@ -663,11 +675,11 @@ func newWorld(now time.Time) *world {
 		w.tools = append(w.tools, t)
 		w.me.Tools = append(w.me.Tools, x.name)
 	}
-	w.agents = []admin.Ref{{ID: helper, Slug: "helper", Name: "Helper"}, {ID: night, Slug: "night-build", Name: "Night build"}}
+	w.agents = []admin.MyAgent{{Ref: admin.Ref{ID: helper, Slug: "helper", Name: "Helper"}, Tools: 9}, {Ref: admin.Ref{ID: night, Slug: "night-build", Name: "Night build"}}}
 	w.tokens = []admin.Token{
-		{ID: id(51), Name: "Laptop", Hint: "a7Qx", Agent: w.agents[0], Scopes: []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeRepoRead}, CreatedAt: now.Add(-30 * day), ExpiresAt: now.Add(60 * day), UsedAt: now.Add(-4 * time.Minute), UsedFrom: netip.MustParseAddr("192.0.2.17")},
-		{ID: id(52), Name: "Build server of the documentation team with a long name", Hint: "9fKe", Agent: w.agents[1], Scopes: []string{core.ScopeMCP}, Networks: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:12::/48")}, CreatedAt: now.Add(-80 * day), ExpiresAt: now.Add(5 * day)},
-		{ID: id(53), Name: "First try", Hint: "Zz01", Agent: w.agents[0], Scopes: []string{core.ScopeMCP}, CreatedAt: now.Add(-90 * day), ExpiresAt: now.Add(10 * day), RevokedAt: now.Add(-89 * day)},
+		{ID: id(51), Name: "Laptop", Hint: "a7Qx", Agent: w.agents[0].Ref, Tools: new(7), Scopes: []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeRepoRead}, CreatedAt: now.Add(-30 * day), ExpiresAt: now.Add(60 * day), UsedAt: now.Add(-4 * time.Minute), UsedFrom: netip.MustParseAddr("192.0.2.17")},
+		{ID: id(52), Name: "Build server of the documentation team with a long name", Hint: "9fKe", Agent: w.agents[1].Ref, Tools: new(0), Scopes: []string{core.ScopeMCP}, Networks: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8:12::/48")}, CreatedAt: now.Add(-80 * day), ExpiresAt: now.Add(5 * day)},
+		{ID: id(53), Name: "First try", Hint: "Zz01", Agent: w.agents[0].Ref, Scopes: []string{core.ScopeMCP}, CreatedAt: now.Add(-90 * day), ExpiresAt: now.Add(10 * day), RevokedAt: now.Add(-89 * day)},
 	}
 	w.sessions = []admin.Session{
 		{ID: id(32), Issuer: "https://login.example.com", CreatedAt: now.Add(-20 * time.Hour), SeenAt: now.Add(-3 * time.Hour), ExpiresAt: now.Add(4 * time.Hour), SourceIP: netip.MustParseAddr("2001:db8::7:42"), UserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"},
@@ -678,10 +690,12 @@ func newWorld(now time.Time) *world {
 			ID: id(100 + n), Mode: mode, Status: status, User: user, Agent: helper, Tool: tool, Args: json.RawMessage(args), CreatedAt: now.Add(-ago), ExpiresAt: now.Add(15*time.Minute - ago),
 		}}
 		if status != approvals.Pending {
-			x.DecidedAt, x.DecidedBy = now.Add(-ago/2), alice
+			x.DecidedAt, x.DecidedBy, x.DeciderName = now.Add(-ago/2), alice, "Alice Example"
 		}
 		if user == (uuid.UUID{}) {
 			x.AgentName, x.Agent, x.Project, x.ProjectName = "Night build", night, docs, "Handbook"
+		} else if n != 6 { // that one came with an API token
+			x.Client, x.ClientName = "https://app.example.com/client.json", "Desk Assistant"
 		}
 		w.waiting = append(w.waiting, x)
 	}
@@ -701,7 +715,7 @@ func newWorld(now time.Time) *world {
 		if i < 5 {
 			n = int64(i * 9)
 		}
-		h := admin.Hour{Start: first.Add(time.Duration(i) * time.Hour), Calls: n + n/14, Denied: n / 14}
+		h := admin.Hour{Start: first.Add(time.Duration(i) * time.Hour), Calls: n + n/14, Denied: n/14 - n/40, Refused: n / 40}
 		if i%6 == 5 {
 			h.Failed = int64(1 + i)
 			h.Calls += h.Failed

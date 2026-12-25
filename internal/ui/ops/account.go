@@ -77,25 +77,17 @@ func (s *Screens) welcome(w http.ResponseWriter, r *http.Request, p *core.Princi
 		return err
 	}
 	v.Waiting, v.More = len(waiting.Items), waiting.Next != ""
-	tokens, err := s.o.Account.MyTokens(ctx, p, admin.TokenFilter{Listing: admin.Listing{Limit: 1}})
-	if err != nil {
+	if v.Connected, err = s.connected(ctx, p); err != nil {
 		return err
 	}
-	v.Connected = len(tokens.Items) > 0
-	if !v.Connected && s.o.Consents != nil {
-		given, err := s.o.Consents.MyConsents(ctx, p)
-		if err != nil {
-			return err
-		}
-		v.Connected = slices.ContainsFunc(given, func(c admin.Consent) bool { return c.Live > 0 })
-	}
-	return s.ui.Show(w, r, ui.View{Title: "Welcome to Gatehouse", Lead: "Assistants use tools here in your name, within the rights that you and they have.", Body: welcomePage(v)})
+	return s.ui.Show(w, r, ui.View{Title: "Welcome to Gatehouse", Lead: "Assistants use tools here in your name, and never have more rights than you.", Body: welcomePage(v)})
 }
 
 // waitingAtOnce bounds the count on the start page.
 const waitingAtOnce = 50
 
-// duty is something that somebody may do here besides using tools, in words, with the page for it.
+// duty is something that somebody may do here besides using tools, in words, with the page for it. A right that no page serves is not in
+// the list: it would send people looking for one.
 type duty struct{ Text, Path string }
 
 // duties follow the order of core.Actions.
@@ -104,22 +96,13 @@ func duties(may []string) []duty {
 		action core.Action
 		duty
 	}{
-		{core.WorkspaceRead, duty{"Read files in workspaces", ""}},
-		{core.WorkspaceWrite, duty{"Change files in workspaces", ""}},
-		{core.RepoRead, duty{"Read repositories", ""}},
-		{core.CodeRead, duty{"Read stored code", ""}},
-		{core.CodeWrite, duty{"Write stored code and submit it for review", ""}},
-		{core.CodeReview, duty{"Review stored code", ""}},
-		{core.CodePublish, duty{"Publish and withdraw stored code", ""}},
 		{core.AuditRead, duty{"Read the audit log", ui.AuditPath}},
 		{core.AdminRead, duty{"See how everything is set up", ui.SystemPath}},
 		{core.AdminAccess, duty{"Manage people, groups, agents and roles", ui.PeoplePath}},
 		{core.AdminClients, duty{"Manage the clients that connect", ui.ClientsPath}},
 		{core.AdminTokens, duty{"Manage the API tokens of others", ui.TokensPath}},
-		{core.AdminTools, duty{"Set up workspaces, repositories and connectors", ""}},
 		{core.AdminApprovals, duty{"Decide about calls that wait for an approval", ui.ApprovalsPath}},
-		{core.AdminSettings, duty{"Change settings", ""}},
-		{core.AdminMaintenance, duty{"Replace signing keys and check the audit log", ui.SystemPath}},
+		{core.AdminMaintenance, duty{"Replace signing keys and check the audit log", keysPath}},
 	}
 	var out []duty
 	for _, d := range all {
@@ -132,7 +115,7 @@ func duties(may []string) []duty {
 
 // roleWords say what the built-in roles are for. A role that somebody made here has only its name.
 var roleWords = map[string]string{
-	"administrator": "Everything, including people, roles and settings.",
+	"administrator": "Everything, including people, groups, agents and roles.",
 	"auditor":       "Reads the audit log and the configuration, and changes nothing.",
 	"member":        "Signs in and manages their own tokens and consents. Gives no tool.",
 	"connect":       "Lets an assistant connect and ask who it is. Gives no other tool.",
@@ -149,7 +132,7 @@ func (s *Screens) tokens(w http.ResponseWriter, r *http.Request, p *core.Princip
 	}
 	return s.ui.Show(w, r, ui.View{
 		Title: "My API tokens", Lead: "With an API token, a program acts for you without a sign-in in the browser.", Crumbs: mine,
-		Actions: ui.ActionLink("New token", newTokenPath, "plus", true), Body: tokensPage(page, f.Dead, ui.Pages(r, page.Next)),
+		Actions: ui.ActionLink("New token", ui.MyNewTokenPath, "plus", true), Body: tokensPage(page, f.Dead, ui.Pages(r, page.Next)),
 	})
 }
 
@@ -195,27 +178,6 @@ type tokenForm struct {
 	Networks []string  `form:"networks"`
 }
 
-// until is the choice of a date instead of a length of time.
-const until = "until"
-
-var lives = []struct {
-	name, text string
-	span       time.Duration
-}{
-	{"week", "7 days", 7 * 24 * time.Hour},
-	{"month", "30 days", 30 * 24 * time.Hour},
-	{"quarter", "90 days", 90 * 24 * time.Hour},
-	{"year", "1 year", 365 * 24 * time.Hour},
-}
-
-func (f *tokenForm) lives() []ui.Option {
-	var out []ui.Option
-	for _, l := range lives {
-		out = append(out, ui.Option{Value: l.name, Text: l.text})
-	}
-	return append(out, ui.Option{Value: until, Text: "Until a date", Opens: true})
-}
-
 // request checks what is missing and what only the form can get wrong, all of it at once. The service checks the rest.
 func (f *tokenForm) request() (n admin.NewToken, faults ui.Faults) {
 	n = admin.NewToken{Name: f.Name, Agent: f.Agent, Scopes: f.Scopes}
@@ -223,24 +185,17 @@ func (f *tokenForm) request() (n admin.NewToken, faults ui.Faults) {
 		faults = append(faults, ui.Fault{Field: "name", Text: "Enter a name."})
 	}
 	if f.Agent == (uuid.UUID{}) {
-		faults = append(faults, ui.Fault{Field: "agent", Text: "Choose an assistant."})
+		faults = append(faults, ui.Fault{Field: "agent", Text: "Choose an agent."})
 	}
 	if len(f.Scopes) == 0 {
 		faults = append(faults, ui.Fault{Field: "scopes", Text: "Choose at least one thing that it may do."})
 	}
-	if f.Life == until {
+	if f.Life == ui.UntilDate {
 		if n.Expires = f.Expires; f.Expires.IsZero() {
 			faults = append(faults, ui.Fault{Field: "expires_at", Text: "Enter the day on which the token ends."})
 		}
-	} else {
-		for _, l := range lives {
-			if l.name == f.Life {
-				n.Life = l.span
-			}
-		}
-		if n.Life == 0 {
-			faults = append(faults, ui.Fault{Field: "life", Text: "Choose how long the token works."})
-		}
+	} else if n.Life = ui.LifeOf(f.Life); n.Life == 0 {
+		faults = append(faults, ui.Fault{Field: "life", Text: "Choose how long the token works."})
 	}
 	for _, text := range f.Networks {
 		network, ok := networkOf(text)
@@ -266,7 +221,11 @@ func networkOf(text string) (netip.Prefix, bool) {
 }
 
 func (s *Screens) newToken(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	v, err := s.tokenView(r.Context(), p, &tokenForm{Scopes: []string{core.ScopeMCP}, Life: "quarter"})
+	f := tokenForm{Scopes: []string{core.ScopeMCP}, Life: ui.UsualLife(s.o.TokenMax)}
+	if id, err := uuid.Parse(r.URL.Query().Get("agent")); err == nil { // from the page of an agent
+		f.Agent = id
+	}
+	v, err := s.tokenView(r.Context(), p, &f)
 	if err != nil {
 		return err
 	}
@@ -287,8 +246,8 @@ func (s *Screens) tokenView(ctx context.Context, p *core.Principal, f *tokenForm
 		scopes = core.TokenScopes // the service refuses the scope "admin" for everybody else
 	}
 	return ui.View{
-		Title: "New API token", Lead: "It can do what you and the assistant may both do, and never more.", Crumbs: append(slices.Clone(mine), ui.Link{Text: "My API tokens", Path: ui.MyTokensPath}),
-		In: ui.AccountPath, Body: newTokenPage(f, agents, scopes),
+		Title: "New API token", Lead: "With it, a program can do what you and the agent may both do, and never more.", Crumbs: append(slices.Clone(mine), ui.Link{Text: "My API tokens", Path: ui.MyTokensPath}),
+		In: ui.AccountPath, Body: newTokenPage(f, agents, scopes, ui.LifeOptions(s.o.TokenMax)),
 	}, nil
 }
 
@@ -411,10 +370,14 @@ func browserOf(agent string) string {
 
 // ---- Connecting ----
 
-func (s *Screens) connect(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
+func (s *Screens) connect(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
+	agents, err := s.o.Account.AgentsForMe(r.Context(), p)
+	if err != nil {
+		return err
+	}
 	return s.ui.Show(w, r, ui.View{
 		Title: "Connect an assistant", Lead: "Gatehouse works with every program that speaks MCP, the Model Context Protocol, over HTTP.", Crumbs: mine,
-		Body: connectPage(s.o.Endpoint, s.o.OAuth, guides(s.o.Endpoint)),
+		Body: connectPage(s.o.Endpoint, s.o.OAuth, agents),
 	})
 }
 

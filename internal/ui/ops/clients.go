@@ -19,7 +19,40 @@ type guide struct {
 	Text   string
 }
 
-// guides are ready texts for clients that many people use, with an API token as credential.
+// signInGuides are ready texts for clients that many people use. The client finds out by itself where its person signs in, so it gets the
+// address and nothing else.
+func signInGuides(endpoint string) []guide {
+	return []guide{
+		{
+			Client: "Claude Code", How: "Run this command in a terminal. Then start `claude`, enter `/mcp`, choose gatehouse and sign in.", Place: "Terminal",
+			Text: "claude mcp add --transport http gatehouse " + shell(endpoint),
+		},
+		{
+			Client: "Visual Studio Code", How: "Save this as `.vscode/mcp.json` in the folder of your project, and choose Start above the entry. The browser opens for the sign-in.", Place: ".vscode/mcp.json",
+			Text: indented(object{
+				{"servers", object{{"gatehouse", object{{"type", "http"}, {"url", endpoint}}}}},
+			}),
+		},
+		{
+			Client: "Cursor", How: "Save this as `.cursor/mcp.json` in the folder of your project, or in your home directory for all projects. Then sign in where the settings of Cursor list the MCP servers.", Place: ".cursor/mcp.json",
+			Text: indented(object{
+				{"mcpServers", object{{"gatehouse", object{{"url", endpoint}}}}},
+			}),
+		},
+		{
+			Client: "Codex", How: "Add this to the file `.codex/config.toml` in your home directory. Then run `codex mcp login gatehouse` in a terminal, and sign in.", Place: ".codex/config.toml",
+			Text: "[mcp_servers.gatehouse]\nurl = " + strconv.Quote(endpoint),
+		},
+		{
+			Client: "Other programs", How: "Many programs read this form. Look up in their documentation where it belongs, and how to start the sign-in.", Place: "JSON",
+			Text: indented(object{
+				{"mcpServers", object{{"gatehouse", object{{"type", "http"}, {"url", endpoint}}}}},
+			}),
+		},
+	}
+}
+
+// guides are ready texts for the same clients with an API token as credential.
 func guides(endpoint string) []guide {
 	header := "Bearer ${" + tokenVariable + "}"
 	return []guide{

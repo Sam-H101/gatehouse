@@ -28,6 +28,7 @@ import (
 // assistants are the documents of the clients that get approved, see test/clients/documents.
 var assistants = map[string]string{
 	"/go.json": "Go SDK", "/python.json": "Python SDK", "/typescript.json": "TypeScript SDK", "/typescript-v1.json": "TypeScript SDK 1.x",
+	"/conformance.json": "Conformance suite",
 }
 
 func main() {

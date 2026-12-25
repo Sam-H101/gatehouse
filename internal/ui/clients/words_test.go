@@ -188,6 +188,17 @@ func TestLosses(t *testing.T) {
 	}
 }
 
+func TestRedirectTo(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://a.example/cb?code=1": "https://a.example/cb?code=1", "http://127.0.0.1:1/": "http://127.0.0.1:1/", "com.example.app:/cb": "com.example.app:/cb",
+		"javascript:alert(1)": "/", "JavaScript:alert(1)": "/", "data:text/html,x": "/", "file:///etc/x": "/", "vbscript:x": "/", "blob:x": "/", "": "/", ":": "/", "/x": "/",
+	} {
+		if got := string(redirectTo(in)); got != want {
+			t.Errorf("%q leads to %q", in, got)
+		}
+	}
+}
+
 func TestSpan(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		90 * 24 * time.Hour: "90 days", 48 * time.Hour: "2 days", 36 * time.Hour: "36 hours", 2 * time.Hour: "2 hours", 90 * time.Minute: "90 minutes", time.Minute: "1 minute", time.Second: "1 minute",

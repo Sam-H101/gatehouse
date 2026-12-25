@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -35,7 +34,7 @@ const (
 
 // Errors of ClientID. Their texts may go to the client.
 var (
-	ErrRedirect     = errors.New("each redirect address must be https, http with a loopback address, or have a scheme like com.example.app")
+	ErrRedirect     = errors.New("a redirect address cannot be used")
 	ErrRegistration = errors.New("the registration has no redirect address, or it is too long")
 )
 
@@ -44,6 +43,9 @@ func (r Registration) ClientID() (string, error) {
 	r.Name = plainName(r.Name)
 	r.RedirectURIs = slices.Clone(r.RedirectURIs)
 	for i, a := range r.RedirectURIs {
+		if len(a) > maxRegistration {
+			return "", ErrRegistration
+		}
 		u, err := redirect(a)
 		if err != nil {
 			return "", err
@@ -100,30 +102,13 @@ func plainName(s string) string {
 	return s
 }
 
-// redirect accepts what a browser may be sent to with a code. A name inside a scheme (com.example.app) keeps out javascript, data, file and
-// whatever else a browser runs or opens itself.
+// redirect holds an address to the rules for every client, so that nobody waits for an approval that cannot be given. Only our own addresses are
+// not known here: the approval refuses those.
 func redirect(s string) (*url.URL, error) {
-	if strings.ContainsFunc(s, func(c rune) bool { return c <= ' ' || c > '~' || strings.ContainsRune("\\\"<>^`{|}#", c) }) {
-		return nil, ErrRedirect
+	if err := (Addresses{}).Redirect(s); err != nil {
+		return nil, fmt.Errorf("%w: it %w", ErrRedirect, err)
 	}
-	u, err := url.Parse(s)
-	if err != nil || u.User != nil || u.String() != s || strings.HasSuffix(u.Host, ":") {
-		return nil, ErrRedirect
-	}
-	switch {
-	case u.Scheme == "https" && u.Hostname() != "":
-		return u, nil
-	case u.Scheme == "http" && loopback(u.Hostname()):
-		return u, nil
-	case u.Scheme != "https" && u.Scheme != "http" && strings.Contains(u.Scheme, ".") && strings.HasPrefix(s[len(u.Scheme)+1:], "/"):
-		return u, nil
-	}
-	return nil, ErrRedirect
-}
-
-func loopback(host string) bool {
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.IsLoopback() && !ip.Is4In6()
+	return url.Parse(s)
 }
 
 func withoutPort(u *url.URL) string {

@@ -52,13 +52,14 @@ func (st *standing) client() string {
 	return ""
 }
 
-// lost returns what a person's grant has lost since the person gave it, or "". Whoever takes one of these things away revokes the grants
+// lost returns what a person's grant has lost for good since the person gave it, or "". Whoever takes one of these things away revokes the grants
 // in the same step. This is the second line, for a grant that was made at that very moment and for a change that forgot them.
+//
+// A disabled agent is not among them. Disabling it revokes nothing: its clients go on when it is enabled again, see paused.
 func (st *standing) lost(sess *session) string {
-	if why := st.client(); why != "" {
-		return why
-	}
 	switch {
+	case !st.known || !st.Approved:
+		return "the client is not approved"
 	case st.AgentID != sess.Agent:
 		return "the client is linked to another agent"
 	case !st.PersonActive:
@@ -70,6 +71,9 @@ func (st *standing) lost(sess *session) string {
 	}
 	return ""
 }
+
+// paused reports whether the client gets nothing for now, although nothing was taken away from it.
+func (st *standing) paused() bool { return st.known && st.Approved && !st.AgentActive }
 
 // cut returns those of the asked scopes that the client can get: those that an administrator allows it, and of these the ones that open any
 // tool for this person and this agent together. user is zero for an agent on its own. offline_access is not a right but the wish to stay

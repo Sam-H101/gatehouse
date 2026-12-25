@@ -42,7 +42,12 @@ func (r *Reader) Each(ctx context.Context, f Filter, most int, names Names, put 
 	if _, err := r.query(&f); err != nil {
 		return false, err
 	}
+	leave, err := r.export(ctx) // for one question at a time: a slow receiver must not hold the place
+	if err != nil {
+		return false, err
+	}
 	days, err := listDays(ctx, db.New(r.DB))
+	leave()
 	if err != nil {
 		return false, fmt.Errorf("read the audit log: %w", err)
 	}
@@ -88,10 +93,18 @@ func (r *Reader) part(ctx context.Context, f *Filter, after *position, limit int
 	if err != nil {
 		return nil, nil, false, err
 	}
+	if f.Once {
+		q.once(time.Time{}) // f.To is only the end of the day
+	}
 	if after != nil {
 		q.add("e.logged_at >= ?", time.UnixMicro(after.at))
 		q.add("(e.logged_at, e.writer_id, e.seq) > (?, ?, ?)", time.UnixMicro(after.at), after.chain, after.seq)
 	}
+	leave, err := r.export(ctx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer leave()
 	short, cancel := context.WithTimeout(ctx, partTimeout)
 	defer cancel()
 	rows, err := r.DB.Query(short, fmt.Sprintf("SELECT %s FROM audit.events e%s ORDER BY e.logged_at, e.writer_id, e.seq LIMIT %d", selected, q, limit), q.args...)

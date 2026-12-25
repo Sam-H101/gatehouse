@@ -138,7 +138,10 @@ func (s *Server) resume(ctx context.Context, p *core.Principal, req *mcp.CallToo
 		// Only the state: the client comes back without asking the person a second time.
 		return none, &mcp.CallToolResult{Content: []mcp.Content{}, RequestState: req.Params.RequestState}, nil
 	case approvals.Denied:
-		return none, failure("The person refused the call."), nil
+		if err := s.d.Approvals.Refusal(ctx, p, id); errors.Is(err, approvals.ErrDenied) {
+			return none, failure(explain(core.Public(err))), nil // with what the person wrote
+		}
+		return none, failure("A person denied this call."), nil
 	case approvals.Used:
 		return none, failure(usedDecision), nil
 	case approvals.Withdrawn, approvals.Expired:

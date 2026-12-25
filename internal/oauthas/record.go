@@ -31,10 +31,12 @@ const (
 // detail is what an event says besides who and when. It never has a code, a token or a secret.
 type detail struct {
 	Client   string   `json:"client_id,omitzero"`
+	Name     string   `json:"client_name,omitzero"` // as an administrator knows it, for when the client is gone
 	Grant    string   `json:"grant,omitzero"`
 	Scopes   []string `json:"scopes,omitzero"`
-	New      []string `json:"new_scopes,omitzero"`
-	Redirect string   `json:"redirect,omitzero"` // scheme and host
+	New      []string `json:"new_scopes,omitzero"` // with offline_access when the person has not agreed to a lasting connection before
+	Stays    bool     `json:"stays,omitzero"`      // the client gets refresh tokens
+	Redirect string   `json:"redirect,omitzero"`   // scheme and host
 	Endpoint string   `json:"endpoint,omitzero"`
 	Revoked  int64    `json:"revoked_grants,omitzero"`
 }

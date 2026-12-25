@@ -33,6 +33,18 @@ func asNewcomer(w *world) {
 	w.sessions = w.sessions[1:]
 }
 
+// asIdle is somebody whose assistants have no role yet, or who has none for them.
+func asIdle(w *world) { w.agents = w.agents[1:] }
+
+// asLeftOut has roles that refuse something to somebody who looks after the installation.
+func asLeftOut(w *world) {
+	w.leftOut = []admin.Ref{{ID: docs, Slug: "handbook", Name: "Handbook"}, {ID: id(301), Slug: "web-shop", Name: "Web shop"}}
+	w.dashboard.Notices = []admin.Notice{
+		{Level: "warning", Code: "log_left_out", Text: "A role forbids you to read the audit log of projects, so their events are missing in the log, in exports and in the denied calls here: Handbook, Web shop."},
+		{Level: "warning", Code: "membership_left_out", Text: "A sign-in did not put people into a group that the sign-in provider names: Alice Example (staff). A role of the group forbids something, and nobody would be left who is allowed everything. Give the role administrator to somebody else as well, or take that role from the group. The next sign-in tries again."},
+	}
+}
+
 // asEmpty is an installation in which nothing has happened yet.
 func asEmpty(w *world) {
 	w.tokens, w.waiting, w.events, w.tools, w.me.Tools = nil, nil, nil, nil, nil
@@ -41,7 +53,34 @@ func asEmpty(w *world) {
 	w.checking = admin.Checking{}
 }
 
+// asFirstDay is the local stack when somebody signs in for the first time.
+func asFirstDay(w *world) {
+	asEmpty(w)
+	w.dashboard.Notices = []admin.Notice{
+		{Level: "warning", Code: "peer_unseen", Text: "These roles have not answered since this replica started: executor, datanode. Their tools do not work. Start them, or, if you do not need them, remove internal.executor_addr, internal.datanode_addr from the configuration."},
+		{Level: "warning", Code: "database_unverified", Text: "The connection to the database does not check whom it talks to. Use sslmode=verify-full in database.url, unless the network is trusted."},
+	}
+}
+
 // asHostile has names and values that want to break out of the page, and some that want to break the page.
+// asStarts has a call that is in the log twice, 11000 and 11001, and 11002, of which nobody knows how it ended.
+func asStarts(w *world) {
+	now := w.now()
+	event := func(n int, status audit.Status, request int, detail string) admin.AuditEvent {
+		e := someEvents(now, 1)[0]
+		e.ID, e.RequestID, e.OccurredAt, e.LoggedAt = id(n), id(request), now.Add(time.Duration(n-11_010)*time.Second), now.Add(time.Duration(n-11_010)*time.Second)
+		e.Tool, e.Resource, e.Status, e.Duration, e.Detail = "files_write", "tool/files_write", status, 0, json.RawMessage(detail)
+		return e
+	}
+	start := event(11_000, audit.Started, 21_000, `{"via":"mcp","args":{"workspace":"handbook","path":"notes.md"}}`)
+	end := event(11_001, audit.OK, 21_000, `{"via":"mcp"}`)
+	end.Duration = 80 * time.Millisecond
+	open := event(11_002, audit.Started, 21_002, `{"via":"mcp","args":{"workspace":"handbook","path":"lost.md"}}`)
+	one, two := start.Entry, end.Entry
+	start.Other, end.Other, open.Open = &two, &one, true
+	w.events = append(w.events, start, end, open)
+}
+
 func asHostile(w *world) {
 	long := strings.Repeat("Donaudampfschifffahrtsgesellschaftskapitän", 3)
 	w.me.User.Name, w.me.User.Email = evil, strings.Repeat("a", 60)+"@"+strings.Repeat("long-", 20)+"example.com"
@@ -134,12 +173,18 @@ func asDamaged(w *world) {
 	}
 }
 
+// asDenied has a call of the person that somebody else has just denied.
+func asDenied(w *world) {
+	x := &w.waiting[3]
+	x.Status, x.DecidedAt, x.DecidedBy, x.DeciderName, x.Comment = approvals.Denied, w.now().Add(-time.Minute), bob, "Bob Example", "Use the test project instead."
+}
+
 // asBusy has more of everything than a page holds.
 func asBusy(w *world) {
 	now := w.now()
 	for i := range 130 {
 		n := 1000 + i
-		w.tokens = append(w.tokens, admin.Token{ID: id(n), Name: fmt.Sprintf("Token %d", i), Hint: "abcd", Agent: w.agents[0], Scopes: []string{core.ScopeMCP}, CreatedAt: now, ExpiresAt: now.Add(80 * 24 * time.Hour)})
+		w.tokens = append(w.tokens, admin.Token{ID: id(n), Name: fmt.Sprintf("Token %d", i), Hint: "abcd", Agent: w.agents[0].Ref, Tools: new(7), Scopes: []string{core.ScopeMCP}, CreatedAt: now, ExpiresAt: now.Add(80 * 24 * time.Hour)})
 		w.tools = append(w.tools, admin.Tool{Name: fmt.Sprintf("tool_%03d", i), Title: fmt.Sprintf("Tool %d", i), Description: "Does something.", Family: "stored", Input: json.RawMessage(`{}`)})
 		w.me.Tools = append(w.me.Tools, fmt.Sprintf("tool_%03d", i))
 	}

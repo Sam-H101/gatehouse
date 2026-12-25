@@ -72,6 +72,21 @@ func TestScreensFilterTheLog(t *testing.T) {
 	b.Screens("ops-audit-faults")
 }
 
+func TestScreensFilterTheLogByATypedName(t *testing.T) {
+	t.Parallel()
+	_, b := visit(t, newWorld(time.Now()))
+	b.Open("/audit")
+	b.In("#events").See("Alice Example")
+	b.Fill("Person", "Bob")
+	b.Press(browser.TabKey) // without choosing
+	b.In("#events").Miss("Alice Example")
+	b.In("#events").See("Bob Example")
+	b.Expect(400)
+	b.Fill("Person", "Zoe")
+	b.Press(browser.TabKey)
+	b.In("#events").See("Nothing was looked up")
+}
+
 func TestScreensDownloadTheLog(t *testing.T) {
 	t.Parallel()
 	w := newWorld(time.Now())
@@ -160,12 +175,12 @@ func TestScreensMakeAToken(t *testing.T) {
 	b.Click("Connect, and see which tools there are")
 	b.Expect(400)
 	b.Follow("Create token")
-	b.See("Check what you entered", "Enter a name.", "Choose an assistant.", "Choose at least one thing that it may do.")
+	b.See("Check what you entered", "Enter a name.", "Choose an agent.", "Choose at least one thing that it may do.")
 	b.Screens("ops-token-faults")
 	b.Walk()
 
 	b.Fill("Name", "Laptop 2")
-	b.Fill("Assistant", "Helper (helper)")
+	b.Fill("Acts as", "Helper (helper): 9 tools")
 	b.Click("Read files in workspaces")
 	b.Miss("It ends on")
 	b.Click("Until a date")
@@ -177,7 +192,7 @@ func TestScreensMakeAToken(t *testing.T) {
 		t.Error("a mistake lost what was entered")
 	}
 	b.Click("90 days")
-	b.Miss("It ends on")
+	b.In("form.form").Miss("It ends on")
 	b.Follow("Create token")
 	b.See("Your new API token", "It is shown only once", "API token “Laptop 2”")
 	if got := b.Value("API token “Laptop 2”"); got != tokenText {
@@ -234,7 +249,7 @@ func TestScreensDecideByKeyboard(t *testing.T) {
 	b.Press("\t")
 	b.Focused("Deny")
 	b.Press(browser.Enter)
-	b.See("This call was denied.", "by you", "too soon")
+	b.See("This call was denied.", "Decided by", "too soon")
 	b.Miss("Allow this call once")
 	if got := a.changed(); !slices.Equal(got, []string{fmt.Sprintf("decide %s false %q", id(109), "too soon")}) {
 		t.Errorf("%q", got)
@@ -249,6 +264,26 @@ func TestScreensDecideByKeyboard(t *testing.T) {
 	b.Expect(409)
 	b.Follow("Deny")
 	b.See("no longer waits for a decision", "This call was allowed")
+}
+
+// Another site opens the page of a call between the two clicks of a double click.
+func TestScreensTakeNoClickThatWasMeantForAnotherPage(t *testing.T) {
+	t.Parallel()
+	a, b := visit(t, newWorld(time.Now()))
+	path := ui.ConfirmPath(id(109))
+	b.Lure(path, "Allow this call once")
+	b.See("files_delete", "This call waits for your decision.", "Another website has sent you here")
+	b.Miss("Allow this call once", "Deny")
+	b.Screens("ops-call-from-elsewhere")
+	b.Walk()
+	b.Follow("Continue")
+	b.At(path)
+	b.See("This call waits for your decision.")
+	if got := a.changed(); len(got) > 0 {
+		t.Fatalf("a click that was meant for another page has decided: %q", got)
+	}
+	b.Follow("Allow this call once")
+	b.See("This call was allowed.")
 }
 
 func TestScreensReplaceAKey(t *testing.T) {
@@ -304,7 +339,7 @@ func TestScreensWithoutScripts(t *testing.T) {
 
 	b.Open("/new/account-token")
 	b.Fill("Name", "Plain")
-	b.Fill("Assistant", "Helper (helper)")
+	b.Fill("Acts as", "Helper (helper): 9 tools")
 	b.Click("Read files in workspaces")
 	b.Click("Until a date")
 	b.Fill("It ends on", time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02T15:04"))
@@ -317,9 +352,15 @@ func TestScreensWithoutScripts(t *testing.T) {
 		t.Errorf("the token ends in %s", left)
 	}
 	b.Screens("ops-token-created-plain")
+	b.Open("/new/account-token")
+	b.Fill("Name", "Idle")
+	b.Fill("Acts as", "Night build (night-build): can do nothing for you at the moment")
+	b.Follow("Create token")
+	b.See("This token can do nothing at the moment")
+	b.Screens("ops-token-created-idle")
 
 	b.Open(ui.ConfirmPath(id(109)))
-	b.Follow("Allow this call once")
+	b.Decide("Allow this call once")
 	b.See("This call was allowed.")
 	if got := a.changed(); len(got) != 1 {
 		t.Errorf("%q", got)

@@ -16,6 +16,8 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/ui"
@@ -88,11 +90,11 @@ const (
 func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	page := func(path string, h ui.Handler) { handle("GET "+path, s.ui.Handle(h)) }
 	form := func(path string, show, send ui.Handler) {
-		handle("GET "+path, s.Fresh(s.ui.Handle(show)))
+		handle("GET "+path, s.ui.For(s.Fresh(s.ui.Handle(show)), nil, core.AdminClients))
 		handle("POST "+path, s.ui.Handle(send))
 	}
-	ask := func(path string, find asker) { // see question
-		h := s.ui.Handle(s.ask(find))
+	ask := func(path string, find asker, needs core.Action) { // see question
+		h := s.ui.For(s.ui.Handle(s.ask(find)), nil, needs)
 		handle("GET "+path, h)
 		handle("POST "+path, h)
 	}
@@ -100,7 +102,7 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	page(ui.ClientsPath, s.list)
 	page(ui.ClientRequestsPath, s.requests)
 	form(approvePath, s.newApproval, s.approve)
-	ask(dismissPath, s.askDismiss)
+	ask(dismissPath, s.askDismiss, core.AdminClients)
 	for _, k := range []kind{published, given, service, foreign} {
 		if k != foreign || len(s.Issuers) > 0 {
 			form(newPath(k), s.newClient(k), s.create(k))
@@ -108,15 +110,15 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	}
 	page(ui.ClientsPath+"/{id}", s.show)
 	form(ui.ClientsPath+"/{id}/edit", s.edit, s.update)
-	ask(ui.ClientsPath+"/{id}/block", s.askBlock)
-	ask(ui.ClientsPath+"/{id}/unblock", s.askUnblock)
-	ask(ui.ClientsPath+"/{id}/delete", s.askDelete)
-	ask(ui.ClientsPath+"/{id}/secret", s.askSecret)
+	ask(ui.ClientsPath+"/{id}/block", s.askBlock, core.AdminClients)
+	ask(ui.ClientsPath+"/{id}/unblock", s.askUnblock, core.AdminClients)
+	ask(ui.ClientsPath+"/{id}/delete", s.askDelete, core.AdminClients)
+	ask(ui.ClientsPath+"/{id}/secret", s.askSecret, core.AdminClients)
 
 	page(ui.ConsentsPath, s.myConsents)
-	ask(ui.ConsentsPath+"/withdraw", s.askWithdrawMine)
+	ask(ui.ConsentsPath+"/withdraw", s.askWithdrawMine, core.AccountManage)
 	page(ui.PeoplePath+"/{id}/assistants", s.consentsOf)
-	ask(ui.PeoplePath+"/{id}/assistants/withdraw", s.askWithdraw)
+	ask(ui.PeoplePath+"/{id}/assistants/withdraw", s.askWithdraw, core.AdminClients)
 
 	handle("GET "+ui.PickPath(pickAgents), s.ui.Choices(s.findAgents(false)))
 	handle("GET "+ui.PickPath(pickServices), s.ui.Choices(s.findAgents(true)))
@@ -148,7 +150,7 @@ func (s *Screens) ask(find asker) ui.Handler {
 			return err
 		}
 		v := ui.View{Title: q.page, Crumbs: q.crumbs, Body: ui.ConfirmPage(q.Confirmation)}
-		if r.Method != http.MethodPost {
+		if r.Method != http.MethodPost || ui.Again(r) {
 			return s.ui.Show(w, r, v)
 		}
 		if q.answer != nil {
@@ -193,10 +195,27 @@ func (s *Screens) findAgents(headless bool) ui.Search {
 			if !a.Active {
 				c.Text += " (disabled)"
 			}
+			if s.idle(a.ID) {
+				c.Note += ", has no tools"
+			}
 			out = append(out, c)
 		}
 		return out, nil
 	}
+}
+
+// idle reports that no role gives an agent a tool, so that whatever acts as it can do nothing. When nobody can say, it is false.
+func (s *Screens) idle(agent uuid.UUID) bool {
+	snap, err := s.Snapshots.Get()
+	if err != nil {
+		return false
+	}
+	policy, ok := snap.Policy.(interface {
+		Reach(kind authz.SubjectKind, id uuid.UUID, tool string, now time.Time) authz.Reach
+	})
+	return ok && !slices.ContainsFunc(snap.Catalog.All(), func(t *catalog.Tool) bool {
+		return policy.Reach(authz.AgentSubject, agent, t.Name, s.Now()) != authz.ReachNo
+	})
 }
 
 // scopeNames is a list for a cell.

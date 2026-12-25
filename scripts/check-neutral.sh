@@ -23,6 +23,8 @@ patterns=(
 
 allow_list=scripts/neutral-allow.txt
 status=0
+# Without this, a copy that is not a Git repository would give an empty list, and the check would pass without looking.
+git rev-parse --git-dir >/dev/null
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   case "$file" in scripts/check-neutral.sh | "$allow_list" | go.sum | *.pb.go | *.png | *.ico | *.woff2) continue ;; esac

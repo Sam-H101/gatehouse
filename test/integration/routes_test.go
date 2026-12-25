@@ -35,12 +35,16 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 	}
 	approved(t, "addresses.txt", list.String())
 
+	tools := in.token(app.TokenRequest{Agent: "tools", Headless: true, Roles: []string{"administrator"}, Scopes: []string{"mcp"}})
+	r.known(tools)
 	for _, x := range routes {
 		method, path, found := strings.Cut(x.Pattern, " ")
 		if !found {
 			method, path = http.MethodPost, x.Pattern
 		}
-		path = strings.NewReplacer("{$}", "", "{file}", "app.css", "{id}", newID()).Replace(path)
+		path = strings.NewReplacer(
+			"{$}", "", "{file}", "app.css", "{id}", newID(), "{user}", newID(), "{slug}", "nothing", "{name}", "nothing", "{purpose}", "session",
+		).Replace(path)
 		if strings.Contains(path, "{") {
 			t.Fatalf("teach this test an example for %s", x.Pattern)
 		}
@@ -68,6 +72,20 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 				signIn := a.status == http.StatusSeeOther && a.header.Get("Location") == "/?return="+url.QueryEscape(path)
 				if method == http.MethodGet && !signIn || method != http.MethodGet && a.status != http.StatusUnauthorized && a.status != http.StatusForbidden {
 					t.Errorf("%s without a session: %d %v", x.Pattern, a.status, a.header)
+				}
+			}
+		case app.Caller:
+			without := map[string]answer{"nothing": bare, "a made-up session": guessed}
+			for name, token := range map[string]string{"a made-up token": "nothing", "a token for tools": tools.Text} {
+				without[name] = do(t, r.client, method, base+path, http.Header{"Authorization": {"Bearer " + token}}, "")
+			}
+			for name, a := range without {
+				want := http.StatusUnauthorized
+				if name == "a token for tools" {
+					want = http.StatusForbidden
+				}
+				if a.status != want || a.header.Get("Content-Type") != "application/problem+json" {
+					t.Errorf("%s with %s: %d %s", x.Pattern, name, a.status, a.body)
 				}
 			}
 		default:

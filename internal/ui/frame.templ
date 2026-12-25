@@ -1,18 +1,28 @@
 package ui
 
-import "example.com/gatehouse/internal/httpx"
+import (
+	"bytes"
+	"context"
+	"io"
+
+	"example.com/gatehouse/internal/httpx"
+)
 
 // htmxConfig switches off what could run or hide something: evaluation, script tags in answers, its own style element, other origins, and
 // copies of pages in the browser's storage. Going back loads the page again.
 const htmxConfig = `{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,` +
 	`"historyCacheSize":0,"refreshOnHistoryMiss":true,"timeout":20000,"scrollBehavior":"auto"}`
 
+// document is the outside of a page. A page that answers a form says so: our script then turns it into one that the browser can ask for again.
 templ document(title, person string) {
 	<!DOCTYPE html>
 	<html
 		lang="en"
 		if person != "" {
 			data-person={ person }
+			if sceneOf(ctx).answer {
+				data-answer
+			}
 		}
 	>
 		<head>
@@ -50,6 +60,7 @@ templ alone(title, person string, body templ.Component) {
 				<h1>{ title }</h1>
 				@body
 			</main>
+			@toasts(nil)
 		</body>
 	}
 }
@@ -69,10 +80,15 @@ templ layout(f frame, v View) {
 					</a>
 				</div>
 				<div id="menu" class="side" popover>
-					<a class="brand" href="/">
-						@mark()
-						Gatehouse
-					</a>
+					<div class="top">
+						<a class="brand" href="/">
+							@mark()
+							Gatehouse
+						</a>
+						<button type="button" class="icon-button" popovertarget="menu" popovertargetaction="hide" aria-label="Close the menu">
+							@Icon("close")
+						</button>
+					</div>
 					<nav aria-label="Main">
 						for _, s := range f.Sections {
 							if s.Title != "" {
@@ -140,12 +156,7 @@ templ layout(f frame, v View) {
 						</div>
 					}
 				</div>
-				if len(f.faults) > 0 {
-					@faultList(f.faults)
-				}
-				if v.Body != nil {
-					@v.Body
-				}
+				@belowFaults(f.faults, v.Body)
 			</main>
 			@toasts(f.Flash)
 		</body>
@@ -173,6 +184,27 @@ templ crumbs(above []Link, here string) {
 	</nav>
 }
 
+// belowFaults is a form with the list of what is wrong above it. The form is made first, because only it knows how its fields are called.
+func belowFaults(faults Faults, body templ.Component) templ.Component {
+	if body == nil {
+		body = templ.NopComponent
+	}
+	if len(faults) == 0 {
+		return body
+	}
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		var form bytes.Buffer
+		if err := body.Render(ctx, &form); err != nil {
+			return err
+		}
+		if err := faultList(faults).Render(ctx, w); err != nil {
+			return err
+		}
+		_, err := form.WriteTo(w)
+		return err
+	})
+}
+
 // faultList says above a form what is wrong with it, with a link to each field.
 templ faultList(faults Faults) {
 	<div class="notice bad" role="alert" tabindex="-1" data-focus>
@@ -189,7 +221,7 @@ templ faultList(faults Faults) {
 				for _, x := range faults {
 					<li>
 						if x.Field != "" {
-							<a href={ templ.SafeURL("#" + fieldID(x.Field)) }>{ x.Text }</a>
+							<a href={ templ.SafeURL("#" + fieldID(x.Field)) }>{ x.at(sceneOf(ctx).labels[x.Field]) }</a>
 						} else {
 							{ x.Text }
 						}

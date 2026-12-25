@@ -48,6 +48,13 @@ func (s *store) GetClient(ctx context.Context, id string) (oauth2.Client, error)
 	return registered(id, &row, s.s.resource)
 }
 
+// known is a client that is registered here, with the row that it was checked against. What it gets without a person, it gets only while the row
+// has the same credential, see CreateAgentGrant.
+type known struct {
+	*oauth2.DefaultRegisteredClient
+	row *db.ClientRow
+}
+
 func registered(id string, row *db.ClientRow, resource string) (oauth2.Client, error) {
 	c := &oauth2.DefaultRegisteredClient{
 		DefaultClient: &oauth2.DefaultClient{
@@ -75,7 +82,7 @@ func registered(id string, row *db.ClientRow, resource string) (oauth2.Client, e
 			}
 		}
 	}
-	return c, nil
+	return known{c, row}, nil
 }
 
 func value[T any](p *T) (v T) {
@@ -110,6 +117,20 @@ func loopbackURL(u *url.URL) bool {
 	}
 	ip, err := netip.ParseAddr(u.Hostname())
 	return u.Hostname() == "localhost" || err == nil && ip.IsLoopback()
+}
+
+// proven reports whether only the holder of a name can read what is sent to an address. Nothing proves who listens on the person's own computer,
+// whatever the scheme of the address says, or which app opens a scheme of its own.
+func proven(u *url.URL) bool {
+	name := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if u.Scheme != "https" || name == "" {
+		return false
+	}
+	if ip, err := netip.ParseAddr(name); err == nil {
+		ip = ip.Unmap()
+		return !ip.IsLoopback() && !ip.IsUnspecified()
+	}
+	return name != "localhost" && !strings.HasSuffix(name, ".localhost") // RFC 6761, section 6.3: every name below it as well
 }
 
 // The library can also manage clients. Here only administrators do that (admin/clients), so the interface gets the answer that it wants from a

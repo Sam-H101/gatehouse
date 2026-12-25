@@ -23,7 +23,7 @@ type about struct {
 	id    string // name of the operation in the document; default: that of the method it calls
 	tag   string
 	calls string // the method of the service layer behind it: "People.User". There is no operation without one
-	reads string // the method that is asked before, for what a change leaves as it is
+	reads string // the method that is asked before: for what a change leaves as it is, or for a part of the answer
 
 	summary string // a few words
 	text    string // what else a caller has to know

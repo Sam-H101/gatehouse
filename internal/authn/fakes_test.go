@@ -266,6 +266,16 @@ func merge(a map[string]any, b map[string]any) map[string]any {
 
 func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
+// logged is a log that a test can read while the work in the background writes into it.
+type logged struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logged) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+
+func (l *logged) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
 // fakeOP is an OIDC provider whose answers a test can bend.
 type fakeOP struct {
 	*httptest.Server

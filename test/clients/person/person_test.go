@@ -18,10 +18,22 @@ type world struct {
 	after     int    // the status after the consent form
 	sameSite  http.SameSite
 	page      string // in place of the consent page
+	leads     bool   // the answer to the form is a page that goes on by itself, and not a redirect
+	twice     bool   // the buttons wait for a script, and without scripts a second page asks once more
 	status    int
 	answers   []string // what the client got
 	decisions []string
+	again     []string // forms that decided nothing
 	fetchSite []string
+}
+
+const decisions = `<button name="decision" value="deny">Deny</button><br><button name="decision" value="allow" autofocus>Allow&nbsp;it</button>`
+
+func consent(buttons string) string {
+	return `<!doctype html><html><head><title>x</title><link rel=stylesheet href="/a.css"></head><body><main>
+		<form method="get" action="/search"><input name="q"></form>
+		<form method="post" action="/consent"><input type="hidden" name="transaction" value="a&amp;b"><input type=hidden name=csrf value=t>
+		` + buttons + `</form></main></body></html>`
 }
 
 func newWorld(t *testing.T) *world {
@@ -45,10 +57,12 @@ func newWorld(t *testing.T) *world {
 			fmt.Fprint(rw, w.page)
 			return
 		}
-		fmt.Fprint(rw, `<!doctype html><html><head><title>x</title><link rel=stylesheet href="/a.css"></head><body><main>
-			<form method="get" action="/search"><input name="q"></form>
-			<form method="post" action="/consent"><input type="hidden" name="transaction" value="a&amp;b"><input type=hidden name=csrf value=t>
-			<button name="decision" value="deny">Deny</button><br><button name="decision" value="allow" autofocus>Allow&nbsp;it</button></form></main></body></html>`)
+		if w.twice {
+			fmt.Fprint(rw, consent(`<noscript><button name="_again" value="1">Deny</button></noscript><button name="decision" value="deny" disabled>Deny</button>
+				<noscript><button name="_again" value="1">Allow</button></noscript><button name="decision" value="allow" disabled>Allow</button>`))
+			return
+		}
+		fmt.Fprint(rw, consent(decisions))
 	})
 	server.HandleFunc("GET /back", func(rw http.ResponseWriter, r *http.Request) {
 		http.SetCookie(rw, &http.Cookie{Name: "session", Value: "s", Path: "/", HttpOnly: true, SameSite: w.sameSite})
@@ -60,7 +74,20 @@ func newWorld(t *testing.T) *world {
 			http.Error(rw, "not the form", http.StatusForbidden)
 			return
 		}
+		if r.PostForm.Has("_again") {
+			w.again = append(w.again, r.PostForm.Encode())
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(rw, consent(decisions))
+			return
+		}
 		w.decisions = append(w.decisions, r.PostForm["decision"]...)
+		if w.leads {
+			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			rw.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'")
+			rw.Header().Set("Refresh", "0; url="+w.client.URL+"/callback?code=c")
+			fmt.Fprint(rw, `<!doctype html><p>Go on</p>`)
+			return
+		}
 		http.Redirect(rw, r, w.client.URL+"/callback?code=c", w.after)
 	})
 	w.server = httptest.NewServer(server)
@@ -108,8 +135,11 @@ func (here) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestVisit(t *testing.T) {
-	for _, decision := range []string{"allow", "deny"} {
+	for i, decision := range []string{"allow", "deny", "allow"} {
 		w := newWorld(t)
+		if i == 2 {
+			w.policy, w.leads = "form-action 'self'", true
+		}
 		if err := w.visit(t, decision); err != nil {
 			t.Fatal(err)
 		}
@@ -119,6 +149,20 @@ func TestVisit(t *testing.T) {
 		// Opened by a program, and then reached from the page of the provider.
 		if len(w.fetchSite) != 2 || w.fetchSite[0] != "none" || w.fetchSite[1] != "cross-site" {
 			t.Errorf("Sec-Fetch-Site: %q", w.fetchSite)
+		}
+	}
+}
+
+// It runs no scripts, so the page of Gatehouse asks it twice, and only the second answer counts.
+func TestAskedTwice(t *testing.T) {
+	for _, decision := range []string{"allow", "deny"} {
+		w := newWorld(t)
+		w.twice = true
+		if err := w.visit(t, decision); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.again) != 1 || strings.Contains(w.again[0], "decision") || len(w.decisions) != 1 || w.decisions[0] != decision || len(w.answers) != 1 {
+			t.Errorf("%s: %q, then %q, and the client got %q", decision, w.again, w.decisions, w.answers)
 		}
 	}
 }
@@ -139,6 +183,9 @@ func TestStops(t *testing.T) {
 			w.status, w.page = http.StatusForbidden, "<title>x</title><h1>Not approved</h1><p>Ask an administrator.</p>"
 		}, "answers 403: Not approved Ask an administrator."},
 		{"nothing to press", func(w *world) { w.page = "<p>Hello</p>" }, "nothing to do"},
+		{"a button that waits for a script", func(w *world) {
+			w.page = consent(`<button name="decision" value="allow" disabled>Allow</button>`)
+		}, "nothing to do"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t)

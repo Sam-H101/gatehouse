@@ -53,8 +53,10 @@ ORDER BY r.name, b.id;
 -- ---- People ----
 
 -- name: Users :many
+-- The sessions are asked as well because a replica of the version before notes no sign-in. The zero time: nobody knows.
 SELECT u.id, u.display_name, lower(u.display_name)::text AS sort_name, coalesce(u.email, '')::text AS email, (u.status = 'active')::boolean AS active, u.created_at,
-  coalesce((SELECT max(s.created_at) FROM iam.sessions s WHERE s.user_id = u.id), '0001-01-01 00:00:00+00')::timestamptz AS last_sign_in
+  coalesce(greatest((SELECT l.at FROM iam.last_sign_ins l WHERE l.user_id = u.id), (SELECT max(s.created_at) FROM iam.sessions s WHERE s.user_id = u.id)),
+    '0001-01-01 00:00:00+00')::timestamptz AS last_sign_in
 FROM iam.users u
 WHERE (sqlc.narg('id')::uuid IS NULL OR u.id = sqlc.narg('id')::uuid)
   AND (@pattern::text = '%' OR u.display_name ILIKE @pattern::text OR u.email ILIKE @pattern::text)
@@ -87,6 +89,10 @@ ORDER BY lower(g.name), g.id LIMIT @max_rows;
 -- name: MembersOf :many
 SELECT u.id, u.display_name FROM iam.memberships m JOIN iam.users u ON u.id = m.user_id
 WHERE m.group_id = @group_id ORDER BY lower(u.display_name), u.id LIMIT @max_rows;
+
+-- name: MembersLost :many
+-- Who loses the roles of a group with it, for the audit log. total counts them all.
+SELECT user_id, count(*) OVER () AS total FROM iam.memberships WHERE group_id = @group_id ORDER BY user_id LIMIT @max_rows;
 
 -- name: LockGroup :one
 SELECT name, description, coalesce(issuer, '')::text AS issuer, revision FROM iam.groups WHERE id = @id FOR UPDATE;
@@ -143,8 +149,21 @@ DELETE FROM iam.agents WHERE id = @id;
 SELECT id, client_id, name, issuer FROM oauth.clients WHERE agent_id = @agent_id ORDER BY lower(name), id LIMIT @max_rows;
 
 -- name: OwnClientsOf :many
--- Those of the built-in authorization server, whose grants do not go away with the client.
-SELECT client_id FROM oauth.clients WHERE agent_id = @agent_id AND issuer = '';
+-- Those of the built-in authorization server, whose grants do not go away with the client. Whoever changes a client locks it first and ends its
+-- grants then, and so does this: in another order, the two would wait for each other.
+SELECT client_id FROM oauth.clients WHERE agent_id = @agent_id AND issuer = '' ORDER BY client_id FOR UPDATE;
+
+-- name: ForgetConsents :execrows
+-- What people allowed the clients of an agent.
+DELETE FROM oauth.consents WHERE client_id = ANY(@client_ids::text[]) OR agent_id = @agent_id::uuid;
+
+-- name: ForgetDocuments :exec
+DELETE FROM oauth.documents WHERE client_id = ANY(@client_ids::text[]);
+
+-- name: TokensLost :many
+-- The tokens that end with an agent, for the audit log. total counts them all.
+SELECT id, name, user_id, count(*) OVER () AS total FROM iam.api_tokens
+WHERE agent_id = @agent_id AND revoked_at IS NULL AND expires_at > @now::timestamptz ORDER BY id LIMIT @max_rows;
 
 -- ---- Projects ----
 
@@ -170,6 +189,10 @@ UPDATE policy.projects SET name = @name, description = @description, revision = 
 
 -- name: DeleteProject :exec
 DELETE FROM policy.projects WHERE id = @id;
+
+-- name: RolesLost :many
+-- The roles that go away with a project, for the audit log. total counts them all.
+SELECT id, name, description, grants, count(*) OVER () AS total FROM policy.roles WHERE project_id = @project_id ORDER BY name, id LIMIT @max_rows;
 
 -- ---- Roles ----
 
@@ -253,6 +276,20 @@ UPDATE policy.bindings SET expires_at = sqlc.narg('expires_at') WHERE id = @id;
 -- name: DeleteBinding :exec
 DELETE FROM policy.bindings WHERE id = @id;
 
+-- name: BindingsLost :many
+-- The bindings that go away with a role, a group, an agent or a project, for the audit log. total counts them all.
+SELECT b.id, r.name AS role_name, b.user_id, b.group_id, b.agent_id, b.project_id, count(*) OVER () AS total,
+  (CASE WHEN b.expires_at IS NULL OR b.expires_at = 'infinity' THEN '0001-01-01 00:00:00+00' ELSE greatest(b.expires_at, '1970-01-01 00:00:00+00') END)::timestamptz AS expires_at
+FROM policy.bindings b JOIN policy.roles r ON r.id = b.role_id
+WHERE b.role_id = sqlc.narg('role_id')::uuid OR b.group_id = sqlc.narg('group_id')::uuid OR b.agent_id = sqlc.narg('agent_id')::uuid
+  OR b.project_id = sqlc.narg('project_id')::uuid OR r.project_id = sqlc.narg('project_id')::uuid
+ORDER BY b.id LIMIT @max_rows;
+
+-- ---- Sign-in ----
+
+-- name: LeaveOut :exec
+INSERT INTO iam.left_out (group_id, user_id) VALUES (@group_id, @user_id) ON CONFLICT DO NOTHING;
+
 -- ---- API tokens ----
 
 -- name: Tokens :many
@@ -286,7 +323,9 @@ INSERT INTO iam.api_tokens (id, name, secret_hash, hint, agent_id, user_id, scop
 VALUES (@id, @name, @secret_hash, @hint, @agent_id, sqlc.narg('user_id'), @scopes, @networks, sqlc.narg('created_by'), @created_at, @expires_at);
 
 -- name: LockToken :one
-SELECT name, hint, agent_id, user_id, revoked_at FROM iam.api_tokens WHERE id = @id FOR UPDATE;
+SELECT t.name, t.hint, t.agent_id, a.slug AS agent_slug, a.name AS agent_name, t.user_id, coalesce(u.display_name, '')::text AS user_name, t.revoked_at
+FROM iam.api_tokens t JOIN iam.agents a ON a.id = t.agent_id LEFT JOIN iam.users u ON u.id = t.user_id
+WHERE t.id = @id FOR UPDATE OF t;
 
 -- name: RevokeToken :exec
 UPDATE iam.api_tokens SET revoked_at = @now WHERE id = @id;

@@ -91,7 +91,8 @@ auth:
   issuers:
     - {name: Example, issuer: %q, client_id: gatehouse, client_secret: gatehouse-test-secret, allow_networks: %s}
   administrators: ["%s group:gatehouse-admins"]
-limits: {calls_per_minute: 100000, concurrent: 200, sign_ins_per_minute: 100000, failures_per_minute: 100000}
+limits: {calls_per_minute: 100000, concurrent: 200, sign_ins_per_minute: 100000, failures_per_minute: 100000,
+  requests_per_minute: 1000000}
 %s`, base, dir, dir, in.db.App, service(t, "GATEHOUSE_TEST_VALKEY"), base64.StdEncoding.EncodeToString(master), idp, list, idp, extra)
 	in.file = filepath.Join(dir, "gatehouse.yaml")
 	if err := os.WriteFile(in.file, []byte(text), 0o600); err != nil {

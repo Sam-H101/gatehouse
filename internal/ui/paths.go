@@ -36,6 +36,7 @@ const (
 	MyTokensPath   = "/account/tokens"
 	MySessionsPath = "/account/sessions"
 	ConnectPath    = "/account/connect" // how to connect an assistant
+	MyNewTokenPath = "/new/account-token"
 )
 
 func PersonPath(id uuid.UUID) string         { return PeoplePath + "/" + id.String() }

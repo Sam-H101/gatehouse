@@ -297,8 +297,74 @@ func TestDeny(t *testing.T) {
 	if take(t, s, p, request()) {
 		t.Fatal("a denied call ran")
 	}
-	if again := must(s.Open(t.Context(), p, request()))(t); again == id {
-		t.Fatal("a denied record was opened again")
+}
+
+// Whoever repeats a denied call hears the decision and what the person wrote. It does not ask again until the time for the decision would have
+// been over.
+func TestDeniedCallIsNotAskedAgain(t *testing.T) {
+	s, c, d := setup(t, approvals.Options{ConfirmFor: 10 * time.Minute, ApproveFor: 5 * time.Hour})
+	records := func() (n int) {
+		t.Helper()
+		if err := d.Pool.QueryRow(t.Context(), `SELECT count(*) FROM tools.approvals`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, x := range []struct {
+		mode    core.ConfirmMode
+		by      *core.Principal
+		comment string
+		lasts   time.Duration
+		says    string
+	}{
+		{core.ConfirmUser, person(alice), "", 10 * time.Minute, "a person denied this call. The same call gets the same answer until 2026-01-02 03:14 UTC"},
+		{core.ConfirmApproval, person(bob), "Use the test project.", 5 * time.Hour, "a person denied this call. The same call gets the same answer until 2026-01-02 08:14 UTC. They wrote: Use the test project."},
+	} {
+		p, r := caller(alice, helper), request()
+		r.Mode = x.mode
+		id := must(s.Open(t.Context(), p, r))(t)
+		if err := s.Refusal(t.Context(), p, id); !core.Is(err, core.Conflict) {
+			t.Errorf("%s: the refusal of a call that waits: %v", x.mode, err)
+		}
+		c.advance(time.Minute)
+		must(s.Decide(t.Context(), x.by, id, approvals.Decision{Comment: x.comment}, anywhere))(t)
+		n := records()
+		for range 2 {
+			_, err := s.Open(t.Context(), p, r)
+			if e := core.Public(err); !errors.Is(err, approvals.ErrDenied) || e.Kind != core.Forbidden || e.Message != x.says {
+				t.Errorf("%s: the same call hears %v, want %s", x.mode, err, x.says)
+			}
+			if err := s.Refusal(t.Context(), p, id); !errors.Is(err, approvals.ErrDenied) || core.Public(err).Message != x.says {
+				t.Errorf("%s: the refusal is %v", x.mode, err)
+			}
+			c.advance(x.lasts - time.Minute - time.Second) // the last second
+		}
+		if records() != n {
+			t.Errorf("%s: somebody was asked again", x.mode)
+		}
+		if err := s.Refusal(t.Context(), caller(alice, other), id); !core.Is(err, core.NotFound) {
+			t.Errorf("%s: another agent hears of it: %v", x.mode, err)
+		}
+		// Every other call is another question.
+		for name, change := range map[string]func(*core.Principal, *approvals.Request){
+			"another agent":   func(p *core.Principal, _ *approvals.Request) { p.AgentID = other },
+			"another person":  func(p *core.Principal, _ *approvals.Request) { p.UserID = bob },
+			"another tool":    func(_ *core.Principal, r *approvals.Request) { r.Tool = "files_write" },
+			"another project": func(_ *core.Principal, r *approvals.Request) { r.Project = second },
+			"other arguments": func(_ *core.Principal, r *approvals.Request) { r.Args = json.RawMessage(`{"path":"b.txt"}`) },
+			"another version": func(_ *core.Principal, r *approvals.Request) { r.Version = "2" },
+		} {
+			q, r := *p, r
+			change(&q, &r)
+			if _, err := s.Open(t.Context(), &q, r); err != nil {
+				t.Errorf("%s: %s: %v", x.mode, name, err)
+			}
+		}
+		c.advance(-(x.lasts - time.Minute - time.Second)) // the loop went one step too far
+		c.advance(2 * time.Second)
+		if again := must(s.Open(t.Context(), p, r))(t); again == id {
+			t.Errorf("%s: a denied record was opened again", x.mode)
+		}
 	}
 }
 
@@ -336,6 +402,35 @@ func TestGetShowsOnlyWhatConcernsTheViewer(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, r)
 		}
 	}
+}
+
+// Whoever decides sees which program asks, wherever they look at the call. A call with an API token has none.
+func TestTheClientIsKept(t *testing.T) {
+	s, _, _ := setup(t, approvals.Options{})
+	p := caller(alice, helper)
+	p.ClientID = "https://app.example.com/client.json"
+	r := request()
+	r.Mode = core.ConfirmApproval
+	through, without := must(s.Open(t.Context(), p, r))(t), must(s.Open(t.Context(), caller(bob, helper), r))(t)
+	want := map[uuid.UUID]string{through: p.ClientID, without: ""}
+	look := func(where string, found ...approvals.Record) {
+		t.Helper()
+		if len(found) != len(want) {
+			t.Fatalf("%s: %d calls", where, len(found))
+		}
+		for _, x := range found {
+			if x.Client != want[x.ID] {
+				t.Errorf("%s: the client is %q, want %q", where, x.Client, want[x.ID])
+			}
+		}
+	}
+	look("one call", must(s.Get(t.Context(), person(alice), through, nil))(t), must(s.Get(t.Context(), person(bob), without, nil))(t))
+	look("the list", must(s.List(t.Context(), approvals.Filter{EveryProject: true}))(t)...)
+	queue, _, err := s.Queue(t.Context(), person(other), approvals.Reach{Every: true}, approvals.Filter{Mode: core.ConfirmApproval, Waiting: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	look("the queue", queue...)
 }
 
 func TestList(t *testing.T) {
@@ -400,37 +495,51 @@ func TestQueue(t *testing.T) {
 	names[open(alice, helper, project, core.ConfirmUser)] = "alice confirms helper"
 	names[open(alice, other, project, core.ConfirmUser)] = "alice confirms other"
 	names[open(bob, other, project, core.ConfirmUser)] = "bob confirms"
+	namesOf := func(list []approvals.Record) (out []string) {
+		for _, r := range list {
+			out = append(out, names[r.ID])
+		}
+		return out
+	}
 	everywhere, one := approvals.Reach{Every: true}, approvals.Reach{Projects: []uuid.UUID{project}}
 	own := []string{"alice confirms other", "alice confirms helper"}
+	hers := []string{"alice nowhere", "alice two", "alice one"} // what alice asked for and somebody else has to approve
 	for name, x := range map[string]struct {
 		who   *core.Principal
 		reach approvals.Reach
 		mode  core.ConfirmMode
 		want  []string
+		asked []string
 	}{
-		"everywhere":               {person(alice), everywhere, core.ConfirmApproval, []string{"helper one", "bob one"}},
-		"another approver":         {person(bob), everywhere, core.ConfirmApproval, []string{"helper one", "alice nowhere", "alice two", "alice one"}},
-		"one project":              {person(bob), one, core.ConfirmApproval, []string{"helper one", "alice one"}},
-		"all but one":              {person(bob), approvals.Reach{Every: true, Except: []uuid.UUID{project}}, core.ConfirmApproval, []string{"alice nowhere", "alice two"}},
-		"nowhere":                  {person(bob), approvals.Reach{}, core.ConfirmApproval, nil},
-		"both kinds":               {person(alice), one, core.ConfirmNone, append(slices.Clone(own), "helper one", "bob one")},
-		"no right at all":          {person(alice), approvals.Reach{}, core.ConfirmNone, own},
-		"own confirmations":        {person(alice), everywhere, core.ConfirmUser, own},
-		"an agent of a person":     {caller(alice, other), approvals.Reach{}, core.ConfirmNone, []string{"alice confirms other"}},
-		"an agent on its own":      {caller(none, helper), everywhere, core.ConfirmNone, []string{"bob one", "alice nowhere", "alice two", "alice one"}},
-		"another agent on its own": {caller(none, other), one, core.ConfirmNone, []string{"helper one", "bob one", "alice one"}},
-		"nobody":                   {nil, everywhere, core.ConfirmNone, nil},
+		"everywhere":               {person(alice), everywhere, core.ConfirmApproval, []string{"helper one", "bob one"}, hers},
+		"another approver":         {person(bob), everywhere, core.ConfirmApproval, []string{"helper one", "alice nowhere", "alice two", "alice one"}, []string{"bob one"}},
+		"one project":              {person(bob), one, core.ConfirmApproval, []string{"helper one", "alice one"}, []string{"bob one"}},
+		"all but one":              {person(bob), approvals.Reach{Every: true, Except: []uuid.UUID{project}}, core.ConfirmApproval, []string{"alice nowhere", "alice two"}, []string{"bob one"}},
+		"nowhere":                  {person(bob), approvals.Reach{}, core.ConfirmApproval, nil, []string{"bob one"}},
+		"both kinds":               {person(alice), one, core.ConfirmNone, append(slices.Clone(own), "helper one", "bob one"), hers},
+		"no right at all":          {person(alice), approvals.Reach{}, core.ConfirmNone, own, hers},
+		"own confirmations":        {person(alice), everywhere, core.ConfirmUser, own, nil},
+		"an agent of a person":     {caller(alice, other), approvals.Reach{}, core.ConfirmNone, []string{"alice confirms other"}, nil},
+		"the agent that asked":     {caller(alice, helper), approvals.Reach{}, core.ConfirmNone, []string{"alice confirms helper"}, hers},
+		"an agent on its own":      {caller(none, helper), everywhere, core.ConfirmNone, []string{"bob one", "alice nowhere", "alice two", "alice one"}, []string{"helper one"}},
+		"another agent on its own": {caller(none, other), one, core.ConfirmNone, []string{"helper one", "bob one", "alice one"}, nil},
+		"nobody":                   {nil, everywhere, core.ConfirmNone, nil, nil},
 	} {
 		list, more, err := s.Queue(t.Context(), x.who, x.reach, approvals.Filter{Mode: x.mode, Waiting: true, Owner: bob, EveryProject: true})
-		var got []string
-		for _, r := range list {
-			got = append(got, names[r.ID])
-			if r.Args != nil {
-				t.Errorf("%s: the list has arguments", name)
-			}
+		got := namesOf(list)
+		if slices.ContainsFunc(list, func(r approvals.Record) bool { return r.Args != nil }) {
+			t.Errorf("%s: the list has arguments", name)
 		}
 		if err != nil || more || !slices.Equal(got, x.want) {
 			t.Errorf("%s: %q, want %q; %v, %v", name, got, x.want, more, err)
+		}
+		waits := approvals.Filter{Mode: x.mode, Waiting: true, Which: approvals.Asked}
+		if list, _, err := s.Queue(t.Context(), x.who, x.reach, waits); err != nil || !slices.Equal(namesOf(list), x.asked) {
+			t.Errorf("%s: asked for %q, want %q; %v", name, namesOf(list), x.asked, err)
+		}
+		waits.Which = approvals.Both
+		if list, _, err := s.Queue(t.Context(), x.who, x.reach, waits); err != nil || len(list) != len(x.want)+len(x.asked) {
+			t.Errorf("%s: %q together; %v", name, namesOf(list), err)
 		}
 		if x.mode == core.ConfirmApproval {
 			if n, err := s.CountToApprove(t.Context(), x.who, x.reach, 100); err != nil || n != len(x.want) {

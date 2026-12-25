@@ -86,6 +86,12 @@ func (r *recorder) last() audit.Event {
 	return r.events[len(r.events)-1]
 }
 
+func (r *recorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.events)
+}
+
 func (r *recorder) text() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -107,9 +113,12 @@ func (s sessions) List(ctx context.Context, user uuid.UUID) ([]authn.Session, er
 
 type events map[uuid.UUID]audit.Entry
 
-func (e events) Get(_ context.Context, id uuid.UUID) (*audit.Entry, error) {
-	if x, ok := e[id]; ok {
-		return &x, nil
+// reader is admin.AuditLog as far as its rules go: an event that the caller may not read is not there.
+type reader struct{ w *world }
+
+func (r reader) Event(_ context.Context, p *core.Principal, id uuid.UUID) (*admin.AuditEvent, error) {
+	if x, ok := r.w.events[id]; ok && r.w.guard.Can(p, core.AuditRead, "audit", x.Project) {
+		return &admin.AuditEvent{Entry: x}, nil
 	}
 	return nil, core.Missing("audit event")
 }
@@ -283,7 +292,7 @@ func setup(t testing.TB) *world {
 		Guard: &admin.Guard{
 			Pool: w.d.Pool, Snapshots: w, Audit: w.log, Fresh: 15 * time.Minute, Log: slog.New(slog.DiscardHandler), Now: w.Now,
 		},
-		Sessions: sessions{w}, Events: w.events, TokenMax: 365 * 24 * time.Hour,
+		Sessions: sessions{w}, Events: reader{w}, TokenMax: 365 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)

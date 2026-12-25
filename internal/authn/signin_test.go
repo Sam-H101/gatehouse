@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"uuid"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/jackc/pgx/v5"
 
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/config"
@@ -443,6 +445,129 @@ func TestGroupsFollowTheClaim(t *testing.T) {
 	signIn(map[string]any{"name": "Alice Example", "email": nil})
 	if g.version() != before {
 		t.Error("the same name made a new policy version")
+	}
+}
+
+// A role can refuse something. Nobody may lock out the last administrator by naming a group at the provider, and the sign-in must say so instead
+// of failing. Who that is, access.Join decides.
+func TestGroupIsLeftOut(t *testing.T) {
+	g, op := fakeGateway(t, nil)
+	signIn := func(subject string, groups ...string) {
+		t.Helper()
+		g.audit.mu.Lock()
+		g.audit.events = nil
+		g.audit.mu.Unlock()
+		op.next(map[string]any{"sub": subject, "name": subject, "groups": groups})
+		if p := g.browser().get("/auth/login?return=/whoami"); p.body != subject {
+			t.Fatalf("%s did not get in: %d %s", subject, p.status, p.body)
+		}
+	}
+	signIn("bob", "restricted", "plain", "trusted")
+	g.exec(`INSERT INTO policy.roles (name, grants) VALUES ('nothing', '[{"action":"*","resource":"**","effect":"deny"}]'), ('something', '[]')`)
+	g.exec(`INSERT INTO policy.bindings (role_id, group_id) SELECT r.id, g.id FROM policy.roles r, iam.groups g WHERE (r.name, g.name) IN (('nothing', 'restricted'), ('something', 'trusted'))`)
+
+	var asked int
+	refuse := true
+	g.signIn.o.Join = func(ctx context.Context, tx pgx.Tx, user uuid.UUID, groups []uuid.UUID, now time.Time) (left []uuid.UUID, err error) {
+		asked++
+		if !now.Equal(g.clock.now()) {
+			t.Errorf("at %s, and it is %s", now, g.clock.now())
+		}
+		var locked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+			AND (classid::bigint << 32) | objid::bigint = hashtextextended('gatehouse.policy', 0))`).Scan(&locked); err != nil {
+			return nil, err
+		}
+		if !locked {
+			t.Error("a change by an administrator can happen between the question and the answer")
+		}
+		for _, id := range groups {
+			var name string
+			if err := tx.QueryRow(ctx, `SELECT name FROM iam.groups WHERE id = $1`, id).Scan(&name); err != nil {
+				return nil, err
+			}
+			table := "iam.memberships"
+			if name == "restricted" && refuse {
+				table, left = "iam.left_out", append(left, id)
+			} else if name == "plain" {
+				t.Error("a group without a role was asked about")
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO `+table+` (group_id, user_id) VALUES ($1, $2)`, id, user); err != nil {
+				return nil, err
+			}
+		}
+		return left, nil
+	}
+	signIn("alice", "restricted", "plain", "trusted")
+	if got := g.groupsOf("alice"); got != "plain,trusted" || asked != 1 {
+		t.Errorf("groups: %s; asked %d times", got, asked)
+	}
+	events := g.audit.of("iam.membership.create")
+	if len(events) != 1 {
+		t.Fatalf("%d events about a membership", len(events))
+	}
+	if e := events[0]; e.Status != audit.Refused || e.Decision != audit.Deny || e.Reason != "last_administrator" || e.User != g.userID("alice") ||
+		e.Resource != "groups/"+g.one(`SELECT id::text FROM iam.groups WHERE name = 'restricted'`) {
+		t.Errorf("%+v", e)
+	}
+	if !regexp.MustCompile(`level=WARN .*left out of a group`).MatchString(g.log.String()) {
+		t.Errorf("the log says %s", g.log)
+	}
+
+	// The next sign-in tries again, and so does the one after the provider has stopped naming the group: nothing is left of the note then.
+	refuse = false
+	signIn("alice", "restricted", "plain", "trusted")
+	if got := g.groupsOf("alice"); got != "plain,restricted,trusted" || asked != 2 {
+		t.Errorf("groups: %s; asked %d times", got, asked)
+	}
+	refuse = true
+	g.exec(`DELETE FROM iam.memberships WHERE user_id = $1`, g.userID("alice"))
+	signIn("alice", "restricted")
+	if n := g.one(`SELECT count(*)::text FROM iam.left_out`); n != "1" {
+		t.Errorf("%s notes", n)
+	}
+	signIn("alice", "plain")
+	if n := g.one(`SELECT count(*)::text FROM iam.left_out`); n != "0" || g.groupsOf("alice") != "plain" {
+		t.Errorf("%s notes are left, groups: %s", n, g.groupsOf("alice"))
+	}
+	before := asked
+	signIn("alice", "plain")
+	if asked != before {
+		t.Error("asked about nothing")
+	}
+}
+
+// Sessions are deleted when they end. When somebody was here last must not go with them.
+func TestLastSignInIsKept(t *testing.T) {
+	g, op := fakeGateway(t, nil)
+	last := func() string {
+		t.Helper()
+		return g.one(`SELECT coalesce(string_agg(at::text, ','), 'never') FROM iam.last_sign_ins WHERE user_id = $1`, g.userID("alice"))
+	}
+	signIn := func() string {
+		t.Helper()
+		op.next(map[string]any{"sub": "alice", "name": "Alice"})
+		if p := g.browser().get("/auth/login?return=/whoami"); p.body != "Alice" {
+			t.Fatalf("%d %s", p.status, p.body)
+		}
+		return g.one(`SELECT max(created_at)::text FROM iam.sessions`)
+	}
+	first := signIn()
+	version := g.version()
+	if last() != first {
+		t.Errorf("last sign-in: %s, want %s", last(), first)
+	}
+	g.clock.add(time.Hour)
+	second := signIn()
+	if last() != second || second == first {
+		t.Errorf("last sign-in: %s, want %s", last(), second)
+	}
+	g.exec(`DELETE FROM iam.sessions`)
+	if last() != second {
+		t.Errorf("last sign-in without a session: %s, want %s", last(), second)
+	}
+	if g.version() != version {
+		t.Error("a sign-in tells every replica that the policy has changed")
 	}
 }
 

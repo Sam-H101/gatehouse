@@ -12,14 +12,16 @@ templ tokensActions() {
 	}
 }
 
-templ tokenList(q admin.Listing, f tokenFilter, page admin.Page[admin.Token], pages ui.Paging) {
+templ tokenList(q admin.Listing, f tokenFilter, page admin.Page[admin.Token], pages ui.Paging, wrong string) {
 	@ui.Filter(ui.FilterBar{List: "tokens", Path: ui.TokensPath, Search: q.Search, Label: "Search tokens", Hint: "Name of the token, or its last characters", Active: f.active()}) {
 		@ui.PickField(ui.Field{Name: "agent", Label: "Agent"}, f.Agent, ui.PickPath("agents"))
 		@ui.PickField(ui.Field{Name: "user", Label: "Person"}, f.User, ui.PickPath("people"))
 		@ui.SelectField(ui.Field{Name: "ended", Label: "Show"}, []ui.Option{{Text: "Working ones"}, {Value: "true", Text: "All tokens", Chosen: f.Ended}})
 	}
 	@ui.List("tokens", "API tokens") {
-		if len(page.Items) == 0 && q.Search == "" && !f.active() {
+		if wrong != "" {
+			@ui.Unlisted(wrong)
+		} else if len(page.Items) == 0 && q.Search == "" && !f.active() {
 			@ui.Empty("No API tokens", "Assistants that sign in with a browser need none. Make a token for a script or a service.") {
 				@tokensActions()
 			}

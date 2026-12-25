@@ -96,7 +96,7 @@ type Agent struct {
 	Description string    `json:"description,omitzero"`
 	Active      bool      `json:"active"`
 	Headless    bool      `json:"headless"`  // may act without a person, with its own grants only
-	Discovery   bool      `json:"discovery"` // searches for tools instead of getting the whole list
+	Discovery   bool      `json:"discovery"` // searches for tools instead of getting the whole list, once there is a search (mcpserver.searchTool)
 	CreatedAt   time.Time `json:"created_at"`
 	Revision    int       `json:"revision"`
 }
@@ -255,6 +255,7 @@ type Answer struct {
 	Confirm       core.ConfirmMode `json:"confirm,omitzero"`
 	PolicyVersion int64            `json:"policy_version"`
 	Steps         []Step           `json:"steps"`
+	AgentHidden   bool             `json:"agent_hidden,omitzero"` // Steps say nothing of the agent, because the caller may not know its roles
 }
 
 type Step struct {
@@ -320,6 +321,7 @@ type Token struct {
 	RevokedAt time.Time      `json:"revoked_at,omitzero"`
 	UsedAt    time.Time      `json:"used_at,omitzero"`
 	UsedFrom  netip.Addr     `json:"used_from,omitzero"`
+	Tools     *int           `json:"tools,omitzero"` // how many tools it can use at the moment; nil: it has ended
 }
 
 type NewToken struct {
@@ -344,9 +346,9 @@ type TokenFilter struct {
 	Dead        bool // also those that have expired or were revoked
 }
 
-// Tokens manages the tokens of others with admin:tokens. A token that acts for a person is made by that person, on their account
-// page: nobody else can make one, or an administrator could act in their name. Create therefore makes tokens for headless agents only,
-// and the caller's grants must cover those of the agent. The scope "admin" needs a caller who holds the administrator role.
+// Tokens manages the tokens of others with admin:tokens. For reading, admin:read is enough. A token that acts for a person is made by that
+// person, on their account page: nobody else can make one, or an administrator could act in their name. Create therefore makes tokens for
+// headless agents only, and the caller's grants must cover those of the agent. The scope "admin" needs a caller who holds the administrator role.
 type Tokens interface {
 	Tokens(ctx context.Context, p *core.Principal, f TokenFilter) (Page[Token], error)
 	Token(ctx context.Context, p *core.Principal, id uuid.UUID) (*Token, error)
@@ -387,15 +389,23 @@ type Me struct {
 	May      []string  `json:"may"`   // actions other than tool:call for which the person has some grant, for the navigation
 }
 
-// Account is about the caller alone and needs account:manage. An agent never has an account.
+// MyAgent is an agent that somebody can make a token for.
+type MyAgent struct {
+	Ref
+	// Tools is how many tools the person and the agent may both use at the moment. Without one, a token for the agent is of no use yet.
+	Tools int `json:"tools"`
+}
+
+// Account is about the caller alone and needs account:manage and a browser session (Guard.Account). An agent never has an account, and no
+// token manages that of its person.
 type Account interface {
 	Me(ctx context.Context, p *core.Principal) (*Me, error)
 	MySessions(ctx context.Context, p *core.Principal) ([]Session, error)
 	EndMySession(ctx context.Context, p *core.Principal, id uuid.UUID) error
 	EndMyOtherSessions(ctx context.Context, p *core.Principal) (ended int, err error)
 	MyTokens(ctx context.Context, p *core.Principal, f TokenFilter) (Page[Token], error)
-	// AgentsForMe lists the active agents that the caller can make a token for.
-	AgentsForMe(ctx context.Context, p *core.Principal) ([]Ref, error)
+	// AgentsForMe lists the active agents that the caller can make a token for, those that can do nothing for them last.
+	AgentsForMe(ctx context.Context, p *core.Principal) ([]MyAgent, error)
 	CreateMyToken(ctx context.Context, p *core.Principal, n NewToken) (*CreatedToken, error)
 	RevokeMyToken(ctx context.Context, p *core.Principal, id uuid.UUID) error
 }
@@ -406,6 +416,10 @@ type AuditEvent struct {
 	audit.Entry
 	UserName  string `json:"user_name,omitzero"`
 	AgentName string `json:"agent_name,omitzero"`
+	// Open marks a start without an end in the log: it still runs, or the replica died with it.
+	Open bool `json:"open,omitzero"`
+	// Other is the end that belongs to a start, or the start that belongs to an end. Only Event looks for it.
+	Other *audit.Entry `json:"other,omitzero"`
 }
 
 // AuditLog reads the log with audit:read for the resource "audit". A grant for one project shows the events of that project only.
@@ -413,7 +427,8 @@ type AuditEvent struct {
 type AuditLog interface {
 	Events(ctx context.Context, p *core.Principal, f audit.Filter, l Listing) (Page[AuditEvent], error)
 	Event(ctx context.Context, p *core.Principal, id uuid.UUID) (*AuditEvent, error)
-	// Export writes matching events as JSON lines, oldest first, at most a million, and ends with a line that says how it ended.
+	// Export writes matching events as JSON lines, oldest first, at most a million, and ends with a line that says how it ended, and which
+	// projects are left out (AuditReach).
 	Export(ctx context.Context, p *core.Principal, f audit.Filter, w io.Writer) error
 	// Values are the actions and tools that occur in the part of the log that the caller may read, for the lists of its filters.
 	Values(ctx context.Context, p *core.Principal) (actions, tools []string, err error)
@@ -427,14 +442,24 @@ type AuditFollower interface {
 	Follow(ctx context.Context, p *core.Principal, f audit.Filter, l Listing) (Page[AuditEvent], error)
 }
 
+// AuditReach says what is missing in the log that somebody sees. The implementation of AuditLog has it as well.
+type AuditReach interface {
+	// LeftOut names the projects whose events the caller does not get, although they may read the log of the whole installation: a role forbids
+	// it there. For somebody who may read the log of some projects only it is empty.
+	LeftOut(ctx context.Context, p *core.Principal) ([]Ref, error)
+}
+
 type Waiting struct {
 	approvals.Record
 	UserName, AgentName, ProjectName string
+	DeciderName                      string // of DecidedBy
+	ClientName                       string // of Client, as an administrator has called it; its id when nobody can say
 }
 
 // Decisions is the queue of calls that wait for an approval, with admin:approvals, and the caller's own confirmations.
 type Decisions interface {
 	// Queue lists the newest first. Owner and Projects of the filter are set here, not by the caller, and Page.Next is Before of the next page.
+	// Which of the filter adds the caller's own calls that somebody else has to approve, or asks for nothing else.
 	Queue(ctx context.Context, p *core.Principal, f approvals.Filter) (Page[Waiting], error)
 	Waiting(ctx context.Context, p *core.Principal, id uuid.UUID) (*Waiting, error)
 	Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d approvals.Decision) (*Waiting, error)
@@ -442,9 +467,9 @@ type Decisions interface {
 
 // Dashboard is the start page of administrators, for the last 24 hours.
 type Dashboard struct {
-	Hours    []Hour       `json:"hours"` // 24, the oldest first
-	Tools    []ToolUse    `json:"tools"` // the ten that were used most
-	Denials  []AuditEvent `json:"denials"`
+	Hours    []Hour       `json:"hours"`    // 24, the oldest first
+	Tools    []ToolUse    `json:"tools"`    // the ten that were used most
+	Denials  []AuditEvent `json:"denials"`  // the latest calls that did not run, denied or refused
 	Waiting  int          `json:"waiting"`  // approvals that the caller can decide
 	Requests int          `json:"requests"` // clients that wait to be approved
 	Replicas []Replica    `json:"replicas"`
@@ -452,11 +477,13 @@ type Dashboard struct {
 	AsOf     time.Time    `json:"as_of"`
 }
 
+// Hour counts the calls that ended in an hour. Those that are in none of the three other numbers were made and went well.
 type Hour struct {
-	Start  time.Time `json:"start"`
-	Calls  int64     `json:"calls"`
-	Denied int64     `json:"denied"`
-	Failed int64     `json:"failed"`
+	Start   time.Time `json:"start"`
+	Calls   int64     `json:"calls"`
+	Denied  int64     `json:"denied"`  // by the policy
+	Refused int64     `json:"refused"` // for another reason: a person has to confirm first, a limit, a wrong argument
+	Failed  int64     `json:"failed"`
 }
 
 type ToolUse struct {
@@ -530,7 +557,7 @@ type Tool struct {
 	Output      json.RawMessage `json:"output_schema,omitzero"`
 }
 
-// System shows how the installation runs, with admin:read, and starts maintenance, with admin:maintenance.
+// System shows how the installation runs, with admin:read, and starts maintenance, with admin:maintenance. Keys needs one of the two.
 type System interface {
 	Dashboard(ctx context.Context, p *core.Principal) (*Dashboard, error)
 	Settings(ctx context.Context, p *core.Principal) ([]config.Setting, error)
@@ -599,9 +626,9 @@ type ClientRequest struct {
 	RequestedBy *Ref      `json:"requested_by,omitzero"`
 }
 
-// Clients manages OAuth clients with admin:clients. Linking a client to an agent gives whoever runs the client the agent's grants, so
-// the caller's own grants must cover those of the agent when it is headless. Whatever takes something away from a client (a block,
-// another agent, fewer scopes, other redirect addresses, a new secret) revokes its grants in the same transaction.
+// Clients manages OAuth clients with admin:clients. For reading, admin:read is enough. Linking a client to an agent gives whoever runs the client
+// the agent's grants, so the caller's own grants must cover those of the agent when it is headless. Whatever takes something away from a client
+// (a block, another agent, fewer scopes, other redirect addresses, a new secret) revokes its grants in the same transaction.
 type Clients interface {
 	Clients(ctx context.Context, p *core.Principal, l Listing) (Page[Client], error)
 	Client(ctx context.Context, p *core.Principal, id uuid.UUID) (*Client, error)
@@ -612,7 +639,7 @@ type Clients interface {
 	ClientRequests(ctx context.Context, p *core.Principal, l Listing) (Page[ClientRequest], error)
 	DismissClientRequest(ctx context.Context, p *core.Principal, clientID string) error
 
-	// MyConsents and WithdrawMyConsent are about the caller alone and need account:manage. Withdrawing revokes the grants behind it.
+	// MyConsents and WithdrawMyConsent are about the caller alone, with the rules of Account. Withdrawing revokes the grants behind it.
 	MyConsents(ctx context.Context, p *core.Principal) ([]Consent, error)
 	WithdrawMyConsent(ctx context.Context, p *core.Principal, clientID, resource string) error
 	// UserConsents and WithdrawConsent are the same for administrators, with admin:clients.

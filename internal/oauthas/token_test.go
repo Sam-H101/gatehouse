@@ -72,6 +72,14 @@ func TestTokens(t *testing.T) {
 		e.detailOf(create[0]).Grant != p.GrantID || create[0].SourceIP.String() != "127.0.0.1" {
 		t.Errorf("%+v", create)
 	}
+	for _, ev := range create {
+		if e.detailOf(ev).Name == "" {
+			t.Error("the log does not say how the client is called")
+		}
+		if got := e.detailOf(ev).Scopes; !slices.Equal(got, []string{"mcp", "files:read", "offline_access"}) {
+			t.Errorf("the log says that the client got %q", got)
+		}
+	}
 	// The first refresh came on the day of the sign-in, which is in the log already.
 	refreshed := func() int { return len(e.audit.of(eventRefresh)) }
 	before := refreshed()
@@ -235,8 +243,14 @@ func TestRevokedDuringRefresh(t *testing.T) {
 		cfg := o.Pool.Config()
 		cfg.ConnConfig.Tracer = tracer(func(sql string) {
 			if strings.Contains(sql, "-- name: RotateRefreshToken ") && arm.CompareAndSwap(true, false) {
-				if n, err := grants.Revoke(context.Background(), e.d.Pool, grants.Which{User: alice}, "test"); n != 1 || err != nil {
-					t.Errorf("%d revoked, %v", n, err)
+				if err := pgx.BeginFunc(context.Background(), e.d.Pool, func(tx pgx.Tx) error {
+					n, err := grants.Revoke(context.Background(), tx, grants.Which{User: alice}, "test")
+					if n != 1 {
+						t.Errorf("%d revoked", n)
+					}
+					return err
+				}); err != nil {
+					t.Error(err)
 				}
 			}
 		})
@@ -320,7 +334,62 @@ func ended(t *testing.T, change string, args ...any) {
 func TestApprovalWithdrawn(t *testing.T) {
 	ended(t, `UPDATE oauth.clients SET status = 'blocked'`)
 	t.Run("deleted", func(t *testing.T) { ended(t, `DELETE FROM oauth.clients`) })
-	t.Run("agent disabled", func(t *testing.T) { ended(t, `UPDATE iam.agents SET status = 'disabled'`) })
+}
+
+// Disabling an agent is a pause for its clients: they hear that they should try again later, and nothing of what they have is used up or revoked.
+// Otherwise the clients that ask during the pause would lose the connection, and those that sleep would keep it.
+func TestAgentPaused(t *testing.T) {
+	e := setup(t)
+	id := e.approve("/desktop.json")
+	b := e.signIn(alice)
+	_, _, busy := e.login(b, id, loopback)
+	_, _, quiet := e.login(b, id, loopback)
+	v := newVerifier()
+	code := b.allow(e.query(id, loopback, v)).client.Get("code")
+	e.exec(`UPDATE iam.agents SET status = 'disabled'`)
+	e.settle()
+	for name, form := range map[string]url.Values{"refresh token": refreshForm(id, busy.Refresh), "code": e.codeForm(id, loopback, v, code)} {
+		if r := e.token(form); r.status != http.StatusServiceUnavailable || r.Error != "temporarily_unavailable" || r.header.Get("Retry-After") != "60" || r.Access != "" {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if e.who(busy.Access) != nil {
+		t.Error("the access token works while the agent is disabled")
+	}
+	if ev := e.audit.of(eventRefuse); len(ev) != 2 || ev[0].Reason != string(AgentDisabled) || ev[0].User != alice || ev[0].Agent != helper || ev[0].Decision != audit.Deny {
+		t.Errorf("%+v", ev)
+	}
+	if n := e.counted("token", "blocked"); n != 2 || strings.Contains(e.log.String(), "level=ERROR") {
+		t.Errorf("%v counted; a client that is refused on purpose is no error of ours", n)
+	}
+
+	e.exec(`UPDATE iam.agents SET status = 'active'`)
+	e.settle()
+	if n := e.count(`SELECT count(*) FROM oauth.grants WHERE revoked_at IS NOT NULL`); n != 0 || e.who(busy.Access) == nil {
+		t.Errorf("%d grants were revoked", n)
+	}
+	for name, form := range map[string]url.Values{
+		"refresh token": refreshForm(id, busy.Refresh), "code": e.codeForm(id, loopback, v, code), "refresh token of one that slept": refreshForm(id, quiet.Refresh),
+	} {
+		r := e.token(form)
+		if r.status != http.StatusOK {
+			t.Errorf("%s after the pause: %+v", name, r)
+		}
+		if name == "refresh token" {
+			busy = r
+		}
+	}
+
+	// What is taken away during the pause is gone for good.
+	e.exec(`UPDATE iam.agents SET status = 'disabled'`)
+	e.exec(`UPDATE iam.users SET status = 'disabled' WHERE id = $1`, alice)
+	e.settle()
+	if r := e.token(refreshForm(id, busy.Refresh)); r.Error != "invalid_grant" {
+		t.Errorf("the person is disabled as well: %+v", r)
+	}
+	if ev := e.audit.of(eventRevoke); len(ev) != 1 || ev[0].Reason != "the person is disabled" {
+		t.Errorf("%+v", ev)
+	}
 }
 
 func TestPersonDisabled(t *testing.T) {
@@ -615,7 +684,7 @@ func TestRevocation(t *testing.T) {
 	if e.who(tok.Access) != nil {
 		t.Error("the access token works after its refresh token was revoked")
 	}
-	if ev := e.audit.of(eventRevoke); len(ev) != 1 || ev[0].Reason != "revoked by the client" || ev[0].User != alice || e.detailOf(ev[0]).Client != id {
+	if ev := e.audit.of(eventRevoke); len(ev) != 1 || ev[0].Reason != "revoked by the client" || ev[0].User != alice || e.detailOf(ev[0]).Client != id || e.detailOf(ev[0]).Name == "" {
 		t.Errorf("%+v", ev)
 	}
 	_, _, tok = e.login(e.signIn(alice), id, loopback)

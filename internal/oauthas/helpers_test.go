@@ -421,7 +421,13 @@ func (b *browser) send(method, address string, form url.Values) reply {
 		b.e.t.Fatal(err)
 	}
 	out := reply{status: resp.StatusCode, header: resp.Header, body: string(text)}
-	if l := resp.Header.Get("Location"); l != "" {
+	l := resp.Header.Get("Location")
+	if on, ok := strings.CutPrefix(resp.Header.Get("Refresh"), "0; url="); ok && l == "" { // the page after the form
+		if l = on; method != http.MethodPost || !strings.Contains(out.body, `"Return"`) {
+			b.e.t.Errorf("%s leads on with %s", method, out.body)
+		}
+	}
+	if l != "" {
 		if out.to, err = url.Parse(l); err != nil {
 			b.e.t.Fatal(err)
 		}
@@ -486,6 +492,10 @@ func (pages) show(w http.ResponseWriter, status int, what string, v any) {
 
 func (p pages) ShowConsent(w http.ResponseWriter, _ *http.Request, c Consent) {
 	p.show(w, http.StatusOK, "Consent", c)
+}
+
+func (p pages) ShowReturn(w http.ResponseWriter, _ *http.Request, b Return) {
+	p.show(w, http.StatusOK, "Return", b)
 }
 
 func (p pages) ShowBlocked(w http.ResponseWriter, _ *http.Request, b Blocked) {

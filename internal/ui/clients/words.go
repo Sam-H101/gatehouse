@@ -66,10 +66,12 @@ func fresh(list []oauthas.Scope) (out []string) {
 // toolCount is the line that opens the list of tools.
 func toolCount(c consentView) string {
 	text := "At the moment " + count(len(c.Tools), "tool", "tools")
-	switch c.Changes {
-	case 0:
+	switch {
+	case c.Changes == 0 && len(c.Tools) == 1:
+		return text + ", which only reads"
+	case c.Changes == 0:
 		return text + ", which only read"
-	case len(c.Tools):
+	case c.Changes == len(c.Tools):
 		return text + ", which can change something"
 	}
 	return text + ", of which " + ui.Number(c.Changes) + " can change something"

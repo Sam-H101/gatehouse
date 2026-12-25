@@ -5,6 +5,8 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
+
 	"example.com/gatehouse/internal/oauthas/grants"
 	"example.com/gatehouse/internal/testutil/testdb"
 )
@@ -28,6 +30,13 @@ func TestRevoke(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	revoke := func(w grants.Which, reason string) (n int64, err error) {
+		err = pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
+			n, err = grants.Revoke(ctx, tx, w, reason)
+			return err
+		})
+		return n, err
+	}
 	live := func() (out string) {
 		t.Helper()
 		if err := d.Pool.QueryRow(ctx, `SELECT coalesce(string_agg(id, ' ' ORDER BY id), '') FROM oauth.grants WHERE revoked_at IS NULL`).Scan(&out); err != nil {
@@ -49,17 +58,17 @@ func TestRevoke(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fill()
-			if n, err := grants.Revoke(ctx, d.Pool, tc.w, "test"); err != nil || n != tc.n || live() != tc.left {
+			if n, err := revoke(tc.w, "test"); err != nil || n != tc.n || live() != tc.left {
 				t.Errorf("revoked %d (%v), left %q", n, err, live())
 			}
-			if n, err := grants.Revoke(ctx, d.Pool, tc.w, "again"); err != nil || n != 0 {
+			if n, err := revoke(tc.w, "again"); err != nil || n != 0 {
 				t.Errorf("the second time: %d %v", n, err)
 			}
 		})
 	}
 
 	fill()
-	if _, err := grants.Revoke(ctx, d.Pool, grants.Which{}, "test"); err == nil || live() != "a1 a2 b1 m1" {
+	if _, err := revoke(grants.Which{}, "test"); err == nil || live() != "a1 a2 b1 m1" {
 		t.Errorf("an empty choice must be an error and not everybody: %v, left %q", err, live())
 	}
 
@@ -71,7 +80,7 @@ func TestRevoke(t *testing.T) {
 		for i, w := range []grants.Which{{User: alice}, {ClientID: "one"}, {User: bob}} {
 			wg.Go(func() {
 				var err error
-				if sum[i], err = grants.Revoke(ctx, d.Pool, w, "race"); err != nil {
+				if sum[i], err = revoke(w, "race"); err != nil {
 					t.Error(err)
 				}
 			})

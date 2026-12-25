@@ -34,6 +34,41 @@
     return svg ?? "";
   };
 
+  // ---- Clicks that were meant for another page ----
+
+  // Another site can put one of our pages under the pointer between the two clicks of a double click: it opens ours in its place, or closes a window that
+  // lay above it. So a form that changes something can be sent only once the page has been in front of the person for a moment, and the second click
+  // of a double click never sends one.
+  const MOMENT = 700;
+  let since = Infinity, calm;
+  const settle = () => {
+    clearTimeout(calm);
+    root.classList.remove("settled");
+    since = document.hidden ? Infinity : performance.now();
+    if (document.hidden) return;
+    calm = setTimeout(() => {
+      root.classList.add("settled");
+      for (const b of all("[data-late]:disabled")) { b.disabled = false; if (b === next) b.focus(); }
+      next = null;
+    }, MOMENT);
+  };
+  let next; // the button that gets the focus as soon as it can be pressed
+  addEventListener("pageshow", settle);
+  addEventListener("focus", settle);
+  document.addEventListener("visibilitychange", settle);
+  const early = (e) => !(e.timeStamp - since >= MOMENT); // the time of the event: it may have waited for this script
+  const refuse = (e, form) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!form || !("sent" in form.dataset)) toast("warn", "Nothing was changed, because this page had only just come to the front. Press the button once more.");
+  };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest?.("button, input, a[data-late]");
+    const decides = b?.matches("a") || b?.type === "submit" && b.form?.method === "post";
+    if (decides && (e.detail > 1 || early(e))) refuse(e, b.form);
+  }, true);
+  document.addEventListener("submit", (e) => { if (e.target.method === "post" && early(e)) refuse(e, e.target); }, true); // by keyboard
+
   // ---- Messages ----
 
   // say tells a screen reader something that is plain to see for everybody else.
@@ -48,7 +83,7 @@
 
   // A message about something that worked goes away by itself, but not while somebody reads it with the pointer or the keyboard on it.
   const tend = (toast) => {
-    const close = make("button", { type: "button", class: "icon-button", "aria-label": "Close this message" }, icon("close"));
+    const close = make("button", { type: "button", class: "icon-button", "aria-label": "Close this message" }, icon("close") || "Close");
     close.addEventListener("click", () => { toast.remove(); hush(); });
     toast.append(close);
     if (toast.classList.contains("bad")) return;
@@ -188,7 +223,16 @@
         id.value = option.dataset.id;
         show(false);
         say(option.dataset.text + " is chosen");
+        asked = input.value;
         input.dispatchEvent(new Event("picked", { bubbles: true })); // for a filter
+      };
+      // A name that was typed and not chosen counts as well: the server finds out who it is, or says that it does not fit. A field that shows a name
+      // beside a list that does not follow it would be a lie.
+      let asked = input.value;
+      const settled = () => {
+        if (input.value === asked || !input.form?.matches(".filter")) return;
+        asked = input.value;
+        input.dispatchEvent(new Event("picked", { bubbles: true }));
       };
       let marked; // stays marked when a later answer arrives, or Enter would send the form instead of choosing
       list.addEventListener("htmx:beforeSwap", () => { marked = current()?.dataset.id; });
@@ -210,7 +254,7 @@
             if (o.length) mark(o[(at + (e.key === "ArrowDown" ? 1 : at < 0 ? 0 : -1) + o.length) % o.length]);
             break;
           case "Enter":
-            if (!list.hidden && current()) { e.preventDefault(); pick(current()); }
+            if (!list.hidden && current()) { e.preventDefault(); pick(current()); } else asked = input.value; // the key sends the form
             break;
           case "Escape":
             if (!list.hidden) { e.preventDefault(); show(false); }
@@ -219,12 +263,12 @@
       });
       input.addEventListener("input", (e) => {
         if (input.value) return e.stopPropagation(); // half a name is no filter
-        id.value = belongs.value = "";
+        id.value = belongs.value = asked = "";
         show(false);
         input.dispatchEvent(new Event("picked", { bubbles: true }));
       });
       input.addEventListener("click", () => { if (list.childElementCount) show(true); else htmx.trigger(input, "open"); });
-      input.addEventListener("blur", () => show(false));
+      input.addEventListener("blur", () => { show(false); settled(); });
       list.addEventListener("pointerdown", (e) => e.preventDefault()); // the field keeps the focus
       list.addEventListener("click", (e) => { const o = e.target.closest("[role=option]:not([aria-disabled])"); if (o) pick(o); });
     }
@@ -264,14 +308,9 @@
   const write = (kept) => { try { tab?.setItem(KEPT, JSON.stringify(kept)); } catch { forget(); } };
   const nameOf = (form) => form.getAttribute("action") ?? "";
 
-  const keep = (form, wait) => {
-    const fields = [];
-    for (const [name, value] of new FormData(form)) {
-      const secret = name === "_token" || typeof value !== "string" || form.querySelector(`input[type=password][name="${CSS.escape(name)}"]`);
-      if (!secret) fields.push([name, value]);
-    }
-    write({ page: here(), form: nameOf(form), person: root.dataset.person ?? "", at: Date.now(), wait, fields });
-  };
+  const entered = (form) => [...new FormData(form)].filter(([name, value]) =>
+    name !== "_token" && typeof value === "string" && !form.querySelector(`input[type=password][name="${CSS.escape(name)}"]`));
+  const keep = (form, wait) => write({ page: here(), form: nameOf(form), person: root.dataset.person ?? "", at: Date.now(), wait, fields: entered(form) });
 
   const fill = (form, fields) => {
     const values = new Map();
@@ -305,15 +344,71 @@
     if (!kept.wait || kept.page !== here()) return;
     const form = [...all("form[method=post]")].find((f) => nameOf(f) === kept.form && !("forget" in f.dataset));
     if (!form) return;
-    if ("draft" in form.dataset) { // only the server can draw what was entered. This stores nothing
-      for (const e of [...form.elements]) if (e.name !== "_token") e.removeAttribute("name");
-      for (const [name, value] of [...kept.fields.filter(([n]) => n !== "do"), ["do", "restored"]]) form.append(make("input", { type: "hidden", name, value }));
-      return form.submit();
-    }
+    if ("draft" in form.dataset) return goOn(form, kept.fields);
     fill(form, kept.fields);
     form.closest("dialog")?.showModal();
-    form.querySelector("button[type=submit], button:not([type])")?.focus();
+    const button = form.querySelector("button[type=submit], button:not([type])");
+    if (button?.disabled) next = button; else button?.focus();
     toast("good", "What you entered is back. Check it and send it again.");
+  };
+
+  // ---- A draft survives that somebody leaves its page ----
+
+  // A form of many steps (data-draft) is kept in this tab for as long as somebody works on it. Whoever comes back to its page, with the button of
+  // the browser or by a link, is asked whether to go on. A draft ends when it was saved, when it is cancelled (data-drop), when somebody begins
+  // again, and with the sign-out.
+  const DRAFTS = "gatehouse.drafts", DRAFT_LIFE = 12 * 60 * 60 * 1000, MOST_DRAFTS = 5;
+  const drafts = () => {
+    let list;
+    try { list = JSON.parse(tab?.getItem(DRAFTS) ?? "[]"); } catch { /* not ours */ }
+    return Array.isArray(list) ? list.filter((d) => d.person === root.dataset.person && Date.now() - d.at < DRAFT_LIFE) : [];
+  };
+  const store = (list) => {
+    try { if (list.length) tab?.setItem(DRAFTS, JSON.stringify(list.slice(0, MOST_DRAFTS))); else tab?.removeItem(DRAFTS); } catch { /* too large: the page still warns before it is left */ }
+  };
+  const drop = (form) => store(drafts().filter((d) => d.form !== nameOf(form)));
+
+  const goOn = (form, fields) => { // only the server can draw what was entered. This stores nothing there
+    for (const e of [...form.elements]) if (e.name !== "_token") e.removeAttribute("name");
+    for (const [name, value] of [...fields.filter(([n]) => n !== "do"), ["do", "restored"]]) form.append(make("input", { type: "hidden", name, value }));
+    form.dataset.sent = "";
+    form.submit();
+  };
+
+  const draftForm = () => {
+    if (!root.dataset.person) return; // on the way to a sign-in
+    const form = document.querySelector("form[data-draft]");
+    if (!form) { // the answer to the last step is another page: either it was saved, or something went wrong
+      const saved = document.querySelector("[data-toast].good"), waits = document.querySelector("[data-keep]");
+      if (!waits) store(drafts().filter((d) => !(d.sent && saved)).map((d) => ({ ...d, sent: false })));
+      return;
+    }
+    let changed = form.dataset.draft === "going", dropped = false;
+    const put = (sent) => store([{ form: nameOf(form), person: root.dataset.person, at: Date.now(), sent, fields: entered(form) }, ...drafts().filter((d) => d.form !== nameOf(form))]);
+    const old = drafts().find((d) => d.form === nameOf(form));
+    if (changed) put(false);
+    else if (old && !("sent" in form.dataset)) {
+      const offer = document.querySelector("[data-offer]");
+      const time = offer.querySelector("time");
+      time.dateTime = new Date(old.at).toISOString();
+      times(offer);
+      offer.hidden = false;
+      say(offer.querySelector(".title").textContent);
+      offer.querySelector("[data-go-on]").addEventListener("click", () => goOn(form, old.fields));
+      offer.querySelector("[data-begin-again]").addEventListener("click", () => {
+        drop(form);
+        offer.remove();
+        form.querySelector("input:not([type=hidden])")?.focus();
+      });
+    }
+    form.addEventListener("input", () => { changed = true; });
+    document.addEventListener("click", (e) => { dropped = Boolean(e.target.closest?.("[data-drop]")); }, true);
+    form.addEventListener("submit", (e) => { if (!e.defaultPrevented) put(true); });
+    addEventListener("beforeunload", (e) => { if (changed && !("sent" in form.dataset)) e.preventDefault(); });
+    addEventListener("pagehide", () => {
+      if ("sent" in form.dataset) return;
+      if (dropped) drop(form); else if (changed) put(false);
+    });
   };
 
   // ---- Parts of pages ----
@@ -428,6 +523,14 @@
     }
   });
 
+  // The menu of a narrow screen lies above the page. Whoever goes on with the Tab key would otherwise stand behind it and see nothing of that. A press
+  // on the button that opens the menu is the browser's own matter: it closes the menu.
+  document.addEventListener("focusin", (e) => {
+    const menu = document.getElementById("menu");
+    if (!menu?.matches(":popover-open") || menu.contains(e.target)) return;
+    if (!e.target.matches("[popovertarget=menu]") || e.target.matches(":focus-visible")) menu.hidePopover();
+  });
+
   // A form is sent once, however often somebody clicks. Its button shows that something happens.
   document.addEventListener("submit", (e) => {
     const form = e.target;
@@ -437,17 +540,7 @@
     form.dataset.sent = "";
     e.submitter?.setAttribute("aria-busy", "true");
     busy(1);
-    if ("forget" in form.dataset) forget(); else keep(form, false);
-  });
-  // See Stopped. The form has been sent, so its buttons would only lead to an error.
-  document.addEventListener("securitypolicyviolation", (e) => {
-    if (e.effectiveDirective !== "form-action") return;
-    busy(-loading);
-    for (const s of all("[data-stopped]")) {
-      for (const f of all("form[data-sent]")) f.hidden = true;
-      s.hidden = false;
-      s.focus();
-    }
+    if ("forget" in form.dataset) { forget(); tab?.removeItem(DRAFTS); } else keep(form, false);
   });
   addEventListener("pageshow", () => {
     busy(-loading);
@@ -455,9 +548,13 @@
   });
 
   document.addEventListener("DOMContentLoaded", () => {
+    settle();
     theme(chosenTheme());
     enhance(document);
     listen();
+    // Going back to the answer of a form, or loading it again, would send the form again, and the browser stops with a page of its own instead. Every
+    // address that takes a form has a page as well, so from now on this is that page.
+    if ("answer" in root.dataset) history.replaceState(history.state, "", location.href);
     secrets();
     for (const t of all("[data-toast]")) { tend(t); say(t.querySelector("p").textContent); }
     for (const t of all(".tabs [aria-current]")) { // on a phone it can lie outside of the strip
@@ -466,6 +563,7 @@
     }
     document.querySelector("[data-focus]")?.focus();
     restore();
+    draftForm();
     setInterval(() => times(document), 30000);
 
     // The numbers of the column under the pointer.

@@ -109,7 +109,7 @@ func TestConfirmInTheBrowser(t *testing.T) {
 
 	// Alice signs in for the first time, which makes her known.
 	alice, home := r.signIn("alice", "/")
-	if home.status != http.StatusOK || !strings.Contains(home.body, "Signed in as <bdi>alice</bdi>") || !strings.Contains(home.body, endpoint) {
+	if home.status != http.StatusOK || !strings.Contains(home.body, "<bdi>alice</bdi>") || !strings.Contains(home.body, "<h1>Dashboard</h1>") {
 		t.Fatalf("start page: %d %s", home.status, home.body)
 	}
 	tok := in.token(app.TokenRequest{Agent: "helper", User: "alice@example.com", Roles: []string{"ask-me"}}).Text
@@ -147,7 +147,7 @@ func TestConfirmInTheBrowser(t *testing.T) {
 			t.Errorf("the page does not show %q:\n%s", part, p.body)
 		}
 	}
-	if strings.Contains(p.body, "<script") || strings.Contains(p.body, "\u202e") || strings.Contains(p.header.Get("Content-Security-Policy"), "unsafe") {
+	if strings.Contains(p.body, "<script>") || strings.Contains(p.body, "\u202e") || strings.Contains(p.header.Get("Content-Security-Policy"), "unsafe") {
 		t.Error("the page can be made to lie")
 	}
 

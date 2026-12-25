@@ -12,12 +12,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net"
-	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -34,6 +30,8 @@ const (
 	maxName      = 200 // oauth.clients.name
 	maxAddress   = 2048
 	maxRedirects = 50
+	// maxTogether is for all redirect addresses of a client, so that everything about it fits into one event of the audit log, which holds 64 KiB.
+	maxTogether  = 16 << 10
 	maxKeySet    = 64 << 10
 	maxKeys      = 20
 	leastRSABits = 2048
@@ -56,8 +54,6 @@ var (
 	// scopes that a client can have. offline_access means refresh tokens and stands beside those that people see. "admin" is not among them:
 	// the authorization server does not know it.
 	scopes = append(slices.Clone(core.Scopes), core.ScopeOffline)
-	// answers are the parameters that the authorization server adds to a redirect address. One that has them already would be ambiguous.
-	answers = []string{"code", "state", "iss", "error", "error_description", "error_uri", "response", "access_token", "token_type", "expires_in", "id_token", "scope", "session_state"}
 )
 
 func hasSecret(method string) bool { return method == authBasic || method == authInForm }
@@ -73,10 +69,9 @@ type document struct {
 
 // rules decide what a client may look like. They need nothing from the database.
 type rules struct {
-	public  *httpx.Guard
-	scheme  string   // of our own address
-	hosts   []string // our own, some with a port
-	issuers []string // of auth.external
+	public    *httpx.Guard
+	addresses grants.Addresses
+	issuers   []string // of auth.external
 }
 
 func invalid(field, format string, args ...any) *core.Error {
@@ -198,14 +193,17 @@ func (r *rules) registered(e admin.ClientEdit) (admin.ClientEdit, error) {
 	case len(e.RedirectURIs) > maxRedirects:
 		return e, invalid("redirect_uris", "must not be more than %d", maxRedirects)
 	}
-	seen := make([]string, 0, len(e.RedirectURIs))
+	seen, together := make([]string, 0, len(e.RedirectURIs)), 0
 	for i, a := range e.RedirectURIs {
 		if err := r.redirect(fmt.Sprintf("redirect_uris/%d", i), a); err != nil {
 			return e, err
 		}
 		if !slices.Contains(seen, a) {
-			seen = append(seen, a)
+			seen, together = append(seen, a), together+len(a)
 		}
+	}
+	if together > maxTogether {
+		return e, invalid("redirect_uris", "must not have more than %d characters together, and these have %d", maxTogether, together)
 	}
 	e.RedirectURIs = seen
 
@@ -264,99 +262,29 @@ func choose(field string, given, known []string) ([]string, error) {
 
 // ---- Addresses ----
 
-// hostName is what a name can be in an address that everybody reads in the same way.
-var hostName = regexp.MustCompile(`^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$`)
-
-// number is what the last label of a name must not be: browsers and resolvers take 127.1, 0x7f.1 and 2130706433 for IPv4 addresses.
-var number = regexp.MustCompile(`^(0x[0-9a-f]*|[0-9]+)$`)
-
-// parse reads an absolute address. It refuses what a browser, our own client and the program that compares two addresses could read
-// differently: backslashes, spaces, letters outside of ASCII, and everything that would look different after it was written again.
-func parse(field, s string) (*url.URL, error) {
-	if s == "" || len(s) > maxAddress {
-		return nil, invalid(field, "must be an address with at most %d characters", maxAddress)
-	}
-	if strings.ContainsFunc(s, func(c rune) bool { return c <= ' ' || c > '~' || strings.ContainsRune("\\\"<>^`{|}", c) }) {
-		return nil, invalid(field, "must not contain spaces or characters that have to be written with %%")
-	}
-	if strings.Contains(s, "#") {
-		return nil, invalid(field, "must not have a fragment (#)")
-	}
-	u, err := url.Parse(s)
-	switch {
-	case err != nil || u.Scheme == "":
-		return nil, invalid(field, "must be an absolute address")
-	case u.User != nil:
-		return nil, invalid(field, "must not contain a user name")
-	case u.String() != s || strings.HasSuffix(u.Host, ":"):
-		return nil, invalid(field, "must be written in the usual form, with the scheme in lower case")
+// parse reads an address that everybody reads in the same way, see grants.Addresses.
+func (r *rules) parse(field, s string) (*url.URL, error) {
+	u, err := r.addresses.Read(s)
+	if err != nil {
+		return nil, invalid(field, "%s", err)
 	}
 	return u, nil
 }
 
-// host checks the host and the port of a parsed http or https address. ip is valid when the host is a literal.
-func host(field string, u *url.URL) (name string, ip netip.Addr, err error) {
-	name = strings.ToLower(u.Hostname())
-	if p := u.Port(); p != "" {
-		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 || strconv.FormatUint(n, 10) != p {
-			return "", ip, invalid(field, "must have a port from 1 to 65535")
-		}
-	}
-	if strings.HasPrefix(u.Host, "[") {
-		if ip, err = netip.ParseAddr(name); err != nil || ip.Zone() != "" || ip.String() != name {
-			return "", ip, invalid(field, "must have a host name or an address in its usual form")
-		}
-		return name, ip, nil
-	}
-	if !hostName.MatchString(name) || len(name) > 253 {
-		return "", ip, invalid(field, "must have a valid host name")
-	}
-	if number.MatchString(name[strings.LastIndexByte(name, '.')+1:]) {
-		if ip, err = netip.ParseAddr(name); err != nil {
-			return "", ip, invalid(field, "must have a host name or an address in its usual form")
-		}
-	}
-	return name, ip, nil
-}
-
-// own reports whether an address is one of ours: with the same port, or at any port.
-func (r *rules) own(name, port, scheme string, anyPort bool) bool {
-	for _, h := range r.hosts {
-		mine, minePort, err := net.SplitHostPort(h)
-		if err != nil {
-			mine, minePort = strings.Trim(h, "[]"), ""
-		}
-		if strings.EqualFold(mine, name) && (anyPort || usual(port, scheme) == usual(minePort, r.scheme)) {
-			return true
-		}
-	}
-	return false
-}
-
-func usual(port, scheme string) string {
-	switch {
-	case port != "":
-		return port
-	case scheme == "http":
-		return "80"
-	}
-	return "443"
-}
-
 // fetched checks an address that the gateway will read. What a name leads to is checked when the connection is made (httpx.Guard).
 func (r *rules) fetched(field, s string) (*url.URL, error) {
-	u, err := parse(field, s)
+	u, err := r.parse(field, s)
 	if err != nil {
 		return nil, err
 	}
 	if u.Scheme != "https" || u.Opaque != "" || u.Host == "" {
 		return nil, invalid(field, "must begin with https://")
 	}
-	name, ip, err := host(field, u)
+	name, ip, err := r.addresses.Host(u)
 	switch {
 	case err != nil:
-		return nil, err
-	case r.own(name, "", "", true):
+		return nil, invalid(field, "%s", err)
+	case r.addresses.Own(name, "", "", true):
 		return nil, invalid(field, "must not lead to Gatehouse itself")
 	case ip.IsValid() && r.public.Check(ip) != nil, name == "localhost", strings.HasSuffix(name, ".localhost"):
 		return nil, invalid(field, "must lead to a public address")
@@ -391,35 +319,8 @@ func (r *rules) metadataID(field, s string) error {
 
 // redirect checks an address that a browser is sent to with an authorization code.
 func (r *rules) redirect(field, s string) error {
-	u, err := parse(field, s)
-	if err != nil {
-		return err
-	}
-	for pair := range strings.SplitSeq(u.RawQuery, "&") {
-		name, _, _ := strings.Cut(pair, "=")
-		if plain, err := url.QueryUnescape(name); err != nil || slices.Contains(answers, plain) {
-			return invalid(field, "must not have the parameter %q, which belongs to the answer", name)
-		}
-	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		// An app claims a scheme of its own, made from a domain name that it owns (RFC 8252, section 7.1). The dot keeps out everything that
-		// a browser runs or opens itself, such as javascript, data and file.
-		if !strings.Contains(u.Scheme, ".") || !strings.HasPrefix(s[len(u.Scheme)+1:], "/") {
-			return invalid(field, "must begin with https://, http:// and a loopback address, or a scheme like com.example.app:/")
-		}
-		return nil
-	}
-	if u.Host == "" {
-		return invalid(field, "must have a host")
-	}
-	name, ip, err := host(field, u)
-	switch {
-	case err != nil:
-		return err
-	case r.own(name, u.Port(), u.Scheme, false):
-		return invalid(field, "must not lead to Gatehouse itself")
-	case u.Scheme == "http" && name != "localhost" && (!ip.IsLoopback() || ip.Is4In6()):
-		return invalid(field, "must begin with https://; http:// is for localhost, 127.0.0.1 and [::1] only")
+	if err := r.addresses.Redirect(s); err != nil {
+		return invalid(field, "%s", err)
 	}
 	return nil
 }

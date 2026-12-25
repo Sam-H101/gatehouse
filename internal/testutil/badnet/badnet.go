@@ -1,4 +1,5 @@
-package admin
+// Package badnet puts a bad network between a test and PostgreSQL.
+package badnet
 
 import (
 	"bytes"
@@ -9,26 +10,27 @@ import (
 	"testing"
 )
 
-// What a proxy does with a commit that passes through it.
+// What a Proxy does with a commit that passes through it.
 const (
-	letThrough int32 = iota
-	loseAnswer       // the database commits, and nobody hears of it
-	loseCommit       // the connection breaks before the database gets it
-	freeze           // the connection stands still, as when a network drops packets
-	loseAll          // the answer is lost, and the database cannot be reached afterwards
+	LetThrough int32 = iota
+	LoseAnswer       // the database commits, and nobody hears of it
+	LoseCommit       // the connection breaks before the database gets it
+	Freeze           // the connection stands still, as when a network drops packets
+	LoseAll          // the answer is lost, and the database cannot be reached afterwards
 )
 
-// proxy stands between a pool and PostgreSQL and can behave like a bad network.
-type proxy struct {
+// Proxy stands between a pool and PostgreSQL and can behave like a bad network.
+type Proxy struct {
 	addr     string
-	onCommit atomic.Int32
-	down     atomic.Bool // every connection breaks, and new ones as well
+	OnCommit atomic.Int32
+	Down     atomic.Bool // every connection breaks, and new ones as well
 
 	mu    sync.Mutex
-	conns map[net.Conn]bool
+	conns map[net.Conn]bool // nil after the test: a connection that was just being accepted must not outlive it
 }
 
-func newProxy(t *testing.T, dsn string) (*proxy, string) {
+// New starts a proxy for a test, and returns the connection string that leads through it.
+func New(t *testing.T, dsn string) (*Proxy, string) {
 	t.Helper()
 	u, err := url.Parse(dsn)
 	if err != nil {
@@ -38,7 +40,7 @@ func newProxy(t *testing.T, dsn string) (*proxy, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &proxy{addr: u.Host, conns: map[net.Conn]bool{}}
+	p := &Proxy{addr: u.Host, conns: map[net.Conn]bool{}}
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for {
@@ -51,17 +53,20 @@ func newProxy(t *testing.T, dsn string) (*proxy, string) {
 	})
 	t.Cleanup(func() {
 		l.Close()
+		p.mu.Lock()
 		p.cut()
+		p.conns = nil
+		p.mu.Unlock()
 		wg.Wait()
 	})
 	u.Host = l.Addr().String()
 	return p, u.String()
 }
 
-func (p *proxy) hold(c net.Conn) bool {
+func (p *Proxy) hold(c net.Conn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.conns == nil || p.down.Load() {
+	if p.conns == nil || p.Down.Load() {
 		c.Close()
 		return false
 	}
@@ -69,17 +74,21 @@ func (p *proxy) hold(c net.Conn) bool {
 	return true
 }
 
-// cut breaks every connection. New ones work, unless the proxy is down.
-func (p *proxy) cut() {
+// Cut breaks every connection. New ones work, unless the proxy is down.
+func (p *Proxy) Cut() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.cut()
+}
+
+func (p *Proxy) cut() {
 	for c := range p.conns {
 		c.Close()
 	}
 	clear(p.conns)
 }
 
-func (p *proxy) serve(client net.Conn) {
+func (p *Proxy) serve(client net.Conn) {
 	defer client.Close()
 	server, err := net.Dial("tcp", p.addr)
 	if err != nil {
@@ -119,17 +128,17 @@ func (p *proxy) serve(client net.Conn) {
 		n, err := client.Read(buf)
 		// No test may use the word as a value: it would look the same in a message.
 		if n > 0 && bytes.Contains(buf[:n], []byte("commit\x00")) {
-			switch p.onCommit.Load() {
-			case loseAnswer:
+			switch p.OnCommit.Load() {
+			case LoseAnswer:
 				mute.Store(true)
-			case loseAll:
+			case LoseAll:
 				mute.Store(true)
-				p.down.Store(true)
-			case loseCommit:
+				p.Down.Store(true)
+			case LoseCommit:
 				server.Close()
 				<-answers
 				return
-			case freeze:
+			case Freeze:
 				frozen.Store(true)
 				for err == nil { // until the client gives up; the server hears nothing of that
 					_, err = client.Read(buf)

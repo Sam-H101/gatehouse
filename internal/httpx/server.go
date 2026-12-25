@@ -63,7 +63,9 @@ func NewServer(ctx context.Context, o ServerOptions) (*Server, error) {
 		Handler:           s.count(WriteDeadlines(o.WriteStall)(LimitBody(o.MaxBody, o.BodyTime)(o.Handler))),
 		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
 		// No WriteTimeout: it would end every stream, however alive. See WriteDeadlines.
-		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: 250, SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second, WriteByteTimeout: o.WriteStall},
+		// The answer to a ping waits behind everything that is on its way to the receiver: megabytes in the buffers of both kernels and of a proxy.
+		// PingTimeout is the time that somebody slow needs for them, and not for the ping. TCP keep-alive and WriteStall find those who are gone.
+		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: 250, SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Minute, WriteByteTimeout: o.WriteStall},
 		ErrorLog: slog.NewLogLogger(serverLog{o.Log.Handler()}, slog.LevelWarn),
 		// Requests end with the grace period and not with ctx, or a shutdown would cut off every running call.
 		BaseContext: func(net.Listener) context.Context { return base },

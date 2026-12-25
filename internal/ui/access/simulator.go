@@ -153,6 +153,9 @@ func answerOf(a *admin.Answer, q *admin.Question, person, agent, tool string) *a
 		if !x.is {
 			continue
 		}
+		if x.kind == authz.AgentSubject && a.AgentHidden {
+			x.none = "Only administrators see the roles of an agent."
+		}
 		d := side{Title: x.title, None: x.none}
 		for _, step := range a.Steps {
 			if step.Side == x.kind {

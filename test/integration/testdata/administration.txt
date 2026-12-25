@@ -1,0 +1,203 @@
+address                                              administrator signed-in-long-ago their-token auditor access clients tokens approver maintainer member project-auditor no-role audit log
+GET /account                                         yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+GET /account/assistants                              yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+GET /account/assistants/withdraw                     yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+POST /account/assistants/withdraw                    yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      oauth.consent.withdraw with start and end
+GET /account/connect                                 yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+GET /account/sessions                                yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+POST /account/sessions/others/end                    yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      session.end_others with start and end
+GET /account/sessions/{id}/end                       yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+POST /account/sessions/{id}/end                      yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      session.end with start and end
+GET /account/tokens                                  yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      -
+GET /account/tokens/{id}/revoke                      yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+POST /account/tokens/{id}/revoke                     yes           yes                sign-in     no      no     no      no     no       no         yes    no              no      iam.token.revoke with start and end
+GET /agents                                          yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /agents/{slug}                                   yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /agents/{slug}/delete                            yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /agents/{slug}/delete                           yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      iam.agent.delete with start and end
+GET /agents/{slug}/disable                           yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /agents/{slug}/disable                          yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      iam.agent.update with start and end
+GET /agents/{slug}/edit                              yes           again              sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /agents/{slug}/edit                             yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.agent.update with start and end
+GET /agents/{slug}/enable                            yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /agents/{slug}/enable                           yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.agent.update with start and end
+GET /api/v1/agents                                   yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+POST /api/v1/agents                                  yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.agent.create with start and end
+DELETE /api/v1/agents/{slug}                         yes           yes                yes         no      yes    no      no     no       no         no     no              no      iam.agent.delete with start and end
+GET /api/v1/agents/{slug}                            yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+PATCH /api/v1/agents/{slug}                          yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.agent.update with start and end
+GET /api/v1/agents/{slug}/warnings                   yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+GET /api/v1/approvals                                yes           yes                yes         yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /api/v1/approvals/{id}                           yes           yes                yes         absent  absent absent  absent yes      absent     absent absent          absent  -
+GET /api/v1/audit/events                             yes           yes                yes         yes     no     no      no     no       no         no     yes             no      audit.read ok
+GET /api/v1/audit/events/{id}                        yes           yes                yes         yes     no     no      no     no       no         no     absent          no      audit.read ok
+GET /api/v1/audit/events/{id}/explanation            yes           yes                yes         yes     no     no      no     no       no         no     no              no      -
+GET /api/v1/audit/export                             yes           yes                yes         yes     no     no      no     no       no         no     yes             no      audit.export with start and end
+GET /api/v1/audit/values                             yes           yes                yes         yes     no     no      no     no       no         no     yes             no      -
+POST /api/v1/audit/verifications                     yes           yes                yes         no      no     no      no     no       yes        no     no              no      audit.verify with start and end
+GET /api/v1/bindings                                 yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+POST /api/v1/bindings                                yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.binding.create with start and end
+DELETE /api/v1/bindings/{id}                         yes           yes                yes         no      yes    no      no     no       no         no     no              no      policy.binding.delete with start and end
+GET /api/v1/bindings/{id}                            yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+DELETE /api/v1/client-requests                       yes           yes                yes         no      no     yes     no     no       no         no     no              no      oauth.client_request.dismiss with start and end
+GET /api/v1/client-requests                          yes           yes                yes         yes     no     yes     no     no       no         no     no              no      -
+GET /api/v1/clients                                  yes           yes                yes         yes     no     yes     no     no       no         no     no              no      -
+POST /api/v1/clients                                 yes           again              yes         no      no     yes     no     no       no         no     no              no      oauth.client.create with start and end
+DELETE /api/v1/clients/{id}                          yes           yes                yes         no      no     yes     no     no       no         no     no              no      oauth.client.delete with start and end
+GET /api/v1/clients/{id}                             yes           yes                yes         yes     no     yes     no     no       no         no     no              no      -
+PATCH /api/v1/clients/{id}                           yes           again              yes         no      no     yes     no     no       no         no     no              no      oauth.client.update with start and end
+POST /api/v1/clients/{id}/secret                     yes           again              yes         no      no     yes     no     no       no         no     no              no      oauth.client.secret with start and end
+GET /api/v1/dashboard                                yes           yes                yes         yes     no     no      no     no       no         no     no              no      audit.read ok
+GET /api/v1/groups                                   yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+POST /api/v1/groups                                  yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.group.create with start and end
+DELETE /api/v1/groups/{id}                           yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.group.delete with start and end
+GET /api/v1/groups/{id}                              yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+PATCH /api/v1/groups/{id}                            yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.group.update with start and end
+DELETE /api/v1/groups/{id}/members/{user}            yes           yes                yes         no      yes    no      no     no       no         no     no              no      iam.membership.delete with start and end
+PUT /api/v1/groups/{id}/members/{user}               yes           again              yes         no      yes    no      no     no       no         no     no              no      iam.membership.create with start and end
+GET /api/v1/keys                                     yes           yes                yes         yes     no     no      no     no       yes        no     no              no      -
+POST /api/v1/keys/{purpose}/rotations                yes           again              yes         no      no     no      no     no       yes        no     no              no      key.rotate with start and end
+GET /api/v1/matrix                                   yes           yes                yes         yes     no     no      no     no       no         no     no              no      -
+GET /api/v1/me                                       yes           yes                no          no      no     no      no     no       no         yes    no              no      -
+GET /api/v1/me/agents                                yes           yes                no          no      no     no      no     no       no         yes    no              no      -
+DELETE /api/v1/me/consents                           yes           yes                no          no      no     no      no     no       no         yes    no              no      oauth.consent.withdraw with start and end
+GET /api/v1/me/consents                              yes           yes                no          no      no     no      no     no       no         yes    no              no      -
+DELETE /api/v1/me/sessions                           yes           yes                no          no      no     no      no     no       no         yes    no              no      session.end_others with start and end
+GET /api/v1/me/sessions                              yes           yes                no          no      no     no      no     no       no         yes    no              no      -
+DELETE /api/v1/me/sessions/{id}                      yes           yes                no          no      no     no      no     no       no         yes    no              no      session.end with start and end
+GET /api/v1/me/tokens                                yes           yes                no          no      no     no      no     no       no         yes    no              no      -
+POST /api/v1/me/tokens                               yes           again              no          no      no     no      no     no       no         yes    no              no      iam.token.create with start and end
+DELETE /api/v1/me/tokens/{id}                        yes           yes                no          no      no     no      no     no       no         yes    no              no      iam.token.revoke with start and end
+GET /api/v1/openapi.json                             yes           yes                yes         yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /api/v1/projects                                 yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+POST /api/v1/projects                                yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.project.create with start and end
+DELETE /api/v1/projects/{slug}                       yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.project.delete with start and end
+GET /api/v1/projects/{slug}                          yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+PATCH /api/v1/projects/{slug}                        yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.project.update with start and end
+GET /api/v1/roles                                    yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+POST /api/v1/roles                                   yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.role.create with start and end
+DELETE /api/v1/roles/{id}                            yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.role.delete with start and end
+GET /api/v1/roles/{id}                               yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+PATCH /api/v1/roles/{id}                             yes           again              yes         no      yes    no      no     no       no         no     no              no      policy.role.update with start and end
+GET /api/v1/settings                                 yes           yes                yes         yes     no     no      no     no       no         no     no              no      -
+POST /api/v1/simulations                             yes           yes                yes         yes     no     no      no     no       no         no     no              no      -
+GET /api/v1/tokens                                   yes           yes                yes         yes     no     no      yes    no       no         no     no              no      -
+POST /api/v1/tokens                                  yes           again              yes         no      no     no      yes    no       no         no     no              no      iam.token.create with start and end
+DELETE /api/v1/tokens/{id}                           yes           yes                yes         no      no     no      yes    no       no         no     no              no      iam.token.revoke with start and end
+GET /api/v1/tokens/{id}                              yes           yes                yes         yes     no     no      yes    no       no         no     no              no      -
+GET /api/v1/tools                                    yes           yes                yes         yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /api/v1/tools/{name}                             yes           yes                yes         yes     yes    yes     yes    yes      yes        absent absent          absent  -
+GET /api/v1/users                                    yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+GET /api/v1/users/{id}                               yes           yes                yes         yes     yes    no      no     no       no         no     no              no      -
+PATCH /api/v1/users/{id}                             yes           yes                yes         no      yes    no      no     no       no         no     no              no      iam.user.disable with start and end
+DELETE /api/v1/users/{id}/consents                   yes           yes                yes         no      no     yes     no     no       no         no     no              no      oauth.consent.withdraw with start and end
+GET /api/v1/users/{id}/consents                      yes           yes                yes         yes     no     yes     no     no       no         no     no              no      -
+DELETE /api/v1/users/{id}/sessions                   yes           yes                yes         no      yes    no      no     no       no         no     no              no      iam.user.end_sessions with start and end
+GET /approvals                                       yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /audit                                           yes           yes                sign-in     yes     no     no      no     no       no         no     yes             no      -
+GET /audit/export                                    yes           yes                sign-in     yes     no     no      no     no       no         no     yes             no      -
+POST /audit/export                                   yes           yes                sign-in     yes     no     no      no     no       no         no     yes             no      audit.export with start and end
+GET /audit/live                                      yes           yes                sign-in     yes     no     no      no     no       no         no     yes             no      -
+GET /audit/{id}                                      yes           yes                sign-in     yes     no     no      no     no       no         no     absent          no      -
+GET /bindings                                        yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /bindings/{id}/remove                            yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /bindings/{id}/remove                           yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      policy.binding.delete with start and end
+GET /check/grant                                     yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /check/grants                                    yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /clients                                         yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+GET /clients/requests                                yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+GET /clients/requests/approve                        yes           again              sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/requests/approve                       yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.create with start and end
+GET /clients/requests/dismiss                        yes           yes                sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /clients/requests/dismiss                       yes           yes                sign-in     no      no     yes     no     no       no         no     no              no      oauth.client_request.dismiss with start and end
+GET /clients/{id}                                    yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+GET /clients/{id}/block                              yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/{id}/block                             yes           yes                sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.update with start and end
+GET /clients/{id}/delete                             yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/{id}/delete                            yes           yes                sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.delete with start and end
+GET /clients/{id}/edit                               yes           again              sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/{id}/edit                              yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.update with start and end
+GET /clients/{id}/secret                             yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/{id}/secret                            yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.secret with start and end
+GET /clients/{id}/unblock                            yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /clients/{id}/unblock                           yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.update with start and end
+GET /confirm/{id}                                    yes           yes                sign-in     absent  absent absent  absent yes      absent     absent absent          absent  -
+POST /confirm/{id}                                   yes           yes                sign-in     absent  absent absent  absent yes      absent     absent absent          absent  approval.approve with start and end
+GET /groups                                          yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /groups/{id}                                     yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /groups/{id}/add                                 yes           again              sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /groups/{id}/add                                yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.membership.create with start and end
+GET /groups/{id}/delete                              yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /groups/{id}/delete                             yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.group.delete with start and end
+GET /groups/{id}/edit                                yes           again              sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /groups/{id}/edit                               yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.group.update with start and end
+GET /groups/{id}/remove/{user}                       yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /groups/{id}/remove/{user}                      yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      iam.membership.delete with start and end
+GET /matrix                                          yes           yes                sign-in     yes     no     no      no     no       no         no     no              no      -
+GET /new/account-token                               yes           again              sign-in     no      no     no      no     no       no         yes    no              no      -
+POST /new/account-token                              yes           again              sign-in     no      no     no      no     no       no         yes    no              no      iam.token.create with start and end
+GET /new/agent                                       yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/agent                                      yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.agent.create with start and end
+GET /new/binding                                     yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/binding                                    yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.binding.create with start and end
+GET /new/client                                      yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/client                                     yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.create with start and end
+GET /new/client/registered                           yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/client/registered                          yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.create with start and end
+GET /new/client/service                              yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/client/service                             yes           again              sign-in     no      no     yes     no     no       no         no     no              no      oauth.client.create with start and end
+GET /new/group                                       yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/group                                      yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.group.create with start and end
+GET /new/project                                     yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/project                                    yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.project.create with start and end
+GET /new/role                                        yes           again              sign-in     yes     yes    yes     yes    yes      yes        no     yes             yes     -
+POST /new/role                                       yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.role.create with start and end
+GET /new/token                                       yes           again              sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+POST /new/token                                      yes           again              sign-in     no      no     no      yes    no       no         no     no              no      iam.token.create with start and end
+GET /people                                          yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /people/{id}                                     yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /people/{id}/assistants                          yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+GET /people/{id}/assistants/withdraw                 yes           yes                sign-in     yes     no     yes     no     no       no         no     no              no      -
+POST /people/{id}/assistants/withdraw                yes           yes                sign-in     no      no     yes     no     no       no         no     no              no      oauth.consent.withdraw with start and end
+GET /people/{id}/disable                             yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /people/{id}/disable                            yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      iam.user.disable with start and end
+GET /people/{id}/enable                              yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /people/{id}/enable                             yes           again              sign-in     no      yes    no      no     no       no         no     no              no      iam.user.enable with start and end
+GET /people/{id}/end-sessions                        yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /people/{id}/end-sessions                       yes           yes                sign-in     no      yes    no      no     no       no         no     no              no      iam.user.end_sessions with start and end
+GET /pick/agents                                     yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/client-agents                              yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/client-services                            yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/headless-agents                            yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/people                                     yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/projects                                   yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/roles                                      yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/subjects                                   yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /pick/tools                                      yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /projects                                        yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /projects/{slug}                                 yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /projects/{slug}/delete                          yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /projects/{slug}/delete                         yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.project.delete with start and end
+GET /projects/{slug}/edit                            yes           again              sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /projects/{slug}/edit                           yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.project.update with start and end
+GET /roles                                           yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /roles/{id}                                      yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+GET /roles/{id}/delete                               yes           yes                sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /roles/{id}/delete                              yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.role.delete with start and end
+GET /roles/{id}/edit                                 yes           again              sign-in     yes     yes    no      no     no       no         no     no              no      -
+POST /roles/{id}/edit                                yes           again              sign-in     no      yes    no      no     no       no         no     no              no      policy.role.update with start and end
+GET /simulator                                       yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+POST /simulator                                      yes           yes                sign-in     yes     no     no      no     no       no         no     no              no      -
+GET /simulator/event/{id}                            yes           yes                sign-in     yes     no     no      no     no       no         no     absent          no      -
+GET /system                                          yes           yes                sign-in     yes     no     no      no     no       yes        no     no              no      -
+GET /system/audit                                    yes           yes                sign-in     no      no     no      no     no       yes        no     no              no      -
+POST /system/audit                                   yes           yes                sign-in     no      no     no      no     no       yes        no     no              no      audit.verify with start and end
+GET /system/keys                                     yes           yes                sign-in     yes     no     no      no     no       yes        no     no              no      -
+GET /system/keys/{purpose}/rotate                    yes           yes                sign-in     yes     no     no      no     no       yes        no     no              no      -
+POST /system/keys/{purpose}/rotate                   yes           again              sign-in     no      no     no      no     no       yes        no     no              no      key.rotate with start and end
+GET /system/settings                                 yes           yes                sign-in     yes     no     no      no     no       no         no     no              no      -
+GET /tokens                                          yes           yes                sign-in     yes     no     no      yes    no       no         no     no              no      -
+GET /tokens/{id}/revoke                              yes           yes                sign-in     yes     no     no      yes    no       no         no     no              no      -
+POST /tokens/{id}/revoke                             yes           yes                sign-in     no      no     no      yes    no       no         no     no              no      iam.token.revoke with start and end
+GET /tools                                           yes           yes                sign-in     yes     yes    yes     yes    yes      yes        yes    yes             yes     -
+GET /tools/{name}                                    yes           yes                sign-in     yes     yes    yes     yes    yes      yes        absent absent          absent  -

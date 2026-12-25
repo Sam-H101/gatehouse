@@ -7,7 +7,7 @@
 //	pages, err := ui.New(ui.Options{SignIn: signIn, Account: access, Menu: slices.Concat(ops.Menu, …), Start: func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 //		return screens.Start(w, r, p)
 //	}})
-//	screens, err = ops.New(ops.Options{UI: pages, Audit: operations, Decisions: operations, System: operations, Account: access, Endpoint: resource.Address()})
+//	screens, err = ops.New(ops.Options{UI: pages, Audit: operations, Decisions: operations, System: operations, Account: access, Endpoint: resource.Address(), TokenMax: c.Auth.APITokenMax})
 //	screens.Routes(handle)
 //	go screens.Run(ctx)
 package ops
@@ -28,6 +28,7 @@ import (
 type AuditLog interface {
 	admin.AuditLog
 	admin.AuditFollower
+	admin.AuditReach
 }
 
 // System is the system with the progress of a check. The service of internal/admin/ops fits.
@@ -43,14 +44,15 @@ type People interface {
 	Projects(ctx context.Context, p *core.Principal, l admin.Listing) (admin.Page[admin.Project], error)
 }
 
-// Options are the parts that the screens work with. Those up to Endpoint are required.
+// Options are the parts that the screens work with. Those up to TokenMax are required.
 type Options struct {
 	UI        *ui.UI
 	Audit     AuditLog
 	Decisions admin.Decisions
 	System    System
 	Account   admin.Account
-	Endpoint  string // address of the MCP endpoint
+	Endpoint  string        // address of the MCP endpoint
+	TokenMax  time.Duration // auth.api_token_max
 
 	// Consents tells the start page whether somebody has connected an assistant with a sign-in. admin.Clients fits.
 	Consents interface {
@@ -75,7 +77,7 @@ type Screens struct {
 
 // New checks the options.
 func New(o Options) (*Screens, error) {
-	if o.UI == nil || o.Audit == nil || o.Decisions == nil || o.System == nil || o.Account == nil || o.Endpoint == "" {
+	if o.UI == nil || o.Audit == nil || o.Decisions == nil || o.System == nil || o.Account == nil || o.Endpoint == "" || o.TokenMax <= 0 {
 		return nil, errors.New("ui/ops: a part is missing")
 	}
 	if o.Log == nil {
@@ -100,8 +102,6 @@ var Menu = []ui.Entry{
 }
 
 // The addresses that nobody else links to.
-var newTokenPath = ui.NewPath("account-token")
-
 const (
 	auditLivePath   = ui.AuditPath + "/live"
 	auditExportPath = ui.AuditPath + "/export"
@@ -116,8 +116,8 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 
 	add("GET "+ui.AccountPath, s.account)
 	add("GET "+ui.MyTokensPath, s.tokens)
-	handle("GET "+newTokenPath, s.o.Fresh(s.ui.Handle(s.newToken)))
-	add("POST "+newTokenPath, s.createToken)
+	handle("GET "+ui.MyNewTokenPath, s.o.Fresh(s.ui.Handle(s.newToken)))
+	add("POST "+ui.MyNewTokenPath, s.createToken)
 	add("POST "+ui.MyTokensPath+"/{id}/revoke", s.revokeToken)
 	add("GET "+ui.MyTokensPath+"/{id}/revoke", leadTo(ui.MyTokensPath))
 	add("GET "+ui.MySessionsPath, s.sessions)
@@ -143,7 +143,7 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	add("GET "+settingsPath, s.settings)
 	add("GET "+keysPath, s.keys)
 	add("POST "+keysPath+"/{purpose}/rotate", s.rotate)
-	add("GET "+keysPath+"/{purpose}/rotate", s.askRotate)
+	handle("GET "+keysPath+"/{purpose}/rotate", s.ui.For(s.ui.Handle(s.askRotate), nil, core.AdminMaintenance))
 	add("GET "+checkPath, s.check)
 	add("POST "+checkPath, s.startCheck)
 }

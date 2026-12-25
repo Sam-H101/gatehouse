@@ -40,8 +40,9 @@ type bearers struct {
 	Bindings               []admin.Binding
 	More                   bool
 	People, Groups, Agents int
-	Members                int  // in the groups
-	SomeMembers            bool // there are more groups than were asked for their members
+	Members                int  // different people in the groups
+	Persons                int  // different people, directly or in a group
+	SomeMembers            bool // there are more members than were counted
 	Self                   bool // the person who looks at the page has it
 }
 
@@ -53,6 +54,7 @@ func (s *Screens) bearersOf(ctx context.Context, p *core.Principal, role uuid.UU
 	}
 	out.Bindings, out.More = page.Items, page.Next != ""
 	seen := map[uuid.UUID]bool{} // somebody can have it in several projects
+	persons, members := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	for i := range page.Items {
 		b := &page.Items[i]
 		if seen[b.Subject.ID] {
@@ -62,6 +64,7 @@ func (s *Screens) bearersOf(ctx context.Context, p *core.Principal, role uuid.UU
 		switch b.Kind {
 		case authz.UserSubject:
 			out.People++
+			persons[b.Subject.ID] = true
 		case authz.AgentSubject:
 			out.Agents++
 		case authz.GroupSubject:
@@ -72,7 +75,10 @@ func (s *Screens) bearersOf(ctx context.Context, p *core.Principal, role uuid.UU
 			g, err := s.People.Group(ctx, p, b.Subject.ID)
 			switch {
 			case err == nil:
-				out.Members += g.Members
+				for _, u := range g.Users {
+					persons[u.ID], members[u.ID] = true, true
+				}
+				out.SomeMembers = out.SomeMembers || g.Members > len(g.Users)
 			case core.Is(err, core.NotFound), core.Is(err, core.Forbidden): // gone in the meantime, or an administrator of one project asks
 				out.SomeMembers = true
 			default:
@@ -80,6 +86,7 @@ func (s *Screens) bearersOf(ctx context.Context, p *core.Principal, role uuid.UU
 			}
 		}
 	}
+	out.Members, out.Persons = len(members), len(persons)
 	me, sees, err := optional(s.People.User(ctx, p, p.UserID))
 	if err != nil && !core.Is(err, core.NotFound) {
 		return out, err
@@ -88,31 +95,42 @@ func (s *Screens) bearersOf(ctx context.Context, p *core.Principal, role uuid.UU
 	return out, nil
 }
 
-// words says it in a sentence.
+// words says it in a sentence. Somebody who has the role in several ways is one person: that is how many people a change hits.
 func (b *bearers) words() string {
 	var parts []string
+	least := ""
+	if b.SomeMembers {
+		least = "at least "
+	}
 	if b.People > 0 {
 		parts = append(parts, count(b.People, "person"))
 	}
 	if b.Groups > 0 {
-		some := "with "
-		if b.SomeMembers {
-			some = "with at least "
+		group := count(b.Groups, "group") + " with " + least + count(b.Members, "member")
+		if b.Groups > 1 {
+			group += " in all"
 		}
-		parts = append(parts, count(b.Groups, "group")+" "+some+count(b.Members, "member"))
+		parts = append(parts, group)
 	}
 	if b.Agents > 0 {
 		parts = append(parts, count(b.Agents, "agent"))
+	}
+	twice := ""
+	if b.Persons < b.People+b.Members {
+		twice = " Some of them are the same: that is " + least + count(b.Persons, "person") + " in all."
+		if b.Persons == 1 && !b.SomeMembers {
+			twice = " It is the same person each time."
+		}
 	}
 	switch {
 	case len(parts) == 0:
 		return "Nobody has this role yet."
 	case b.More:
-		return "More than " + and(parts) + " have this role."
-	case b.People+b.Agents == 1 && b.Groups == 0:
+		return "More than " + and(parts) + " have this role." + twice
+	case b.People+b.Agents+b.Groups == 1:
 		return and(parts) + " has this role."
 	}
-	return and(parts) + " have this role."
+	return and(parts) + " have this role." + twice
 }
 
 func (s *Screens) findRole(r *http.Request, p *core.Principal) (*admin.Role, error) {

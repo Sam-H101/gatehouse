@@ -131,7 +131,7 @@ func TestNewRecordMakesValuesStorable(t *testing.T) {
 			t.Errorf("detail %q: %s", in, got)
 		}
 	}
-	long := storable([]byte(`"` + strings.Repeat("x", maxDetail) + `"`))
+	long := storable([]byte(`"` + strings.Repeat("x", MaxDetail) + `"`))
 	if !strings.HasPrefix(string(long), `{"omitted_bytes":65538,"sha256":"`) || !jsontext.Value(long).IsValid() {
 		t.Errorf("%s", long)
 	}

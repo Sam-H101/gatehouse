@@ -11,6 +11,15 @@ import (
 	"uuid"
 )
 
+const holdState = `-- name: HoldState :exec
+SELECT ops.hold_state()
+`
+
+func (q *Queries) HoldState(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, holdState)
+	return err
+}
+
 const revoke = `-- name: Revoke :execrows
 UPDATE oauth.grants SET revoked_at = now(), revoke_reason = $1::text
 WHERE id = ANY (ARRAY(

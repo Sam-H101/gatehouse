@@ -289,7 +289,7 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, _ *core.Principal) er
 		page.Items = append(page.Items, x)
 	}
 	return a.ui.Show(w, r, ui.View{
-		Title: "Agents", Lead: "Assistants with rights of their own.", Actions: ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true),
+		Title: "Agents", Lead: "Assistants and scripts act as one of these.", Actions: ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true),
 		Body: agentList(q, f, page, ui.Pages(r, page.Next)),
 	})
 }

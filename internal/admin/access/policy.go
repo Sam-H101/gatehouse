@@ -114,6 +114,9 @@ func (s *Service) CreateRole(ctx context.Context, p *core.Principal, e admin.Rol
 		if err := x.covers(gift{grants: e.Grants, project: e.Project, until: x.now.Add(time.Microsecond)}); err != nil {
 			return nil, err
 		}
+		if err := x.keepsLogOpen("", e.Grants); err != nil {
+			return nil, err
+		}
 		if err := x.q.InsertRole(ctx, db.InsertRoleParams{
 			ID: id, ProjectID: optional(e.Project), Name: e.Name, Description: e.Description, Grants: stored, UpdatedAt: x.now,
 		}); err != nil {
@@ -171,7 +174,9 @@ func (x *change) lockRole(seen *admin.Role) (db.LockRoleRow, error) {
 }
 
 // lost is the answer to an edit of something that has another revision by now.
-func lost(what string) error { return conflict("somebody has changed this %s in the meantime; load it again", what) }
+func lost(what string) error {
+	return conflict("somebody has changed this %s in the meantime; load it again", what)
+}
 
 // UpdateRole replaces a role. Its project stays.
 //
@@ -219,6 +224,11 @@ func (s *Service) UpdateRole(ctx context.Context, p *core.Principal, id uuid.UUI
 		if err := x.covers(gifts...); err != nil {
 			return nil, err
 		}
+		if len(gifts) > 0 {
+			if err := x.keepsLogOpen("", e.Grants); err != nil {
+				return nil, err
+			}
+		}
 		if err := x.keepsAdministrator(func() error {
 			if err := x.q.UpdateRole(ctx, db.UpdateRoleParams{ID: id, Name: e.Name, Description: e.Description, Grants: stored, UpdatedAt: x.now}); err != nil {
 				return taken(err, "name", "there is a role with this name already")
@@ -228,7 +238,11 @@ func (s *Service) UpdateRole(ctx context.Context, p *core.Principal, id uuid.UUI
 			return nil, err
 		}
 		out, err = x.role(ctx, x.q, id, true, nil)
-		return map[string]any{"id": id, "before": map[string]any{"name": now.Name, "description": now.Description, "revision": now.Revision}}, err
+		before := map[string]any{"name": now.Name, "description": now.Description, "revision": now.Revision}
+		if len(gifts) > 0 { // the grants are others now
+			before["grants"] = now.Grants
+		}
+		return map[string]any{"id": id, "before": before}, err
 	})
 	if err != nil {
 		return nil, err
@@ -306,10 +320,14 @@ func (s *Service) DeleteRole(ctx context.Context, p *core.Principal, id uuid.UUI
 				return nil, err
 			}
 		}
+		out := removed{"description": now.Description, "grants": now.Grants}
+		if err := x.bindings(out, db.BindingsLostParams{RoleID: &id}, roomBesides); err != nil {
+			return nil, err
+		}
 		if err := x.q.DeleteRole(ctx, id); err != nil {
 			return nil, fmt.Errorf("delete a role: %w", err)
 		}
-		return map[string]any{"bindings": seen.Bindings, "description": now.Description, "grants": now.Grants}, nil
+		return out, nil
 	})
 }
 
@@ -331,6 +349,11 @@ func bindingOf(r *db.BindingsRow) admin.Binding {
 		out.ExpiresAt = time.Time{} // without the time zone that the database added
 	}
 	return out
+}
+
+// namesOf is how the audit log names a binding.
+func namesOf(b *admin.Binding) admin.Names {
+	return admin.Names{Role: &b.Role, Kind: b.Kind, Subject: &b.Subject, Project: b.Project, Until: b.ExpiresAt}
 }
 
 // bindingsOf are the newest bindings of some people, groups and agents.
@@ -413,10 +436,13 @@ func (s *Service) Bind(ctx context.Context, p *core.Principal, b admin.NewBindin
 	var out admin.Binding
 	c := admin.Change{Event: "policy.binding.create", Action: core.AdminAccess, Resource: "bindings", Project: b.Project, Detail: b}
 	err := s.change(ctx, p, c, func(x *change) (any, error) {
+		x.names.Until = b.ExpiresAt
 		if b.Project != core.NoProject {
-			if _, err := x.project(b.Project); err != nil {
+			project, err := x.project(b.Project)
+			if err != nil {
 				return nil, err
 			}
+			x.names.Project = &admin.Ref{ID: project.ID, Slug: project.Slug, Name: project.Name}
 		}
 		role, err := x.q.LockRole(ctx, b.Role)
 		role, err = found(role, err, "role")
@@ -426,6 +452,7 @@ func (s *Service) Bind(ctx context.Context, p *core.Principal, b admin.NewBindin
 		if err != nil {
 			return nil, err
 		}
+		x.names.Role = &admin.Ref{ID: role.ID, Name: role.Name}
 		if role.ProjectID != nil && *role.ProjectID != b.Project {
 			return nil, invalid("project", "the role %s belongs to a project and can be given in that project only", role.Name)
 		}
@@ -437,6 +464,9 @@ func (s *Service) Bind(ctx context.Context, p *core.Principal, b admin.NewBindin
 			return nil, err
 		}
 		if err := x.covers(gift{grants, b.Project, b.ExpiresAt, role.Name}); err != nil {
+			return nil, err
+		}
+		if err := x.keepsLogOpen(role.Name, grants); err != nil {
 			return nil, err
 		}
 
@@ -491,16 +521,26 @@ func (s *Service) Bind(ctx context.Context, p *core.Principal, b admin.NewBindin
 
 // subject makes sure that there is somebody to give a role to, and that they stay until the end of the change.
 func (x *change) subject(kind authz.SubjectKind, id uuid.UUID) (err error) {
+	who := &admin.Ref{ID: id}
 	switch kind {
 	case authz.UserSubject:
-		_, err = x.q.LockUser(x.ctx, id)
+		var row db.LockUserRow
+		row, err = x.q.LockUser(x.ctx, id)
+		who.Name = row.DisplayName
 	case authz.GroupSubject:
-		_, err = x.q.LockGroup(x.ctx, id)
+		var row db.LockGroupRow
+		row, err = x.q.LockGroup(x.ctx, id)
+		who.Name = row.Name
 	case authz.AgentSubject:
-		_, err = x.q.LockAgentByID(x.ctx, id)
+		var row db.LockAgentByIDRow
+		row, err = x.q.LockAgentByID(x.ctx, id)
+		who.Slug, who.Name = row.Slug, row.Name
 	}
 	if _, err = found(0, err, "subject"); core.Is(err, core.NotFound) {
 		return invalid("subject", "there is no such %s", map[authz.SubjectKind]string{authz.UserSubject: "person", authz.GroupSubject: "group", authz.AgentSubject: "agent"}[kind])
+	}
+	if err == nil {
+		x.names.Kind, x.names.Subject = kind, who
 	}
 	return err
 }
@@ -531,6 +571,7 @@ func (s *Service) Unbind(ctx context.Context, p *core.Principal, id uuid.UUID) e
 		Routine: role.Broken == "" && !slices.ContainsFunc(role.Grants, func(g authz.Grant) bool { return g.Effect == "deny" }),
 	}
 	return s.change(ctx, p, c, func(x *change) (any, error) {
+		*x.names = namesOf(&seen)
 		b, err := x.q.LockBinding(ctx, id)
 		if b, err = found(b, err, "binding"); err != nil {
 			return nil, err

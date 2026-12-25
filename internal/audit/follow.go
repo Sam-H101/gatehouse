@@ -41,6 +41,14 @@ func (r *Reader) Follow(ctx context.Context, f Filter, cursor string, limit int)
 	if err != nil {
 		return nil, err
 	}
+	if f.Once {
+		q.once(time.Time{})
+	}
+	leave, err := r.search(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	short, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var now time.Time
@@ -67,12 +75,13 @@ func (r *Reader) Follow(ctx context.Context, f Filter, cursor string, limit int)
 	}
 	chains, before, upto, started := next.columns()
 	n := len(q.args)
-	// The limits for the time leave out the days that the chain cannot have events in.
-	q.add(`e.writer_id = m.chain AND e.seq > m.before AND e.seq <= m.upto
-		AND e.logged_at >= m.started - interval '24 hours' AND e.logged_at < m.started + interval '48 hours'`)
+	// What is new in a chain is read first and filtered afterwards. Together, the filter would invite the index of a person or a project, and
+	// that reads all of their events of the day for each chain. advance has looked at no more than followScan events either.
 	found, err := r.read(short, fmt.Sprintf(`SELECT %s FROM unnest($%d::bigint[], $%d::bigint[], $%d::bigint[], $%d::timestamptz[]) m(chain, before, upto, started)
-		CROSS JOIN LATERAL (SELECT * FROM audit.events e%s ORDER BY e.seq, e.logged_at LIMIT %d) e
-		ORDER BY e.logged_at, e.writer_id, e.seq LIMIT %[7]d`, selected, n+1, n+2, n+3, n+4, q, limit+1),
+		CROSS JOIN LATERAL (SELECT * FROM (
+			SELECT * FROM audit.events n WHERE n.writer_id = m.chain AND n.seq > m.before AND n.seq <= m.upto AND n.logged_at >= m.started - interval '24 hours'
+			ORDER BY n.seq, n.logged_at LIMIT %d) e%s ORDER BY e.seq, e.logged_at LIMIT %d) e
+		ORDER BY e.logged_at, e.writer_id, e.seq LIMIT %[8]d`, selected, n+1, n+2, n+3, n+4, followScan, q, limit+1),
 		append(q.args, chains, before, upto, started))
 	if err != nil {
 		return nil, unread(ctx, short, err)
@@ -96,12 +105,16 @@ func (r *Reader) Follow(ctx context.Context, f Filter, cursor string, limit int)
 	return p, nil
 }
 
+// All events of a chain lie in the UTC day of its start, give or take the difference of two clocks. The statements of this file that read chain
+// by chain name the beginning of that time only, which leaves out the days before it. The days after it are few, and with both ends the planner
+// takes the index of the time for the cheaper one and reads whole days for each chain. The order by the primary key keeps it on that index.
+
 // beginToFollow notes the end of every chain first and then reads the newest events. What came in between is left for the next turn.
 func (r *Reader) beginToFollow(ctx context.Context, f Filter, now time.Time, limit int) (*Page, error) {
 	m := &marks{at: now, since: now.Add(-liveFor)}
 	rows, err := r.DB.Query(ctx, `SELECT w.writer_id, w.started_at, coalesce(e.seq, 0) FROM audit.writers w LEFT JOIN LATERAL (
 			SELECT e.seq FROM audit.events e WHERE e.writer_id = w.writer_id AND e.logged_at >= w.started_at - interval '24 hours'
-				AND e.logged_at < w.started_at + interval '48 hours' ORDER BY e.seq DESC, e.logged_at DESC LIMIT 1) e ON true
+				ORDER BY e.seq DESC, e.logged_at DESC LIMIT 1) e ON true
 		WHERE w.started_at >= $1 ORDER BY w.writer_id`, m.since)
 	if err != nil {
 		return nil, err
@@ -117,7 +130,7 @@ func (r *Reader) beginToFollow(ctx context.Context, f Filter, now time.Time, lim
 		return nil, err
 	}
 	m.bound()
-	p, err := r.List(ctx, f, "", limit)
+	p, err := r.list(ctx, f, "", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -142,8 +155,8 @@ func (r *Reader) advance(ctx context.Context, m *marks, now time.Time) (*marks, 
 		CROSS JOIN LATERAL (SELECT max(x.seq) FILTER (WHERE x.seq = coalesce(m.seq, 0) + x.n) AS upto FROM (
 			SELECT y.seq, dense_rank() OVER (ORDER BY y.seq) AS n FROM (
 				SELECT e.seq FROM audit.events e WHERE e.writer_id = w.writer_id AND e.seq > coalesce(m.seq, 0)
-					AND e.logged_at >= w.started_at - interval '24 hours' AND e.logged_at < w.started_at + interval '48 hours'
-				ORDER BY e.seq LIMIT $4) y) x) n
+					AND e.logged_at >= w.started_at - interval '24 hours'
+				ORDER BY e.seq, e.logged_at LIMIT $4) y) x) n
 		WHERE w.started_at >= $3 AND coalesce(n.upto, m.seq) IS NOT NULL ORDER BY w.writer_id`, chains, seqs, next.since, followScan)
 	if err != nil {
 		return nil, err

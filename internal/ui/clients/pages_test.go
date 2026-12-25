@@ -15,6 +15,7 @@ import (
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/oauthas"
 	"example.com/gatehouse/internal/snapshot"
+	"example.com/gatehouse/test/browser"
 )
 
 // policy knows who may use which tools. asked is what it was asked about.
@@ -70,7 +71,7 @@ func scopes(names ...string) (out []oauthas.Scope) {
 func firstTime() oauthas.Consent {
 	return oauthas.Consent{
 		Client: "Desk Assistant", ClientID: published, ClientHost: "assistant.example", RedirectHost: "assistant.example",
-		Agent: helper.Name, Person: "Alice Example", Scopes: scopes("+mcp", "+files:read", "+files:write"), Stays: 90 * 24 * time.Hour,
+		Agent: helper.Name, Person: "Alice Example", Scopes: scopes("+mcp", "+files:read", "+files:write"), Stays: 90 * 24 * time.Hour, StaysNew: true,
 		Action: "/oauth/consent", Transaction: "once-and-in-this-session-only", Expires: time.Now().Add(10 * time.Minute),
 	}
 }
@@ -104,37 +105,51 @@ func (a *app) blocked(name string, b oauthas.Blocked) string {
 func TestScreensOfTheAuthorizationServer(t *testing.T) {
 	a := newApp(t)
 	withTools(t, a, 23)
-	tab := open(t, a)
-	shoot := func(path string, status int) {
-		t.Helper()
-		if status != http.StatusOK {
-			tab.Expect(status)
-		}
-		tab.Open(path)
-		tab.Screens("oauth-" + strings.TrimPrefix(path, "/show/"))
-		tab.Walk()
+	shoot := func(path string, status int, then ...func(*browser.Tab)) {
+		name := strings.TrimPrefix(path, "/show/")
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tab := open(t, a)
+			if status != http.StatusOK {
+				tab.Expect(status)
+			}
+			tab.Open(path)
+			tab.Screens("oauth-" + name)
+			tab.Walk()
+			for _, f := range then {
+				f(tab)
+			}
+		})
 	}
-	shoot(a.consent("first", nil), http.StatusOK)
-	tab.Click("At the moment 18 tools, of which 5 can change something")
-	tab.Screens("oauth-first-open")
+	shoot(a.consent("first", nil), http.StatusOK, func(tab *browser.Tab) {
+		tab.Click("At the moment 18 tools, of which 5 can change something")
+		tab.Screens("oauth-first-open")
+	})
 
 	shoot(a.consent("local", func(c *oauthas.Consent) {
-		c.Client, c.ClientID, c.ClientHost, c.RedirectHost, c.Local, c.Stays = "Terminal helper", self(t, "Terminal helper"), "", "127.0.0.1:49152", true, 0
+		c.Client, c.ClientID, c.ClientHost, c.RedirectHost, c.Local, c.Stays, c.StaysNew = "Terminal helper", self(t, "Terminal helper"), "", "127.0.0.1:49152", true, 0, false
 	}), http.StatusOK)
 	shoot(a.consent("app", func(c *oauthas.Consent) {
 		c.Client, c.ClientID, c.ClientHost, c.RedirectHost, c.RedirectScheme, c.Local = "Pocket app", "client-0123456789", "", "", "com.example.pocket", true
 	}), http.StatusOK)
 	shoot(a.consent("more", func(c *oauthas.Consent) {
-		c.Before, c.Scopes = true, scopes("mcp", "files:read", "+files:write", "+code:run")
+		c.Before, c.StaysNew, c.Scopes = true, false, scopes("mcp", "files:read", "+files:write", "+code:run")
 	}), http.StatusOK)
 	shoot(a.consent("again", func(c *oauthas.Consent) {
-		c.Before, c.Local, c.RedirectHost, c.Scopes = true, true, "localhost:33418", scopes("mcp", "files:read")
+		c.Before, c.StaysNew, c.Local, c.RedirectHost, c.Scopes = true, false, true, "localhost:33418", scopes("mcp", "files:read")
 	}), http.StatusOK)
+	shoot(a.consent("stays", func(c *oauthas.Consent) { c.Before, c.Scopes = true, scopes("mcp", "files:read") }), http.StatusOK)
 	shoot(a.consent("hostile", func(c *oauthas.Consent) {
 		c.Client, c.Person, c.Agent = hostileName, hostileName, strings.Repeat("Donaudampfschiffahrtsgesellschaft", 3)
 		c.ClientHost, c.RedirectHost = strings.Repeat("very-long-name.", 12)+"example", "accounts.example.com."+strings.Repeat("x", 60)+".evil.example:8443"
 		c.Scopes = scopes("+"+core.ScopeMCP, "+unknown:scope")
 	}), http.StatusOK)
+
+	back := func(name string, b oauthas.Return) string {
+		return a.show(name, func(p oauthas.Pages, w http.ResponseWriter, r *http.Request) { p.ShowReturn(w, r, b) })
+	}
+	shoot(back("return", oauthas.Return{Client: "Desk Assistant", To: "https://assistant.example/callback?code=x"}), http.StatusOK)
+	shoot(back("return-hostile", oauthas.Return{Client: hostileName, To: "com.example.pocket:/callback?code=x"}), http.StatusOK)
 
 	bob := func(b oauthas.Blocked) oauthas.Blocked { b.Person = "Bob Example"; return b }
 	shoot(a.blocked("blocked-noted", bob(oauthas.Blocked{Why: oauthas.NotApproved, ClientID: published, ClientHost: "assistant.example", Noted: true})), http.StatusForbidden)

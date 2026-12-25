@@ -55,7 +55,7 @@ func description(s string) (string, error) {
 
 func slug(field, s string) (string, error) {
 	if s = strings.TrimSpace(s); !slugForm.MatchString(s) {
-		return "", invalid(field, "must begin with a-z and hold only a-z, 0-9 and -, at most 63 characters")
+		return "", invalid(field, "must have only small letters, digits and hyphens, begin with a letter, and have at most 63 characters")
 	}
 	return s, nil
 }

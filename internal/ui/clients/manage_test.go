@@ -10,9 +10,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/internal/ui/clients"
 )
@@ -259,7 +262,7 @@ func TestFaultsOfAForm(t *testing.T) {
 		kept       []string
 	}{
 		{"nothing entered", "/new/client/registered", []string{"name", "", "proof", "", "addresses", "", "agent", "", "agent_text", ""}, nil, http.StatusBadRequest, map[string]string{
-			"name": "Name: this is needed.", "agent": "Agent: this is needed.", "scopes": "Choose at least one thing that it may ask for.",
+			"name": "Name: this is needed.", "agent": "Acts as the agent: this is needed.", "scopes": "Choose at least one thing that it may ask for.",
 			"addresses": "Enter at least one redirect address.", "proof": "Choose how it proves who it is.",
 		}, nil},
 		{
@@ -633,6 +636,10 @@ func TestQuestionsAboutAClient(t *testing.T) {
 			was := *c
 			v := a.visitor(t)
 			v.get(ui.ClientPath(c.ID)+x.path).has(t, x.asks...)
+			v.post(ui.ClientPath(c.ID)+x.path, httpx.AgainField, "1").has(t, append(x.asks, "Press the button once more")...) // without our script
+			if calls, _ := a.made(); len(calls) > 0 {
+				t.Errorf("the first button did %q", calls)
+			}
 			got := v.post(ui.ClientPath(c.ID) + x.path)
 			calls, edits := a.made()
 			if got.status != http.StatusSeeOther || got.header.Get("Location") != x.then(c) || got.message(t) != x.message || !slices.Equal(calls, []string{x.call}) {
@@ -674,6 +681,20 @@ func TestNewSecret(t *testing.T) {
 
 // ---- Choosing an agent ----
 
+// roles is a policy in which one agent has one tool, and only under a condition.
+type roles struct {
+	authz.Authorizer
+	agent uuid.UUID
+	tool  string
+}
+
+func (r *roles) Reach(kind authz.SubjectKind, id uuid.UUID, tool string, _ time.Time) authz.Reach {
+	if kind == authz.AgentSubject && id == r.agent && tool == r.tool {
+		return authz.ReachConditional
+	}
+	return authz.ReachNo
+}
+
 func TestAgentsToChooseFrom(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
@@ -682,6 +703,18 @@ func TestAgentsToChooseFrom(t *testing.T) {
 	got = v.get("/pick/client-services?agent_text=e")
 	got.has(t, "Nightly report")
 	got.hasNot(t, "Team helper")
+
+	// An agent without tools can be chosen, because its role can come later. The list says so, and so does the page of its client.
+	const idle = "This client can do nothing at the moment"
+	mine, theirs := a.add(admin.Client{Name: "Mine", Approved: true, Agent: helper}), a.add(admin.Client{Name: "Theirs", Approved: true, Agent: writer})
+	v.get(ui.ClientPath(theirs.ID)).hasNot(t, idle) // nobody can say: there is no policy yet
+	withTools(t, a, 3)
+	a.snap.Policy = &roles{Authorizer: a.snap.Policy, agent: helper.ID, tool: "tool_002"}
+	got = v.get("/pick/client-agents?agent_text=e")
+	got.has(t, "release-notes, has no tools", "nightly, has no tools")
+	got.hasNot(t, "team-helper, has no tools")
+	v.get(ui.ClientPath(mine.ID)).hasNot(t, idle)
+	v.get(ui.ClientPath(theirs.ID)).has(t, idle, "no role gives this agent a tool")
 
 	// Whoever may not see agents learns why nothing can be chosen, here and at the form.
 	a.hidden = true

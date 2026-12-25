@@ -144,14 +144,20 @@ var calls = map[string][]call{
 		want: []string{"Clients.WithdrawMyConsent(https://a.example.com/client.json, https://gatehouse.example.com/mcp)"},
 	}},
 
-	"events":       {{path: "/audit/events" + auditAll + "&cursor=c1&limit=200", want: []string{"AuditLog.Events(" + auditWant + ", {After:c1 Limit:200})"}}},
+	"events": {
+		{path: "/audit/events?tool=whoami", want: []string{"AuditLog.LeftOut()", "AuditLog.Events({Tool:whoami}, {Limit:50})"}},
+		{path: "/audit/events" + auditAll + "&cursor=c1&limit=200", want: []string{"AuditLog.Events(" + auditWant + ", {After:c1 Limit:200})"}},
+	},
 	"event":        {{path: "/audit/events/" + id1, want: []string{"AuditLog.Event(#1)"}}},
 	"exportEvents": {{path: "/audit/export" + auditAll, want: []string{"AuditLog.Export(" + auditWant + ")"}}},
 	"auditValues":  {{want: []string{"AuditLog.Values()"}}},
 	"verifyAudit":  {{want: []string{"System.VerifyAudit(2026-12-24T00:00:00Z)"}}},
 
-	"approvals": {{path: "/approvals?mode=approval&waiting=true&cursor=" + id1 + "&limit=2", want: []string{"Decisions.Queue({Mode:approval Waiting:true Before:#1 Limit:2})"}}},
-	"approval":  {{path: "/approvals/" + id1, want: []string{"Decisions.Waiting(#1)"}}},
+	"approvals": {
+		{path: "/approvals", want: []string{"Decisions.Queue({Limit:50})"}},
+		{path: "/approvals?mode=approval&waiting=true&own=true&cursor=" + id1 + "&limit=2", want: []string{"Decisions.Queue({Which:2 Mode:approval Waiting:true Before:#1 Limit:2})"}},
+	},
+	"approval": {{path: "/approvals/" + id1, want: []string{"Decisions.Waiting(#1)"}}},
 
 	"dashboard": {{want: []string{"System.Dashboard()"}}},
 	"settings":  {{want: []string{"System.Settings()"}}},
@@ -279,7 +285,7 @@ func TestEveryOperation(t *testing.T) {
 func TestEveryMethodHasAnOperation(t *testing.T) {
 	offered := map[string]bool{}
 	for _, op := range operations() {
-		offered[op.calls] = true
+		offered[op.calls], offered[op.reads] = true, true
 	}
 	methods := map[string]bool{}
 	for service := range reflect.TypeFor[Services]().Fields() {

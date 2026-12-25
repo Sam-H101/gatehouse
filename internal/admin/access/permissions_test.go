@@ -81,7 +81,7 @@ func TestPermissions(t *testing.T) {
 		"UpdateAgent": {changes, func(ctx context.Context, w *world, p *core.Principal) error {
 			return w.editAgent(ctx, p, admin.AgentEdit{Slug: "robot", Name: "New"})
 		}},
-		"DeleteAgent": {changes, func(ctx context.Context, w *world, p *core.Principal) error { return w.DeleteAgent(ctx, p, "robot") }},
+		"DeleteAgent": {routine, func(ctx context.Context, w *world, p *core.Principal) error { return w.DeleteAgent(ctx, p, "robot") }},
 		"Projects": {readsPart, func(ctx context.Context, w *world, p *core.Principal) error {
 			_, err := w.Projects(ctx, p, admin.Listing{})
 			return err

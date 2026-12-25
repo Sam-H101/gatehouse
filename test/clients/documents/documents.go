@@ -33,7 +33,8 @@ var documents = map[string]document{
 	// This one has the name in place of the address, as widely used clients do.
 	"/typescript-v1.json": {Name: "TypeScript SDK 1.x", RedirectURIs: []string{"http://localhost/callback"}, ApplicationType: "native"},
 	// The SDK chooses this path itself when it has a document. No type, like the example in the MCP specification.
-	"/python.json": {Name: "Python SDK", RedirectURIs: []string{"http://127.0.0.1/cimd/callback"}},
+	"/python.json":      {Name: "Python SDK", RedirectURIs: []string{"http://127.0.0.1/cimd/callback"}},
+	"/conformance.json": {Name: "Conformance suite", RedirectURIs: []string{"http://127.0.0.1/callback"}, ApplicationType: "native"},
 	// Nobody approves this one.
 	"/stranger.json": {Name: "Stranger", RedirectURIs: []string{"http://127.0.0.1/callback"}, ApplicationType: "native"},
 }

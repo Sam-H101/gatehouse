@@ -127,6 +127,7 @@ const (
 	keyRefused       reason = "idempotency_key"
 	needsConfirm     reason = "needs_confirmation"
 	needsApproval    reason = "needs_approval"
+	deniedByPerson   reason = "denied_by_person"
 	noDecision       reason = "decision_unavailable"
 	auditUnavailable reason = "audit_unavailable"
 	cancelled        reason = "cancelled"
@@ -514,7 +515,9 @@ func (c *call) confirm(ctx context.Context) error {
 		return nil
 	}
 	if id, err = c.e.o.Decisions.Open(ctx, c.p, r); err != nil {
-		c.reason = noDecision
+		if c.reason = noDecision; errors.Is(err, approvals.ErrDenied) {
+			c.reason = deniedByPerson
+		}
 		return err
 	}
 	text := "a person has to confirm this call first"

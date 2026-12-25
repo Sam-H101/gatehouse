@@ -27,13 +27,15 @@ var tags = []tag{
 	{"Roles", "Roles and who has them. Reading needs `admin:read` or `admin:access`, changing `admin:access`. Nobody can give away more than they have themselves, a role of a project counts in " +
 		"that project only, and the last administrator cannot be removed."},
 	{"Policy", "Questions about what the policy allows. This needs `admin:read`. Everybody can ask for a simulation about themselves."},
-	{"Tokens", "API tokens of others. This needs `admin:tokens`."},
-	{"Account", "The caller's own account. This needs `account:manage`, and a person: an agent has no account."},
-	{"Audit log", "What happened. This needs `audit:read`; with a grant for one project, only its events are there. Reading the log is an event as well."},
+	{"Tokens", "API tokens of others. Reading needs `admin:read` or `admin:tokens`, changing `admin:tokens`. Nobody sees the text of a token again."},
+	{"Account", "The caller's own account. This needs `account:manage` and the session of a browser. Tokens are refused, also those that act for the person."},
+	{"Audit log", "What happened. This needs `audit:read`; with a grant for one project, only its events are there. Reading the log is an event as well. " +
+		"Checking a day needs `admin:maintenance`."},
 	{"Approvals", "Calls that wait for a person. `admin:approvals` shows those of others. Deciding needs a person at a browser and is not possible here."},
-	{"System", "How the installation runs. This needs `admin:read`, and `admin:maintenance` to start something. Without `admin:read`, the list of tools " +
+	{"System", "How the installation runs. Reading needs `admin:read`, or `admin:maintenance` for the keys. Starting something needs `admin:maintenance`. Without `admin:read`, the list of tools " +
 		"has those that the caller may use."},
-	{"OAuth clients", "Programs that people sign in with. This needs `admin:clients`. A client acts as the agent that it is linked to."},
+	{"OAuth clients", "Programs that people sign in with. Reading needs `admin:read` or `admin:clients`, changing `admin:clients`. A client acts as the agent that " +
+		"it is linked to."},
 }
 
 // leftOut are the methods of the service layer without an operation, each with the reason. A test fails for every other one.
@@ -379,8 +381,8 @@ func policy() []operation {
 		}),
 		read(about{
 			at: "GET /audit/events/{id}/explanation", tag: "Policy", calls: "Explainer.WhyDenied", id: "explainEvent", fails: missing,
-			summary: "Ask why a call was allowed or denied",
-			answer:  "The decision with the policy of now, and whether the policy has changed since the event.",
+			summary: "Ask why a call was allowed or denied", text: "This reads the audit log, so it needs `audit:read` as well, and is recorded there.",
+			answer: "The decision with the policy of now, and whether the policy has changed since the event.",
 		}, func(ctx context.Context, c caller, in *byID) (*explanation, error) {
 			a, changed, err := c.Explainer.WhyDenied(ctx, c.p, in.ID)
 			if err != nil || a == nil {
@@ -480,8 +482,8 @@ func account() []operation {
 		}, func(ctx context.Context, c caller, in *byID) error { return c.Account.EndMySession(ctx, c.p, in.ID) }),
 		read(about{
 			at: "GET /me/agents", tag: "Account", calls: "Account.AgentsForMe",
-			summary: "List the agents that you can make a token for", answer: "The agents.",
-		}, func(ctx context.Context, c caller, _ *nothing) (list[admin.Ref], error) {
+			summary: "List the agents that you can make a token for", answer: "The agents, those that can do nothing for you at the moment last.",
+		}, func(ctx context.Context, c caller, _ *nothing) (list[admin.MyAgent], error) {
 			return listOf(c.Account.AgentsForMe(ctx, c.p))
 		}),
 		read(about{
@@ -530,7 +532,7 @@ func account() []operation {
 func auditLog() []operation {
 	return []operation{
 		read(about{
-			at: "GET /audit/events", tag: "Audit log", calls: "AuditLog.Events",
+			at: "GET /audit/events", tag: "Audit log", reads: "AuditLog.LeftOut", calls: "AuditLog.Events",
 			summary: "List events", answer: "A page of events, the newest first. New ones do not move the pages.",
 			text: "Time, person, agent and denied calls are found quickly. With another filter, name a short time span as well: a search that takes too " +
 				"long ends with 504.",
@@ -538,9 +540,16 @@ func auditLog() []operation {
 			auditFilter
 			slice
 		},
-		) (admin.Page[auditEvent], error) {
-			found, err := c.AuditLog.Events(ctx, c.p, in.filter(), admin.Listing{After: in.Cursor, Limit: in.Limit})
-			return admin.Page[auditEvent]{Items: eventsOf(found.Items), Next: found.Next}, err
+		) (out auditEventPage, err error) {
+			f := in.filter()
+			if f.Project == core.NoProject { // with a project in the filter nothing is missing
+				if out.LeftOut, err = c.AuditLog.LeftOut(ctx, c.p); err != nil {
+					return out, err
+				}
+			}
+			found, err := c.AuditLog.Events(ctx, c.p, f, admin.Listing{After: in.Cursor, Limit: in.Limit})
+			out.Items, out.Next = eventsOf(found.Items), found.Next
+			return out, err
 		}),
 		read(about{
 			at: "GET /audit/events/{id}", tag: "Audit log", calls: "AuditLog.Event", fails: missing,
@@ -556,8 +565,10 @@ func auditLog() []operation {
 		stream(about{
 			at: "GET /audit/export", tag: "Audit log", calls: "AuditLog.Export", id: "exportEvents", within: exportWait,
 			summary: "Export events",
-			text: "One JSON object in each line, the oldest event first, at most a million. The last line says how the export ended. An answer without " +
-				"it is not complete.",
+			text: "One JSON object in each line, the oldest event first, at most a million. The members have the same names as in the answer of " +
+				"`GET /audit/events/{id}`, but `duration_us` is in place of `duration_seconds`: these are the lines that the archive and the event stream " +
+				"have as well. The last line says how the export ended, and names the projects that you may not read under `left_out_projects`. An answer " +
+				"without it is not complete.",
 			answer: "Lines of JSON.",
 		}, func(ctx context.Context, c caller, in *auditFilter, w io.Writer) error {
 			return c.AuditLog.Export(ctx, c.p, in.filter(), w)
@@ -593,11 +604,16 @@ func waiting() []operation {
 		}, func(ctx context.Context, c caller, in *struct {
 			Mode    core.ConfirmMode `query:"mode" doc:"Only confirmations by the person for whom the call is made, or only approvals by others."`
 			Waiting bool             `query:"waiting" doc:"Only those that can still be decided."`
+			Own     bool             `query:"own" doc:"Also calls that are made for you and that somebody else has to approve."`
 			Cursor  uuid.UUID        `query:"cursor" doc:"Where to go on: next of the page before."`
 			Limit   int              `query:"limit" default:"50" min:"1" max:"200" doc:"Entries of a page, at most."`
 		},
 		) (admin.Page[approval], error) {
-			found, err := c.Decisions.Queue(ctx, c.p, approvals.Filter{Mode: in.Mode, Waiting: in.Waiting, Before: in.Cursor, Limit: in.Limit})
+			f := approvals.Filter{Mode: in.Mode, Waiting: in.Waiting, Before: in.Cursor, Limit: in.Limit}
+			if in.Own {
+				f.Which = approvals.Both
+			}
+			found, err := c.Decisions.Queue(ctx, c.p, f)
 			out := admin.Page[approval]{Items: make([]approval, len(found.Items)), Next: found.Next}
 			for i := range found.Items {
 				out.Items[i] = approvalOf(&found.Items[i])

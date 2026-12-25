@@ -32,6 +32,10 @@ const (
 	maxOwnAccessToken = 8 << 10                                                             //
 	ownLeeway         = 5 * time.Second
 	externalLeeway    = 30 * time.Second // the clock is somebody else's
+	// issuedAhead is how far the clock of this replica may be behind that of the replica that signed a token. Between two machines that is more
+	// than a few seconds sooner than one thinks, and then every new token would be refused here. It gives nobody anything: the signature is ours,
+	// and the end of the token is as strict as ever.
+	issuedAhead = time.Minute
 )
 
 // AccessClaims are the claims of the access tokens that the built-in authorization server issues. Every one of them except
@@ -88,7 +92,7 @@ func hasType(h jose.Header, accepted ...string) bool {
 	return slices.ContainsFunc(accepted, func(a string) bool { return strings.ToLower(a) == typ })
 }
 
-func (v *Verifier) ownToken(snap *snapshot.Snapshot, t *jwt.JSONWebToken, source netip.Addr, now time.Time) (*core.Principal, error) {
+func (v *Verifier) ownToken(snap *snapshot.Snapshot, t *jwt.JSONWebToken, source netip.Addr, now time.Time) (p *core.Principal, err error) {
 	h := t.Headers[0]
 	if h.Algorithm != string(jose.ES256) {
 		return nil, refusal("wrong algorithm")
@@ -113,9 +117,17 @@ func (v *Verifier) ownToken(snap *snapshot.Snapshot, t *jwt.JSONWebToken, source
 		c.Grant == "" || c.ID == "" {
 		return nil, refusal("a claim is missing")
 	}
-	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: v.issuer, AnyAudience: jwt.Audience{v.audience}, Time: now}, ownLeeway); err != nil {
+	if err := c.ValidateWithLeeway(jwt.Expected{Issuer: v.issuer, AnyAudience: jwt.Audience{v.audience}, Time: now}, issuedAhead); err != nil {
 		return nil, err
 	}
+	if now.Add(-ownLeeway).After(c.Expiry.Time()) {
+		return nil, jwt.ErrExpired
+	}
+	defer func() { // from here on it is known whose token it is
+		if why, ok := errors.AsType[refusal](err); ok {
+			err = &recognised{refusal: why, client: c.ClientID, grant: c.Grant}
+		}
+	}()
 	if v.o.Snapshot.GrantRevoked(c.Grant) {
 		return nil, refusal("the grant was revoked")
 	}
@@ -130,8 +142,7 @@ func (v *Verifier) ownToken(snap *snapshot.Snapshot, t *jwt.JSONWebToken, source
 			return nil, refusal("the subject is not a person")
 		}
 	}
-	p, err := newPrincipal(snap, user, cl.Agent, source)
-	if err != nil {
+	if p, err = newPrincipal(snap, user, cl.Agent, source); err != nil {
 		return nil, err
 	}
 	p.Credential, p.GrantID, p.ClientID, p.ExpiresAt = core.AccessToken, c.Grant, c.ClientID, c.Expiry.Time()

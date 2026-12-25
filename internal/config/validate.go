@@ -279,7 +279,7 @@ var (
 	mcpPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_-]*)+$`)
 	// The first parts of all other addresses: those of the protocols, and then those of the pages (internal/ui/paths.go).
 	reserved = []string{
-		"api", "auth", "confirm", "oauth", "static",
+		"api", "auth", "check", "confirm", "oauth", "static",
 		"account", "agents", "approvals", "audit", "bindings", "clients", "groups", "matrix", "new", "people", "pick", "projects", "roles", "simulator",
 		"system", "tokens", "tools",
 	}

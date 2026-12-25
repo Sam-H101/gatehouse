@@ -195,7 +195,7 @@ func newWorld(t *testing.T) *world {
 	run(signIn.Run)
 
 	guard := &admin.Guard{Pool: pool, Snapshots: w.snap, Audit: trail, Fresh: cfg.Auth.FreshSignIn, Log: log}
-	people := must[*access.Service](t)(access.New(access.Options{Guard: guard, Sessions: sessions, Events: &audit.Reader{DB: pool}, TokenMax: cfg.Auth.APITokenMax}))
+	people := must[*access.Service](t)(access.New(access.Options{Guard: guard, Sessions: sessions, Events: unread{}, TokenMax: cfg.Auth.APITokenMax}))
 	service := must[*adminclients.Service](t)(adminclients.New(guard, cfg))
 	var pages *ui.UI
 	start := func(rw http.ResponseWriter, r *http.Request, _ *core.Principal) error {
@@ -237,6 +237,13 @@ func newWorld(t *testing.T) *world {
 	}
 	w.site.Route("127.0.0.1:49152", plain.Listener.Addr().String())
 	return w
+}
+
+// unread stands for the audit log on the pages about people: no test here opens the explanation of an event.
+type unread struct{}
+
+func (unread) Event(context.Context, *core.Principal, uuid.UUID) (*admin.AuditEvent, error) {
+	return nil, core.Missing("event")
 }
 
 // internet is where the descriptions of clients are.

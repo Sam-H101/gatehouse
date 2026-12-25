@@ -23,6 +23,7 @@ var axe string
 // pictures: no test does that.
 func (b *Tab) Screens(name string) {
 	b.t.Helper()
+	b.locate("calm", "", "")
 	size, dark := b.size, b.dark
 	defer b.Show(size, dark)
 	if b.mute { // axe-core needs them. The page has none that could still run.
@@ -37,6 +38,7 @@ func (b *Tab) Screens(name string) {
 			b.shoot(fmt.Sprintf("%s-%d-%s", name, s.Width, scheme))
 			at := fmt.Sprintf("%s, %d wide, %s", name, s.Width, scheme)
 			b.findings(at, "wide")
+			b.findings(at, "unsaid")
 			if s.Touch && !d {
 				b.findings(at, "small")
 			}
@@ -52,7 +54,7 @@ func (b *Tab) findings(at, what string) {
 	v, err := b.look(what, "", "")
 	b.must(what, err)
 	for _, x := range few(v.List) {
-		b.t.Errorf("%s: %s: %s", at, map[string]string{"wide": "too wide", "small": "too small for a finger"}[what], x)
+		b.t.Errorf("%s: %s: %s", at, map[string]string{"wide": "too wide", "unsaid": "nobody can see", "small": "too small for a finger"}[what], x)
 	}
 }
 
@@ -121,6 +123,12 @@ func (b *Tab) Axe() []string {
 // to be reached, to be in view and not below something else, to have a name and to show that it has the focus.
 func (b *Tab) Walk() []string {
 	b.t.Helper()
+	defer func() { // the last Tab has left the page, and our pages do not take the click with which somebody comes back for an answer
+		if !Get[bool](b, `document.hasFocus()`) {
+			b.Press(TabKey)
+			b.Eval(`document.activeElement.blur()`)
+		}
+	}()
 	// The browser goes on from what had the focus last, also after it has lost it. So the body gets it for a moment.
 	b.Eval(`window.__stops = []; document.body.tabIndex = -1; document.body.focus(); document.body.blur(); document.body.removeAttribute("tabindex");
 		getSelection().removeAllRanges(); scrollTo(0, 0)`)

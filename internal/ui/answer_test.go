@@ -46,7 +46,8 @@ func TestAnswerForm(t *testing.T) {
 	out := html(t, AnswerForm("/x?a=1&b=2", "decision", []Hidden{{"question", evil}}, Answer{"allow", "Allow"}, Answer{"deny", evil}))
 	has(
 		t, out, `action="/x?a=1&amp;b=2"`, `method="post"`, "data-forget", `name="_token" value="the-token"`,
-		`<button type="submit" name="decision" value="allow" class="quiet">`, `<button type="submit" name="decision" value="deny" class="quiet">`,
+		`<button type="submit" name="decision" value="allow" class="quiet needs-script" data-late disabled>`,
+		`<button type="submit" name="decision" value="deny" class="quiet needs-script" data-late disabled>`,
 	)
 	if strings.Contains(out, "<img") || strings.Contains(out, "autofocus") {
 		t.Error(out)
@@ -54,10 +55,6 @@ func TestAnswerForm(t *testing.T) {
 	if out := html(t, AnswerForm("javascript:alert(1)", "a", nil)); strings.Contains(out, "javascript:") {
 		t.Error(out)
 	}
-}
-
-func TestStoppedIsHiddenAtFirst(t *testing.T) {
-	has(t, html(t, Stopped("<b>")), "<div data-stopped hidden ", `role="alert"`, "&lt;b&gt;")
 }
 
 func TestVisibleLine(t *testing.T) {

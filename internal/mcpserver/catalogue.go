@@ -88,7 +88,7 @@ type renderedTool struct {
 	digest uint64
 	hidden bool
 	// generated tools come from connectors and stored code. There can be hundreds of them, so an agent in discovery mode does
-	// not get them listed: it finds them with tool_search.
+	// not get them listed: it finds them with searchTool.
 	generated bool
 }
 
@@ -189,6 +189,9 @@ func describesObject(schema json.RawMessage) bool {
 	return json.Unmarshal(schema, &s) == nil && string(s["type"]) == `"object"`
 }
 
+// searchTool finds tools that are not in the list.
+const searchTool = "tool_search"
+
 // visible returns what the caller may list now, sorted by name.
 func (s *Server) visible(p *core.Principal) ([]*renderedTool, error) {
 	snap, err := s.d.Snapshots.Get()
@@ -197,9 +200,11 @@ func (s *Server) visible(p *core.Principal) ([]*renderedTool, error) {
 	}
 	all := s.render(snap.Catalog).tools
 	names := snap.Policy.VisibleTools(p, s.d.Now())
+	// Without the search, tools that are not listed could not be found at all.
+	search := p.DiscoveryMode && all[searchTool] != nil && slices.Contains(names, searchTool)
 	out := make([]*renderedTool, 0, len(names))
 	for _, n := range names {
-		if t := all[n]; t != nil && !t.hidden && (!p.DiscoveryMode || !t.generated) {
+		if t := all[n]; t != nil && !t.hidden && (!search || !t.generated) {
 			out = append(out, t)
 		}
 	}

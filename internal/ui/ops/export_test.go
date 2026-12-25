@@ -34,6 +34,7 @@ type (
 var (
 	ReadSchema = readSchema
 	Guides     = guides
+	SignIns    = signInGuides
 )
 
 const (

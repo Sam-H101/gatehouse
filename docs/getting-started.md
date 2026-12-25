@@ -73,9 +73,16 @@ The sign-in provider knows three people. The password of each is `password`.
 | `bob@example.com` | `support` | He has his own account, and no tool until somebody gives him a role |
 | `carol@example.com` | none | She has her own account, and no tool until somebody gives her a role |
 
-Press *Continue with Example sign-in* and sign in as `alice@example.com`. You see the *Dashboard*, which is empty, and the menu for administrators at
-the side. If the page says instead that you do not have the right to do this, reload it. Right after the very first sign-in it can take a moment until
-Gatehouse knows what a new person may do.
+Press *Continue with Example sign-in* and sign in as `alice@example.com`. You see the *Dashboard* and the menu for administrators at the side. Nobody has
+used a tool yet, so there are no calls. Two warnings stand above them, and both are right about this stack:
+
+| Warning | Why |
+|---|---|
+| *Parts of Gatehouse are not running* | The executor and the datanode start with the profile `tools` only, see [step 9](#9-add-more-parts). No tool needs them yet |
+| *The connection to the database is not verified* | The database is in a network of its own on your machine, without TLS. In production, use `sslmode=verify-full` |
+
+In the first minute, the page can also say that the calls have not been counted yet. Under *Next steps* are links to what you do now: make an agent,
+give it a role, and connect an assistant.
 
 ## 4. Make an agent
 
@@ -193,6 +200,12 @@ With make: `make up PROFILES="tools ha"`.
 | `ha` | A second gateway on port 8444, to see what happens when one stops |
 | `telemetry` | Metrics, traces and a dashboard at <http://localhost:3000> |
 
+**Second gateway.** It is the same installation: the same tokens and sessions work at <https://gatehouse.localhost:8444>. Stop the first one with
+`docker compose -f deploy/compose/compose.yaml stop gateway`, and send the request of step 6 to port 8444. Only a new sign-in needs the first one, because
+the provider sends people back to the public address. In production, a load balancer stands in front of both, and the machines of all gateways and of the
+database need **synchronised clocks**, by NTP for example. A gateway whose clock is more than a minute behind refuses the new tokens of the others. From a
+difference of one second on, a warning in its log says so: see [administration.md](administration.md#clocks).
+
 **Sample Git host.** Reachable from the datanode only. `https://git:8443/public/handbook.git` and `https://git:8443/public/tickets.git` are
 open. `https://git:8443/private/payroll.git` needs the user `gatehouse` and the password in `secrets/git/password`. It speaks SSH too, on port
 2222.
@@ -249,7 +262,8 @@ rm -r deploy/compose/secrets/*/
 | `port is already allocated`, `address already in use` | Another program uses the port. See "Change the ports" |
 | `The database volume exists, but the passwords … are gone` | The secrets folder was removed or the repository was cloned again. Restore the folder, or start over |
 | An assistant gets `401 Unauthorized` | The token is incomplete, has ended or was revoked. Make a new one |
-| An assistant sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. Ask the *Simulator* |
+| An assistant sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. *My account* shows the number of tools for each token. The *Simulator* says why |
+| One of several gateways answers new tokens with 401 | Its clock is behind. See [administration.md](administration.md#clocks) |
 | An assistant cannot sign in with the browser | See [connecting-clients.md](connecting-clients.md#when-it-does-not-work) |
 | Gatehouse asks for a new sign-in before a change | The last one is more than 15 minutes ago. See [administration.md](administration.md#fresh-sign-in) |
 | Nobody can administer Gatehouse any more | See [administration.md](administration.md#locked-out) |

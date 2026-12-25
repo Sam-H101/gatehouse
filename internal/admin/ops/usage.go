@@ -69,6 +69,10 @@ func (s *Service) count(ctx context.Context) (more bool, err error) {
 		if got, err := q.TryLock(ctx, "gatehouse.usage"); err != nil || !got {
 			return err
 		}
+		// store.Open says why. Behind a pooler a transaction can get a connection that has not heard of it, and this runs every ten seconds.
+		if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+			return err
+		}
 		now, err := q.Now(ctx)
 		if err != nil {
 			return err
@@ -125,7 +129,7 @@ func hoursOf(rows []db.HoursRow, now time.Time) []admin.Hour {
 	}
 	for _, r := range rows {
 		if i := int(r.Hour.Sub(first) / time.Hour); i >= 0 && i < len(out) && !r.Hour.Before(first) {
-			out[i].Calls, out[i].Denied, out[i].Failed = r.Calls, r.Denied, r.Failed
+			out[i].Calls, out[i].Denied, out[i].Refused, out[i].Failed = r.Calls, r.Denied, r.Refused, r.Failed
 		}
 	}
 	return out

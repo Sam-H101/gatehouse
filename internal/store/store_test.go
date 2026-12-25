@@ -186,6 +186,69 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// PostgreSQL compiles statements that it takes for expensive, and that costs more than they do: the count of the usage took seconds of
+// processor time every ten seconds.
+func TestNothingIsCompiled(t *testing.T) {
+	db := testdb.New(t)
+	pool, err := store.Open(t.Context(), db.App, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var jit string
+	if err := pool.QueryRow(t.Context(), "SHOW jit").Scan(&jit); err != nil || jit != "off" {
+		t.Errorf("jit is %q, %v", jit, err)
+	}
+}
+
+// 0014 on a database in use: a consent counts for the agent that the client had when the person agreed, or for none. And what the sessions tell
+// about the last sign-in is kept.
+func TestStandingOfOlderConsents(t *testing.T) {
+	db := testdb.New(t)
+	seed(t, db)
+	admin, err := pgx.Connect(t.Context(), db.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background())
+	run := func(q string) {
+		t.Helper()
+		if _, err := admin.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`ALTER TABLE oauth.consents DROP COLUMN agent_id; DROP TABLE iam.last_sign_ins; DROP TABLE iam.left_out`)
+	client := "INSERT INTO oauth.clients (issuer, client_id, kind, name, agent_id, created_at) VALUES ($1, $2, 'metadata', 'C', $3, now() - $4::text::interval)"
+	exec(t, db, client, "", "stays", agent, "3 days")
+	exec(t, db, client, "", "came-back", agent, "1 hour")                         // it was deleted after the person had agreed
+	exec(t, db, client, "https://login.example.com", "another", agent, "30 days") // of another server: no consent is about it
+	for _, id := range []string{"stays", "came-back", "another", "gone"} {
+		exec(t, db, "INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, granted_at) VALUES ($1, $2, 'r', '{mcp}', '', now() - interval '1 day')", user, id)
+	}
+	session := `INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, created_at, expires_at) VALUES (sha256($1::text::bytea), $2, 'i', 's', $3, now() + interval '1 hour')`
+	latest := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
+	exec(t, db, session, "one", user, latest.Add(-time.Hour))
+	exec(t, db, session, "two", user, latest)
+	text, err := fs.ReadFile(store.Migrations(), "0014_standing.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(string(text))
+	var consents string
+	var at time.Time
+	if err := db.Pool.QueryRow(t.Context(), `SELECT (SELECT string_agg(client_id || '=' || agent_id, ',') FROM oauth.consents), (SELECT at FROM iam.last_sign_ins WHERE user_id = $1)`, user).
+		Scan(&consents, &at); err != nil {
+		t.Fatal(err)
+	}
+	if consents != "stays="+agent || !at.Equal(latest) {
+		t.Errorf("consents: %s; last sign-in: %s, want %s", consents, at, latest)
+	}
+	exec(t, db, "DELETE FROM iam.agents WHERE id = $1", agent)
+	if err := db.Pool.QueryRow(t.Context(), `SELECT count(*)::text FROM oauth.consents`).Scan(&consents); err != nil || consents != "0" {
+		t.Errorf("%s consents outlived the agent, %v", consents, err)
+	}
+}
+
 // 0009 on a database in use: it marks what the configuration made, and nothing that a person did.
 func TestOriginOfOlderBindings(t *testing.T) {
 	db := testdb.New(t)

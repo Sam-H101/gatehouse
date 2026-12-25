@@ -171,7 +171,7 @@ func TestCheckWithoutRun(t *testing.T) {
 	bubble(t, func(t *testing.T) {
 		a, _ := start(t)
 		synctest.Wait() // its own goroutine waits for work
-		s, err := ops.New(ops.Options{UI: a.pages, Audit: a.world, Decisions: a.world, System: a.world, Account: a.world, Endpoint: endpoint, Now: a.now, Log: slog.New(slog.NewTextHandler(t.Output(), nil))})
+		s, err := ops.New(ops.Options{UI: a.pages, Audit: a.world, Decisions: a.world, System: a.world, Account: a.world, Endpoint: endpoint, TokenMax: time.Hour, Now: a.now, Log: slog.New(slog.NewTextHandler(t.Output(), nil))})
 		if err != nil {
 			t.Fatal(err)
 		}

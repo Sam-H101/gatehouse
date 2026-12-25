@@ -8,8 +8,8 @@ Written 2026-12-24, revised 2026-12-25 with the results of phases 0 to 3. "Gateh
 |---|---|---|---|
 | 0. Foundations and spikes | Repository, pinned versions, and answers to the open technical questions | S | Done: prototypes answer the questions, and a second review attacked them. See [What is proven and what is open](#what-is-proven-and-what-is-open). |
 | 1. Audited MCP core | OIDC sign-in, API tokens, the permission engine, the audit log, an MCP endpoint with one tool, the Compose stack and CI | L | Done, as far as one machine can show it: every "Done when" item has a passing test, listed under [phase 1](#1-audited-mcp-core). The CI workflows have not run on a server yet. |
-| 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Built. The service layer and the REST API are finished, the screens are being joined to the program. See [phase 2](#2-web-ui-and-admin-api). |
-| 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Built, and three official MCP libraries went through it. It is being joined to the program. See [phase 3](#3-authorization-server). |
+| 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 2](#2-web-ui-and-admin-api). |
+| 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Done, as far as one machine can show it: the official MCP libraries for three languages connect through it. See [phase 3](#3-authorization-server). |
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Not started |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Not started |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Not started |
@@ -288,7 +288,8 @@ people in by sending them to the configured OIDC provider, then issues its own t
   else, and kept for a few minutes even when they forbid caching.
 - A person signs in before anything redirects to a client. The consent screen shows the client's name, the hosts of its id
   and of its redirect address, and the scopes. Anyone can use any name, so the hosts matter more. Consent is stored per
-  person, client, resource and scopes, and asked again when the scopes grow or the redirect addresses change.
+  person, client, agent, resource and scopes, and asked again when the scopes grow, the redirect addresses change or the client may stay
+  connected from now on.
 - Disabling a person or withdrawing a consent or an approval revokes the grants behind it in the same transaction.
 - Signing keys rotate with an overlap: published, used, retired.
 - Dynamic Client Registration is off by default, since the specification deprecates it.
@@ -362,7 +363,7 @@ grants:
 - **Confirmation by the person** is a database record with the exact arguments, bound to person, agent and tool, and used
   once. The person approves it on a Gatehouse page while signed in, so a client cannot answer for them. The repeated call
   waits up to 25 seconds for the decision. A client that cannot open the page gets a tool error with the link, and the
-  same call works after the approval.
+  same call works after the approval. After a "no" it gets that answer, and nobody is asked again until the question would have ended.
 - **Approval by someone else** uses the same record and a queue in the UI. Whoever called cannot approve, and the REST API
   cannot decide: only a person in a browser can.
 - Policy changes are audited. The UI has a simulator ("what can this agent do when it acts for this person?") and
@@ -689,6 +690,7 @@ one of two gateways under load loses no accepted call that changes something.
 | A token for another audience | `integration.TestTokenForAnotherAudience`, with tokens that a trusted provider signed; `authn.TestExternalAccessToken`, `authn.TestOwnAccessTokenAttacks` |
 | The hostile requests of phase 0 | `integration.TestHostileRequests` against the whole program; `mcpserver.TestWire`, `mcpserver.TestScopeBypass` and their neighbours for each revision |
 | One of two gateways is killed | `integration.TestKilledReplicaLosesNothing`: two processes, 24 callers, and each process killed once in the middle of calls |
+| An open stream tells its client about every change of its own lists, and about nobody else's | `mcpserver.TestListenTellsOnlyAboutTheOwnList`, `mcpserver.TestListenLosesNoChangeAfterTheAcknowledgement`, `mcpserver.TestWatch`. Until the end of phase 3 a change in the moment after the acknowledgement could get lost, and so could one while the lists could not be read |
 
 The conformance suite passes for 2026-07-28 and 2025-11-25, except for the scenarios in `test/conformance/expected-*.yml`, which say why.
 
@@ -712,20 +714,25 @@ Not shown yet:
 **Done when:** an administrator can go from an empty installation to an agent with a working token using only the UI,
 and the browser tests cover that path.
 
-**Result, 2026-12-25.** The parts pass on one machine, the tests with the race detector. The program does not serve them yet: the first
-and the last row were run in a build that joined them provisionally, and have to be repeated.
+**Result, 2026-12-25.** All of it passes on one machine, the tests with the race detector:
 
 | Item | Shown by |
 |---|---|
-| From an empty installation to an agent with a working token, a call, a refusal and its reason, only in the browser | `deploy.TestGettingStarted`, which follows [getting-started.md](docs/getting-started.md) step by step |
-| Nobody gives away more than they have | `admin/access.TestNobodyGivesMoreThanTheyHave`, `admin/access.TestGivingThroughGroupsInProjects`, `admin/access.TestRightsAreReadAgain` |
-| The last administrator stays, and an installation that locked itself out can be repaired | `admin/access.TestLastAdministratorStays`, `admin/access.TestAdministratorsRemoveEachOther`, `admin/access.TestRestore` |
-| Every change is in the audit log before it happens | `admin.TestChange`, `admin.TestAuditLogDownBefore`, `admin.TestCommitWithoutAnswer` |
+| From an empty installation to an agent with a working token, only in the browser, and an official MCP client that uses the token | `browser.TestFromNothingToAWorkingAssistant`. `deploy.TestGettingStarted` follows [getting-started.md](docs/getting-started.md) step by step, with a refusal and its reason. It was also run once against the Compose stack, started from a fresh copy of the repository |
+| Who may do what, on the pages and in the REST API | `integration.TestAdministrationMatrix`: 12 callers and every address of the administration, compared with `test/integration/testdata/administration.txt`. It also looks for the start and the end of every change in the audit log |
+| Nobody gives away more than they have | `integration.TestNobodyRaisesTheirRights`: two people with a few rights try random changes, and a second evaluator, written for the test, compares what they can do afterwards with what they were given. `admin/access.TestNobodyGivesMoreThanTheyHave`, `admin/access.TestGivingThroughGroupsInProjects`, `admin/access.TestRightsAreReadAgain` |
+| A click that was meant for another page decides nothing | `browser.TestClicksThatWereMeantForAnotherPage`, `ui.TestWithoutScriptsTheSecondPageDecides`, `ui/access.TestNoRoleByAClickThatWasMeantForAnotherPage`, `ui/ops.TestScreensTakeNoClickThatWasMeantForAnotherPage` |
+| What is taken away on a page ends on both replicas within a second | `integration.TestTakenAwayOnAPage`: 18 ways to take something away |
+| Two people who edit the same thing do not undo each other's changes | `admin/access.TestNoLostUpdates`, `admin/access.TestNoLostUpdatesElsewhere`, `admin/clients.TestNoLostUpdates`, `api.TestNothingIsLost` |
+| One caller cannot keep the others from working | `integration.TestRequestsOfEachCaller`, `integration.TestOnePersonHasFewRequestsAtOnce`, `audit.TestManyReadersLeaveConnections`, `api.TestTooManyAtOnce` |
+| The last administrator stays, and an installation that locked itself out can be repaired | `admin/access.TestLastAdministratorStays`, `admin/access.TestAdministratorsRemoveEachOther`, `integration.TestLastAdministratorOutlivesTheGroupsOfTheProvider`, `admin/access.TestRestore` |
+| Every change is in the audit log before it happens, with whom it is about and what was there before | `admin.TestChange`, `admin.TestAuditLogDownBefore`, `admin.TestCommitWithoutAnswer`. `integration.TestWhatTheLogKeepsOfChanges` makes every change and compares the events with `test/integration/testdata/changes.txt` |
+| Nobody hides a project from the audit log without its readers knowing | `admin/access.TestNobodyHidesTheLog`, `admin/ops.TestLeftOut`, `admin/ops.TestExport` |
 | The simulator and "why was this denied?" | `admin/access.TestSimulate`, `admin/access.TestWhyDenied`, `admin/access.TestWarnings` |
 | Every route of the REST API names its permission, is in the OpenAPI document and refuses what it does not know | `api.TestEveryRouteNamesItsPermission`, `api.TestDocumentIsUpToDate`, `api.TestEveryBodyIsStrict`; `api.TestExamplesOfTheGuide` runs the examples of [api.md](docs/api.md) |
 | A stolen or open session cannot give itself lasting rights | `authn.TestRequireFresh`, `authn.TestSignInAgain`, `ui.TestRetryShowsTheFormAgain` |
 | Pages without inline script, with a token in every form | `ui.TestPagesNeedNothingInline`, `ui.TestEveryFormHasItsToken`, `ui.TestComponentsEscape` |
-| Keyboard, contrast, names of controls, narrow screens, no script | `browser.TestScreens`, `browser.TestColours`, `browser.TestWithoutScripts`, with pictures in `dist/screens` |
+| Keyboard, contrast, names of controls, narrow screens, no script | `browser.TestScreens`, `browser.TestColours`, `browser.TestWithoutScripts`, and `TestScreens` in `ui/access`, `ui/clients` and `ui/ops` for the pages with data. `make screens` puts the pictures into `dist/screens` |
 | The installation from outside | `scripts/stack-check.sh`: the sign-in, the REST API with a token, the metadata, the OpenAPI document, and that a revoked token stops |
 
 What turned out differently from the plan:
@@ -734,13 +741,16 @@ What turned out differently from the plan:
   operator has reviewed.
 - **Nobody can make a token in the name of somebody else**, not even an administrator.
 - **Tokens reach the administration only with a scope of its own**, `admin`, which no OAuth client can get.
+- **Taking away never asks for a fresh sign-in**, with a few exceptions that [administration.md](docs/administration.md#fresh-sign-in) names.
+- **The list of the audit log shows the end of a change and not its start as well**, unless somebody asks for both. An export always has both.
 - The editor for stored code (Ace) comes with phase 5. The confirmation page and the queue need no right to administer.
 
 Not shown yet:
 
 - Any browser other than Chromium, and a screen reader.
 - The pages with thousands of people, agents and roles. Every list has pages, and the queries were checked for their indexes
-  (`admin/access.TestListsUseIndexes`), but nobody has measured the whole.
+  (`admin/access.TestListsUseIndexes`), but nobody has measured the whole. Only the audit log was measured, with a million events in a day: a page of
+  the list takes PostgreSQL about 1 ms, and looking for changes without an end over the whole day 0.75 s.
 
 ### 3. Authorization server
 
@@ -751,15 +761,18 @@ Not shown yet:
 **Done when:** the OAuth test suite passes, and at least two different MCP clients connect through the full flow with
 no manual token handling.
 
-**Result, 2026-12-25.** The parts pass on one machine, the tests with the race detector. The program does not serve them yet:
-`scripts/clients-check.sh` passed with a build that joined them provisionally, and has to be repeated.
+**Result, 2026-12-25.** All of it passes on one machine, the tests with the race detector:
 
 | Item | Shown by |
 |---|---|
 | Different MCP clients through the full flow | `scripts/clients-check.sh`: the official libraries for Go, TypeScript (2.x and 1.x) and Python connect, list tools, call `whoami` and stay connected after the access token has ended. [test/clients](test/clients/README.md) says what each of them sends |
+| The official conformance suite | `scripts/clients-check.sh` also runs its scenarios for authorization servers: the metadata, and one whole authorization code flow. The third one, about DPoP, is for a draft and tests nothing here |
+| A person with a real browser | `oauth-browser.TestConnect`, `oauth-browser.TestRefuse`, `oauth-browser.TestTheFormLeadsNowhereElse`, `oauth-browser.TestAssistantThatSendsPeopleOn`, `oauth-browser.TestTheSignInGetsTooOld` and their neighbours, with a client that the test plays |
 | Nobody uses a client that no administrator approved | `oauthas.TestUnapprovedClient`, `oauthas.TestClientRequestsAreBounded`, and the refused client in `scripts/clients-check.sh` |
 | Codes and refresh tokens work once, also in a race | `oauthas.TestCodeReplayRevokes`, `oauthas.TestRefreshReuseRevokesFamily`, `oauthas.TestRaces`, `oauthas.TestReplayThenHangUp` |
-| Withdrawing anything ends what depends on it | `oauthas.TestApprovalWithdrawn`, `oauthas.TestPersonDisabled`, `oauthas.TestAgentLinkChanged`, `oauthas.TestConsentWithdrawn`, `admin/clients.TestTakingAwayEndsGrants` |
+| A client gets no more than its person has agreed to | `oauthas.TestLastingConnection`, `oauthas.TestConsentIsForOneAgent`, `oauthas.TestScopes`, `oauth-browser.TestAClickThatWasMeantForAnotherPageAllowsNothing` |
+| Withdrawing anything ends what depends on it | `oauthas.TestApprovalWithdrawn`, `oauthas.TestPersonDisabled`, `oauthas.TestAgentLinkChanged`, `oauthas.TestConsentWithdrawn`, `oauthas.TestClientChangesWhileItAsks`, `admin/clients.TestTakingAwayEndsGrants` |
+| An outage or a slow client ends nobody's connection and holds up nobody else | `oauthas.TestDatabaseAway`, `oauthas.TestLostCommit`, `oauthas.TestHostThatHangs`, `oauthas.TestAgentPaused` |
 | Refusals never become a redirect to a stranger | `oauthas.TestAuthorizeRefusals`, `oauthas.TestLoopbackPorts`, `oauthas.TestRedirectBeforeSignIn` |
 | Agents without a person | `oauthas.TestOfficialClientOfAnAgent`, `oauthas.TestAgentWithKey`, `oauthas.TestAssertionAlgorithms`, `oauthas.TestAgentWithSecret` |
 | Descriptions of clients come from public addresses only and are not asked for too often | `oauthas.TestDocumentsComeFromPublicAddresses`, `oauthas.TestDocumentIsShared`, `oauthas.TestNoStoreDocument` |
@@ -772,17 +785,20 @@ What turned out differently from the plan:
   token ends.
 - **A program on the person's own computer is asked about every time**, because nothing proves which program listens there. A
   consent that was given before is shown, and nothing that is new in it is hidden.
+- **The consent form is answered with a page, not with a redirect.** Browsers apply the rule for the targets of a form to every redirect after it, so
+  an assistant that sends people on to another host of its own would have been stopped without a word.
 - **Descriptions are kept for a few minutes even when their server forbids it.** Otherwise the outage of one web site would stop
   everybody who uses that client.
 
 Not shown yet:
 
-- Real programs. The three libraries are what many of them are built on, but the programs add their own behaviour.
+- Real programs. The three libraries are what many of them are built on, but the programs add their own behaviour. The texts that *Connect an
+  assistant* offers for some of them were not tried in them either.
 - One more scope (step-up) in the whole program, because its only tool needs none. The first tools of phase 4 change that:
   `STEP_UP_TOOL=<name> make clients-check`.
 - Registration by the client itself, client secrets and keys with a client that somebody else wrote.
-- The flow of a client in a real browser. `scripts/clients-check.sh` uses a program that follows the rules of browsers for forms,
-  cookies and redirects.
+- One of the official libraries together with a real browser. `scripts/clients-check.sh` uses a program that follows the rules of browsers for
+  forms, cookies and redirects, and the tests with a browser play the client.
 
 ### 4. Built-in tools
 

@@ -8,32 +8,58 @@ import (
 	"uuid"
 )
 
-templ queueList(p *core.Principal, list []admin.Waiting, all, further bool, pages ui.Paging) {
-	@ui.Tabs("Approvals", []ui.Tab{{Text: "Waiting", Path: ui.ApprovalsPath, Current: !all}, {Text: "All", Path: ui.ApprovalsPath + "?show=all", Current: all}})
+const allCalls = ui.ApprovalsPath + "?show=all"
+
+// The lists of calls. Those that wait for somebody else are all made for the reader, so that list does not say it in every row.
+const (
+	toDecide = iota
+	forSomebodyElse
+	everyCall
+)
+
+templ queueList(p *core.Principal, v *callQueue) {
+	@ui.Tabs("Approvals", []ui.Tab{{Text: "Waiting", Path: ui.ApprovalsPath, Current: !v.All}, {Text: "All", Path: allCalls, Current: v.All}})
 	@ui.List("calls", "Calls") {
-		if len(list) > 0 {
-			{{ columns := ui.Columns("Tool", "State", "Assistant", "Works for", "Asked", "Decide until") }}
-			if all {
-				{{ columns = columns[:5] }}
+		if len(v.Items) > 0 {
+			{{ columns, list := ui.Columns("Tool", "State", "Assistant", "Works for", "Asked", "Decide until"), toDecide }}
+			if v.All {
+				{{ columns, list = columns[:5], everyCall }}
 			}
 			@ui.Table("Calls", columns) {
-				for _, x := range list {
-					@callRow(p, &x, all)
+				for _, x := range v.Items {
+					@callRow(p, &x, list)
 				}
 			}
-		} else if further {
+		} else if v.Further {
 			@ui.Empty("No more calls", "This is the end of the list.")
-		} else if all {
+		} else if v.All {
 			@ui.Empty("No calls yet", "Roles can demand that a person confirms or approves a call. Such calls are listed here.")
 		} else {
 			@ui.Empty("Nothing waits for you", "When an assistant needs your decision, it shows you a link, and the call is listed here until then.")
 		}
-		@ui.Pager(pages)
+		@ui.Pager(v.Pages)
+	}
+	if len(v.Asked) > 0 {
+		@ui.Section("Your calls that wait for somebody else", "You cannot approve them yourself. The page of a call has a link that you can send to somebody who may.") {
+			@ui.List("asked", "Your calls that wait for somebody else") {
+				@ui.Table("Your calls that wait for somebody else", ui.Columns("Tool", "Assistant", "Asked", "Possible until")) {
+					for _, x := range v.Asked {
+						@callRow(p, &x, forSomebodyElse)
+					}
+				}
+			}
+			if v.MoreAsked {
+				<p>There are more. <a href={ allCalls }>All calls</a> has them.</p>
+			}
+		}
 	}
 }
 
-templ callRow(p *core.Principal, x *admin.Waiting, all bool) {
+templ callRow(p *core.Principal, x *admin.Waiting, list int) {
 	{{ tone, state := stateOf(x.Status) }}
+	if forOthers(p, x) {
+		{{ state = "Waits for somebody else" }}
+	}
 	<tr>
 		@ui.MainCell() {
 			<a href={ ui.ConfirmPath(x.ID) }>
@@ -43,27 +69,41 @@ templ callRow(p *core.Principal, x *admin.Waiting, all bool) {
 				<span class="note">Project <bdi>{ ui.Visible(x.ProjectName) }</bdi></span>
 			}
 		}
-		@ui.Cell("State") {
-			@ui.Badge(tone, state)
-			if all && !x.DecidedAt.IsZero() {
-				<span class="note">
-					@ui.Ago(x.DecidedAt, "")
-				</span>
+		if list != forSomebodyElse {
+			@ui.Cell("State") {
+				@ui.Badge(tone, state)
+				if list == everyCall && !x.DecidedAt.IsZero() {
+					<span class="note">
+						@ui.Ago(x.DecidedAt, "")
+					</span>
+				}
 			}
 		}
 		@ui.Cell("Assistant") {
-			<bdi>{ assistant(x.AgentName) }</bdi>
+			if x.ClientName != "" {
+				<bdi>{ ui.Visible(x.ClientName) }</bdi>
+				<span class="note">Acts as <bdi>{ actor(x) }</bdi></span>
+			} else {
+				Acts as <bdi>{ actor(x) }</bdi>
+			}
 		}
-		@ui.Cell("Works for") {
-			<bdi>{ owner(p, x) }</bdi>
+		if list != forSomebodyElse {
+			@ui.Cell("Works for") {
+				<bdi>{ owner(p, x) }</bdi>
+			}
 		}
 		@ui.Cell("Asked") {
 			@ui.Ago(x.CreatedAt, "")
 		}
-		if !all {
-			@ui.Cell("Decide until") {
-				@ui.Ago(x.ExpiresAt, "")
-			}
+		switch list {
+			case toDecide:
+				@ui.Cell("Decide until") {
+					@ui.Ago(x.ExpiresAt, "")
+				}
+			case forSomebodyElse:
+				@ui.Cell("Possible until") {
+					@ui.Ago(x.ExpiresAt, "")
+				}
 		}
 	</tr>
 }
@@ -73,8 +113,13 @@ templ callPage(c *call, comment string) {
 		@ui.Notice(c.tone(), c.state())
 	</div>
 	@ui.Facts() {
-		@ui.Fact("Assistant") {
-			<bdi>{ assistant(c.AgentName) }</bdi>
+		if c.ClientName != "" {
+			@ui.Fact("Assistant") {
+				<bdi>{ ui.Visible(c.ClientName) }</bdi>
+			}
+		}
+		@ui.Fact("Acts as") {
+			<bdi>{ actor(c.Waiting) }</bdi>
 		}
 		@ui.Fact("Works for") {
 			if c.Own {
@@ -117,12 +162,29 @@ templ callPage(c *call, comment string) {
 				@ui.Exact(c.ExpiresAt, "")
 			}
 		}
+		if c.Address != "" {
+			@ui.Fact("Link for an approver") {
+				@ui.Copyable(c.Address, "the link for an approver")
+			}
+		}
 		if !c.DecidedAt.IsZero() {
 			@ui.Fact("Decided at") {
 				@ui.Exact(c.DecidedAt, "")
-				if c.ByMe {
-					by you
-				}
+			}
+		}
+		if c.ByMe {
+			@ui.Fact("Decided by") {
+				You
+			}
+		} else if c.DeciderName != "" {
+			@ui.Fact("Decided by") {
+				<bdi>{ ui.Visible(c.DeciderName) }</bdi>
+			}
+		}
+		if c.Status == approvals.Denied && c.ExpiresAt.After(ui.Clock(ctx)) {
+			@ui.Fact("Can be asked again") {
+				{ "After " }
+				@ui.Exact(c.ExpiresAt, "")
 			}
 		}
 		if c.Comment != "" {
@@ -139,18 +201,22 @@ templ callPage(c *call, comment string) {
 		}
 	}
 	if c.CanDecide {
-		@ui.PlainForm(ui.ConfirmPath(c.ID), false) {
-			@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "It is kept with the decision.", Value: comment, Rows: 2, Max: 2000})
-			<div class="buttons">
-				<button type="submit" name="decision" value="approve">
+		@ui.Deciding(nil) {
+			@ui.PlainForm(ui.ConfirmPath(c.ID), false) {
+				@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "If you deny the call, the assistant is told what you write here. It is kept with the decision.", Value: comment, Rows: 2, Max: 2000})
+				<div class="buttons">
 					if c.Mode == core.ConfirmUser {
-						Allow this call once
+						@ui.DecidingButton("Allow this call once", "", "decision", "approve")
 					} else {
-						Approve this call once
+						@ui.DecidingButton("Approve this call once", "", "decision", "approve")
 					}
-				</button>
-				<button type="submit" name="decision" value="deny" class="quiet">Deny</button>
-			</div>
+					@ui.DecidingButton("Deny", "quiet", "decision", "deny")
+				</div>
+				<p class="note">
+					{ "After a denial the same call gets the same answer, and nobody is asked about it again until " }
+					@ui.Exact(c.ExpiresAt, "")
+				</p>
+			}
 		}
 	}
 }

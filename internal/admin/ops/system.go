@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -32,22 +31,12 @@ func (s *Service) Settings(_ context.Context, p *core.Principal) ([]config.Setti
 	if err := s.guard.May(p, core.AdminRead, settings, core.NoProject); err != nil {
 		return nil, err
 	}
-	out := s.o.Config.Settings()
-	for i := range out {
-		out[i].Value = withoutCredentials(out[i].Value)
-	}
-	return out, nil
+	return s.o.Config.Settings(), nil
 }
 
-var userInfo = regexp.MustCompile(`://[^/?#\s,]*@`)
-
-// withoutCredentials hides a user name and password in an address. A setting that is an address and no config.Secret can have them, such as
-// audit.stream.
-func withoutCredentials(v string) string { return userInfo.ReplaceAllString(v, "://[secret]@") }
-
-// Keys returns the keys that Gatehouse made for itself, the oldest first.
+// Keys returns the keys that Gatehouse made for itself, the oldest first. Whoever may replace one may see them as well.
 func (s *Service) Keys(_ context.Context, p *core.Principal) ([]admin.Key, error) {
-	if err := s.guard.May(p, core.AdminRead, maintenance, core.NoProject); err != nil {
+	if err := s.guard.May(p, core.AdminRead, maintenance, core.NoProject); err != nil && !s.guard.Can(p, core.AdminMaintenance, maintenance, core.NoProject) {
 		return nil, err
 	}
 	out := []admin.Key{}

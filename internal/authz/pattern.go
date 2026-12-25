@@ -3,6 +3,7 @@ package authz
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -65,42 +66,50 @@ func segmentProblem(s string) string {
 	return ""
 }
 
+// quoted shows a text as somebody has entered it. Only one with characters that nobody could see is escaped.
+func quoted(s string) string {
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		return strconv.Quote(s)
+	}
+	return `"` + s + `"`
+}
+
 // CompilePattern checks s and prepares it. The error is written for the person who typed the pattern.
 func CompilePattern(s string) (*Pattern, error) {
 	if s == "" {
 		return nil, errors.New("the pattern is empty")
 	}
 	if len(s) > maxNameBytes {
-		return nil, fmt.Errorf("the pattern %q is longer than %d bytes", s[:32]+"...", maxNameBytes)
+		return nil, fmt.Errorf("the pattern %s is longer than %d bytes", quoted(strings.ToValidUTF8(s[:32], "")+"..."), maxNameBytes)
 	}
 	if !utf8.ValidString(s) {
-		return nil, fmt.Errorf("the pattern %q is not valid UTF-8", s)
+		return nil, fmt.Errorf("the pattern %s is not valid UTF-8", quoted(s))
 	}
 	parts := strings.Split(s, "/")
 	if len(parts) > maxSegments {
-		return nil, fmt.Errorf("the pattern %q has more than %d parts", s, maxSegments)
+		return nil, fmt.Errorf("the pattern %s has more than %d parts", quoted(s), maxSegments)
 	}
 	p := &Pattern{raw: s}
 	anys := 0
 	for i, seg := range parts {
 		if problem := segmentProblem(seg); problem != "" {
-			return nil, fmt.Errorf("the pattern %q %s", s, problem)
+			return nil, fmt.Errorf("the pattern %s %s", quoted(s), problem)
 		}
 		switch {
 		case seg == "**":
 			if i > 0 && parts[i-1] == "**" {
-				return nil, fmt.Errorf("the pattern %q repeats **: one is enough", s)
+				return nil, fmt.Errorf("the pattern %s repeats **: one is enough", quoted(s))
 			}
 			if anys++; anys > maxAny {
-				return nil, fmt.Errorf("the pattern %q has more than %d times **", s, maxAny)
+				return nil, fmt.Errorf("the pattern %s has more than %d times **", quoted(s), maxAny)
 			}
 			p.segs = append(p.segs, segment{any: true})
 		case strings.Contains(seg, "**"):
-			return nil, fmt.Errorf("in the pattern %q ** must stand alone between slashes; use * inside a name", s)
+			return nil, fmt.Errorf("in the pattern %s ** must stand alone between slashes; use * inside a name", quoted(s))
 		default:
 			lits := strings.Split(seg, "*")
 			if len(lits)-1 > maxStars {
-				return nil, fmt.Errorf("the pattern %q has more than %d * in one part", s, maxStars)
+				return nil, fmt.Errorf("the pattern %s has more than %d * in one part", quoted(s), maxStars)
 			}
 			p.segs = append(p.segs, segment{parts: lits})
 		}

@@ -27,6 +27,7 @@ type overview struct {
 	tools    []admin.ToolUse
 	replicas []admin.Replica
 	notices  []admin.Notice
+	leftOut  []string // see health
 	asOf     time.Time
 }
 
@@ -72,15 +73,27 @@ func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dash
 	return d, nil
 }
 
-// denials adds the latest calls that were denied. Showing them is reading the log, and is recorded as such.
+// denials adds the latest calls that did not run: the same ones that Hour counts as denied or refused. What else the log has as denied, such
+// as a token from the wrong network, is no call. Showing them is reading the log, and is recorded as such.
 func (s *Service) denials(ctx context.Context, p *core.Principal, d *admin.Dashboard) error {
-	f := audit.Filter{From: s.now().Add(-24 * time.Hour), Decision: audit.Deny}
+	f := audit.Filter{From: s.now().Add(-24 * time.Hour), Action: "tool:call", Status: audit.Refused}
 	r, snap, err := s.reader(p, &f)
 	if err != nil {
 		if without(err) {
 			return nil
 		}
 		return err
+	}
+	hidden, err := s.LeftOut(ctx, p)
+	if err != nil {
+		return err
+	}
+	if len(hidden) > 0 {
+		names := make([]string, len(hidden))
+		for i, x := range hidden {
+			names[i] = x.Name
+		}
+		d.Notices = append(d.Notices, admin.Notice{Level: "warning", Code: "log_left_out", Text: "A role forbids you to read the audit log of projects, so their events are missing in the log, in exports and in the denied calls here: " + some(names) + "."})
 	}
 	if err := s.note(ctx, p, f, false); err != nil {
 		return err
@@ -120,6 +133,13 @@ func (s *Service) look(ctx context.Context) (o *overview, err error) {
 	o.replicas = []admin.Replica{}
 	for _, r := range rows {
 		o.replicas = append(o.replicas, admin.Replica{Name: r.Name, Version: r.Version, StartedAt: r.StartedAt, SeenAt: r.SeenAt})
+	}
+	missing, err := s.q.LeftOut(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range missing {
+		o.leftOut = append(o.leftOut, m.Person+" ("+m.GroupName+")")
 	}
 	o.notices = s.notices(ctx, o)
 	return o, nil

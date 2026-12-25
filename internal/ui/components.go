@@ -123,6 +123,13 @@ type Hidden struct{ Name, Value string }
 // TypedField is the name of the field for Confirmation.Type.
 const TypedField = "typed"
 
+func (c Confirmation) class() string {
+	if c.Mild {
+		return ""
+	}
+	return "danger"
+}
+
 func (c Confirmation) id() string { return "ask-" + ident(c.Action, c.Fields) }
 
 // Typed checks that somebody typed what a Confirmation asked for. If not, show the question again as a page:

@@ -172,15 +172,17 @@ func (q *Queries) GetLease(ctx context.Context, name string) (GetLeaseRow, error
 
 const hours = `-- name: Hours :many
 SELECT hour, sum(calls)::bigint AS calls, coalesce(sum(calls) FILTER (WHERE result = 'denied'), 0)::bigint AS denied,
+  coalesce(sum(calls) FILTER (WHERE result = 'refused'), 0)::bigint AS refused,
   coalesce(sum(calls) FILTER (WHERE result = 'failed'), 0)::bigint AS failed
 FROM ops.call_hours WHERE hour >= $1::timestamptz GROUP BY hour ORDER BY hour
 `
 
 type HoursRow struct {
-	Hour   time.Time
-	Calls  int64
-	Denied int64
-	Failed int64
+	Hour    time.Time
+	Calls   int64
+	Denied  int64
+	Refused int64
+	Failed  int64
 }
 
 func (q *Queries) Hours(ctx context.Context, since time.Time) ([]HoursRow, error) {
@@ -196,6 +198,7 @@ func (q *Queries) Hours(ctx context.Context, since time.Time) ([]HoursRow, error
 			&i.Hour,
 			&i.Calls,
 			&i.Denied,
+			&i.Refused,
 			&i.Failed,
 		); err != nil {
 			return nil, err
@@ -237,6 +240,38 @@ func (q *Queries) Lease(ctx context.Context, arg LeaseParams) (time.Time, error)
 	var started_at time.Time
 	err := row.Scan(&started_at)
 	return started_at, err
+}
+
+const leftOut = `-- name: LeftOut :many
+SELECT u.display_name AS person, g.name AS group_name FROM iam.left_out l
+JOIN iam.users u ON u.id = l.user_id JOIN iam.groups g ON g.id = l.group_id
+WHERE u.status = 'active' ORDER BY g.name, u.display_name, u.id LIMIT 200
+`
+
+type LeftOutRow struct {
+	Person    string
+	GroupName string
+}
+
+// People whom a sign-in did not put into a group that their provider names, see access.Join.
+func (q *Queries) LeftOut(ctx context.Context) ([]LeftOutRow, error) {
+	rows, err := q.db.Query(ctx, leftOut)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LeftOutRow{}
+	for rows.Next() {
+		var i LeftOutRow
+		if err := rows.Scan(&i.Person, &i.GroupName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const now = `-- name: Now :one

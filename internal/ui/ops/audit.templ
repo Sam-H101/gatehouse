@@ -25,10 +25,10 @@ templ eventsPage(v *eventList) {
 		}
 		@ui.TimeField(ui.Field{Name: "from", Label: "From"}, f.From)
 		@ui.TimeField(ui.Field{Name: "to", Label: "Until"}, f.To)
-		if f.Request != (uuid.UUID{}) {
-			@ui.HiddenField("request", f.Request.String())
-		}
+		@ui.InputField(ui.Field{Name: "request", Label: "Request", Value: f.Request, Max: 100, Code: true})
+		@ui.CheckboxField(ui.Field{Name: "starts", Label: "Show starts as well", Hint: "Changes are written down before they begin, and again when they have ended."}, f.Starts)
 	}
+	@leftOut(v.LeftOut)
 	@ui.List("events", "Events") {
 		<div class="buttons">
 			@ui.ActionLink("Follow live", ui.With(auditLivePath, f.query()), "wait", false)
@@ -38,11 +38,12 @@ templ eventsPage(v *eventList) {
 		if len(v.Page.Items) > 0 {
 			@eventTable(v.Page.Items)
 		} else if v.Wrong != "" {
-			<div data-wrong>
-				@ui.Empty("Nothing was looked up", v.Wrong)
-			</div>
+			@ui.Unlisted(v.Wrong)
 		} else if v.Later {
 			@ui.Empty("No more events", "This is the end of what fits.")
+		} else if f.Request != "" {
+			@ui.Empty("Nothing here belongs to this request", "The log has calls and changes, also those that were refused. A page that was refused or that failed is in the log of the gateways, "+
+				"under the same number as request_id.")
 		} else if f.active() {
 			@ui.Empty("No event fits", "Choose a longer time, or clear the filters.")
 		} else {
@@ -50,6 +51,40 @@ templ eventsPage(v *eventList) {
 		}
 		@ui.Pager(v.Paging)
 	}
+}
+
+// leftOut says what the reader does not see. Without it a log with a hole looks like a whole one.
+templ leftOut(projects []admin.Ref) {
+	if len(projects) > 0 {
+		@ui.Notice(ui.Warn, "Not every project is in this log") {
+			<p>
+				A role forbids you to read the audit log of
+				if len(projects) == 1 {
+					{ "the project " }
+				} else {
+					{ "these projects: " }
+				}
+				for i, x := range projects[:min(len(projects), mostNamed)] {
+					<bdi>{ ui.Visible(x.Name) }</bdi>{ afterName(i, len(projects)) }
+				}
+				Their events are missing here and in an export. An administrator can change the role.
+			</p>
+		}
+	}
+}
+
+// mostNamed is how many projects a notice names.
+const mostNamed = 10
+
+// afterName is what stands behind the name number i of n, without a space between them.
+func afterName(i, n int) string {
+	switch {
+	case i == n-1:
+		return "."
+	case i == mostNamed-1:
+		return " and " + strconv.Itoa(n-mostNamed) + " more."
+	}
+	return ","
 }
 
 // pickedFields keep what a link has chosen, for somebody who cannot search for people.
@@ -67,9 +102,6 @@ templ pickedFields(f *eventFilter) {
 
 // narrowed says what the list is limited to when no field above says it.
 templ narrowed(f *eventFilter, fields bool) {
-	if f.Request != (uuid.UUID{}) {
-		<p>Only what belongs to the request <code>{ f.Request.String() }</code>. <a href={ ui.AuditPath }>Show everything</a></p>
-	}
 	if !fields {
 		if f.Person.ID != "" {
 			<p>Only the person <bdi>{ ui.Visible(f.Person.Text) }</bdi>. <a href={ ui.AuditPath }>Show everything</a></p>
@@ -92,7 +124,9 @@ templ eventTable(events []admin.AuditEvent) {
 }
 
 templ eventRow(e *admin.AuditEvent) {
-	{{ tone, text := outcome(&e.Entry) }}
+	{{ tone, text := outcomeOf(e) }}
+	{{ told := tell(&e.Entry) }}
+	{{ about := told.about(e.Action) }}
 	<tr>
 		@ui.MainCell() {
 			<a href={ ui.EventPath(e.ID) }>
@@ -103,10 +137,14 @@ templ eventRow(e *admin.AuditEvent) {
 			if e.Action == "tool:call" && e.Tool != "" {
 				@ui.Identifier(e.Tool)
 			} else {
-				{ deed(e.Action) }
+				{ told.happened(&e.Entry) }
 				if e.Tool != "" {
 					<span class="note">
 						@ui.Identifier(e.Tool)
+					</span>
+				} else if len(about) > 0 {
+					<span class="note">
+						@words(about)
 					</span>
 				} else if e.Resource != "" {
 					<span class="note">{ ui.Visible(clipped(e.Resource, 80)) }</span>
@@ -130,6 +168,16 @@ templ eventRow(e *admin.AuditEvent) {
 	</tr>
 }
 
+templ words(s sentences) {
+	for _, w := range s {
+		if w.name {
+			<bdi>{ w.text }</bdi>
+		} else {
+			{ w.text }
+		}
+	}
+}
+
 // who names the person and the agent of an event. Each can be missing, and both can be gone.
 templ who(e *admin.AuditEvent) {
 	if e.User != (uuid.UUID{}) {
@@ -140,6 +188,8 @@ templ who(e *admin.AuditEvent) {
 	} else if e.Agent != (uuid.UUID{}) {
 		<bdi>{ named(e.AgentName, "An agent that is gone") }</bdi>
 		<span class="note">on its own</span>
+	} else if tell(&e.Entry).command {
+		The command line
 	} else {
 		<span class="none">Nobody signed in</span>
 	}
@@ -153,12 +203,17 @@ func named(name, gone string) string {
 }
 
 templ eventPage(x *record) {
-	{{ tone, text := outcome(&x.Entry) }}
+	{{ tone, text := outcomeOf(x.AuditEvent) }}
+	{{ told := tell(&x.Entry) }}
+	{{ links := ui.May(ctx, core.AdminRead, core.AdminAccess) }}
 	@ui.Notice(tone, text) {
 		if x.Reason != "" && x.Reason != "allowed" {
 			<p>{ because(x.Reason) }</p>
-		} else if x.Status == audit.Started {
-			<p>The log has this before something changes. How it ended is an event of its own, with the same request.</p>
+		} else if x.Open {
+			<p>The log does not say how this ended. Either it is still going on, or the gateway stopped before it could write down the end.</p>
+		} else if x.Status == audit.Started && x.Other != nil {
+			{{ _, end := outcome(x.Other) }}
+			<p>This was written down before anything changed. <a href={ ui.EventPath(x.Other.ID) }>See how it ended</a>: { end }.</p>
 		}
 		if policyReason(&x.Entry) && ui.May(ctx, core.AdminRead) {
 			<p><a href={ ui.WhyPath(x.ID) }>See which roles were looked at</a></p>
@@ -169,13 +224,32 @@ templ eventPage(x *record) {
 			@ui.Fact("Time") {
 				@ui.Exact(x.OccurredAt, "")
 			}
+			if x.Status != audit.Started && x.Other != nil {
+				@ui.Fact("Began") {
+					<a href={ ui.EventPath(x.Other.ID) }>
+						@ui.Exact(x.Other.OccurredAt, "")
+					</a>
+				}
+			}
 			@ui.Fact("Action") {
-				{ deed(x.Action) }
+				{ told.happened(&x.Entry) }
 				<span class="note">
-					(
 					@ui.Identifier(x.Action)
-					)
 				</span>
+			}
+			for _, f := range told.facts(x.Action) {
+				@ui.Fact(f.label) {
+					if f.path != "" && links {
+						<a href={ f.path }><bdi>{ f.name }</bdi></a>
+					} else {
+						<bdi>{ f.name }</bdi>
+					}
+				}
+			}
+			if !told.Until.IsZero() {
+				@ui.Fact("Until") {
+					@ui.Exact(told.Until, "")
+				}
 			}
 			if x.Tool != "" {
 				@ui.Fact("Tool") {
@@ -213,7 +287,9 @@ templ eventPage(x *record) {
 	@ui.Section("Who", "") {
 		@ui.Facts() {
 			@ui.Fact("Person") {
-				if x.User == (uuid.UUID{}) {
+				if told.command {
+					Whoever ran the command <code>gatehouse admin restore</code>
+				} else if x.User == (uuid.UUID{}) {
 					<span class="none">Nobody</span>
 				} else {
 					<bdi>{ named(x.UserName, "A person who is gone") }</bdi>
@@ -302,8 +378,9 @@ func restLabel(x *record) string {
 	return "Details"
 }
 
-templ exportPage(f *eventFilter) {
-	<p>The file has one event in each line, as JSON, and the oldest comes first. Its last line says whether it is complete. It holds a million events at most: choose a shorter time if there are more.</p>
+templ exportPage(f *eventFilter, missing []admin.Ref) {
+	@leftOut(missing)
+	<p>The file has one event in each line, as JSON, and the oldest comes first. Starts are in it even when the list leaves them out. Its last line says whether it is complete. It holds a million events at most: choose a shorter time if there are more.</p>
 	@ui.PlainForm(auditExportPath, true) {
 		@ui.TimeField(ui.Field{Name: "from", Label: "From", Hint: "Empty: from the beginning of the log."}, f.From)
 		@ui.TimeField(ui.Field{Name: "to", Label: "Until", Hint: "Empty: until now."}, f.To)
@@ -321,9 +398,7 @@ templ exportPage(f *eventFilter) {
 		@ui.HiddenField("tool", f.Tool)
 		@ui.HiddenField("outcome", f.Outcome)
 		@pickedFields(f)
-		if f.Request != (uuid.UUID{}) {
-			@ui.HiddenField("request", f.Request.String())
-		}
+		@ui.HiddenField("request", f.Request)
 		<div class="buttons">
 			<button type="submit">
 				@ui.Icon("download")
@@ -356,8 +431,8 @@ func (f *eventFilter) words() (out []ui.Hidden) {
 			out = append(out, ui.Hidden{Name: x.name, Value: x.p.Text})
 		}
 	}
-	if f.Request != (uuid.UUID{}) {
-		out = append(out, ui.Hidden{Name: "the request", Value: f.Request.String()})
+	if f.Request != "" {
+		out = append(out, ui.Hidden{Name: "the request", Value: f.Request})
 	}
 	return out
 }
@@ -369,7 +444,8 @@ templ liveActions(restart string) {
 	<a class="button quiet needs-no-script" href={ restart }>Look again</a>
 }
 
-templ livePageBody(f *eventFilter, events []admin.AuditEvent, next follower) {
+templ livePageBody(f *eventFilter, events []admin.AuditEvent, next follower, missing []admin.Ref) {
+	@leftOut(missing)
 	if list := f.words(); len(list) > 0 {
 		<p>
 			Only

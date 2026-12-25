@@ -44,7 +44,7 @@ func TestScope(t *testing.T) {
 		"nothing":            {&Scope{}, nil},
 		"nothing by mistake": {&Scope{Projects: []uuid.UUID{{}}}, nil},
 	} {
-		r := &Reader{f.Pool, c.scope}
+		r := &Reader{DB: f.Pool, Scope: c.scope}
 		count := func(how string, got []uuid.UUID, err error) {
 			t.Helper()
 			sort := func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) }
@@ -206,7 +206,7 @@ func TestEachBoundsMemory(t *testing.T) {
 	shut(t, w)
 	events, parts := 0, 0
 	more, err := (&Reader{DB: f.Pool}).Each(t.Context(), Filter{}, 1000, nil, func(p Part) error {
-		if len(p.Lines) > maxBatchBytes+maxDetail+4096 {
+		if len(p.Lines) > maxBatchBytes+MaxDetail+4096 {
 			t.Errorf("a part of %d bytes", len(p.Lines))
 		}
 		events, parts = events+p.Events, parts+1

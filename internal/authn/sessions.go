@@ -85,8 +85,8 @@ func NewSessions(o SessionOptions) (*Sessions, error) {
 
 // Session describes one browser session to the person it belongs to.
 type Session struct {
-	ID     uuid.UUID
-	Issuer string
+	ID        uuid.UUID
+	Issuer    string
 	CreatedAt time.Time
 	SeenAt    time.Time // up to a minute old
 	ExpiresAt time.Time

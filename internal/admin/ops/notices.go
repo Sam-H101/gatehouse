@@ -42,7 +42,8 @@ type health struct {
 	peers         []Peer
 	replicas      []admin.Replica
 	valkey        bool
-	verifiedStore bool // the connection to the database checks whom it talks to
+	verifiedStore bool     // the connection to the database checks whom it talks to
+	leftOut       []string // people and the groups that they were not put into
 }
 
 func (s *Service) notices(ctx context.Context, o *overview) []admin.Notice {
@@ -50,6 +51,7 @@ func (s *Service) notices(ctx context.Context, o *overview) []admin.Notice {
 	h := health{
 		now: o.now, asOf: o.asOf, checkpoint: c.Audit.Checkpoint, streaming: s.o.Stream != nil, logsAnchors: c.LogLevel == "info" || c.LogLevel == "debug",
 		keys: s.o.Keys.List(), rotation: c.OAuth.KeyRotation, replicas: o.replicas, valkey: len(c.Valkey.Addresses) > 0, verifiedStore: s.verifiedStore(),
+		leftOut: o.leftOut,
 	}
 	h.state, h.stateErr = s.inspector.State(ctx)
 	if h.streaming {
@@ -149,6 +151,10 @@ func (h *health) parts(add adder) {
 		}
 		add("error", "broken_roles", "Roles cannot be read, and whoever has one of them is refused everything: %s.", some(names))
 	}
+	if len(h.leftOut) > 0 {
+		add("warning", "membership_left_out", "A sign-in did not put people into a group that the sign-in provider names: %s. A role of the group forbids something, and nobody would be left who is allowed everything. "+
+			"Give the role administrator to somebody else as well, or take that role from the group. The next sign-in tries again.", some(h.leftOut))
+	}
 	if h.rotation > 0 {
 		var old []string
 		for _, k := range h.keys {
@@ -161,14 +167,23 @@ func (h *health) parts(add adder) {
 			add("warning", "keys_old", "Keys should have been changed by now: %s. The gateways do that by themselves, so look into their logs.", some(old))
 		}
 	}
+	var unseen, settings []string
 	for _, p := range h.peers {
-		if !p.Up {
+		switch {
+		case p.Up:
+		case !p.Seen: // nothing has broken: an installation can name a role that it does not run, as the local stack does
+			unseen, settings = append(unseen, p.Role), append(settings, "internal."+p.Role+"_addr")
+		default:
 			text := "This replica cannot reach the role %s"
 			if !p.Since.IsZero() {
 				text += " since " + p.Since.UTC().Format("2006-01-02 15:04") + " UTC"
 			}
 			add("error", "peer_down", text+". Its tools do not work.", p.Role)
 		}
+	}
+	if len(unseen) > 0 {
+		add("warning", "peer_unseen", "These roles have not answered since this replica started: %s. Their tools do not work. Start them, or, if you do not need them, remove %s from the configuration.",
+			some(unseen), some(settings))
 	}
 	var alive, silent, versions []string
 	for _, r := range h.replicas {

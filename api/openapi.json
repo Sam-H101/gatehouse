@@ -150,7 +150,7 @@
             "type": "string"
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list.",
+            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search.",
             "type": "boolean"
           },
           "headless": {
@@ -199,7 +199,7 @@
             ]
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list.",
+            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -239,7 +239,7 @@
             "type": "string"
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list.",
+            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search.",
             "type": "boolean"
           },
           "headless": {
@@ -307,6 +307,10 @@
       },
       "Answer": {
         "properties": {
+          "agent_hidden": {
+            "description": "The steps leave out the roles of the agent, because the caller may not read them.",
+            "type": "boolean"
+          },
           "allowed": {
             "type": "boolean"
           },
@@ -361,8 +365,16 @@
           "arguments": {
             "description": "Exactly what will run. Lists leave it out."
           },
+          "client_id": {
+            "description": "The program that made the call. Without it, the call came with an API token.",
+            "type": "string"
+          },
+          "client_name": {
+            "description": "Name of this program, or its id if nobody can say which client it is.",
+            "type": "string"
+          },
           "comment": {
-            "description": "What the person who decided wrote about it.",
+            "description": "What the person who decided wrote about it. The assistant is told too.",
             "type": "string"
           },
           "created_at": {
@@ -376,6 +388,10 @@
           "decided_by_id": {
             "description": "Id of the person who decided.",
             "format": "uuid",
+            "type": "string"
+          },
+          "decided_by_name": {
+            "description": "Name of the person who decided.",
             "type": "string"
           },
           "expires_at": {
@@ -509,6 +525,15 @@
             "format": "date-time",
             "type": "string"
           },
+          "open": {
+            "description": "Only with the status started: the log has no end of it. It still runs, or the replica stopped before it could write one.",
+            "type": "boolean"
+          },
+          "other_id": {
+            "description": "The event with the end that belongs to a start, or with the start that belongs to an end. Lists leave it out.",
+            "format": "uuid",
+            "type": "string"
+          },
           "policy_version": {
             "description": "The version of the policy that decided.",
             "type": "integer"
@@ -595,6 +620,13 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/AuditEvent"
+            },
+            "type": "array"
+          },
+          "left_out_projects": {
+            "description": "Projects whose events are missing here, because a role forbids you to read them.",
+            "items": {
+              "$ref": "#/components/schemas/Ref"
             },
             "type": "array"
           },
@@ -825,7 +857,7 @@
             "type": "string"
           },
           "redirect_uris": {
-            "description": "Where people are sent back to. The new list replaces the old one.",
+            "description": "Where people are sent back to. The new list replaces the old one, with the same limits as for a new client.",
             "items": {
               "type": "string"
             },
@@ -1111,6 +1143,10 @@
             "description": "The token itself. This is the only time that it is shown.",
             "type": "string"
           },
+          "tools": {
+            "description": "How many tools the token can use at the moment. Without it, the token has ended.",
+            "type": "integer"
+          },
           "used_at": {
             "description": "Without it, the token was never used.",
             "format": "date-time",
@@ -1148,7 +1184,7 @@
             "type": "string"
           },
           "denials": {
-            "description": "The latest calls that were denied.",
+            "description": "The latest calls that did not run: denied by the policy, or refused for another reason.",
             "items": {
               "$ref": "#/components/schemas/AuditEvent"
             },
@@ -1239,6 +1275,10 @@
       },
       "Explanation": {
         "properties": {
+          "agent_hidden": {
+            "description": "The steps leave out the roles of the agent, because the caller may not read them.",
+            "type": "boolean"
+          },
           "allowed": {
             "type": "boolean"
           },
@@ -1490,6 +1530,9 @@
             "description": "Calls that ran and failed.",
             "type": "integer"
           },
+          "refused": {
+            "type": "integer"
+          },
           "start": {
             "format": "date-time",
             "type": "string"
@@ -1499,6 +1542,7 @@
           "start",
           "calls",
           "denied",
+          "refused",
           "failed"
         ],
         "type": "object"
@@ -1715,6 +1759,44 @@
         ],
         "type": "object"
       },
+      "MyAgent": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "tools": {
+            "description": "How many tools you and the agent may both use at the moment. With 0, a token for it is of no use yet.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "tools"
+        ],
+        "type": "object"
+      },
+      "MyAgentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyAgent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NewAgent": {
         "additionalProperties": false,
         "properties": {
@@ -1729,7 +1811,7 @@
           },
           "discovery": {
             "default": false,
-            "description": "The agent searches for tools and does not get the whole list.",
+            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -1844,7 +1926,7 @@
             "type": "string"
           },
           "redirect_uris": {
-            "description": "Where people are sent back to. Only for registered clients.",
+            "description": "Where people are sent back to. Only for registered clients, at most 50 addresses with 16 KiB together.",
             "items": {
               "type": "string"
             },
@@ -2256,20 +2338,6 @@
         ],
         "type": "object"
       },
-      "RefList": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/Ref"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
       "Replica": {
         "properties": {
           "name": {
@@ -2578,6 +2646,10 @@
             },
             "type": "array"
           },
+          "tools": {
+            "description": "How many tools the token can use at the moment. Without it, the token has ended.",
+            "type": "integer"
+          },
           "used_at": {
             "description": "Without it, the token was never used.",
             "format": "date-time",
@@ -2739,7 +2811,7 @@
             "type": "string"
           },
           "last_sign_in": {
-            "description": "Without it, the person has never signed in.",
+            "description": "Also when that session has ended. Without it, nobody knows: it was before Gatehouse began to keep this time.",
             "format": "date-time",
             "type": "string"
           },
@@ -2801,7 +2873,7 @@
             "type": "array"
           },
           "last_sign_in": {
-            "description": "Without it, the person has never signed in.",
+            "description": "Also when that session has ended. Without it, nobody knows: it was before Gatehouse began to keep this time.",
             "format": "date-time",
             "type": "string"
           },
@@ -3351,6 +3423,14 @@
             }
           },
           {
+            "description": "Also calls that are made for you and that somebody else has to approve.",
+            "in": "query",
+            "name": "own",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Where to go on: next of the page before.",
             "in": "query",
             "name": "cursor",
@@ -3687,6 +3767,7 @@
     },
     "/audit/events/{id}/explanation": {
       "get": {
+        "description": "This reads the audit log, so it needs `audit:read` as well, and is recorded there.",
         "operationId": "explainEvent",
         "parameters": [
           {
@@ -3744,7 +3825,7 @@
     },
     "/audit/export": {
       "get": {
-        "description": "One JSON object in each line, the oldest event first, at most a million. The last line says how the export ended. An answer without it is not complete.",
+        "description": "One JSON object in each line, the oldest event first, at most a million. The members have the same names as in the answer of `GET /audit/events/{id}`, but `duration_us` is in place of `duration_seconds`: these are the lines that the archive and the event stream have as well. The last line says how the export ended, and names the projects that you may not read under `left_out_projects`. An answer without it is not complete.",
         "operationId": "exportEvents",
         "parameters": [
           {
@@ -5557,11 +5638,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RefList"
+                  "$ref": "#/components/schemas/MyAgentList"
                 }
               }
             },
-            "description": "The agents."
+            "description": "The agents, those that can do nothing for you at the moment last."
           },
           "400": {
             "$ref": "#/components/responses/Invalid"
@@ -7699,15 +7780,15 @@
       "name": "Policy"
     },
     {
-      "description": "API tokens of others. This needs `admin:tokens`.",
+      "description": "API tokens of others. Reading needs `admin:read` or `admin:tokens`, changing `admin:tokens`. Nobody sees the text of a token again.",
       "name": "Tokens"
     },
     {
-      "description": "The caller's own account. This needs `account:manage`, and a person: an agent has no account.",
+      "description": "The caller's own account. This needs `account:manage` and the session of a browser. Tokens are refused, also those that act for the person.",
       "name": "Account"
     },
     {
-      "description": "What happened. This needs `audit:read`; with a grant for one project, only its events are there. Reading the log is an event as well.",
+      "description": "What happened. This needs `audit:read`; with a grant for one project, only its events are there. Reading the log is an event as well. Checking a day needs `admin:maintenance`.",
       "name": "Audit log"
     },
     {
@@ -7715,11 +7796,11 @@
       "name": "Approvals"
     },
     {
-      "description": "How the installation runs. This needs `admin:read`, and `admin:maintenance` to start something. Without `admin:read`, the list of tools has those that the caller may use.",
+      "description": "How the installation runs. Reading needs `admin:read`, or `admin:maintenance` for the keys. Starting something needs `admin:maintenance`. Without `admin:read`, the list of tools has those that the caller may use.",
       "name": "System"
     },
     {
-      "description": "Programs that people sign in with. This needs `admin:clients`. A client acts as the agent that it is linked to.",
+      "description": "Programs that people sign in with. Reading needs `admin:read` or `admin:clients`, changing `admin:clients`. A client acts as the agent that it is linked to.",
       "name": "OAuth clients"
     }
   ]

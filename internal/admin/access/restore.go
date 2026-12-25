@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authz"
@@ -52,6 +53,15 @@ type Restored struct {
 	Bound      bool       `json:"bound"`     // the person did not have the role administrator everywhere and without an end
 	Removed    []Blocking `json:"removed"`
 	Blocking   []Blocking `json:"blocking"` // roles that still refuse something to the person. Empty: the person can do everything
+
+	usual []usual
+}
+
+// usual is a part of the repair that has an event of its own as well, like the same change in the web interface. Whoever looks in the log for who got
+// a role finds it there.
+type usual struct {
+	event, resource string
+	names           admin.Names
 }
 
 // Blocking is a role that keeps a person from using what others allow.
@@ -88,12 +98,18 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, r RestoreRequest, replica 
 		}
 	}()
 	request := uuid.NewV7()
-	event := func(status audit.Status, detail any) audit.Event {
+	named := func(action, resource string, status audit.Status, detail any) audit.Event {
 		b, _ := json.Marshal(detail) // texts, truth values and ids can always be written
 		return audit.Event{
-			OccurredAt: time.Now(), RequestID: request, Action: "policy.restore", Resource: "roles/" + administrator, Decision: audit.Allow, Status: status,
-			Detail: b, Concludes: status != audit.Started,
+			OccurredAt: time.Now(), RequestID: request, Action: action, Resource: resource, Decision: audit.Allow, Status: status, Detail: b,
+			Concludes: status != audit.Started,
 		}
+	}
+	event := func(status audit.Status, detail any) audit.Event {
+		return named("policy.restore", "roles/"+administrator, status, detail)
+	}
+	part := func(u *usual, status audit.Status) audit.Event {
+		return named(u.event, u.resource, status, map[string]any{"by": "command line", "names": u.names})
 	}
 	asked := map[string]any{"by": "command line", "person": r.Person, "unblock": r.Unblock}
 	if err := w.LogSync(ctx, event(audit.Started, asked)); err != nil {
@@ -107,16 +123,33 @@ func Restore(ctx context.Context, pool *pgxpool.Pool, r RestoreRequest, replica 
 	defer cancel()
 	out := &Restored{}
 	last := event(audit.Failed, asked)
+	begun := 0 // how many of out.usual the log may have
 	err = store.Tx(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('gatehouse.policy', 0))`); err != nil { // as admin.Change.Policy
 			return err
 		}
 		x := &change{ctx: ctx, tx: tx, q: db.New(tx), now: asStored(time.Now())}
-		return x.restore(r, out)
+		if err := x.restore(r, out); err != nil {
+			return err
+		}
+		for i := range out.usual {
+			begun = i + 1
+			if err := w.LogSync(ctx, part(&out.usual[i], audit.Started)); err != nil {
+				return fmt.Errorf("nothing was changed, because the audit log cannot be written: %w", err)
+			}
+		}
+		return nil
 	})
+	ended := audit.Failed
 	if err == nil {
-		asked["result"] = out
+		ended = audit.OK
+		asked["result"], asked["names"] = out, admin.Names{Kind: authz.UserSubject, Subject: &admin.Ref{ID: out.PersonID, Name: out.PersonName}}
 		last = event(audit.OK, asked)
+	}
+	for i := range out.usual[:begun] {
+		if logged := w.Log(ctx, part(&out.usual[i], ended)); logged != nil {
+			err = errors.Join(err, fmt.Errorf("audit log: %w", logged))
+		}
 	}
 	if logged := w.Log(ctx, last); logged != nil {
 		err = errors.Join(err, fmt.Errorf("audit log: %w", logged))
@@ -160,10 +193,14 @@ func (x *change) restore(r RestoreRequest, out *Restored) error {
 		if err := x.q.SetUserStatus(x.ctx, db.SetUserStatusParams{ID: who.ID, Active: true}); err != nil {
 			return fmt.Errorf("enable the person: %w", err)
 		}
+		out.usual = append(out.usual, usual{"iam.user.enable", "users/" + who.ID.String(), admin.Names{Kind: authz.UserSubject, Subject: &admin.Ref{ID: who.ID, Name: who.DisplayName}}})
 	}
-	switch _, err := x.q.RestoreAdministrator(x.ctx, &who.ID); {
+	switch id, err := x.q.RestoreAdministrator(x.ctx, &who.ID); {
 	case err == nil:
 		out.Bound = true
+		if err := x.usual(out, "policy.binding.create", id); err != nil {
+			return err
+		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return fmt.Errorf("give the role: %w", err)
 	}
@@ -177,6 +214,9 @@ func (x *change) restore(r RestoreRequest, out *Restored) error {
 		return nil
 	}
 	for _, b := range inTheWay {
+		if err := x.usual(out, "policy.binding.delete", b.Binding); err != nil {
+			return err
+		}
 		if err := x.q.DeleteBinding(x.ctx, b.Binding); err != nil {
 			return fmt.Errorf("remove a binding: %w", err)
 		}
@@ -189,6 +229,18 @@ func (x *change) restore(r RestoreRequest, out *Restored) error {
 	if standingOf(policy, who.ID, x.now) != whole { // cannot happen: every role that is left only allows
 		return errors.New("the person could still not do everything")
 	}
+	return nil
+}
+
+// usual notes a binding that comes or goes, as long as it is there.
+func (x *change) usual(out *Restored, event string, binding uuid.UUID) error {
+	rows, err := x.q.Bindings(x.ctx, db.BindingsParams{ID: &binding, Subjects: []uuid.UUID{}, Everywhere: true, Pattern: "%", BeforeID: uuid.Max(), MaxRows: 1})
+	row, err := only(rows, err, "binding")
+	if err != nil {
+		return err
+	}
+	b := bindingOf(row)
+	out.usual = append(out.usual, usual{event, "bindings", namesOf(&b)})
 	return nil
 }
 

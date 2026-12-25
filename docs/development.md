@@ -9,6 +9,8 @@ make tools       # once: build the image with the code generators
 make env         # start PostgreSQL, Valkey, two identity providers and a headless browser for tests
 make test        # all tests with the race detector
 make test PKG=./internal/authz/...
+make screens     # open every page in the browser and check it; the pictures go to dist/screens
+make clients-check   # let the official MCP clients sign in to a stack of their own
 make lint vet neutral
 make generate    # after changing *.sql, *.proto or *.templ
 ```
@@ -36,10 +38,17 @@ make generate    # after changing *.sql, *.proto or *.templ
 - Anything that expires is tested with a fake clock or `testing/synctest`, never by sleeping.
 - A security rule has a test that fails when the rule is removed. Attack corpora stay in the repository.
 - `test/integration` runs the whole program: two replicas as processes of their own, against PostgreSQL, Valkey, the identity providers and the
-  browser. Who may call what, and which routes exist, is compared with the lists in `test/integration/testdata`. After a change that is meant,
-  `bash scripts/go.sh go test ./test/integration -update` writes them again, and the difference belongs into the review.
-- `make stack-check` starts the Compose stack under a name of its own and calls a tool through it with the official MCP client. On a host whose
-  address pools are used up, name a Compose file with subnets in `STACK_OVERRIDE`.
+  browser. Who may call what, which routes exist, and what the audit log keeps of each change, is compared with the lists in
+  `test/integration/testdata`. After a change that is meant, `bash scripts/go.sh go test ./test/integration -update` writes them again, and the
+  difference belongs into the review. An example of a request for each new address goes into `administration_test.go`. The same package takes rights
+  away on a page and measures when each replica knows it, and lets people with a few rights try random changes, to see that nobody ends up with more
+  than they were given.
+- `test/browser` opens the pages in Chromium: a gallery with every component, and the real program from an empty installation to a call by an
+  assistant. `test/oauth-browser` does the same for the consent of an OAuth client. Each page is checked with axe-core, for narrow screens, for the
+  keyboard and without scripts.
+- `make stack-check` starts the Compose stack under a name of its own and calls a tool through it with the official MCP client.
+  `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
+  [test/clients](../test/clients/README.md). On a host whose address pools are used up, name a Compose file with subnets in `STACK_OVERRIDE`.
 - Fixtures and documentation use neutral names: `example.com`, `alice@example.com`, and the address ranges reserved for
   documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). `scripts/check-neutral.sh` refuses local paths, private
   addresses and host names. A line that needs such a value (an SSRF test) ends with `neutral:allow <reason>`.

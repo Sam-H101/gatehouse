@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"example.com/gatehouse/internal/admin"
@@ -30,9 +29,6 @@ const (
 	normalWait = 30 * time.Second // for one request, unless its operation says something else
 	normalBody = 64 << 10
 	bodyWait   = 10 * time.Second // to receive a body
-
-	atOnce     = 10 // requests of one caller
-	slowAtOnce = 2  // of those, operations that may take minutes
 )
 
 // Services are the parts of the service layer. All are required.
@@ -42,7 +38,10 @@ type Services struct {
 	Explainer admin.Explainer
 	Tokens    admin.Tokens
 	Account   admin.Account
-	AuditLog  admin.AuditLog
+	AuditLog  interface {
+		admin.AuditLog
+		admin.AuditReach
+	}
 	Decisions admin.Decisions
 	System    admin.System
 	Clients   admin.Clients
@@ -54,6 +53,8 @@ type Options struct {
 	// Authenticate finds out who calls, by a bearer token or by a browser session, puts the caller into the context of the request, and
 	// refuses everybody else: authn.Sessions.SessionOrToken, with authn.LimitRequests inside of it.
 	Authenticate func(http.Handler) http.Handler
+	// AtOnce counts the requests of each person that run. The web interface has the same one.
+	AtOnce *authn.AtOnce
 }
 
 // API holds the operations.
@@ -62,7 +63,6 @@ type API struct {
 	ops      []operation
 	document []byte
 	paths    *http.ServeMux // every path of the table without its methods, to tell "wrong method" from "not there"
-	running  slots
 }
 
 // New checks the table and writes the document. An operation that does not say which method it calls stops the start.
@@ -71,6 +71,9 @@ func New(o Options) (*API, error) { return build(o, operations()) }
 func build(o Options, ops []operation) (*API, error) {
 	if o.Authenticate == nil {
 		return nil, errors.New("api: nobody finds out who calls")
+	}
+	if o.AtOnce == nil {
+		return nil, errors.New("api: nobody counts the requests that run")
 	}
 	for f, v := range reflect.ValueOf(o.Services).Fields() {
 		if v.IsNil() {
@@ -84,7 +87,7 @@ func build(o Options, ops []operation) (*API, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: the document: %w", err)
 	}
-	a := &API{o: o, ops: ops, document: document, paths: http.NewServeMux(), running: slots{n: map[string]int{}}}
+	a := &API{o: o, ops: ops, document: document, paths: http.NewServeMux()}
 	methods := map[string][]string{documentPath: {http.MethodGet}}
 	for i := range ops {
 		methods[ops[i].path] = append(methods[ops[i].path], ops[i].method)
@@ -164,7 +167,7 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request, op *operation) {
 		return
 	}
 	p := core.PrincipalFrom(r.Context())
-	leave, err := a.running.enter(p.Key(), op.within > normalWait)
+	leave, err := a.o.AtOnce.Enter(r.Context(), p, op.within > normalWait, 0)
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
@@ -290,40 +293,6 @@ func requestID(r *http.Request) string {
 		return id.String()
 	}
 	return ""
-}
-
-// slots count the requests of each caller that run, so that one script cannot take every connection to the database.
-type slots struct {
-	mu sync.Mutex
-	n  map[string]int
-}
-
-func (s *slots) enter(key string, slow bool) (leave func(), err error) {
-	limits := map[string]int{key: atOnce}
-	if slow {
-		limits[key+" slow"] = slowAtOnce
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, most := range limits {
-		if s.n[k] >= most {
-			e := core.Errorf(core.Limited, "you have too many requests running at once: at most %d, and %d of those that take long", atOnce, slowAtOnce)
-			e.RetryAfter = time.Second
-			return nil, e
-		}
-	}
-	for k := range limits {
-		s.n[k]++
-	}
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		for k := range limits {
-			if s.n[k]--; s.n[k] == 0 {
-				delete(s.n, k)
-			}
-		}
-	}, nil
 }
 
 var _ io.Writer = (*lines)(nil)

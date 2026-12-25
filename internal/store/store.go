@@ -65,6 +65,13 @@ func Open(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, error
 	if cfg.ConnConfig.RuntimeParams["application_name"] == "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = "gatehouse"
 	}
+	// Every query here is short, and PostgreSQL decides by an estimate whether it compiles one first. For tables with a partition for each day the
+	// estimate is high even when there is next to nothing to read, and compiling then takes a hundred times as long as running. A setting of the
+	// connection and not one of its start (RuntimeParams), which poolers refuse.
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, "SET jit = off")
+		return err
+	}
 	return pgxpool.NewWithConfig(ctx, cfg)
 }
 

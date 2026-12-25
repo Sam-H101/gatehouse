@@ -20,6 +20,8 @@ import (
 	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/grpc"
 
+	"github.com/jackc/pgx/v5"
+
 	"example.com/gatehouse/internal/app"
 	"example.com/gatehouse/internal/config"
 )
@@ -63,9 +65,7 @@ func TestServesUntilLoadBalancersHaveNoticed(t *testing.T) {
 	in := install(t, "")
 	in.change = func(c *config.Config) { c.ShutdownDelay = delay }
 	r := in.start("a")
-	if code := r.ready(); code != http.StatusOK {
-		t.Fatalf("a gateway that serves says %d", code)
-	}
+	eventually(t, "a gateway that serves is ready", 5*time.Second, func() bool { return r.ready() == http.StatusOK })
 	begin := time.Now()
 	r.stop()
 	eventually(t, "it reports itself as not ready", delay/2, func() bool { return r.ready() == http.StatusServiceUnavailable })
@@ -193,6 +193,51 @@ func TestRequestsHaveALimitToo(t *testing.T) {
 	}
 }
 
+// Somebody whose pages take long has used up their requests at the pages and at the REST API, with every token, and nobody else notices.
+func TestOnePersonHasFewRequestsAtOnce(t *testing.T) {
+	in := install(t, "")
+	r := in.start("a")
+	alice, bob := in.staff("alice", in.person("Alice", "administrator"), 0), in.staff("bob", in.person("Bob", "administrator"), 0)
+	script := in.token(app.TokenRequest{Agent: "script", Headless: true, Roles: []string{"administrator"}})
+	token := staff{token: r.adminToken(alice, script.AgentID.String())}
+	ends := make(chan answer, 10)
+	in.admin(func(c *pgx.Conn) error { // while this runs, the list of approvals takes its time
+		slow, err := c.Begin(t.Context())
+		if err != nil {
+			return err
+		}
+		if _, err := slow.Exec(t.Context(), `LOCK TABLE tools.approvals IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		for range cap(ends) {
+			go func() { ends <- r.sends(alice, http.MethodGet, "/approvals", "", "") }()
+		}
+		eventually(t, "the pages wait for the database", 5*time.Second, func() bool {
+			return one[int](in, `SELECT count(*) FROM pg_locks WHERE relation = 'tools.approvals'::regclass AND NOT granted`) == cap(ends)
+		})
+		for name, a := range map[string]answer{
+			"the REST API with the session": r.rest(alice, http.MethodGet, "/me", ""), "the REST API with a token": r.rest(token, http.MethodGet, "/roles", ""),
+			"another page": r.sends(alice, http.MethodGet, "/account", "", ""),
+		} {
+			if a.status != http.StatusTooManyRequests || a.header.Get("Retry-After") == "" || !strings.Contains(a.body, "too many requests running at once") {
+				t.Errorf("%s: %d %.300s", name, a.status, a.body)
+			}
+		}
+		if a := r.sends(bob, http.MethodGet, "/account", "", ""); a.status != http.StatusOK {
+			t.Errorf("somebody else: %d", a.status)
+		}
+		return slow.Rollback(t.Context())
+	})
+	for range cap(ends) {
+		if a := <-ends; a.status != http.StatusOK {
+			t.Errorf("a page that took long: %d", a.status)
+		}
+	}
+	if a := r.rest(token, http.MethodGet, "/roles", ""); a.status != http.StatusOK {
+		t.Errorf("afterwards: %d %.300s", a.status, a.body)
+	}
+}
+
 // mcp.max_body also counts above the size that the listener takes by default.
 func TestLargeRequests(t *testing.T) {
 	in := install(t, "")
@@ -207,19 +252,29 @@ func TestLargeRequests(t *testing.T) {
 	}
 }
 
-// This version has no authorization server, although oauth.enabled is on by default. A client that is told about one goes there and fails,
-// instead of asking its user for a token.
-func TestNoAuthorizationServerIsAnnounced(t *testing.T) {
+// Clients find the authorization server through the metadata of the resource. With oauth.enabled switched off there is none, and nothing may name
+// one: a client that is told about it goes there and fails, instead of asking its user for a token.
+func TestAuthorizationServerIsAnnounced(t *testing.T) {
 	in := install(t, "")
-	r := in.start("a")
-	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
-		a := do(t, r.client, http.MethodGet, base+path, nil, "")
-		if a.status != http.StatusOK || !strings.Contains(a.body, `"resource":"`+endpoint+`"`) || strings.Contains(a.body, "authorization_servers") {
-			t.Errorf("%s: %d %s", path, a.status, a.body)
+	for _, enabled := range []bool{true, false} {
+		in.change = func(c *config.Config) { c.OAuth.Enabled = enabled }
+		r := in.start(fmt.Sprint("enabled ", enabled))
+		for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
+			a := do(t, r.client, http.MethodGet, base+path, nil, "")
+			if a.status != http.StatusOK || !strings.Contains(a.body, `"resource":"`+endpoint+`"`) || strings.Contains(a.body, `"authorization_servers":["`+base+`"]`) != enabled {
+				t.Errorf("enabled %v, %s: %d %s", enabled, path, a.status, a.body)
+			}
 		}
-	}
-	if a := do(t, r.client, http.MethodGet, base+"/.well-known/oauth-authorization-server", nil, ""); a.status != http.StatusNotFound {
-		t.Errorf("there is an authorization server now (%d): announce it, and change this test", a.status)
+		a := do(t, r.client, http.MethodGet, base+"/.well-known/oauth-authorization-server", nil, "")
+		if (a.status == http.StatusOK && strings.Contains(a.body, `"issuer":"`+base+`"`)) != enabled || !enabled && a.status != http.StatusNotFound {
+			t.Errorf("enabled %v: %d %s", enabled, a.status, a.body)
+		}
+		for _, path := range []string{"/oauth/token", "/oauth/revoke", "/oauth/register"} {
+			a := do(t, r.client, http.MethodPost, base+path, http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}, "grant_type=client_credentials")
+			if !enabled && a.status != http.StatusNotFound {
+				t.Errorf("%s without an authorization server: %d %s", path, a.status, a.body)
+			}
+		}
 	}
 }
 

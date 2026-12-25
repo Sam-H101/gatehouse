@@ -27,7 +27,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/app/db"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/config"
@@ -218,6 +217,63 @@ func TestReplicas(t *testing.T) {
 	stop()
 	<-done
 	beat(a, 1) // b took itself off the list
+}
+
+// Replicas with clocks that differ refuse each other's access tokens, and nobody would think of the clock.
+func TestClocksAreCompared(t *testing.T) {
+	var log buffer
+	r := newReplicas(testdb.New(t).Pool, "a", "1", slog.New(slog.NewTextHandler(&log, nil)))
+	const (
+		differs = "the clock of this machine differs from the one of the database"
+		agrees  = "agrees with the one of the database again"
+	)
+	said := 0
+	step := func(name, want string) {
+		t.Helper()
+		if err := r.beat(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		news := log.String()[said:]
+		said += len(news)
+		if want == "" && news != "" || !strings.Contains(news, want) {
+			t.Errorf("%s: the log says %q, want %q", name, news, want)
+		}
+	}
+	at := func(d time.Duration) { r.now = func() time.Time { return time.Now().Add(d) } }
+	step("the same clock", "")
+	at(-7 * time.Second)
+	step("behind", differs)
+	_, much, _ := strings.Cut(strings.TrimSpace(log.String()), "behind=")
+	if d, err := time.ParseDuration(much); err != nil || d > 7*time.Second || d < 6*time.Second || !strings.Contains(log.String(), "level=WARN") {
+		t.Errorf("the log does not say how much: %s", log.String()) // the time that the database took to answer is taken off
+	}
+	step("still behind", "") // once is enough
+	at(0)
+	step("right again", agrees)
+	at(3 * time.Second)
+	step("ahead", differs)
+
+	// A slow answer is no difference: the database can have read its clock at any moment of the wait.
+	r.apart, said = false, len(log.String())
+	now := time.Now()
+	for _, c := range []struct {
+		theirs, took time.Duration
+		apart        bool
+	}{
+		{0, 0, false},
+		{900 * time.Millisecond, 0, false},
+		{-900 * time.Millisecond, 0, false},
+		{4 * time.Second, 4 * time.Second, false},
+		{5500 * time.Millisecond, 4 * time.Second, true},
+		{-1100 * time.Millisecond, 0, true},
+		{1100 * time.Millisecond, 0, true},
+		{-3 * time.Second, 4 * time.Second, true},
+	} {
+		r.apart = false
+		if r.compare(t.Context(), now, now.Add(c.theirs), c.took); r.apart != c.apart {
+			t.Errorf("the database is %s ahead after %s: %v", c.theirs, c.took, r.apart)
+		}
+	}
 }
 
 func TestJobs(t *testing.T) {
@@ -432,9 +488,20 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 	enough()
 	<-seen
 	// The dashboard of administrators says the same, and nothing about a peer that nobody has asked yet.
-	at := func(p *peer) time.Time { _, _, since := p.state(); return since }
-	if got := (&gateway{peers: ps}).peerStates(); len(got) != 1 || got[0] != (adminops.Peer{Role: ps[0].role, Up: true, Since: at(ps[0])}) || time.Since(got[0].Since) > time.Minute {
-		t.Errorf("%+v", got)
+	looks := func() string {
+		var out []string
+		for _, p := range (&gateway{peers: ps}).peerStates() {
+			out = append(out, fmt.Sprint(p.Role, " up:", p.Up, " seen:", p.Seen, " now:", time.Since(p.Since) < time.Minute))
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := looks(); got != ps[0].role+" up:true seen:true now:true" {
+		t.Error(got)
+	}
+	ps[0].found(false) // it has gone, and the other one was never there
+	ps[1].found(false)
+	if got := looks(); got != ps[0].role+" up:false seen:true now:true, "+ps[1].role+" up:false seen:false now:true" {
+		t.Error(got)
 	}
 
 	stop()

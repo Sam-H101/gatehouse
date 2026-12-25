@@ -74,6 +74,7 @@ var forbidden = []struct {
 	{regexp.MustCompile(`templ\.(Safe)?URL\([^"]`), "gets around the check of addresses"},
 	{regexp.MustCompile(`(src|href|action|hx-get)="(https?:)?//`), "is another site"},
 	{regexp.MustCompile(`(?i)<(iframe|object|embed|base)\b`), "is blocked"},
+	{regexp.MustCompile(`(?i)\splaceholder=`), "goes away when somebody types, and is hard to read: a label stays"},
 }
 
 func unsafe(source string) []string {

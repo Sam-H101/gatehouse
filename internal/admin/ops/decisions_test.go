@@ -11,6 +11,7 @@ import (
 
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/snapshot"
 )
 
 const secretArgs = `{"path":"a.txt"}`
@@ -39,19 +40,20 @@ func TestQueue(t *testing.T) {
 		w.wait(carol, one, core.ConfirmUser): "carol confirms", w.wait(erin, one, core.ConfirmUser): "erin confirms",
 	}
 	for name, x := range map[string]struct {
-		who  *core.Principal
-		mode core.ConfirmMode
-		want string // "refused": an error
+		who   *core.Principal
+		mode  core.ConfirmMode
+		want  string // "refused": an error
+		asked string // with Which: Asked
 	}{
-		"everywhere":                   {session(alice), core.ConfirmApproval, "carol one, erin none, erin one, erin two"},
-		"all but one project":          {session(bob), core.ConfirmApproval, "carol one, erin none, erin one"},
-		"one project, and not her own": {session(carol), core.ConfirmApproval, "erin one"},
-		"with her confirmations":       {session(carol), "", "carol confirms, erin one"},
-		"no right to approve":          {session(erin), core.ConfirmApproval, "refused"},
-		"her own confirmations":        {session(erin), "", "erin confirms"},
-		"only confirmations":           {session(erin), core.ConfirmUser, "erin confirms"},
-		"nobody":                       {session(gone), "", ""},
-		"a token without the scope":    {&core.Principal{UserID: alice, AgentID: helper, Credential: core.AccessToken}, core.ConfirmApproval, "refused"},
+		"everywhere":                   {session(alice), core.ConfirmApproval, "carol one, erin none, erin one, erin two", ""},
+		"all but one project":          {session(bob), core.ConfirmApproval, "carol one, erin none, erin one", ""},
+		"one project, and not her own": {session(carol), core.ConfirmApproval, "erin one", "carol one"},
+		"with her confirmations":       {session(carol), "", "carol confirms, erin one", "carol one"},
+		"no right to approve":          {session(erin), core.ConfirmApproval, "refused", "erin none, erin one, erin two"},
+		"her own confirmations":        {session(erin), "", "erin confirms", "erin none, erin one, erin two"},
+		"only confirmations":           {session(erin), core.ConfirmUser, "erin confirms", ""},
+		"nobody":                       {session(gone), "", "", ""},
+		"a token without the scope":    {&core.Principal{UserID: alice, AgentID: helper, Credential: core.AccessToken}, core.ConfirmApproval, "refused", ""},
 	} {
 		list, err := w.Queue(t.Context(), x.who, approvals.Filter{Mode: x.mode, Waiting: true, EveryProject: true, Owner: erin, Projects: []uuid.UUID{two}})
 		got := []string{}
@@ -71,6 +73,27 @@ func TestQueue(t *testing.T) {
 			}
 		} else if err != nil || strings.Join(got, ", ") != x.want {
 			t.Errorf("%s: %q, want %q; %v", name, got, x.want, err)
+		}
+		list, err = w.Queue(t.Context(), x.who, approvals.Filter{Mode: x.mode, Waiting: true, Which: approvals.Asked})
+		got = got[:0]
+		for _, r := range list.Items {
+			got = append(got, names[r.ID])
+		}
+		slices.Sort(got)
+		if err != nil || strings.Join(got, ", ") != x.asked {
+			t.Errorf("%s: %q wait for others, want %q; %v", name, got, x.asked, err)
+		}
+	}
+	// Whoever asked can see who decided.
+	for call, name := range names {
+		if name != "erin one" {
+			continue
+		}
+		if _, err := w.Decide(t.Context(), session(alice), call, approvals.Decision{}); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := w.Waiting(t.Context(), session(erin), call); err != nil || r.DeciderName != "Alice" {
+			t.Errorf("%+v, %v", r, err)
 		}
 	}
 }
@@ -111,6 +134,24 @@ func TestWaiting(t *testing.T) {
 		}
 		if got != x.want {
 			t.Errorf("%s sees %q, want %q", name, got, x.want)
+		}
+	}
+}
+
+// Whoever decides reads the name of the program that asks. A name that could be the one of another program is worse than none.
+func TestClientOfACall(t *testing.T) {
+	snap := &snapshot.Snapshot{Clients: map[snapshot.ClientKey]snapshot.Client{}}
+	for k, name := range map[snapshot.ClientKey]string{
+		{ClientID: "https://app.example.com/client.json"}: "Desk Assistant",
+		{ClientID: "desk"}: "Our own", {Issuer: "https://login.example.com", ClientID: "desk"}: "Theirs", {ClientID: "unnamed"}: "",
+	} {
+		snap.Clients[k] = snapshot.Client{ClientKey: k, Name: name}
+	}
+	for id, want := range map[string]string{
+		"": "", "https://app.example.com/client.json": "Desk Assistant", "desk": "desk", "deleted": "deleted", "unnamed": "unnamed",
+	} {
+		if got := describe(snap, &approvals.Record{Client: id}); got.ClientName != want || got.Client != id {
+			t.Errorf("%q is shown as %q, want %q", id, got.ClientName, want)
 		}
 	}
 }
@@ -162,6 +203,10 @@ func TestDecide(t *testing.T) {
 			value[string](w, `SELECT concat_ws(' ', resource, tool, person_id) FROM audit.events WHERE request_id = $1 LIMIT 1`, r) !=
 				strings.TrimSpace("approvals/"+call.String()+" files_write "+personOf(x.who))) {
 			t.Errorf("%s: the event has %s", name, detail)
+		}
+		// The call is deleted after some weeks, and the form promises that the comment is kept.
+		if said := strings.Contains(detail, `"outcome":{"comment":"fine\nby me"}`); said != (x.kind == "") {
+			t.Errorf("%s: the comment is in the event: %v, %s", name, said, detail)
 		}
 	}
 	// Twice, and with a comment that is too long.

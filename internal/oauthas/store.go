@@ -21,6 +21,7 @@ import (
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/oauthas/db"
 	"example.com/gatehouse/internal/oauthas/grants"
+	database "example.com/gatehouse/internal/store"
 )
 
 // store keeps what the library asks for. It keeps the part of a code or token after its dot, by which it is found; the part before the dot,
@@ -40,6 +41,14 @@ var (
 
 // ---- Transactions of the library ----
 
+// The transactions of the library take milliseconds. These limits are for the time when the database or the way to it stands still. They leave a
+// request enough of its tokenWait, and the database gives a transaction up before we stop asking what became of it.
+const (
+	txLife     = 8 * time.Second
+	commitWait = 4 * time.Second
+	askingWait = 5 * time.Second
+)
+
 type txKey struct{}
 
 // q returns the transaction that the library began, if the call belongs to one. For the revocation after a replay the library uses the
@@ -48,25 +57,30 @@ func (s *store) q(ctx context.Context) *db.Queries { return db.New(s.conn(ctx)) 
 
 func (s *store) conn(ctx context.Context) db.DBTX {
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
-		return tx
+		return marking{tx}
 	}
-	return s.s.o.Pool
+	return marking{s.s.o.Pool}
 }
 
+var begin = fmt.Sprintf("begin; set local transaction_timeout = %d", txLife.Milliseconds())
+
 func (s *store) BeginTX(ctx context.Context) (context.Context, error) {
-	tx, err := s.s.o.Pool.Begin(ctx) // READ COMMITTED is enough: everything that works once is one conditional UPDATE
+	// READ COMMITTED is enough: everything that works once is one conditional UPDATE.
+	tx, err := s.s.o.Pool.BeginTx(ctx, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
-		return ctx, fmt.Errorf("begin: %w", err)
+		return ctx, fmt.Errorf("begin: %w", mark(err))
 	}
 	return context.WithValue(ctx, txKey{}, tx), nil
 }
 
+// Commit finds out what became of the transaction when the answer of the database is lost. A refresh token is used up by then or it is not, and the
+// client has to hear which: when it tries again with a used one, that counts as theft and ends the grant.
 func (s *store) Commit(ctx context.Context) error {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	if !ok {
 		return errors.New("commit without a transaction")
 	}
-	return tx.Commit(ctx)
+	return mark(database.Commit(ctx, s.s.o.Pool, tx, commitWait, askingWait))
 }
 
 func (s *store) Rollback(ctx context.Context) error {
@@ -77,7 +91,10 @@ func (s *store) Rollback(ctx context.Context) error {
 	// The time of the request may be over. The locks must go all the same.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return tx.Rollback(ctx)
+	if err := tx.Rollback(ctx); !errors.Is(err, pgx.ErrTxClosed) { // which it is after a commit that failed
+		return mark(err)
+	}
+	return nil
 }
 
 // ---- Sessions and requests ----
@@ -301,6 +318,9 @@ func (s *store) SetClientAssertionJWT(ctx context.Context, client, jti string, u
 
 // ---- Access tokens ----
 
+// errReplaced: an administrator has changed the client since it proved who it is.
+var errReplaced = errors.New("the client is another one now")
+
 // CreateAccessTokenSession stores what the revocation endpoint needs to find the grant. The MCP endpoint does not read it. It is also where
 // a grant counts as used, and where a revocation that came a moment earlier wins.
 func (s *store) CreateAccessTokenSession(ctx context.Context, sig string, r oauth2.Requester) error {
@@ -309,10 +329,18 @@ func (s *store) CreateAccessTokenSession(ctx context.Context, sig string, r oaut
 		return err
 	}
 	q := s.q(ctx)
+	var n int64
 	if sess.User == (uuid.UUID{}) {
-		err = q.CreateAgentGrant(ctx, db.CreateAgentGrantParams{ID: r.GetID(), ClientID: r.GetClient().GetID(), Scopes: r.GetGrantedScopes(), Now: s.now()})
+		p := db.CreateAgentGrantParams{ID: r.GetID(), ClientID: r.GetClient().GetID(), AgentID: sess.Agent, Scopes: r.GetGrantedScopes(), Now: s.now()}
+		if c, ok := r.GetClient().(known); ok { // the credential of any other is in its document
+			p.SecretHash, p.JwksUri = c.row.SecretHash, c.row.JwksUri
+			if c.row.Jwks != nil {
+				p.Jwks = new(string(c.row.Jwks))
+			}
+		}
+		n, err = q.CreateAgentGrant(ctx, p)
+		err = once(n, err, errReplaced)
 	} else {
-		var n int64
 		n, err = q.UseGrant(ctx, db.UseGrantParams{Now: s.now(), ID: r.GetID()})
 		err = once(n, err, oauth2.ErrInactiveToken)
 	}
@@ -409,8 +437,18 @@ func (s *store) revoke(ctx context.Context, w grants.Which) error {
 	if !ok {
 		why = cause{eventRevoke, "revoked by the authorization server"}
 	}
-	n, err := grants.Revoke(ctx, s.conn(ctx), w, why.reason)
-	if err != nil {
+	var n int64
+	end := func(tx pgx.Tx) (err error) {
+		n, err = grants.Revoke(ctx, tx, w, why.reason)
+		return err
+	}
+	var err error
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		err = end(tx)
+	} else {
+		err = database.Tx(ctx, s.s.o.Pool, end)
+	}
+	if err = mark(err); err != nil {
 		s.s.figures.unrevoked.Inc()
 		s.s.o.Log.ErrorContext(ctx, "a grant could not be revoked", "grant", w.Grant, "client_id", w.ClientID, "reason", why.reason, "error", err)
 		return err
@@ -423,7 +461,7 @@ func (s *store) revoke(ctx context.Context, w grants.Which) error {
 	about := detail{Client: w.ClientID, Grant: w.Grant, Revoked: n}
 	if w.Grant != "" {
 		if owner, err := s.q(ctx).GrantOwner(ctx, w.Grant); err == nil { // else the event lacks a name, which is no reason to fail
-			about.Client, e.User = owner.ClientID, value(owner.UserID)
+			about.Client, about.Name, e.User = owner.ClientID, owner.ClientName, value(owner.UserID)
 		}
 	}
 	if why.event == eventReuse {

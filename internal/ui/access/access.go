@@ -87,58 +87,60 @@ var Menu = []ui.Entry{
 func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	page := func(path string, h ui.Handler) { handle("GET "+path, s.ui.Handle(h)) }
 	form := func(path string, show, send ui.Handler) {
-		handle("GET "+path, s.Fresh(s.ui.Handle(show)))
+		handle("GET "+path, s.ui.For(s.Fresh(s.ui.Handle(show)), nil, core.AdminAccess))
 		handle("POST "+path, s.ui.Handle(send))
 	}
-	ask := func(path string, q asker) { // see question
-		h := s.ui.Handle(s.ask(q))
+	ask := func(path string, q asker, needs core.Action) { // see question
+		h := s.ui.For(s.ui.Handle(s.ask(q)), nil, needs)
 		handle("GET "+path, h)
 		handle("POST "+path, h)
 	}
 
 	page(ui.PeoplePath, s.people)
 	page(ui.PeoplePath+"/{id}", s.person)
-	ask(ui.PeoplePath+"/{id}/disable", s.askDisablePerson)
-	ask(ui.PeoplePath+"/{id}/enable", s.askEnablePerson)
-	ask(ui.PeoplePath+"/{id}/end-sessions", s.askEndSessions)
+	ask(ui.PeoplePath+"/{id}/disable", s.askDisablePerson, core.AdminAccess)
+	ask(ui.PeoplePath+"/{id}/enable", s.askEnablePerson, core.AdminAccess)
+	ask(ui.PeoplePath+"/{id}/end-sessions", s.askEndSessions, core.AdminAccess)
 
 	page(ui.GroupsPath, s.groups)
 	form(ui.NewPath("group"), s.newGroup, s.createGroup)
 	page(ui.GroupsPath+"/{id}", s.group)
 	form(ui.GroupsPath+"/{id}/edit", s.editGroup, s.updateGroup)
 	form(ui.GroupsPath+"/{id}/add", s.addMember, s.putMember)
-	ask(ui.GroupsPath+"/{id}/remove/{user}", s.askRemoveMember)
-	ask(ui.GroupsPath+"/{id}/delete", s.askDeleteGroup)
+	ask(ui.GroupsPath+"/{id}/remove/{user}", s.askRemoveMember, core.AdminAccess)
+	ask(ui.GroupsPath+"/{id}/delete", s.askDeleteGroup, core.AdminAccess)
 
 	page(ui.AgentsPath, s.agents)
 	form(ui.NewPath("agent"), s.newAgent, s.createAgent)
 	page(ui.AgentsPath+"/{slug}", s.agent)
 	form(ui.AgentsPath+"/{slug}/edit", s.editAgent, s.updateAgent)
-	ask(ui.AgentsPath+"/{slug}/disable", s.askDisableAgent)
-	ask(ui.AgentsPath+"/{slug}/enable", s.askEnableAgent)
-	ask(ui.AgentsPath+"/{slug}/delete", s.askDeleteAgent)
+	ask(ui.AgentsPath+"/{slug}/disable", s.askDisableAgent, core.AdminAccess)
+	ask(ui.AgentsPath+"/{slug}/enable", s.askEnableAgent, core.AdminAccess)
+	ask(ui.AgentsPath+"/{slug}/delete", s.askDeleteAgent, core.AdminAccess)
 
 	page(ui.ProjectsPath, s.projects)
 	form(ui.NewPath("project"), s.newProject, s.createProject)
 	page(ui.ProjectsPath+"/{slug}", s.project)
 	form(ui.ProjectsPath+"/{slug}/edit", s.editProject, s.updateProject)
-	ask(ui.ProjectsPath+"/{slug}/delete", s.askDeleteProject)
+	ask(ui.ProjectsPath+"/{slug}/delete", s.askDeleteProject, core.AdminAccess)
 
 	page(ui.RolesPath, s.roles)
 	form(ui.NewPath("role"), s.newRole, s.stepNewRole)
 	page(ui.RolesPath+"/{id}", s.role)
 	form(ui.RolesPath+"/{id}/edit", s.editRole, s.stepRole)
-	ask(ui.RolesPath+"/{id}/delete", s.askDeleteRole)
+	ask(ui.RolesPath+"/{id}/delete", s.askDeleteRole, core.AdminAccess)
 	page(checkGrantPath, s.checkGrant)
 	page(checkJSONPath, s.checkJSON)
 
 	page(ui.BindingsPath, s.bindings)
 	form(ui.NewPath("binding"), s.newBinding, s.createBinding)
-	ask(ui.BindingsPath+"/{id}/remove", s.askRemoveBinding)
+	ask(ui.BindingsPath+"/{id}/remove", s.askRemoveBinding, core.AdminAccess)
 
 	page(ui.TokensPath, s.tokens)
-	form(ui.NewPath("token"), s.newToken, s.createToken)
-	ask(ui.TokensPath+"/{id}/revoke", s.askRevokeToken)
+	// Whoever cannot make a token for a program on its own can still make one for themselves.
+	handle("GET "+ui.NewPath("token"), s.ui.For(s.Fresh(s.ui.Handle(s.newToken)), http.RedirectHandler(ui.MyNewTokenPath, http.StatusSeeOther), core.AdminTokens))
+	handle("POST "+ui.NewPath("token"), s.ui.Handle(s.createToken))
+	ask(ui.TokensPath+"/{id}/revoke", s.askRevokeToken, core.AdminTokens)
 
 	page(ui.MatrixPath, s.matrix)
 	page(ui.SimulatorPath, s.simulator)
@@ -173,7 +175,7 @@ func (s *Screens) ask(find asker) ui.Handler {
 			return err
 		}
 		v := ui.View{Title: q.Page, Crumbs: q.Crumbs, Body: ui.ConfirmPage(q.Confirmation)}
-		if r.Method != http.MethodPost {
+		if r.Method != http.MethodPost || ui.Again(r) {
 			return s.ui.Show(w, r, v)
 		}
 		var in struct {

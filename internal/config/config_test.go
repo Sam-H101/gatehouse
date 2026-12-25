@@ -729,6 +729,29 @@ func shows(out string) bool {
 	return false
 }
 
+// Some addresses can hold a password although nobody would call the setting a secret.
+func TestSettingsHideCredentialsInAddresses(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "stdout": "stdout", "a@b": "a@b", "https://example.com/a@b": "https://example.com/a@b", "https://example.com?a@b": "https://example.com?a@b",
+		"https://collector:hunter2@logs.example.com/v1?x=a@b": "https://[secret]@logs.example.com/v1?x=a@b", "https://token@example.com": "https://[secret]@example.com",
+		"https://u:p%40@h:1": "https://[secret]@h:1", "https://u:p@x@example.com": "https://[secret]@example.com",
+	} {
+		c := Default()
+		c.Audit.Stream, c.Auth.External = in, []External{{Issuer: in}}
+		found := 0
+		for _, s := range c.Settings() {
+			if s.Name == "audit.stream" || s.Name == "auth.external[0].issuer" {
+				if found++; s.Value != want {
+					t.Errorf("%s: %q becomes %q", s.Name, in, s.Value)
+				}
+			}
+		}
+		if found != 2 {
+			t.Fatalf("%d of the settings were found", found)
+		}
+	}
+}
+
 func TestSettingsForDisplay(t *testing.T) {
 	c, n := full(t)
 	c.HTTP.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8::/32")}

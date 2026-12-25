@@ -163,25 +163,44 @@ func (q *Queries) CreateAccessToken(ctx context.Context, arg CreateAccessTokenPa
 	return err
 }
 
-const createAgentGrant = `-- name: CreateAgentGrant :exec
-INSERT INTO oauth.grants (id, client_id, scopes, created_at, used_at) VALUES ($1, $2, $3, $4, $4)
+const createAgentGrant = `-- name: CreateAgentGrant :execrows
+WITH c AS (
+  SELECT k.client_id FROM oauth.clients k
+  WHERE k.issuer = '' AND k.client_id = $1::text AND k.status = 'approved' AND k.agent_id = $2::uuid AND k.scopes @> $3::text[]
+    AND (k.kind = 'metadata' OR 'client_credentials' = ANY (k.grant_types)) AND k.secret_hash IS NOT DISTINCT FROM $4::text
+    AND k.jwks::text IS NOT DISTINCT FROM $5::text AND k.jwks_uri IS NOT DISTINCT FROM $6::text FOR SHARE)
+INSERT INTO oauth.grants (id, client_id, scopes, created_at, used_at)
+SELECT $7::text, c.client_id, $3::text[], $8::timestamptz, $8::timestamptz FROM c
 `
 
 type CreateAgentGrantParams struct {
-	ID       string
-	ClientID string
-	Scopes   []string
-	Now      time.Time
+	ClientID   string
+	AgentID    uuid.UUID
+	Scopes     []string
+	SecretHash *string
+	Jwks       *string
+	JwksUri    *string
+	ID         string
+	Now        time.Time
 }
 
-func (q *Queries) CreateAgentGrant(ctx context.Context, arg CreateAgentGrantParams) error {
-	_, err := q.db.Exec(ctx, createAgentGrant,
-		arg.ID,
+// Only while the client still is what it was when it proved who it is. An administrator who takes something away from it, or replaces its secret,
+// ends its grants in the same transaction, and would miss one that comes a moment later. The lock makes one of the two wait for the other.
+func (q *Queries) CreateAgentGrant(ctx context.Context, arg CreateAgentGrantParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createAgentGrant,
 		arg.ClientID,
+		arg.AgentID,
 		arg.Scopes,
+		arg.SecretHash,
+		arg.Jwks,
+		arg.JwksUri,
+		arg.ID,
 		arg.Now,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const createCode = `-- name: CreateCode :exec
@@ -290,31 +309,33 @@ func (q *Queries) Document(ctx context.Context, clientID string) (DocumentRow, e
 }
 
 const grantOwner = `-- name: GrantOwner :one
-SELECT client_id, user_id FROM oauth.grants WHERE id = $1
+SELECT g.client_id, g.user_id, coalesce(c.name, '')::text AS client_name
+FROM oauth.grants g LEFT JOIN oauth.clients c ON c.client_id = g.client_id AND c.issuer = '' WHERE g.id = $1
 `
 
 type GrantOwnerRow struct {
-	ClientID string
-	UserID   *uuid.UUID
+	ClientID   string
+	UserID     *uuid.UUID
+	ClientName string
 }
 
 func (q *Queries) GrantOwner(ctx context.Context, id string) (GrantOwnerRow, error) {
 	row := q.db.QueryRow(ctx, grantOwner, id)
 	var i GrantOwnerRow
-	err := row.Scan(&i.ClientID, &i.UserID)
+	err := row.Scan(&i.ClientID, &i.UserID, &i.ClientName)
 	return i, err
 }
 
 const keepConsent = `-- name: KeepConsent :execrows
 WITH c AS (
-  SELECT client_id FROM oauth.clients
-  WHERE issuer = '' AND client_id = $1::text AND status = 'approved' AND agent_id = $2 FOR SHARE)
-INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, granted_at)
-SELECT $3::uuid, c.client_id, $4::text, $5::text[], $6::bytea, $7::timestamptz FROM c
+  SELECT k.client_id, k.agent_id FROM oauth.clients k
+  WHERE k.issuer = '' AND k.client_id = $1::text AND k.status = 'approved' AND k.agent_id = $2::uuid FOR SHARE)
+INSERT INTO oauth.consents (user_id, client_id, resource, agent_id, scopes, lasting, redirects_hash, granted_at)
+SELECT $3::uuid, c.client_id, $4::text, c.agent_id, $5::text[], $6::boolean, $7::bytea, $8::timestamptz FROM c
 ON CONFLICT (user_id, client_id, resource) DO UPDATE SET
-  scopes = CASE WHEN consents.redirects_hash = EXCLUDED.redirects_hash
+  scopes = CASE WHEN consents.redirects_hash = EXCLUDED.redirects_hash AND consents.agent_id = EXCLUDED.agent_id
     THEN ARRAY(SELECT DISTINCT s FROM unnest(consents.scopes || EXCLUDED.scopes) s ORDER BY s) ELSE EXCLUDED.scopes END,
-  redirects_hash = EXCLUDED.redirects_hash, granted_at = EXCLUDED.granted_at
+  agent_id = EXCLUDED.agent_id, lasting = EXCLUDED.lasting, redirects_hash = EXCLUDED.redirects_hash, granted_at = EXCLUDED.granted_at
 `
 
 type KeepConsentParams struct {
@@ -323,12 +344,14 @@ type KeepConsentParams struct {
 	UserID        uuid.UUID
 	Resource      string
 	Scopes        []string
+	Lasting       bool
 	RedirectsHash []byte
 	Now           time.Time
 }
 
 // The lock makes this wait for an administrator who is just changing the client: what the person has agreed to is this agent. New redirect
-// addresses start from nothing, because they can lead to somebody else.
+// addresses start from nothing, because they can lead to somebody else, and so does another agent. Whether the client stays connected is what the
+// last page said.
 func (q *Queries) KeepConsent(ctx context.Context, arg KeepConsentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, keepConsent,
 		arg.ClientID,
@@ -336,6 +359,7 @@ func (q *Queries) KeepConsent(ctx context.Context, arg KeepConsentParams) (int64
 		arg.UserID,
 		arg.Resource,
 		arg.Scopes,
+		arg.Lasting,
 		arg.RedirectsHash,
 		arg.Now,
 	)
@@ -462,11 +486,11 @@ const standing = `-- name: Standing :one
 SELECT c.name, (c.status = 'approved')::boolean AS approved, c.scopes,
   a.id AS agent_id, a.name AS agent_name, (a.status = 'active')::boolean AS agent_active, a.headless,
   coalesce(u.status = 'active', false)::boolean AS person_active, coalesce(u.display_name, '')::text AS person_name,
-  s.scopes AS consented, s.redirects_hash, g.used_at AS grant_used_at
+  s.scopes AS consented, s.redirects_hash, coalesce(s.lasting, false)::boolean AS lasting, g.used_at AS grant_used_at, g.scopes AS grant_scopes
 FROM oauth.clients c
 JOIN iam.agents a ON a.id = c.agent_id
 LEFT JOIN iam.users u ON u.id = $1::uuid
-LEFT JOIN oauth.consents s ON s.user_id = u.id AND s.client_id = c.client_id AND s.resource = $2
+LEFT JOIN oauth.consents s ON s.user_id = u.id AND s.client_id = c.client_id AND s.resource = $2 AND s.agent_id = c.agent_id
 LEFT JOIN oauth.grants g ON g.id = $3::text
 WHERE c.issuer = '' AND c.client_id = $4
 `
@@ -490,11 +514,14 @@ type StandingRow struct {
 	PersonName    string
 	Consented     []string
 	RedirectsHash []byte
+	Lasting       bool
 	GrantUsedAt   *time.Time
+	GrantScopes   []string
 }
 
 // Everything that a grant rests on, as it is now. A row says that the client exists; each part is judged by the program. Asked at every
 // token request, and not taken from the snapshot, because what is issued here outlives the moment.
+// What the person allowed the client as another agent, or when nobody noted as which, is no consent for this one.
 func (q *Queries) Standing(ctx context.Context, arg StandingParams) (StandingRow, error) {
 	row := q.db.QueryRow(ctx, standing,
 		arg.UserID,
@@ -515,7 +542,9 @@ func (q *Queries) Standing(ctx context.Context, arg StandingParams) (StandingRow
 		&i.PersonName,
 		&i.Consented,
 		&i.RedirectsHash,
+		&i.Lasting,
 		&i.GrantUsedAt,
+		&i.GrantScopes,
 	)
 	return i, err
 }

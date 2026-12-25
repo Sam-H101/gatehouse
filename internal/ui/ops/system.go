@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,12 +15,20 @@ import (
 	"example.com/gatehouse/internal/ui"
 )
 
-func systemTabs(here string) []ui.Tab {
-	tabs := []ui.Tab{
-		{Text: "Status", Path: ui.SystemPath}, {Text: "Settings", Path: settingsPath}, {Text: "Signing keys", Path: keysPath}, {Text: "Check of the audit log", Path: checkPath},
-	}
-	for i := range tabs {
-		tabs[i].Current = tabs[i].Path == here
+// systemTabs are the pages that open for this person: whoever only reads cannot check the log, and whoever only maintains has no status.
+func systemTabs(ctx context.Context, here string) (tabs []ui.Tab) {
+	for _, x := range []struct {
+		text, path string
+		needs      []core.Action
+	}{
+		{"Status", ui.SystemPath, []core.Action{core.AdminRead}},
+		{"Settings", settingsPath, []core.Action{core.AdminRead}},
+		{"Signing keys", keysPath, []core.Action{core.AdminRead, core.AdminMaintenance}},
+		{"Check of the audit log", checkPath, []core.Action{core.AdminMaintenance}},
+	} {
+		if x.path == here || ui.May(ctx, x.needs...) {
+			tabs = append(tabs, ui.Tab{Text: x.text, Path: x.path, Current: x.path == here})
+		}
 	}
 	return tabs
 }
@@ -31,6 +40,11 @@ var system = []ui.Link{{Text: "System", Path: ui.SystemPath}}
 func (s *Screens) status(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	d, err := s.o.System.Dashboard(r.Context(), p)
 	if err != nil {
+		if absent(err) { // the menu and the crumbs lead here also whoever may only do the maintenance
+			if _, bad := s.o.System.Keys(r.Context(), p); bad == nil {
+				return leadTo(keysPath)(w, r, p)
+			}
+		}
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{Title: "System", Lead: "How the installation runs.", Body: statusPage(d)})
@@ -59,9 +73,12 @@ var noticeTitles = map[string]string{
 	"no_copy_outside":     "The audit log has no copy elsewhere",
 	"figures_late":        "The figures are not up to date",
 	"denials_unread":      "The denied calls are missing here",
+	"log_left_out":        "Projects are missing in the audit log",
 	"broken_roles":        "Roles cannot be read",
+	"membership_left_out": "People are missing in a group",
 	"keys_old":            "Keys should have been changed",
 	"peer_down":           "A part of Gatehouse does not answer",
+	"peer_unseen":         "Parts of Gatehouse are not running",
 	"replica_silent":      "A process is silent",
 	"versions_differ":     "Different versions run side by side",
 	"limits_not_shared":   "Each process counts limits for itself",
@@ -327,6 +344,8 @@ func (s *Screens) rotate(w http.ResponseWriter, r *http.Request, p *core.Princip
 	}
 	if once {
 		err = ui.Typed(in.Typed, atOnce)
+	} else if ui.Again(r) {
+		return s.ui.Show(w, r, rotateView(x, once))
 	}
 	if err == nil {
 		err = s.o.System.RotateKey(r.Context(), p, string(x.Name), once)

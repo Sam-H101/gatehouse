@@ -9,11 +9,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"runtime"
 	"strings"
-	"syscall"
 
+	"example.com/gatehouse/internal/app"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/telemetry"
 )
@@ -58,8 +57,7 @@ var commands = []command{
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop) // a second signal ends the process at once
+	ctx, _ := app.Signals(context.Background())
 	c := &cli{environ: os.Environ(), stdout: os.Stdout, stderr: os.Stderr}
 	os.Exit(c.main(ctx, os.Args[1:]))
 }

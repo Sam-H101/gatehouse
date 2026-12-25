@@ -93,6 +93,15 @@ func TestRestore(t *testing.T) {
 	if rows != run+"; "+run {
 		t.Errorf("the audit log says %s", rows)
 	}
+	// What it did to the person is there as well under the names of the same changes in the web interface.
+	rows = w.text(`SELECT string_agg(concat_ws(' ', action, status, detail#>>'{names,role,name}', detail#>>'{names,kind}', detail#>>'{names,subject,name}', detail#>>'{names,project,name}'), '; '
+		ORDER BY logged_at, writer_id, seq) FROM audit.events WHERE action <> 'policy.restore' AND status = 'ok' AND detail->>'by' = 'command line'`)
+	if want := "iam.user.enable ok user Frank; policy.binding.create ok administrator user Frank; policy.binding.delete ok broken user Frank; policy.binding.delete ok no-files group engineering One"; rows != want {
+		t.Errorf("the audit log says %s, want %s", rows, want)
+	}
+	if n := w.text(`SELECT count(*) FROM audit.events a WHERE status = 'started' AND NOT EXISTS (SELECT FROM audit.events b WHERE b.request_id = a.request_id AND b.action = a.action AND b.status = 'ok')`); n != "0" {
+		t.Errorf("%s changes began and never ended", n)
+	}
 	b, err := json.Marshal(r)
 	if err != nil || !strings.Contains(string(b), `"removed":[{"binding":"`) {
 		t.Errorf("%s, %v", b, err)

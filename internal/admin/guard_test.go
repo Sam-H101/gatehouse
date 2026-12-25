@@ -3,23 +3,21 @@ package admin
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/gatehouse/internal/audit"
@@ -28,6 +26,7 @@ import (
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/store"
 	"example.com/gatehouse/internal/telemetry"
+	"example.com/gatehouse/internal/testutil/badnet"
 	"example.com/gatehouse/internal/testutil/testdb"
 )
 
@@ -52,7 +51,7 @@ type world struct {
 	*Guard
 	t            *testing.T
 	direct       *pgxpool.Pool
-	net, auditor *proxy
+	net, auditor *badnet.Proxy
 	writer       *audit.Writer
 	now          time.Time
 	logged       *syncBuffer
@@ -143,8 +142,8 @@ func setupWith(t *testing.T, patience time.Duration) *world {
 	t.Helper()
 	d := testdb.New(t)
 	w := &world{t: t, direct: d.Pool, now: time.Now().Truncate(time.Microsecond), logged: &syncBuffer{}}
-	open := func() (*proxy, *pgxpool.Pool) {
-		p, dsn := newProxy(t, d.App)
+	open := func() (*badnet.Proxy, *pgxpool.Pool) {
+		p, dsn := badnet.New(t, d.App)
 		pool, err := store.Open(context.Background(), dsn, 8)
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +161,7 @@ func setupWith(t *testing.T, patience time.Duration) *world {
 		}
 	}
 	t.Cleanup(func() {
-		w.auditor.down.Store(false)
+		w.auditor.Down.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		w.writer.Close(ctx)
@@ -255,6 +254,9 @@ func TestMay(t *testing.T) {
 		"token without admin":        {token(core.APIToken, core.ScopeMCP), core.AdminAccess, "roles/x", core.NoProject, core.MissingScope},
 		"access token with admin":    {token(core.AccessToken, core.ScopeAdmin), core.AdminAccess, "roles/x", core.NoProject, core.MissingScope},
 		"external token with admin":  {token(core.ExternalToken, core.ScopeAdmin), core.AccountManage, "account", core.NoProject, core.MissingScope},
+		"own account":                {person(alice), core.AccountManage, "account", core.NoProject, ""},
+		"account by a token":         {&core.Principal{UserID: alice, Credential: core.APIToken, Scopes: []string{core.ScopeAdmin}}, core.AccountManage, "account", core.NoProject, core.Forbidden},
+		"account by an agent":        {&core.Principal{UserID: alice, AgentID: helper, Credential: core.Session}, core.AccountManage, "account", core.NoProject, core.Forbidden},
 		"unknown credential":         {token("", core.ScopeAdmin), core.AdminAccess, "roles/x", core.NoProject, core.MissingScope},
 		"access token for the files": {token(core.AccessToken, core.ScopeFilesRead), core.WorkspaceRead, "workspace/a/b", core.NoProject, ""},
 	} {
@@ -385,7 +387,7 @@ func TestChange(t *testing.T) {
 				if _, err := add("half")(ctx, tx); err != nil {
 					return nil, err
 				}
-				w.net.cut()
+				w.net.Cut()
 				_, err := add("half2")(ctx, tx)
 				return nil, err
 			}, core.Unavailable,
@@ -433,6 +435,169 @@ func TestChange(t *testing.T) {
 	if err := w.Change(t.Context(), w.session(alice), bigness, add("x")); !core.Is(err, core.Unavailable) || w.exists("x") {
 		t.Errorf("without a policy: %v", err)
 	}
+}
+
+// The names are found out while the change runs, and the end has as many of them as there were when it broke off.
+func TestNamesAreInTheEnd(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	for what, wrong := range map[string]error{"": nil, `,"error":"not to them"`: core.Errorf(core.Forbidden, "not to them")} {
+		c := bigness
+		c.Names = &Names{}
+		ctx, id := w.request()
+		err := w.Change(ctx, w.session(alice), c, func(context.Context, pgx.Tx) (any, error) {
+			c.Names.Role, c.Names.Kind, c.Names.Subject = &Ref{ID: alice, Name: "administrator"}, "user", &Ref{ID: bob, Name: "Bob <b>"}
+			return nil, wrong
+		})
+		if !errors.Is(err, wrong) {
+			t.Fatal(err)
+		}
+		want := `{"asked":{"slug":"<new>"},"names":{"role":{"id":"` + alice.String() + `","name":"administrator"},"kind":"user","subject":{"id":"` + bob.String() + `","name":"Bob <b>"}}` + what + `}`
+		if _, end := w.events(id, 2); end != want {
+			t.Errorf("the end is %s, want %s", end, want)
+		}
+		if start := w.first(id); start != `{"asked":{"slug":"<new>"}}` {
+			t.Errorf("the start is %s", start)
+		}
+	}
+	c := bigness
+	c.Names = &Names{}
+	ctx, id := w.request()
+	if err := w.Change(ctx, w.session(alice), c, add("nameless")); err != nil {
+		t.Fatal(err)
+	}
+	if _, end := w.events(id, 2); strings.Contains(end, "names") {
+		t.Errorf("without a name: %s", end)
+	}
+}
+
+// Of a change that the log cannot hold nobody could find out later what it was. So it is refused before anything happens.
+func TestLargeChange(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	asked := func(size int) Change { // {"asked":"…"} has 12 bytes beside the text
+		c := bigness
+		c.Detail = strings.Repeat("x", size-12)
+		return c
+	}
+	ctx, id := w.request()
+	if err := w.Change(ctx, w.session(alice), asked(audit.MaxDetail+1), add("too-large")); !core.Is(err, core.Invalid) || !strings.Contains(err.Error(), "65 KiB") {
+		t.Errorf("a change that is too large for the log: %v", err)
+	}
+	if n := w.count(id); n != 0 || w.exists("too-large") {
+		t.Errorf("%d events, and made: %v", n, w.exists("too-large"))
+	}
+
+	// The largest one is there in full when it starts. What it brought must not push that out, nor the other way round.
+	c := asked(audit.MaxDetail)
+	ctx, id = w.request()
+	if err := w.Change(ctx, w.session(alice), c, add("largest")); err != nil {
+		t.Fatal(err)
+	}
+	_, end := w.events(id, 2)
+	if want := fmt.Sprintf(`{"asked":{"omitted_bytes":%d},"outcome":{"made":"largest"}}`, audit.MaxDetail-10); end != want {
+		t.Errorf("at the end: %.200s, want %s", end, want)
+	}
+	if start := w.first(id); start != `{"asked":"`+c.Detail.(string)+`"}` {
+		t.Errorf("at the start: %d bytes, %.100s", len(start), start)
+	}
+
+	// What was stored before there was a limit can still be deleted.
+	ctx, id = w.request()
+	if err := w.Change(ctx, w.session(alice), bigness, func(context.Context, pgx.Tx) (any, error) { return strings.Repeat("y", 100_000), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, end := w.events(id, 2); end != `{"asked":{"omitted_bytes":16},"outcome":{"omitted_bytes":100002}}` {
+		t.Errorf("an outcome that is too large: %.200s", end)
+	}
+
+	ctx, id = w.request()
+	if err := w.Change(ctx, w.session(bob), asked(100_000), add("denied")); !core.Is(err, core.Forbidden) {
+		t.Error(err)
+	}
+	if _, detail := w.events(id, 1); !strings.HasSuffix(detail, `,"needed":"admin:access"}`) {
+		t.Errorf("a refusal does not say what was missing: %.200s", detail)
+	} else if len(detail) > 2*mostRefused {
+		t.Errorf("somebody without any right put %d bytes into the log", len(detail))
+	}
+}
+
+// Whoever has an account can be refused as often as they like, and the log keeps every refusal for years.
+func TestRefusedRequestsAreShort(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	grants := make([]map[string]string, 1000)
+	for i := range grants {
+		grants[i] = map[string]string{"action": "tool:invoke", "resource": fmt.Sprintf("tools/server-%d/*", i)}
+	}
+	refused := func(asked any) string {
+		t.Helper()
+		c := bigness
+		c.Detail = asked
+		ctx, id := w.request()
+		if err := w.Change(ctx, w.session(bob), c, add("denied")); !core.Is(err, core.Forbidden) {
+			t.Error(err)
+		}
+		_, detail := w.events(id, 1)
+		return detail
+	}
+	var got struct {
+		Asked struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Grants      struct {
+				Entries int `json:"entries"`
+			} `json:"grants"`
+			Size int    `json:"whole_bytes"`
+			Hash string `json:"whole_sha256"`
+		} `json:"asked"`
+	}
+	role := map[string]any{"name": "everything", "description": strings.Repeat("x", 50_000), "grants": grants}
+	whole, err := inJSON(role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := refused(role)
+	if err := json.Unmarshal([]byte(detail), &got); err != nil {
+		t.Fatal(err)
+	}
+	if a := got.Asked; a.Name != "everything" || a.Grants.Entries != 1000 || a.Size != len(whole) || a.Hash != fmt.Sprintf("%x", sha256.Sum256(whole)) {
+		t.Errorf("the log does not say what was asked for: %.500s", detail)
+	}
+	if len(detail) > 2*mostRefused || got.Asked.Description != "" {
+		t.Errorf("a refused request left %d bytes in the log", len(detail))
+	}
+	// Many short values are as long as a single long one, and a value cannot pass for the size.
+	many := map[string]any{"whole_bytes": 1}
+	for i := range 10_000 {
+		many[fmt.Sprintf("name-%d", i)] = i
+	}
+	if whole, err = inJSON(many); err != nil {
+		t.Fatal(err)
+	}
+	if detail = refused(many); len(detail) > 2*mostRefused || !strings.Contains(detail, fmt.Sprintf(`"whole_bytes":%d`, len(whole))) {
+		t.Errorf("many values left %d bytes: %.300s", len(detail), detail)
+	}
+	if detail = refused(map[string]string{"name": "small"}); detail != `{"asked":{"name":"small"},"needed":"admin:access"}` {
+		t.Errorf("a short request: %s", detail)
+	}
+}
+
+func (w *world) count(request uuid.UUID) (n int) {
+	w.t.Helper()
+	if err := w.direct.QueryRow(w.t.Context(), `SELECT count(*) FROM audit.events WHERE request_id = $1`, request).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// first is the detail of the event of the start.
+func (w *world) first(request uuid.UUID) (detail string) {
+	w.t.Helper()
+	if err := w.direct.QueryRow(w.t.Context(), `SELECT detail::text FROM audit.events WHERE request_id = $1 AND status = 'started'`, request).Scan(&detail); err != nil {
+		w.t.Fatal(err)
+	}
+	return detail
 }
 
 // Who did it, from where, and to what must be in both events.
@@ -496,8 +661,8 @@ func TestAuditLogDownBefore(t *testing.T) {
 	t.Parallel()
 	w := setupWith(t, 300*time.Millisecond)
 	ctx, first := w.request()
-	w.auditor.down.Store(true)
-	w.auditor.cut()
+	w.auditor.Down.Store(true)
+	w.auditor.Cut()
 	// The start of the first change is accepted and not confirmed. It may still be stored, so it needs an end.
 	err := w.Change(ctx, w.session(alice), bigness, add("unlogged"))
 	if !core.Is(err, core.Unavailable) || !errors.Is(err, audit.ErrUnconfirmed) {
@@ -520,7 +685,7 @@ func TestAuditLogDownBefore(t *testing.T) {
 	if err := w.Change(ctx, w.session(bob), bigness, add("unlogged")); core.Public(err).Kind != core.Forbidden {
 		t.Fatalf("%v", err)
 	}
-	w.auditor.down.Store(false)
+	w.auditor.Down.Store(false)
 	got, _ := w.events(first, 2)
 	same(t, "unconfirmed", got, []string{"started allow allowed", "refused allow audit_unavailable"})
 	got, _ = w.events(second, 0)
@@ -535,8 +700,8 @@ func TestAuditLogDownAfter(t *testing.T) {
 	w := setupWith(t, 300*time.Millisecond)
 	ctx, id := w.request()
 	if err := w.Change(ctx, w.session(alice), bigness, func(ctx context.Context, tx pgx.Tx) (any, error) {
-		w.auditor.down.Store(true)
-		w.auditor.cut()
+		w.auditor.Down.Store(true)
+		w.auditor.Cut()
 		return add("late")(ctx, tx)
 	}); err != nil {
 		t.Fatalf("the change was made, and the caller hears %v", err)
@@ -544,7 +709,7 @@ func TestAuditLogDownAfter(t *testing.T) {
 	if !w.exists("late") {
 		t.Fatal("not made")
 	}
-	w.auditor.down.Store(false)
+	w.auditor.Down.Store(false)
 	got, _ := w.events(id, 2)
 	same(t, "end after an outage", got, []string{"started allow allowed", "ok allow allowed"})
 
@@ -649,7 +814,7 @@ func TestCancelledRequest(t *testing.T) {
 	// The caller goes away while the commit is on its way, and its answer is lost. The log must say what is true.
 	parent, id = w.request()
 	ctx, cancel = context.WithCancel(parent)
-	w.net.onCommit.Store(loseAnswer)
+	w.net.OnCommit.Store(badnet.LoseAnswer)
 	stop := make(chan struct{})
 	go func() { // cancels at some moment around the commit
 		defer close(stop)
@@ -659,7 +824,7 @@ func TestCancelledRequest(t *testing.T) {
 		cancel()
 	}()
 	err = w.Change(ctx, w.session(alice), bigness, add("kept"))
-	w.net.onCommit.Store(letThrough)
+	w.net.OnCommit.Store(badnet.LetThrough)
 	cancel()
 	<-stop
 	if err != nil || !w.exists("kept") {
@@ -698,18 +863,18 @@ func TestCommitWithoutAnswer(t *testing.T) {
 		want    core.Kind
 		end     string
 	}{
-		{"it was committed", loseAnswer, true, "", "ok allow allowed"},
-		{"it was not committed", loseCommit, false, core.Unavailable, "failed allow unavailable"},
-		{"the network drops everything", freeze, false, core.Unavailable, "failed allow unavailable"},
-		{"the database is gone", loseAll, true, core.Internal, "failed allow outcome_unknown"},
+		{"it was committed", badnet.LoseAnswer, true, "", "ok allow allowed"},
+		{"it was not committed", badnet.LoseCommit, false, core.Unavailable, "failed allow unavailable"},
+		{"the network drops everything", badnet.Freeze, false, core.Unavailable, "failed allow unavailable"},
+		{"the database is gone", badnet.LoseAll, true, core.Internal, "failed allow outcome_unknown"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			w := setup(t)
 			ctx, id := w.request()
-			w.net.onCommit.Store(c.network)
+			w.net.OnCommit.Store(c.network)
 			err := w.Change(ctx, w.session(alice), Change{Event: "x", Action: core.AdminAccess, Resource: "x", Policy: true}, add("unheard"))
-			w.net.onCommit.Store(letThrough)
+			w.net.OnCommit.Store(badnet.LetThrough)
 			if (c.want == "") != (err == nil) || err != nil && core.Public(err).Kind != c.want {
 				t.Fatalf("%v, want %q", err, c.want)
 			}
@@ -738,7 +903,7 @@ func TestCommitRefused(t *testing.T) {
 		}
 		return nil, err
 	})
-	if core.Public(err).Kind != core.Internal || errors.Is(err, errUnknown) || time.Since(begun) > 3*time.Second {
+	if core.Public(err).Kind != core.Internal || errors.Is(err, store.ErrUnknown) || time.Since(begun) > 3*time.Second {
 		t.Errorf("%v after %v", err, time.Since(begun))
 	}
 	got, _ := w.events(id, 2)
@@ -910,38 +1075,6 @@ func TestNoConnection(t *testing.T) {
 	}
 	got, _ := w.events(id, 2)
 	same(t, "no connection", got, []string{"started allow allowed", "failed allow unavailable"})
-}
-
-func TestPassing(t *testing.T) {
-	code := func(c string) error { return fmt.Errorf("store: %w", &pgconn.PgError{Severity: "ERROR", Code: c}) }
-	for _, c := range []struct {
-		err  error
-		want bool
-	}{
-		{code("40001"), true},
-		{code("40P01"), true},
-		{code("55P03"), true},
-		{code("57014"), true},
-		{code("25P04"), true},
-		{code("57P01"), true},
-		{code("53300"), true},
-		{code("08006"), true},
-		{code("23505"), false},
-		{code("22001"), false},
-		{code("42P01"), false},
-		{code("57000"), false},
-		{&net.OpError{Op: "read", Err: syscall.ECONNRESET}, true},
-		{fmt.Errorf("x: %w", io.ErrUnexpectedEOF), true},
-		{io.EOF, true},
-		{fmt.Errorf("write: %w", net.ErrClosed), true},
-		{context.DeadlineExceeded, true},
-		{errors.New("a mistake of ours"), false},
-		{pgx.ErrNoRows, false},
-	} {
-		if got := passing(c.err); got != c.want {
-			t.Errorf("%v: %v", c.err, got)
-		}
-	}
 }
 
 // A replica that dies in the middle must not keep the others from changing the policy.

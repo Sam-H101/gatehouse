@@ -56,7 +56,8 @@ func TestDraftForm(t *testing.T) {
 		t.Errorf("a draft without its token: %s", out)
 	}
 	// The first button of a form is the one that the Enter key uses.
-	if first := out[strings.Index(out, "<button"):]; !strings.HasPrefix(first, `<button type="submit" name="do" value="close" hidden>`) {
+	form := out[strings.Index(out, "<form"):]
+	if first := form[strings.Index(form, "<button"):]; !strings.HasPrefix(first, `<button type="submit" name="do" value="close" hidden>`) {
 		t.Errorf("the Enter key does something else: %s", first)
 	}
 	out = html(t, StepButton(Step{Do: "edit-2", Text: "Edit", About: "grant 3"}))

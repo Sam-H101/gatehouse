@@ -24,6 +24,13 @@ templ ActionLink(text, path, icon string, primary bool) {
 	</a>
 }
 
+// DangerLink leads to a page that asks before something is taken away for good. It looks like the ConfirmButton for the same, which asks in a dialog.
+//
+//	@ui.DangerLink("Delete role", ui.RolePath(x.ID)+"/delete")
+templ DangerLink(text, path string) {
+	<a href={ path } class="button quiet danger">{ text }</a>
+}
+
 // PostButton is a form with nothing but a button, for a change that needs no question: enabling, dismissing, signing out elsewhere.
 //
 //	@ui.PostButton("Enable", ui.AgentPath(a.Slug)+"/enable")
@@ -62,21 +69,33 @@ templ ConfirmButton(c Confirmation) {
 	</button>
 	<dialog id={ c.id() } aria-labelledby={ c.id() + "-title" }>
 		<h2 id={ c.id() + "-title" }>{ c.Title }</h2>
-		@question(c, c.id()+"-typed") {
+		@effects(c)
+		@question(c, c.id()+"-typed", confirmButton(c)) {
 			<button type="button" class="quiet" commandfor={ c.id() } command="close">Cancel</button>
 		}
 	</dialog>
 }
 
 // ConfirmPage is the body of a page that asks the same. It is what somebody sees after typing the wrong name.
+//
+// Its handler has to look at Again. Where something has to be typed, a click alone decides nothing.
 templ ConfirmPage(c Confirmation) {
 	<h2>{ c.Title }</h2>
-	@question(c, fieldID(TypedField)) {
-		<a class="button quiet" href={ c.Cancel }>Cancel</a>
+	@effects(c)
+	if c.Type != "" {
+		@question(c, fieldID(TypedField), confirmButton(c)) {
+			<a class="button quiet" href={ c.Cancel }>Cancel</a>
+		}
+	} else {
+		@Deciding(nil) {
+			@question(c, fieldID(TypedField), DecidingButton(c.Button, c.class(), "", "")) {
+				<a class="button quiet" href={ c.Cancel }>Cancel</a>
+			}
+		}
 	}
 }
 
-templ question(c Confirmation, typed string) {
+templ effects(c Confirmation) {
 	if len(c.Effects) > 0 {
 		<ul class="effects">
 			for _, e := range c.Effects {
@@ -84,6 +103,13 @@ templ question(c Confirmation, typed string) {
 			}
 		</ul>
 	}
+}
+
+templ confirmButton(c Confirmation) {
+	<button type="submit" class={ c.class() }>{ c.Button }</button>
+}
+
+templ question(c Confirmation, typed string, submit templ.Component) {
 	<form method="post" action={ c.Action }>
 		@formToken(sceneOf(ctx).token)
 		@hidden(c.Fields)
@@ -107,14 +133,7 @@ templ question(c Confirmation, typed string) {
 			</div>
 		}
 		<div class="buttons">
-			<button
-				type="submit"
-				if !c.Mild {
-					class="danger"
-				}
-			>
-				{ c.Button }
-			</button>
+			@submit
 			{ children... }
 		</div>
 	</form>
@@ -439,6 +458,9 @@ templ Filter(f FilterBar) {
 		if f.Label != "" {
 			<div class="field search">
 				<label for={ f.List + "-q" }>{ f.Label }</label>
+				if f.Hint != "" {
+					<p class="hint" id={ f.List + "-q-hint" }>{ f.Hint }</p>
+				}
 				<div class="with-icon">
 					@Icon("search")
 					<input
@@ -454,9 +476,6 @@ templ Filter(f FilterBar) {
 						}
 					/>
 				</div>
-				if f.Hint != "" {
-					<p class="hint" id={ f.List + "-q-hint" }>{ f.Hint }</p>
-				}
 			</div>
 		}
 		{ children... }
@@ -469,6 +488,13 @@ templ Filter(f FilterBar) {
 			</span>
 		</div>
 	</form>
+}
+
+// Unlisted stands in a List when its filter has a mistake, and says which. Our script shows it in place of the rows, see UI.Retry.
+templ Unlisted(mistake string) {
+	<div data-wrong>
+		@Empty("Nothing was looked up", mistake)
+	</div>
 }
 
 // At shows a time to the minute. The browser turns it into the reader's own time zone, and without our script it is UTC and says so. none is

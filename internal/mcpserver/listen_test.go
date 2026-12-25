@@ -140,6 +140,27 @@ func TestListenTellsOnlyAboutTheOwnList(t *testing.T) {
 	}
 }
 
+// distant is a shelf that takes a while to say its version, as a busy database does.
+type distant struct{ *shelf }
+
+func (d distant) ResourcesVersion(ctx context.Context, p *core.Principal) (string, error) {
+	time.Sleep(200 * time.Millisecond)
+	return d.shelf.ResourcesVersion(ctx, p)
+}
+
+// A client that has the acknowledgement relies on hearing about every change from then on.
+func TestListenLosesNoChangeAfterTheAcknowledgement(t *testing.T) {
+	things := &shelf{}
+	things.set("alice", "code://a/b@1")
+	g := start(t, func(d *Deps) { d.Resources = distant{things} })
+	l := g.listen("tok-alice", v2026, `"resourcesListChanged":true`)
+	things.set("alice", "code://a/b@2")
+	g.changed()
+	if !l.sees("notifications/resources/list_changed", 5*time.Second) {
+		t.Error("a change right after the acknowledgement was not told")
+	}
+}
+
 func TestListenSendsOnlyWhatWasAsked(t *testing.T) {
 	things := &shelf{}
 	things.set("alice", "code://a/b@1")
@@ -249,8 +270,11 @@ func (c *counter) prompts(ctx context.Context) error   { return c.told(ctx) }
 
 // TestWatch runs the loop of a stream on a fake clock: hours pass at once.
 func TestWatch(t *testing.T) {
-	setup := func(t *testing.T) (*world, *stream, *counter, func() bool) {
+	setup := func(t *testing.T, change ...func(*world)) (*world, *stream, *counter, func() bool) {
 		w := newWorld()
+		for _, c := range change {
+			c(w)
+		}
 		s, err := New(w.deps(io.Discard))
 		if err != nil {
 			t.Fatal(err)
@@ -260,9 +284,11 @@ func TestWatch(t *testing.T) {
 		t.Cleanup(cancel)
 		done := make(chan struct{})
 		tell := &counter{}
+		want := mcp.NotificationSubscriptions{ToolsListChanged: true}
+		first := s.view(ctx, w.callers["tok-alice"], want)
 		go func() {
 			defer close(done)
-			s.watch(ctx, w.callers["tok-alice"], st, mcp.NotificationSubscriptions{ToolsListChanged: true}, tell)
+			s.watch(ctx, w.callers["tok-alice"], st, want, first, tell)
 		}()
 		return w, st, tell, func() bool {
 			select {
@@ -336,6 +362,25 @@ func TestWatch(t *testing.T) {
 			w.grants["alice"] = []string{"whoami"} // as when the hours of a grant end
 			w.mu.Unlock()
 			time.Sleep(61 * time.Second)
+			synctest.Wait()
+			if n := tell.n.Load(); n != 1 {
+				t.Errorf("told %d times", n)
+			}
+		})
+	})
+	t.Run("a stream that began while the lists could not be read is told to read them", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w, st, tell, ended := setup(t, func(w *world) { w.snapErr = core.Errorf(core.Unavailable, "too old") })
+			close(st.open)
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			if n := tell.n.Load(); n != 0 || ended() {
+				t.Fatalf("told %d times before the lists can be read, ended=%v", n, ended())
+			}
+			w.mu.Lock()
+			w.snapErr = nil
+			w.mu.Unlock()
+			time.Sleep(5 * time.Minute)
 			synctest.Wait()
 			if n := tell.n.Load(); n != 1 {
 				t.Errorf("told %d times", n)

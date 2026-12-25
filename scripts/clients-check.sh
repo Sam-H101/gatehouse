@@ -42,14 +42,14 @@ finish() {
   fi
   stack --profile '*' down --volumes --remove-orphans
   local image
-  for image in gatehouse gatehouse-clients-documents gatehouse-clients-typescript gatehouse-clients-python; do
+  for image in gatehouse gatehouse-clients-documents gatehouse-clients-typescript gatehouse-clients-python gatehouse-clients-conformance; do
     docker image rm "$image:$GATEHOUSE_VERSION" >/dev/null 2>&1 || true # one that was not built yet
   done
 }
 trap finish EXIT
 
 GO_DOCKER_ARGS="-v $CLIENTS_CHECK/bin:/out -e CGO_ENABLED=0" bash scripts/go.sh go build -o /out/ ./test/clients/golang ./test/clients/browser ./test/clients/approve
-stack build --quiet certs documents typescript python
+stack build --quiet certs documents typescript python conformance
 if ! stack up -d --wait --quiet-pull; then
   stack ps -a --format 'table {{.Service}}\t{{.Status}}'
   stack logs --tail 20
@@ -85,6 +85,13 @@ else
   failed "administrators see that it was tried" requested
 fi
 turned_away "a person can say no" deny 'access_denied' -e BROWSER_DECISION=deny
+
+# Skipped scenarios count as passed there, so this looks for both of them.
+if container conformance conformance && [ "$(grep -c '^✓ authorization-.*: [1-9][0-9]* passed, 0 failed' "$logs/conformance.log")" -eq 2 ]; then
+  ok "the authorization scenarios of the MCP conformance suite pass"
+else
+  failed "the authorization scenarios of the MCP conformance suite pass" conformance
+fi
 
 # Side by side, because each waits for more than a minute until its access token has ended.
 clients=(go typescript typescript-v1 python)

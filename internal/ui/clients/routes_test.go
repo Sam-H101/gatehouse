@@ -91,6 +91,30 @@ func TestNobodyGetsInWithoutASession(t *testing.T) {
 	}
 }
 
+// Nobody fills in a form, or answers a question, only to hear that it was not meant for them.
+func TestFormsAreForThoseWhoMaySendThem(t *testing.T) {
+	a := newApp(t)
+	v := a.visitor(t)
+	a.may = []string{string(core.AdminRead), string(core.AccountManage)}
+	forms := 0
+	for path, methods := range addresses(t, a) {
+		if !slices.Contains(methods, http.MethodPost) {
+			continue
+		}
+		forms++
+		want := http.StatusForbidden
+		if strings.HasPrefix(path, ui.ConsentsPath) { // what somebody has allowed themselves
+			want = http.StatusOK
+		}
+		if got := v.get(path); got.status != want {
+			t.Errorf("GET %s as somebody who may only look: %d", path, got.status)
+		}
+	}
+	if forms < 10 {
+		t.Errorf("only %d forms", forms)
+	}
+}
+
 // After an error or a sign-in the browser comes back to the address of a form with GET.
 func TestEveryAddressOfAFormCanBeOpened(t *testing.T) {
 	a := newApp(t)

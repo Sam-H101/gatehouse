@@ -26,10 +26,12 @@ import (
 const (
 	MaxGrants = 200
 	// MaxGrantsBytes also leaves room for a whole role in one event of the audit log, which holds 64 KiB: every change of a role is there in full.
+	// It is for the grants without spaces between their parts, see tooLarge.
 	MaxGrantsBytes = 48 << 10
 
-	maxWhere    = 16  // arguments in one grant
-	maxPatterns = 200 // for one argument
+	maxSpaced   = 256 << 10 // with the spaces
+	maxWhere    = 16        // arguments in one grant
+	maxPatterns = 200       // for one argument
 	maxNetworks = 100
 	maxRate     = 1_000_000
 	maxDaily    = 1_000_000_000
@@ -40,7 +42,7 @@ const (
 // constraint is an error, because ignoring it would allow more than was meant. Errors are *core.Error values of kind Invalid
 // for the person who edits the role. Field names the place, such as "grants/0/where/path".
 func ParseGrants(b []byte) ([]Grant, error) {
-	if len(b) > MaxGrantsBytes {
+	if tooLarge(b) {
 		return nil, invalid("grants", "the grants of a role must not be larger than %d KiB", MaxGrantsBytes>>10)
 	}
 	if jsontext.Value(b).Kind() != '[' {
@@ -66,6 +68,16 @@ func ParseGrants(b []byte) ([]Grant, error) {
 	return grants, ValidateGrants(grants)
 }
 
+// tooLarge does not count the spaces between the parts. PostgreSQL returns jsonb with a space after every comma and colon, so a role that was as
+// large as it may be when it was stored would be too large when it is read, and would give nobody anything any more.
+func tooLarge(b []byte) bool {
+	if len(b) <= MaxGrantsBytes || len(b) > maxSpaced {
+		return len(b) > MaxGrantsBytes
+	}
+	v := jsontext.Value(bytes.Clone(b))
+	return v.Compact() == nil && len(v) > MaxGrantsBytes // otherwise the decoder says what is wrong with it
+}
+
 // ValidateGrants checks grants that did not come from JSON, a form for example. Errors are like those of ParseGrants.
 func ValidateGrants(grants []Grant) error {
 	if err := checkCount(len(grants)); err != nil {
@@ -86,7 +98,8 @@ func FormatGrants(grants []Grant) ([]byte, error) {
 	if err := ValidateGrants(grants); err != nil {
 		return nil, err
 	}
-	b, err := json.Marshal(grants, json.Deterministic(true))
+	// The audit log escapes U+2028 and U+2029, and then they are twice as long. So the limit is for this form.
+	b, err := json.Marshal(grants, json.Deterministic(true), jsontext.EscapeForJS(true))
 	if err != nil {
 		return nil, err
 	}

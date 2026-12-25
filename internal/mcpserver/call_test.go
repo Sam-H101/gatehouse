@@ -35,8 +35,8 @@ func TestToolListPerCaller(t *testing.T) {
 			"tok-alice":  "api_tickets_get files_delete files_read files_write report_weekly whoami",
 			"tok-weak":   "api_tickets_get files_delete files_read files_write report_weekly whoami", // it can step up
 			"tok-bob":    "files_read whoami",
-			"tok-robot":  "whoami", // files_write is granted, but this token can never get the scope
-			"tok-search": "files_delete files_read files_write whoami",
+			"tok-robot":  "whoami",                                                                   // files_write is granted, but this token can never get the scope
+			"tok-search": "api_tickets_get files_delete files_read files_write report_weekly whoami", // there is no search
 		} {
 			r := g.send(msg(v, "tools/list", "").as(token))
 			if got := strings.Join(names(r), " "); got != want {
@@ -57,6 +57,26 @@ func TestToolListPerCaller(t *testing.T) {
 		if !strings.Contains(r.raw, `"destructiveHint":true`) || strings.Count(r.raw, `"openWorldHint"`) != 6 {
 			t.Errorf("%s: annotations are missing: %s", v, r.raw)
 		}
+	}
+}
+
+// An agent in discovery mode gets the short list only when it can search for the rest. Otherwise it would never hear of them.
+func TestDiscoveryNeedsTheSearch(t *testing.T) {
+	g := start(t, nil)
+	g.callers["tok-search"] = func() *core.Principal { p := *g.callers["tok-alice"]; p.DiscoveryMode = true; return &p }()
+	list := func(token string) string {
+		return strings.Join(names(g.send(msg(v2026, "tools/list", "").as(token))), " ")
+	}
+	g.replace(append(tools(), &catalog.Tool{Name: "tool_search", Family: catalog.System, InputSchema: schema(""), Scopes: []string{core.ScopeMCP}}))
+	if got := list("tok-search"); !strings.Contains(got, "report_weekly") {
+		t.Errorf("it may not use the search, and gets %s", got)
+	}
+	g.grant("alice", "api_tickets_get", "files_read", "report_weekly", "tool_search", "whoami")
+	if got := list("tok-search"); got != "files_read tool_search whoami" {
+		t.Errorf("with the search it gets %s", got)
+	}
+	if got := list("tok-alice"); got != "api_tickets_get files_read report_weekly tool_search whoami" {
+		t.Errorf("everybody else gets %s", got)
 	}
 }
 

@@ -25,6 +25,7 @@ func TestScreens(t *testing.T) {
 	for _, x := range []struct{ name, path string }{
 		{"people", ui.PeoplePath},
 		{"person", ui.PersonPath(bob)},
+		{"person-disabled", ui.PersonPath(carol)},
 		{"groups", ui.GroupsPath},
 		{"group", ui.GroupPath(w.groups[1].ID)},
 		{"group-of-provider", ui.GroupPath(w.groups[0].ID)},

@@ -144,14 +144,20 @@ templ triedBy(who *admin.Ref) {
 	}
 }
 
+templ consentsActions() {
+	@ui.ActionLink("Connect an assistant", ui.ConnectPath, "plus", true)
+}
+
 templ consentList(a allowed) {
 	@ui.List("consents", "Assistants") {
 		if len(a.list) == 0 && a.own {
-			@ui.Empty("You have not allowed any assistant", "When you connect one, it asks you, and appears here afterwards.")
+			@ui.Empty("You have not allowed any assistant", "When you connect one, it asks you, and appears here afterwards.") {
+				@consentsActions()
+			}
 		} else if len(a.list) == 0 {
 			@ui.Empty("No assistants", "This person has not allowed any program to act for them.")
 		} else {
-			@ui.Table("Assistants", ui.Columns("Assistant", "State", "May", "Through", "-Actions")) {
+			@ui.Table("Assistants", ui.Columns("Assistant", "State", "May", "Acts as", "-Actions")) {
 				for i := range a.list {
 					@consentRow(a, &a.list[i])
 				}
@@ -194,7 +200,7 @@ templ consentRow(a allowed, c *admin.Consent) {
 		@ui.Cell("May") {
 			{ scopeNames(c.Scopes) }
 		}
-		@ui.Cell("Through") {
+		@ui.Cell("Acts as") {
 			if c.Agent.Name == "" {
 				<span class="none">No agent</span>
 			} else if a.own {

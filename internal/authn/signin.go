@@ -59,7 +59,11 @@ type SignInOptions struct {
 	CrossSite func(http.Handler) http.Handler
 	// CatchUp waits until the policy of this replica has what a sign-in has just changed (snapshot.Holder.CatchUp). Without it, somebody who
 	// signs in for the first time can be told that they have no rights, because the policy does not know them for a moment.
-	CatchUp   func(ctx context.Context) error
+	CatchUp func(ctx context.Context) error
+	// Join puts a person into groups of the provider that have roles, within the transaction of the sign-in and under the lock of the policy. It
+	// returns those that it leaves out, because a role of theirs would refuse something to the last administrator (access.Join). Without it,
+	// people get into every group that the provider names.
+	Join      func(ctx context.Context, tx pgx.Tx, user uuid.UUID, groups []uuid.UUID, now time.Time) (left []uuid.UUID, err error)
 	SourceIP  func(*http.Request) netip.Addr
 	RequestID func(context.Context) uuid.UUID
 	ErrorPage ErrorPage
@@ -550,6 +554,9 @@ func (s *SignIn) start(ctx context.Context, r *http.Request, v *verified) (strin
 		}
 		session.UserID = user
 		if err := q.CreateSession(ctx, session); err != nil {
+			return err
+		}
+		if err := q.NoteSignIn(ctx, db.NoteSignInParams{UserID: user, At: now}); err != nil {
 			return err
 		}
 		// Last, so that hardly anything can fail after it. It only puts the events into a queue in memory. When that is full,

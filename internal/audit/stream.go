@@ -211,13 +211,12 @@ func (s *Streamer) checkpoints(ctx context.Context, b *batch, since time.Time) (
 }
 
 // waiting joins every chain w that can concern a stream with its cursor c and with the first event n that was not sent. The stream is $1, it
-// begins at $2, and a chain older than $3 seconds is old.
+// begins at $2, and a chain older than $3 seconds is old. The time of a chain has only one end here, see beginToFollow.
 const waiting = `(SELECT writer_id, started_at, started_at < clock_timestamp() - make_interval(secs => $3) AS old FROM audit.writers
 			WHERE started_at >= $2::timestamptz - interval '2 days') w
 		LEFT JOIN audit.cursors c ON c.stream = $1 AND c.writer_id = w.writer_id
 		LEFT JOIN LATERAL (SELECT e.logged_at FROM audit.events e WHERE e.writer_id = w.writer_id AND e.seq > coalesce(c.seq, 0)
-			AND e.logged_at >= w.started_at - interval '24 hours' AND e.logged_at < w.started_at + interval '48 hours'
-			AND (e.logged_at >= $2 OR w.started_at >= $2)
+			AND e.logged_at >= w.started_at - interval '24 hours' AND (e.logged_at >= $2 OR w.started_at >= $2)
 			ORDER BY e.seq, e.logged_at LIMIT 1) n ON true`
 
 // Behind is the age of the oldest event that the receiver does not have, whichever replica sends. It is zero before the first replica has
@@ -280,16 +279,16 @@ func (s *Streamer) events(ctx context.Context, b *batch, since time.Time) (more 
 // chain adds the next events of one chain. A chain commits in order, so there are no gaps to wait for. If there is one, somebody else
 // wrote into the chain, and the cursor stays in front of the gap: jumping over it would hide the real events that are still to come.
 func (s *Streamer) chain(ctx context.Context, b *batch, c cursor, since time.Time, most int) (n int, moved cursor, err error) {
-	// All events of a chain lie in the UTC day of its start, give or take the difference of two clocks.
-	from, to := c.started.Add(-24*time.Hour), c.started.Add(48*time.Hour)
+	// All events of a chain lie in the UTC day of its start, give or take the difference of two clocks. See beginToFollow for why there is no end.
+	from := c.started.Add(-24 * time.Hour)
 	// A chain that is younger than the stream belongs to it from its first event. That one may have an earlier time than the stream: it
 	// comes from the clock of a replica, and since from the clock of the database. Left out, it would look like a gap for ever.
 	if c.started.Before(since) && since.After(from) {
 		from = since
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+selected+` FROM audit.events e
-		WHERE e.writer_id = $1 AND e.seq > $2 AND e.logged_at >= $3 AND e.logged_at < $4 ORDER BY e.seq, e.logged_at LIMIT $5`,
-		c.chain, c.seq, from, to, most)
+		WHERE e.writer_id = $1 AND e.seq > $2 AND e.logged_at >= $3 ORDER BY e.seq, e.logged_at LIMIT $4`,
+		c.chain, c.seq, from, most)
 	if err != nil {
 		return 0, c, err
 	}

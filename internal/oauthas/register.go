@@ -55,7 +55,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	reg := grants.Registration{Name: in.Name, RedirectURIs: in.Redirects, Refresh: slices.Contains(in.Grants, grantRefresh)}
 	id, err := reg.ClientID()
 	if errors.Is(err, grants.ErrRedirect) {
-		refuse("invalid_redirect_uri", sentence(grants.ErrRedirect.Error()))
+		refuse("invalid_redirect_uri", sentence(err.Error()))
 		return
 	}
 	if err != nil {

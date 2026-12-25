@@ -3,5 +3,6 @@ FROM node:lts-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fe
 WORKDIR /suite
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY authorization.sh ./
 USER 1000:1000
 ENTRYPOINT ["node", "node_modules/@modelcontextprotocol/conformance/dist/index.js"]

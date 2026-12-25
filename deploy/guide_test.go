@@ -3,22 +3,19 @@ package deploy
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/tlsid"
 	"example.com/gatehouse/test/browser"
 )
 
 // TestGettingStarted goes the way of docs/getting-started.md with a real browser, from an empty installation: an agent, a role, a token, a call, its
 // place in the audit log, a refusal and the reason for it. It also looks for every button and page that the guide names.
 func TestGettingStarted(t *testing.T) {
-	if !joined(t) {
-		t.Skip("internal/app does not serve the screens of internal/ui/access yet")
-	}
 	guide := read(t, "../docs/getting-started.md")
 	from, to := strings.Index(guide, "## 3. "), strings.Index(guide, "### Without the web pages")
 	if from < 0 || to < from {
@@ -26,7 +23,14 @@ func TestGettingStarted(t *testing.T) {
 	}
 	guide = guide[from:to]
 
-	s := browser.Gateway(t, func(c *config.Config) { c.Auth.Issuers[0].Name = "Example sign-in" }) // as in deploy/compose/gatehouse.yaml
+	dir := t.TempDir()
+	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{"gateway"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	s := browser.Gateway(t, func(c *config.Config) { // as in deploy/compose/gatehouse.yaml, without the profile "tools"
+		c.Auth.Issuers[0].Name = "Example sign-in"
+		c.Internal.CertDir, c.Internal.ExecutorAddr, c.Internal.DatanodeAddr = dir+"/gateway", "127.0.0.1:1", "127.0.0.1:1"
+	})
 	b := s.Tab()
 	var seen strings.Builder
 	look := func() { seen.WriteString(strings.Join(strings.Fields(b.Text()), " ") + "\n") }
@@ -36,6 +40,15 @@ func TestGettingStarted(t *testing.T) {
 	look()
 	b.SignIn("alice")
 	b.See("Dashboard")
+	// The guide explains the warnings of the first dashboard, all of them, and there is nothing worse.
+	for _, title := range browser.Get[[]string](b, `[...document.querySelectorAll("main .notice .title")].map((e) => e.textContent)`) {
+		if !strings.Contains(guide, "| *"+title+"* |") && title != "The figures are not up to date" {
+			t.Errorf("the first dashboard says %q, and the guide does not", title)
+		}
+	}
+	if n := browser.Get[int](b, `document.querySelectorAll("main .notice.bad").length`); n != 0 {
+		t.Errorf("the first dashboard has %d errors", n)
+	}
 
 	follow("Agents")
 	b.In("#agents").Follow("New agent")
@@ -65,7 +78,14 @@ func TestGettingStarted(t *testing.T) {
 	}
 
 	follow("Audit log")
-	b.Eval(`document.querySelector("#events tbody tr td:nth-child(2) code")?.closest("tr").querySelector("a").click()`)
+	for range 20 { // calls that only read are written a moment later, and nobody who reads the guide is this fast
+		if browser.Get[bool](b, `!!document.querySelector("#events tbody tr td:nth-child(2) code")`) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+		b.Reload()
+	}
+	b.Eval(`document.querySelector("#events tbody tr td:nth-child(2) code").closest("tr").querySelector("a").click()`)
 	b.See("Everything that belongs to it", "My assistant", "Done")
 
 	follow("Who has which role")
@@ -83,6 +103,7 @@ func TestGettingStarted(t *testing.T) {
 		t.Fatalf("without the role, the request of the guide gets %s", text)
 	}
 
+	time.Sleep(time.Second) // as above
 	follow("Audit log")
 	b.See("Denied", "None of the agent's roles allows it.")
 	look()
@@ -120,21 +141,6 @@ func TestGettingStarted(t *testing.T) {
 			t.Errorf("the guide names %q, and no page has it", m[1])
 		}
 	}
-}
-
-// joined reports whether the program has the screens.
-func joined(t *testing.T) bool {
-	t.Helper()
-	files, err := os.ReadDir("../internal/app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		if strings.HasSuffix(f.Name(), ".go") && strings.Contains(read(t, "../internal/app/"+f.Name()), `"example.com/gatehouse/internal/ui/access"`) {
-			return true
-		}
-	}
-	return false
 }
 
 // request makes a script out of the command of the guide, with the same headers and the same body.

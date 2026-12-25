@@ -42,8 +42,8 @@ templ peopleList(q admin.Listing, page admin.Page[admin.User], pages ui.Paging) 
 	}
 }
 
-// The time comes from the sessions, and those are deleted some time after they end.
-const longAgo = "Not for a while"
+// Everybody here has signed in. For somebody who did so before Gatehouse kept the time, nobody knows when.
+const longAgo = "Not known"
 
 templ personActions(x personPage) {
 	if ui.May(ctx, core.AdminAccess) {

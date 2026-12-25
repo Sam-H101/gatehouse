@@ -111,6 +111,7 @@ func TestRegistrationRefusals(t *testing.T) {
 		"no redirect":         {`{"client_name":"x"}`, "invalid_client_metadata"},
 		"plain http":          {`{"redirect_uris":["http://app.example.com/"]}`, "invalid_redirect_uri"},
 		"script":              {`{"redirect_uris":["javascript:alert(1)"]}`, "invalid_redirect_uri"},
+		"never approved":      {`{"redirect_uris":["https://app.example.com/?code=x"]}`, "invalid_redirect_uri"},
 		"other grant types":   {`{"redirect_uris":["https://app.example.com/"],"grant_types":["client_credentials"]}`, "invalid_client_metadata"},
 		"other answers":       {`{"redirect_uris":["https://app.example.com/"],"response_types":["token"]}`, "invalid_client_metadata"},
 		"too long":            {`{"redirect_uris":["https://app.example.com/"],"x":"` + strings.Repeat("x", maxRegistration) + `"}`, "invalid_client_metadata"},

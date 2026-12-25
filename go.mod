@@ -3,8 +3,10 @@ module example.com/gatehouse
 go 1.27.5
 
 require (
+	authelia.com/provider/jose v0.2.1
 	authelia.com/provider/oauth2 v0.4.8
 	github.com/a-h/templ v0.3.1118
+	github.com/chromedp/cdproto v0.161.4
 	github.com/chromedp/chromedp v0.24.8
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/getkin/kin-openapi v0.154.0
@@ -35,11 +37,9 @@ require (
 )
 
 require (
-	authelia.com/provider/jose v0.2.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/chromedp/cdproto v0.161.4 // indirect
 	github.com/dgraph-io/ristretto/v2 v2.4.2 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect

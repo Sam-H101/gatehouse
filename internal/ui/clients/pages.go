@@ -3,9 +3,13 @@ package clients
 import (
 	"cmp"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
+
+	"github.com/a-h/templ"
 
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/catalog"
@@ -23,8 +27,7 @@ type pages struct{ *Screens }
 
 var _ oauthas.Pages = pages{}
 
-// show answers without the navigation: another program has sent the person here, and the page asks one thing. ui.View.Bare keeps the headers,
-// among them the policy that lets the form of the consent page lead to that program.
+// show answers without the navigation: another program has sent the person here, and the page asks one thing.
 func (s pages) show(w http.ResponseWriter, r *http.Request, v ui.View) {
 	v.Bare = true
 	if err := s.ui.Show(w, r, v); err != nil {
@@ -92,6 +95,20 @@ func rank(t tool) int {
 		return 0
 	}
 	return 1
+}
+
+func (s pages) ShowReturn(w http.ResponseWriter, r *http.Request, b oauthas.Return) {
+	s.show(w, r, ui.View{Title: "Back to the assistant", Body: returnPage(b)})
+}
+
+// redirectTo is a link to a redirect address, which can have the scheme of an app. templ knows the usual ones only. A scheme with a name in it is
+// what the authorization server accepts as well (grants.Addresses), and none of these runs anything in the browser, as javascript: does.
+func redirectTo(address string) templ.SafeURL {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" && !strings.Contains(u.Scheme, ".") {
+		return "/"
+	}
+	return templ.SafeURL(address)
 }
 
 func (s pages) ShowBlocked(w http.ResponseWriter, r *http.Request, b oauthas.Blocked) {

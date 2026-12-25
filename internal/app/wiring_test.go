@@ -90,6 +90,26 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1", datanode_addr: "127.0.0.1
 	}
 }
 
+// The MCP endpoint can be moved, but not to where something else is. The configuration has a list of these places, and a new page can be missing there.
+func TestMCPPathCannotHideAnything(t *testing.T) {
+	a := launch(t, gatewayConfig(t, testdb.New(t).App, ""), quiet)
+	seen := map[string]bool{"": true, "{$}": true, "mcp": true, ".well-known": true} // the last one is no path of the form that the setting allows
+	for _, r := range a.Routes() {
+		path := r.Pattern[strings.Index(r.Pattern, "/")+1:]
+		first, _, _ := strings.Cut(path, "/")
+		if seen[first] {
+			continue
+		}
+		seen[first] = true
+		if _, err := config.Load("", []string{"GATEHOUSE_MCP_PATH=/" + first}); err == nil || !strings.Contains(err.Error(), "mcp.path") {
+			t.Errorf("mcp.path can be /%s, where %s is", first, r.Pattern)
+		}
+	}
+	if len(seen) < 20 {
+		t.Errorf("only %d places were looked at", len(seen))
+	}
+}
+
 // Without the authorization server there is nothing of it: no address, no part that runs, and the notice about protected resources does not
 // lead clients to it.
 func TestWithoutAuthorizationServer(t *testing.T) {

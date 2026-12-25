@@ -27,7 +27,8 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 3. **Validate**: arguments against the input schema. Defaults are filled in and `Target` puts paths into their one accepted spelling.
 4. **Authorize**: person, agent, constraints, scopes, and for stored code its declared capabilities.
 5. **Admit**: rate, concurrency and daily limits, all together. Over a limit is an error with a retry time, never a queue.
-6. **Confirm**: if the grant demands it and no approved record exists, a pending record is made and the call ends.
+6. **Confirm**: if the grant demands it and no approved record exists, a pending record is made and the call ends. After a "no", the same call is
+   refused without a new question until the time of the old one is over.
 7. **Audit**: a changing call writes a `started` event and waits until it is committed. If that fails, the call does not run.
 8. **Run** with a deadline.
 9. **Filter**: size limit, secret scan, output schema.
@@ -54,22 +55,33 @@ user id without it is denied, and so is an id that the snapshot does not know. N
 **Administration.** Everything outside of tool calls goes through `admin.Guard`: it asks the policy, demands a sign-in that is at most
 `auth.fresh_sign_in` old for whatever could hand over the installation, writes the audit event, runs the change in a transaction and writes
 the outcome. The web interface and the REST API call the same methods and decide nothing. Three rules hold on top of the permission: nobody
-gives away more than they have, a role of a project stays in that project, and the last administrator stays. An API token that acts for a person
+gives away more than they have, a role of a project stays in that project, and the last administrator stays. The last one also counts at a sign-in: `app` gives
+`authn` the function `access.Join`, which leaves a group of the provider out when joining it would take the last administrator's rights. An API token that acts for a person
 is made by that person and by nobody else. Tokens reach the administration only with the scope `admin`, which the authorization server does not
 know. Changes of the policy take turns in the whole installation and read the rights of the caller again inside of the transaction, because the
-snapshot can be seconds old. An event is written before the change and one after it, so a change that was interrupted shows as well.
+snapshot can be seconds old. An event is written before the change and one after it, so a change that was interrupted shows as well. A change that is
+refused is one event, with about a kilobyte of the request at most. Reading is none, except in the audit log itself, so somebody who may not even open a form leaves only a line in the log of requests.
+
+**Two people edit the same thing.** Roles, groups, agents, projects and clients have a `revision` that goes up with every change. An edit names the one
+that it started from, and is refused when there is a newer one. Nobody takes back somebody else's change without having seen it.
+
+**The first moment.** A change is in the database before the snapshots have it. So after a change, `admin.Guard` waits until its own replica has it, for two
+seconds at most. A request of a person whom the snapshot does not know yet, right after their first sign-in, waits in the same way.
 
 **Fresh sign-in.** `authn` keeps for every session when the person last proved to the provider who they are, from `auth_time` in the ID token. A
 change that gives something away compares that time with `auth.fresh_sign_in`. When it is too old, the answer has the kind `needs_sign_in`, the
 page keeps what was entered in the browser tab, and the person comes back to it from the provider. What only takes rights away never asks, so
-that a stolen session can always be stopped. API tokens are not asked: their scopes, networks and expiry limit them instead.
+that a stolen session can always be stopped: a change says so with `Routine`. Disabling and deleting an agent are such changes. Deleting groups,
+roles and projects is not: a deleted role can have refused something. API tokens are not asked: their scopes, networks and expiry limit them instead.
 
 **The authorization server** (`oauthas`) lives in the gateway, under the public address, which has to be `https`. It decides nothing about a
 person or an agent by itself: at the authorization endpoint, at the consent form and at every token request it asks the snapshot and the
 database whether the client is approved, which agent it is linked to, and whether the person is active. The documents of clients are fetched only
-for approved clients and through the guarded client. All of its state is in PostgreSQL, so any replica can answer any step. `mcpserver` and
-`authn` check its tokens with another library than the one that makes them. With `oauth.enabled: false` its routes do not exist, and the resource
-metadata names only the servers of `auth.external`.
+for approved clients and through the guarded client. Token requests work in a limited number of places, so that they leave connections to the
+database for everybody else, and one that waits for the host of its client gives its place back meanwhile. When the database or the snapshot
+cannot be asked, the answer is 503 with `temporarily_unavailable`, because clients take every other error for the end of their sign-in. All of
+its state is in PostgreSQL, so any replica can answer any step. `mcpserver` and `authn` check its tokens with another library than the one that
+makes them. With `oauth.enabled: false` its routes do not exist, and the resource metadata names only the servers of `auth.external`.
 
 **Credentials.** API tokens and OAuth grants have their own feed (`ops.feed`), so revoking one is fast and does not rebuild the policy.
 Sessions are looked up in the database for each request of the UI.
@@ -79,7 +91,7 @@ saw". Use the numbered feed. Never hold a transaction open while calling somethi
 
 **Database.** The gateway signs in as `gatehouse_app`, which cannot change or delete audit events, change the schema or skip a trigger.
 Session-level features (LISTEN, session locks) use a direct connection, never the pool. Scheduled jobs take a transaction-level
-advisory lock.
+advisory lock. Every connection turns the JIT compiler of PostgreSQL off: our statements are short, and compiling one took longer than all of its work.
 
 **Audit log.** Whoever owns the database can remove the end of the log together with its newest checkpoints, and nothing inside the
 database shows it. So every signed checkpoint that covers new events also leaves the database (the log output at the level `info`, and the
@@ -98,13 +110,17 @@ loopback, link-local and other special ranges unless the object names them, and 
 
 **Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
 caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it.
-The web pages and the REST API share `limits.requests_per_minute` for each person or agent, and the API has 10 places for the requests that one
-caller has running. The authorization server limits sources and clients, and takes only a part of the database connections.
+The web pages and the REST API share `limits.requests_per_minute` for each person or agent, and `authn.AtOnce`: 10 places for the requests that one
+caller has running. A page waits a moment for its place, because a browser opens many tabs at once; the API refuses at once. The authorization
+server limits sources and clients, and takes only a part of the database connections. So do the readers of the audit log (`audit.Gate`): a search over
+a long time can take seconds, and every call of a tool needs a connection.
 
 **Goroutines** that a package starts end when the context given to its `Run` ends, recover from panics where the work comes from outside,
 and are waited for at shutdown. Queues are bounded.
 
-**Time** comes from an injected clock wherever something expires, so tests never sleep for an expiry.
+**Time** comes from an injected clock wherever something expires, so tests never sleep for an expiry. Between replicas the clocks differ. An access
+token that another replica signed may come from a minute ahead, and its end is strict. Each heartbeat compares the clock with the one of the
+database, and the log has a warning above one second.
 
 ## Names
 
@@ -150,8 +166,8 @@ Imports go downwards only.
 | `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `config`, `snapshot`, `store`, `telemetry` |
 | `admin/access`, `admin/ops`, `admin/clients` | Its implementations: people, roles, tokens and the simulator; audit log, decisions and system; OAuth clients and consents | `admin`, all of the above |
 | `api` | REST over `admin`, and the OpenAPI document made from the same table of operations. `api/openapi.json` in the repository is a copy that a test compares | `admin`, `approvals`, `audit`, `authn`, `authz`, `config`, `httpx` |
-| `ui` | Layout, components, static files, error pages, the start page and the page for confirmations, which needs no right to administer | `admin`, `approvals`, `audit`, `authn`, `authz`, `httpx`, `snapshot` |
-| `ui/access`, `ui/ops`, `ui/clients` | The screens: people to tokens, simulator and matrix; dashboard, audit log, approvals, tools, system and account; clients, requests, consents and the pages of the authorization server | `ui`, `admin`, `oauthas` |
+| `ui` | Layout, components, static files, error pages and the page before the sign-in | `admin`, `authn`, `httpx` |
+| `ui/access`, `ui/ops`, `ui/clients` | The screens: people to tokens, simulator and matrix; dashboard, audit log, approvals, tools, system and account; clients, requests, consents and the pages of the authorization server. The page where a person confirms a call is in `ui/ops` and needs no right to administer | `ui`, `admin`, the types that they show, `oauthas` (only `ui/clients`) |
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 
@@ -175,12 +191,12 @@ takes over. Each turn has a deadline and removes a limited number of rows:
 
 | Job | Does |
 |---|---|
-| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth codes and tokens, and replicas that are gone |
+| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth codes and tokens, and replicas that are gone. Every 5 to 60 minutes, depending on the kind |
 | Authorization server | Once an hour, removes grants that ended long enough ago for every replica to have forgotten them, with all that was issued for them, and requests for clients that nobody has made for 90 days |
 | Figures | Counts new audit events for the dashboard, so that showing it never reads the log |
 | Audit | Makes partitions, signs checkpoints, and seals the days that the retention command below has closed |
 | Keys | Rotates the keys that Gatehouse makes |
-| Heartbeat | Every replica reports itself every 5 s. After 15 s of silence the others share the limits without it |
+| Heartbeat | Every replica reports itself every 5 s, and compares its clock with the one of the database. After 15 s of silence the others share the limits without it |
 | Retention of the audit log | **No replica does this one.** The operator has to run `gatehouse audit retention` once a day |
 
 The clean-up jobs of a replica run one after the other: each holds one connection to the database and needs a second one, and two of them at
@@ -191,7 +207,8 @@ over, waits until a gateway has sealed them, writes them to files, and drops tho
 ever closed, sealed or dropped, and the database keeps growing. The metric `gatehouse_audit_unsealed_days` shows that: above 2, the command
 does not run.
 
-**Stop**, in this order:
+**Stop** begins with the first SIGTERM or SIGINT. Further SIGTERMs change nothing, because Docker Compose and others send more than one. A SIGINT after
+that ends the process at once, for somebody at a terminal who does not want to wait. The order is:
 
 1. `/readyz` says no, and `shutdown_delay` gives load balancers time to notice. New requests are still served.
 2. Listen streams end, no new ones are accepted, and running calls get the rest of `shutdown_grace`. Calls that still run then are cancelled
@@ -215,6 +232,7 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 | visitor | Works without a session and does more with one |
 | proof | The request carries its own proof, a bearer token or a provider's signature, and a session counts for nothing |
 | person | Needs a session. The handler then decides about this person |
+| caller | Needs a session or an API token with the scope `admin`. The service layer then decides about this caller |
 
 | Path | Who | Notes |
 |---|---|---|
@@ -236,5 +254,7 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 ## Security headers
 
 Every page has `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self';
-font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. Only the consent page and sign-out name one more target in
-`form-action`, the origin of the client's redirect address or of the provider, because browsers apply it to the redirect after a form post.
+font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. Only sign-out names one more target in `form-action`, the
+origin of the provider, because browsers apply it to the redirect after a form post. The consent page does not name the client: browsers
+apply the rule to the redirects of the client's own site as well, which nobody here knows. Its form is answered with a page that sends the
+browser on with a `Refresh` header.

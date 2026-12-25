@@ -36,9 +36,9 @@ func (q *Queries) AgentBySlug(ctx context.Context, slug string) (AgentBySlugRow,
 	return i, err
 }
 
-const beat = `-- name: Beat :exec
+const beat = `-- name: Beat :one
 INSERT INTO ops.replicas (boot_id, name, version) VALUES ($1, $2, $3)
-ON CONFLICT (boot_id) DO UPDATE SET seen_at = now()
+ON CONFLICT (boot_id) DO UPDATE SET seen_at = now() RETURNING clock_timestamp()::timestamptz AS now
 `
 
 type BeatParams struct {
@@ -47,9 +47,12 @@ type BeatParams struct {
 	Version string
 }
 
-func (q *Queries) Beat(ctx context.Context, arg BeatParams) error {
-	_, err := q.db.Exec(ctx, beat, arg.BootID, arg.Name, arg.Version)
-	return err
+// Returns the clock of the database.
+func (q *Queries) Beat(ctx context.Context, arg BeatParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, beat, arg.BootID, arg.Name, arg.Version)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
 }
 
 const bindAgent = `-- name: BindAgent :execrows

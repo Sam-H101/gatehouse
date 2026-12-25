@@ -342,6 +342,45 @@ func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindS
 	return i, err
 }
 
+const forgetLeftOut = `-- name: ForgetLeftOut :exec
+DELETE FROM iam.left_out l USING iam.groups g WHERE g.id = l.group_id AND g.issuer = $1::text AND l.user_id = $2
+`
+
+type ForgetLeftOutParams struct {
+	Issuer string
+	UserID uuid.UUID
+}
+
+// What the sign-in before left out. This one finds out anew.
+func (q *Queries) ForgetLeftOut(ctx context.Context, arg ForgetLeftOutParams) error {
+	_, err := q.db.Exec(ctx, forgetLeftOut, arg.Issuer, arg.UserID)
+	return err
+}
+
+const formerToken = `-- name: FormerToken :one
+SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens WHERE secret_hash = $1::bytea
+`
+
+type FormerTokenRow struct {
+	ID      uuid.UUID
+	AgentID uuid.UUID
+	UserID  *uuid.UUID
+	Revoked bool
+}
+
+// An API token that works no longer, to say which one somebody still uses.
+func (q *Queries) FormerToken(ctx context.Context, hash []byte) (FormerTokenRow, error) {
+	row := q.db.QueryRow(ctx, formerToken, hash)
+	var i FormerTokenRow
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.UserID,
+		&i.Revoked,
+	)
+	return i, err
+}
+
 const groupsByClaim = `-- name: GroupsByClaim :many
 SELECT id, claim_value::text AS claim_value FROM iam.groups
 WHERE issuer = $1::text AND claim_value = ANY($2::text[])
@@ -377,6 +416,43 @@ func (q *Queries) GroupsByClaim(ctx context.Context, arg GroupsByClaimParams) ([
 	return items, nil
 }
 
+const groupsToJoin = `-- name: GroupsToJoin :many
+SELECT g.id, EXISTS (SELECT FROM policy.bindings b WHERE b.group_id = g.id) AS has_role FROM iam.groups g
+WHERE g.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT FROM iam.memberships m WHERE m.group_id = g.id AND m.user_id = $2::uuid)
+ORDER BY g.id
+`
+
+type GroupsToJoinParams struct {
+	Groups []uuid.UUID
+	UserID uuid.UUID
+}
+
+type GroupsToJoinRow struct {
+	ID      uuid.UUID
+	HasRole bool
+}
+
+// Those of some groups in which the person is not yet.
+func (q *Queries) GroupsToJoin(ctx context.Context, arg GroupsToJoinParams) ([]GroupsToJoinRow, error) {
+	rows, err := q.db.Query(ctx, groupsToJoin, arg.Groups, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GroupsToJoinRow{}
+	for rows.Next() {
+		var i GroupsToJoinRow
+		if err := rows.Scan(&i.ID, &i.HasRole); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const joinGroups = `-- name: JoinGroups :execrows
 INSERT INTO iam.memberships (group_id, user_id) SELECT unnest($1::uuid[]), $2::uuid ON CONFLICT DO NOTHING
 `
@@ -392,6 +468,28 @@ func (q *Queries) JoinGroups(ctx context.Context, arg JoinGroupsParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const joinsRole = `-- name: JoinsRole :one
+SELECT EXISTS (SELECT FROM iam.groups g
+  WHERE g.issuer = $1::text AND g.claim_value = ANY($2::text[])
+    AND EXISTS (SELECT FROM policy.bindings b WHERE b.group_id = g.id)
+    AND NOT EXISTS (SELECT FROM iam.memberships m JOIN iam.identities i ON i.user_id = m.user_id
+      WHERE m.group_id = g.id AND i.issuer = $1::text AND i.subject = $3::text))
+`
+
+type JoinsRoleParams struct {
+	Issuer  string
+	Claims  []string
+	Subject string
+}
+
+// Whether a sign-in puts somebody into a group that has a role. They may be unknown yet, and so may be the groups.
+func (q *Queries) JoinsRole(ctx context.Context, arg JoinsRoleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, joinsRole, arg.Issuer, arg.Claims, arg.Subject)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const leaveGroups = `-- name: LeaveGroups :execrows
@@ -476,6 +574,32 @@ type LockPersonParams struct {
 // Two first sign-ins of one person at the same moment must not create two users.
 func (q *Queries) LockPerson(ctx context.Context, arg LockPersonParams) error {
 	_, err := q.db.Exec(ctx, lockPerson, arg.Issuer, arg.Subject)
+	return err
+}
+
+const lockPolicy = `-- name: LockPolicy :exec
+SELECT pg_advisory_xact_lock(hashtextextended('gatehouse.policy', 0))
+`
+
+// The lock of admin.Change.Policy.
+func (q *Queries) LockPolicy(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPolicy)
+	return err
+}
+
+const noteSignIn = `-- name: NoteSignIn :exec
+INSERT INTO iam.last_sign_ins (user_id, at) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET at = excluded.at WHERE last_sign_ins.at < excluded.at
+`
+
+type NoteSignInParams struct {
+	UserID uuid.UUID
+	At     time.Time
+}
+
+// Sessions are deleted, and this stays.
+func (q *Queries) NoteSignIn(ctx context.Context, arg NoteSignInParams) error {
+	_, err := q.db.Exec(ctx, noteSignIn, arg.UserID, arg.At)
 	return err
 }
 

@@ -15,6 +15,7 @@ import (
 // These go through the forms as an administrator does, in the browser. What each handler does with a form is tested without one.
 
 func TestScreensAddAService(t *testing.T) {
+	t.Parallel()
 	a := newApp(t)
 	tab := open(t, a)
 	tab.Open("/clients")
@@ -27,7 +28,7 @@ func TestScreensAddAService(t *testing.T) {
 	tab.See("Public keys")
 	tab.Expect(400)
 	tab.Follow("Add client")
-	tab.See("Check what you entered", "Name: this is needed.", "Agent: this is needed.", "Enter the public keys, or the address where they are.")
+	tab.See("Check what you entered", "Name: this is needed.", "Acts as the agent: this is needed.", "Enter the public keys, or the address where they are.")
 	tab.Focused("div")
 	tab.Screens("clients-faults")
 	tab.Walk()
@@ -36,7 +37,7 @@ func TestScreensAddAService(t *testing.T) {
 	tab.Fill("Acts as the agent", "night")
 	tab.In("[role=listbox]").Click("Nightly report")
 	tab.Click("With a secret")
-	tab.Miss("Public keys")
+	tab.In("form.form").Miss("Public keys")
 	tab.Follow("Add client")
 	secret := "ghs_" + strings.Repeat("Zm9v", 11)
 	tab.See("The client was added", "Enter these values in Nightly export.", "client-0123456789abcdefghijklmnop", endpoint)
@@ -62,6 +63,7 @@ func TestScreensAddAService(t *testing.T) {
 }
 
 func TestScreensEditWithLosses(t *testing.T) {
+	t.Parallel()
 	a := newApp(t)
 	c := fill(t, a)["Team portal"]
 	tab := open(t, a)
@@ -85,6 +87,7 @@ func TestScreensEditWithLosses(t *testing.T) {
 }
 
 func TestScreensQuestions(t *testing.T) {
+	t.Parallel()
 	a := newApp(t)
 	c := fill(t, a)
 	fillRequests(t, a)
@@ -113,6 +116,7 @@ func TestScreensQuestions(t *testing.T) {
 
 // The same without scripts: every question is a page of its own, and an agent is found by what is typed.
 func TestScreensWithoutScripts(t *testing.T) {
+	t.Parallel()
 	a := newApp(t)
 	c := fill(t, a)
 	fillRequests(t, a)
@@ -136,11 +140,12 @@ func TestScreensWithoutScripts(t *testing.T) {
 	tab.See("Public keys")
 	tab.Open(ui.ClientPath(c["Desk Assistant"].ID) + "/block")
 	tab.See("Block Desk Assistant?")
-	tab.Follow("Block client")
+	tab.Decide("Block client")
 	tab.See("The client Desk Assistant is blocked.")
 }
 
 func TestScreensOnAPhone(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, func(o *clients.Options) { o.BuiltIn = false })
 	c := fill(t, a)
 	tab := open(t, a)
@@ -158,6 +163,7 @@ func TestScreensOnAPhone(t *testing.T) {
 }
 
 func TestScreensSearch(t *testing.T) {
+	t.Parallel()
 	a := newApp(t)
 	fill(t, a)
 	for i := range 60 {

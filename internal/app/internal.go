@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
+	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/tlsid"
 )
@@ -105,19 +106,20 @@ type peer struct {
 	mu    sync.Mutex
 	since time.Time // of the last change; zero: nobody has asked it yet
 	good  bool
+	seen  bool // it has answered at least once
 }
 
-// state is what the last look at the peer found, for the notices to administrators.
-func (p *peer) state() (known, up bool, since time.Time) {
+// state is what the last look at the peer found, for the notices to administrators. known is false before the first look.
+func (p *peer) state() (state adminops.Peer, known bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return !p.since.IsZero(), p.good, p.since
+	return adminops.Peer{Role: p.role, Up: p.good, Seen: p.seen, Since: p.since}, !p.since.IsZero()
 }
 
 func (p *peer) found(up bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.good, p.since = up, time.Now()
+	p.good, p.seen, p.since = up, p.seen || up, time.Now()
 }
 
 // peers makes the connections of the gateway. They connect by themselves, now and after every failure, so a role that is away does

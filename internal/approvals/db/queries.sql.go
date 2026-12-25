@@ -109,6 +109,46 @@ func (q *Queries) Decide(ctx context.Context, arg DecideParams) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const findDenied = `-- name: FindDenied :one
+SELECT a.expires_at, a.comment FROM tools.approvals a
+WHERE a.status = 'denied' AND a.expires_at > $1::timestamptz AND a.kind = $2::text AND a.tool = $3::text
+  AND a.arguments_sha = $4::bytea
+  AND a.user_id IS NOT DISTINCT FROM $5::uuid
+  AND a.agent_id IS NOT DISTINCT FROM $6::uuid
+  AND a.project_id IS NOT DISTINCT FROM $7::uuid
+ORDER BY a.expires_at DESC LIMIT 1
+`
+
+type FindDeniedParams struct {
+	Now       time.Time
+	Kind      string
+	Tool      string
+	Digest    []byte
+	UserID    *uuid.UUID
+	AgentID   *uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type FindDeniedRow struct {
+	ExpiresAt time.Time
+	Comment   *string
+}
+
+func (q *Queries) FindDenied(ctx context.Context, arg FindDeniedParams) (FindDeniedRow, error) {
+	row := q.db.QueryRow(ctx, findDenied,
+		arg.Now,
+		arg.Kind,
+		arg.Tool,
+		arg.Digest,
+		arg.UserID,
+		arg.AgentID,
+		arg.ProjectID,
+	)
+	var i FindDeniedRow
+	err := row.Scan(&i.ExpiresAt, &i.Comment)
+	return i, err
+}
+
 const findPending = `-- name: FindPending :one
 SELECT a.id FROM tools.approvals a
 WHERE a.status = 'pending' AND a.expires_at > $1::timestamptz AND a.kind = $2::text AND a.tool = $3::text
@@ -145,7 +185,7 @@ func (q *Queries) FindPending(ctx context.Context, arg FindPendingParams) (uuid.
 }
 
 const get = `-- name: Get :one
-SELECT id, kind, status, project_id, user_id, agent_id, tool, arguments, created_at, expires_at, decided_at, decided_by, comment, used_at
+SELECT id, kind, status, project_id, user_id, agent_id, client_id, tool, arguments, created_at, expires_at, decided_at, decided_by, comment, used_at
 FROM tools.approvals WHERE id = $1
 `
 
@@ -156,6 +196,7 @@ type GetRow struct {
 	ProjectID *uuid.UUID
 	UserID    *uuid.UUID
 	AgentID   *uuid.UUID
+	ClientID  *string
 	Tool      string
 	Arguments []byte
 	CreatedAt time.Time
@@ -176,6 +217,7 @@ func (q *Queries) Get(ctx context.Context, id uuid.UUID) (GetRow, error) {
 		&i.ProjectID,
 		&i.UserID,
 		&i.AgentID,
+		&i.ClientID,
 		&i.Tool,
 		&i.Arguments,
 		&i.CreatedAt,
@@ -189,9 +231,9 @@ func (q *Queries) Get(ctx context.Context, id uuid.UUID) (GetRow, error) {
 }
 
 const insert = `-- name: Insert :one
-INSERT INTO tools.approvals (kind, project_id, user_id, agent_id, tool, arguments, arguments_sha, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, ($6::text)::json, $7,
-        $8::timestamptz, $9)
+INSERT INTO tools.approvals (kind, project_id, user_id, agent_id, client_id, tool, arguments, arguments_sha, created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, ($7::text)::json, $8,
+        $9::timestamptz, $10)
 RETURNING id
 `
 
@@ -200,6 +242,7 @@ type InsertParams struct {
 	ProjectID *uuid.UUID
 	UserID    *uuid.UUID
 	AgentID   *uuid.UUID
+	ClientID  *string
 	Tool      string
 	Arguments string
 	Digest    []byte
@@ -213,6 +256,7 @@ func (q *Queries) Insert(ctx context.Context, arg InsertParams) (uuid.UUID, erro
 		arg.ProjectID,
 		arg.UserID,
 		arg.AgentID,
+		arg.ClientID,
 		arg.Tool,
 		arg.Arguments,
 		arg.Digest,
@@ -225,7 +269,7 @@ func (q *Queries) Insert(ctx context.Context, arg InsertParams) (uuid.UUID, erro
 }
 
 const list = `-- name: List :many
-SELECT id, kind, status, project_id, user_id, agent_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
+SELECT id, kind, status, project_id, user_id, agent_id, client_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
 FROM tools.approvals
 WHERE ($1::text IS NULL OR kind = $1::text)
   AND ($2::uuid IS NULL OR user_id = $2::uuid)
@@ -253,6 +297,7 @@ type ListRow struct {
 	ProjectID *uuid.UUID
 	UserID    *uuid.UUID
 	AgentID   *uuid.UUID
+	ClientID  *string
 	Tool      string
 	CreatedAt time.Time
 	ExpiresAt time.Time
@@ -287,6 +332,7 @@ func (q *Queries) List(ctx context.Context, arg ListParams) ([]ListRow, error) {
 			&i.ProjectID,
 			&i.UserID,
 			&i.AgentID,
+			&i.ClientID,
 			&i.Tool,
 			&i.CreatedAt,
 			&i.ExpiresAt,
@@ -315,7 +361,7 @@ func (q *Queries) LockCaller(ctx context.Context, caller string) error {
 }
 
 const look = `-- name: Look :one
-SELECT status, expires_at FROM tools.approvals
+SELECT status, expires_at, comment FROM tools.approvals
 WHERE id = $1 AND user_id IS NOT DISTINCT FROM $2::uuid AND agent_id IS NOT DISTINCT FROM $3::uuid
 `
 
@@ -328,12 +374,13 @@ type LookParams struct {
 type LookRow struct {
 	Status    string
 	ExpiresAt time.Time
+	Comment   *string
 }
 
 func (q *Queries) Look(ctx context.Context, arg LookParams) (LookRow, error) {
 	row := q.db.QueryRow(ctx, look, arg.ID, arg.UserID, arg.AgentID)
 	var i LookRow
-	err := row.Scan(&i.Status, &i.ExpiresAt)
+	err := row.Scan(&i.Status, &i.ExpiresAt, &i.Comment)
 	return i, err
 }
 
@@ -354,16 +401,18 @@ func (q *Queries) Poll(ctx context.Context, id uuid.UUID) (PollRow, error) {
 }
 
 const queue = `-- name: Queue :many
-SELECT id, kind, status, project_id, user_id, agent_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
+SELECT id, kind, status, project_id, user_id, agent_id, client_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
 FROM tools.approvals
 WHERE (kind = 'confirm' AND $1::bool AND user_id = $2::uuid
       AND ($3::uuid IS NULL OR agent_id = $3::uuid)
     OR kind = 'approval' AND $4::bool
       AND (user_id IS DISTINCT FROM $2::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM $3::uuid)
-      AND ($5::bool AND (project_id IS NULL OR project_id <> ALL($6::uuid[])) OR project_id = ANY($7::uuid[])))
-  AND (NOT $8::bool OR status = 'pending' AND expires_at > $9::timestamptz)
-  AND ($10::uuid IS NULL OR id < $10::uuid)
-ORDER BY id DESC LIMIT $11
+      AND ($5::bool AND (project_id IS NULL OR project_id <> ALL($6::uuid[])) OR project_id = ANY($7::uuid[]))
+    OR kind = 'approval' AND $8::bool AND user_id IS NOT DISTINCT FROM $2::uuid
+      AND ($2::uuid IS NOT NULL AND $3::uuid IS NULL OR agent_id = $3::uuid))
+  AND (NOT $9::bool OR status = 'pending' AND expires_at > $10::timestamptz)
+  AND ($11::uuid IS NULL OR id < $11::uuid)
+ORDER BY id DESC LIMIT $12
 `
 
 type QueueParams struct {
@@ -374,6 +423,7 @@ type QueueParams struct {
 	EveryProject bool
 	Except       []uuid.UUID
 	Projects     []uuid.UUID
+	Asked        bool
 	Waiting      bool
 	Now          time.Time
 	Before       *uuid.UUID
@@ -387,6 +437,7 @@ type QueueRow struct {
 	ProjectID *uuid.UUID
 	UserID    *uuid.UUID
 	AgentID   *uuid.UUID
+	ClientID  *string
 	Tool      string
 	CreatedAt time.Time
 	ExpiresAt time.Time
@@ -396,7 +447,8 @@ type QueueRow struct {
 	UsedAt    *time.Time
 }
 
-// What somebody can decide: confirmations of their own calls, and calls of others that need an approval.
+// What somebody can decide: confirmations of their own calls, and calls of others that need an approval. And with asked, their own calls that
+// somebody else has to approve.
 func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error) {
 	rows, err := q.db.Query(ctx, queue,
 		arg.Confirms,
@@ -406,6 +458,7 @@ func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error
 		arg.EveryProject,
 		arg.Except,
 		arg.Projects,
+		arg.Asked,
 		arg.Waiting,
 		arg.Now,
 		arg.Before,
@@ -425,6 +478,7 @@ func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error
 			&i.ProjectID,
 			&i.UserID,
 			&i.AgentID,
+			&i.ClientID,
 			&i.Tool,
 			&i.CreatedAt,
 			&i.ExpiresAt,

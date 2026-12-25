@@ -10,11 +10,12 @@ FROM oauth.clients WHERE issuer = '' AND client_id = @client_id;
 SELECT c.name, (c.status = 'approved')::boolean AS approved, c.scopes,
   a.id AS agent_id, a.name AS agent_name, (a.status = 'active')::boolean AS agent_active, a.headless,
   coalesce(u.status = 'active', false)::boolean AS person_active, coalesce(u.display_name, '')::text AS person_name,
-  s.scopes AS consented, s.redirects_hash, g.used_at AS grant_used_at
+  s.scopes AS consented, s.redirects_hash, coalesce(s.lasting, false)::boolean AS lasting, g.used_at AS grant_used_at, g.scopes AS grant_scopes
 FROM oauth.clients c
 JOIN iam.agents a ON a.id = c.agent_id
 LEFT JOIN iam.users u ON u.id = sqlc.narg('user_id')::uuid
-LEFT JOIN oauth.consents s ON s.user_id = u.id AND s.client_id = c.client_id AND s.resource = @resource
+-- What the person allowed the client as another agent, or when nobody noted as which, is no consent for this one.
+LEFT JOIN oauth.consents s ON s.user_id = u.id AND s.client_id = c.client_id AND s.resource = @resource AND s.agent_id = c.agent_id
 LEFT JOIN oauth.grants g ON g.id = sqlc.narg('grant_id')::text
 WHERE c.issuer = '' AND c.client_id = @client_id;
 
@@ -38,16 +39,17 @@ RETURNING query, expires_at;
 
 -- name: KeepConsent :execrows
 -- The lock makes this wait for an administrator who is just changing the client: what the person has agreed to is this agent. New redirect
--- addresses start from nothing, because they can lead to somebody else.
+-- addresses start from nothing, because they can lead to somebody else, and so does another agent. Whether the client stays connected is what the
+-- last page said.
 WITH c AS (
-  SELECT client_id FROM oauth.clients
-  WHERE issuer = '' AND client_id = @client_id::text AND status = 'approved' AND agent_id = @agent_id FOR SHARE)
-INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, granted_at)
-SELECT @user_id::uuid, c.client_id, @resource::text, @scopes::text[], @redirects_hash::bytea, @now::timestamptz FROM c
+  SELECT k.client_id, k.agent_id FROM oauth.clients k
+  WHERE k.issuer = '' AND k.client_id = @client_id::text AND k.status = 'approved' AND k.agent_id = @agent_id::uuid FOR SHARE)
+INSERT INTO oauth.consents (user_id, client_id, resource, agent_id, scopes, lasting, redirects_hash, granted_at)
+SELECT @user_id::uuid, c.client_id, @resource::text, c.agent_id, @scopes::text[], @lasting::boolean, @redirects_hash::bytea, @now::timestamptz FROM c
 ON CONFLICT (user_id, client_id, resource) DO UPDATE SET
-  scopes = CASE WHEN consents.redirects_hash = EXCLUDED.redirects_hash
+  scopes = CASE WHEN consents.redirects_hash = EXCLUDED.redirects_hash AND consents.agent_id = EXCLUDED.agent_id
     THEN ARRAY(SELECT DISTINCT s FROM unnest(consents.scopes || EXCLUDED.scopes) s ORDER BY s) ELSE EXCLUDED.scopes END,
-  redirects_hash = EXCLUDED.redirects_hash, granted_at = EXCLUDED.granted_at;
+  agent_id = EXCLUDED.agent_id, lasting = EXCLUDED.lasting, redirects_hash = EXCLUDED.redirects_hash, granted_at = EXCLUDED.granted_at;
 
 -- name: CreateCode :exec
 WITH g AS (
@@ -70,14 +72,23 @@ UPDATE oauth.codes SET pkce = @pkce WHERE signature = @signature;
 -- name: Challenge :one
 SELECT pkce FROM oauth.codes WHERE signature = @signature AND pkce IS NOT NULL;
 
--- name: CreateAgentGrant :exec
-INSERT INTO oauth.grants (id, client_id, scopes, created_at, used_at) VALUES (@id, @client_id, @scopes, @now, @now);
+-- name: CreateAgentGrant :execrows
+-- Only while the client still is what it was when it proved who it is. An administrator who takes something away from it, or replaces its secret,
+-- ends its grants in the same transaction, and would miss one that comes a moment later. The lock makes one of the two wait for the other.
+WITH c AS (
+  SELECT k.client_id FROM oauth.clients k
+  WHERE k.issuer = '' AND k.client_id = @client_id::text AND k.status = 'approved' AND k.agent_id = @agent_id::uuid AND k.scopes @> @scopes::text[]
+    AND (k.kind = 'metadata' OR 'client_credentials' = ANY (k.grant_types)) AND k.secret_hash IS NOT DISTINCT FROM sqlc.narg('secret_hash')::text
+    AND k.jwks::text IS NOT DISTINCT FROM sqlc.narg('jwks')::text AND k.jwks_uri IS NOT DISTINCT FROM sqlc.narg('jwks_uri')::text FOR SHARE)
+INSERT INTO oauth.grants (id, client_id, scopes, created_at, used_at)
+SELECT @id::text, c.client_id, @scopes::text[], @now::timestamptz, @now::timestamptz FROM c;
 
 -- name: UseGrant :execrows
 UPDATE oauth.grants SET used_at = @now WHERE id = @id AND revoked_at IS NULL;
 
 -- name: GrantOwner :one
-SELECT client_id, user_id FROM oauth.grants WHERE id = @id;
+SELECT g.client_id, g.user_id, coalesce(c.name, '')::text AS client_name
+FROM oauth.grants g LEFT JOIN oauth.clients c ON c.client_id = g.client_id AND c.issuer = '' WHERE g.id = @id;
 
 -- name: CreateAccessToken :exec
 INSERT INTO oauth.access_tokens (signature, grant_id, request, expires_at) VALUES (@signature, @grant_id, @request, @expires_at);

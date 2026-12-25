@@ -2,6 +2,7 @@ package ops
 
 import (
 	"net/http"
+	"net/url"
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
@@ -10,26 +11,49 @@ import (
 	"example.com/gatehouse/internal/ui"
 )
 
-// queuePage is the size of a page of the queue.
-const queuePage = 50
+const (
+	queuePage = 50 // calls on a page of the queue
+	askedPage = 20 // of the person that wait for others
+)
+
+// callQueue is the page with the calls.
+type callQueue struct {
+	Items   []admin.Waiting
+	All     bool // also those that are decided
+	Further bool // not the first page
+	Pages   ui.Paging
+	// Asked are the calls of the person that somebody else has to approve. Among all calls they are in Items.
+	Asked     []admin.Waiting
+	MoreAsked bool
+}
 
 func (s *Screens) queue(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	all := r.URL.Query().Get("show") == "all"
-	f := approvals.Filter{Waiting: !all, Limit: queuePage}
+	v := callQueue{All: r.URL.Query().Get("show") == "all"}
+	f := approvals.Filter{Waiting: !v.All, Limit: queuePage}
+	if v.All {
+		f.Which = approvals.Both
+	}
 	if after := ui.Listing(r).After; after != "" {
 		id, err := uuid.Parse(after)
 		if err != nil {
 			return core.Errorf(core.Invalid, "this page does not exist; begin with the first one")
 		}
-		f.Before = id
+		f.Before, v.Further = id, true
 	}
 	list, err := s.o.Decisions.Queue(r.Context(), p, f)
 	if err != nil {
 		return err
 	}
+	v.Items, v.Pages = list.Items, ui.Pages(r, list.Next)
+	if !v.All && !v.Further {
+		asked, err := s.o.Decisions.Queue(r.Context(), p, approvals.Filter{Which: approvals.Asked, Waiting: true, Limit: askedPage})
+		if err != nil {
+			return err
+		}
+		v.Asked, v.MoreAsked = asked.Items, asked.Next != ""
+	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Approvals", Lead: "Calls of assistants that a person has to allow first: your own, and those of others that you may approve.",
-		Body: queueList(p, list.Items, all, f.Before != (uuid.UUID{}), ui.Pages(r, list.Next)),
+		Title: "Approvals", Lead: "Calls of assistants that a person has to allow first: your own, and those of others that you may approve.", Body: queueList(p, &v),
 	})
 }
 
@@ -41,11 +65,15 @@ type call struct {
 	Own       bool        // it is made for the person who looks at it
 	CanDecide bool
 	ByMe      bool
+	Address   string // of its page, for an approver; empty when nobody else has to decide
 }
 
 func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting, comment string) (ui.View, error) {
 	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, ByMe: x.DecidedBy == p.UserID}
 	c.CanDecide = x.Status == approvals.Pending && c.Own == (x.Mode == core.ConfirmUser)
+	if forOthers(p, x) {
+		c.Address = s.address(ui.ConfirmPath(x.ID))
+	}
 	t, err := s.o.System.Tool(r.Context(), p, x.Tool)
 	switch {
 	case err == nil:
@@ -58,6 +86,20 @@ func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting,
 		title = "Approve a call"
 	}
 	return ui.View{Title: title, Crumbs: []ui.Link{{Text: "Approvals", Path: ui.ApprovalsPath}}, In: ui.ApprovalsPath, Body: callPage(&c, comment)}, nil
+}
+
+// forOthers says that a call of the person waits for somebody else.
+func forOthers(p *core.Principal, x *admin.Waiting) bool {
+	return x.Status == approvals.Pending && x.Mode == core.ConfirmApproval && x.User == p.UserID
+}
+
+// address is a page as somebody else can open it.
+func (s *Screens) address(path string) string {
+	u, err := url.Parse(s.o.Endpoint) // the installation has no path of its own
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: path}).String()
 }
 
 // confirm shows one call that waits, or waited, for a decision. Assistants send people here.
@@ -88,7 +130,18 @@ func (s *Screens) decide(w http.ResponseWriter, r *http.Request, p *core.Princip
 		Comment  string `form:"comment"`
 	}
 	d := approvals.Decision{}
-	if err = ui.Decode(r, &in); err == nil {
+	if err = ui.Decode(r, &in); err == nil && ui.Again(r) {
+		x, err := s.o.Decisions.Waiting(r.Context(), p, id)
+		if err != nil {
+			return err
+		}
+		v, err := s.callView(r, p, x, in.Comment)
+		if err != nil {
+			return err
+		}
+		return s.ui.Show(w, r, v)
+	}
+	if err == nil {
 		d.Comment = in.Comment
 		switch in.Decision {
 		case "approve":
@@ -143,13 +196,13 @@ func (c *call) state() string {
 		case c.CanDecide:
 			return "This call waits for your decision."
 		case c.Own:
-			return "This call waits for somebody else: you cannot approve a call that is made for you."
+			return "This call waits for somebody else: you cannot approve a call that is made for you. Send the link below to somebody who may."
 		}
 		return "This call waits for a decision."
 	case approvals.Approved:
 		return "This call was allowed. The assistant can make it now, once."
 	case approvals.Denied:
-		return "This call was denied."
+		return "This call was denied. The assistant is told so when it makes the call again."
 	case approvals.Used:
 		return "This call was allowed, and the assistant has made it."
 	case approvals.Withdrawn:
@@ -158,13 +211,8 @@ func (c *call) state() string {
 	return "It is too late for a decision about this call. The assistant can ask again."
 }
 
-// assistant is the name of an agent for a page. The agent can be gone.
-func assistant(name string) string {
-	if name == "" {
-		return "an assistant that is gone"
-	}
-	return ui.Visible(name)
-}
+// actor is the agent as which an assistant made a call. It can be gone.
+func actor(x *admin.Waiting) string { return named(x.AgentName, "an agent that is gone") }
 
 // owner says for whom a call is made.
 func owner(p *core.Principal, x *admin.Waiting) string {

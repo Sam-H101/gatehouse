@@ -3,8 +3,10 @@ package ops
 import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/ui"
 	"net/netip"
+	"slices"
 )
 
 templ accountPage(o *own) {
@@ -38,7 +40,7 @@ templ accountPage(o *own) {
 
 // rights are the roles of somebody and what follows from them.
 templ rights(o *own) {
-	@ui.Section("What your assistants can use", "An assistant can use a tool only if its own roles allow that as well.") {
+	@ui.Section("What your assistants can use", "An assistant acts as an agent, and can use a tool only if the roles of the agent allow that as well.") {
 		if len(o.Me.Tools) == 0 {
 			<p>None of your roles gives you a tool. Ask an administrator for the role that you need, and tell them your e-mail address and what you want to do.</p>
 		} else {
@@ -91,13 +93,7 @@ templ rights(o *own) {
 		@ui.Section("What you can do here yourself", "") {
 			<ul class="effects">
 				for _, d := range list {
-					<li>
-						if d.Path != "" {
-							<a href={ d.Path }>{ d.Text }</a>
-						} else {
-							{ d.Text }
-						}
-					</li>
+					<li><a href={ d.Path }>{ d.Text }</a></li>
 				}
 			</ul>
 		}
@@ -169,16 +165,16 @@ templ tokensPage(page admin.Page[admin.Token], ended bool, pages ui.Paging) {
 		if len(page.Items) == 0 {
 			if ended {
 				@ui.Empty("No tokens", "You have never made an API token.") {
-					@ui.ActionLink("Create the first token", newTokenPath, "plus", true)
+					@ui.ActionLink("Create the first token", ui.MyNewTokenPath, "plus", true)
 				}
 			} else {
 				@ui.Empty("No tokens that work", "An assistant that opens a browser for the sign-in does not need one. Make a token for a program that cannot do that.") {
-					@ui.ActionLink("Create a token", newTokenPath, "plus", true)
+					@ui.ActionLink("Create a token", ui.MyNewTokenPath, "plus", true)
 					@ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false)
 				}
 			}
 		} else {
-			@ui.Table("API tokens", ui.Columns("Name", "State", "Assistant", "May", "Last used", "-Actions")) {
+			@ui.Table("API tokens", ui.Columns("Name", "State", "Acts as", "May", "Last used", "-Actions")) {
 				for _, t := range page.Items {
 					@tokenRow(&t)
 				}
@@ -212,8 +208,15 @@ templ tokenRow(t *admin.Token) {
 					@ui.At(t.RevokedAt, "")
 				}
 			</span>
+			if idle(t) {
+				<span class="note">
+					@ui.Badge(ui.Warn, "No tools")
+				</span>
+			} else if t.Tools != nil {
+				<span class="note">{ "for " + count(int64(*t.Tools), "tool", "tools") }</span>
+			}
 		}
-		@ui.Cell("Assistant") {
+		@ui.Cell("Acts as") {
 			<bdi>{ ui.Visible(t.Agent.Name) }</bdi>
 		}
 		@ui.Cell("May") {
@@ -261,17 +264,50 @@ func networksText(networks []netip.Prefix) string {
 	return text
 }
 
-templ newTokenPage(f *tokenForm, agents []admin.Ref, scopes []string) {
+// idle says that a token works and can do nothing. One for the administration has no use for tools.
+func idle(t *admin.Token) bool {
+	return t.Tools != nil && *t.Tools == 0 && !slices.Contains(t.Scopes, core.ScopeAdmin)
+}
+
+// useless says that no assistant can do anything for the person.
+func useless(agents []admin.MyAgent) bool {
+	return !slices.ContainsFunc(agents, func(a admin.MyAgent) bool { return a.Tools > 0 })
+}
+
+templ uselessNotice() {
+	@ui.Notice(ui.Warn, "A token would be of no use yet") {
+		<p>
+			No assistant can do anything for you at the moment: a tool needs a role of yours and a role of the agent that the assistant acts as.
+			if ui.May(ctx, core.AdminAccess) {
+				<a href={ ui.NewPath("binding") }>Give the role</a> that is missing.
+			} else {
+				Ask an administrator which of the two is missing.
+			}
+		</p>
+	}
+}
+
+templ newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives []ui.Option) {
 	if len(agents) == 0 {
-		@ui.Empty("There is no assistant to make a token for", "A token belongs to an assistant that is known here as an agent. Ask an administrator to create one.") {
-			@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
+		if ui.May(ctx, core.AdminAccess) {
+			@ui.Empty("There is no agent yet", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Create one first, and give it a role.") {
+				@ui.ActionLink("Create an agent", ui.NewPath("agent"), "plus", true)
+				@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
+			}
+		} else {
+			@ui.Empty("There is no agent to make a token for", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Ask an administrator to create one.") {
+				@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
+			}
 		}
 	} else {
-		@ui.Form(newTokenPath, "Create token", ui.MyTokensPath) {
+		if useless(agents) {
+			@uselessNotice()
+		}
+		@ui.Form(ui.MyNewTokenPath, "Create token", ui.MyTokensPath) {
 			@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "So that you recognise it later: where it is used, such as “build server”.", Value: f.Name, Required: true, Max: 100})
-			@ui.SelectField(ui.Field{Name: "agent", Label: "Assistant", Hint: "Whoever uses the token has the rights of this assistant, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents))
+			@ui.SelectField(ui.Field{Name: "agent", Label: "Acts as", Hint: "The agent whose rights the program gets, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents))
 			@ui.ChecksField(ui.Field{Name: "scopes", Label: "It may", Hint: "Choose only what it needs. Your roles can allow less than this.", Required: true}, ui.ScopeOptions(scopes, f.Scopes))
-			@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: f.Life, Required: true}, f.lives())
+			@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: f.Life, Required: true}, lives)
 			@ui.Opened() {
 				@ui.TimeField(ui.Field{Name: "expires_at", Label: "It ends on"}, f.Expires)
 			}
@@ -280,23 +316,28 @@ templ newTokenPage(f *tokenForm, agents []admin.Ref, scopes []string) {
 	}
 }
 
-func agentOptions(agents []admin.Ref) []ui.Option {
+func agentOptions(agents []admin.MyAgent) []ui.Option {
 	var out []ui.Option
 	if len(agents) > 1 {
-		out = append(out, ui.Option{Text: "Choose an assistant"})
+		out = append(out, ui.Option{Text: "Choose an agent"})
 	}
 	for _, a := range agents {
 		text := ui.Visible(a.Name)
 		if a.Slug != "" && a.Slug != a.Name {
 			text += " (" + ui.Visible(a.Slug) + ")"
 		}
+		if a.Tools == 0 {
+			text += ": can do nothing for you at the moment"
+		} else {
+			text += ": " + count(int64(a.Tools), "tool", "tools")
+		}
 		out = append(out, ui.Option{Value: a.ID.String(), Text: text})
 	}
 	return out
 }
 
-// chosen is the assistant that the form begins with. When there is only one, nobody has to choose.
-func chosen(f *tokenForm, agents []admin.Ref) string {
+// chosen is the agent that the form begins with. When there is only one, nobody has to choose.
+func chosen(f *tokenForm, agents []admin.MyAgent) string {
 	if len(agents) == 1 {
 		return agents[0].ID.String()
 	}
@@ -310,31 +351,47 @@ func chosen(f *tokenForm, agents []admin.Ref) string {
 
 templ createdPage(t *admin.CreatedToken, list []guide) {
 	@ui.Secret("API token “"+ui.Visible(t.Name)+"”", t.Text, ui.MyTokensPath)
+	if idle(&t.Token) {
+		@ui.Notice(ui.Warn, "This token can do nothing at the moment") {
+			<p>
+				A tool needs a role of yours, a role of the agent <bdi>{ ui.Visible(t.Agent.Name) }</bdi> and the right scope of the token, and no tool has all three.
+				If a role is missing, ask an administrator for it. The token then works as it is.
+			</p>
+		}
+	}
 	@ui.Facts() {
-		@ui.Fact("Assistant") {
+		if t.Tools != nil && *t.Tools > 0 {
+			@ui.Fact("At the moment") {
+				{ count(int64(*t.Tools), "tool", "tools") }
+			}
+		}
+		@ui.Fact("Acts as") {
 			<bdi>{ ui.Visible(t.Agent.Name) }</bdi>
 		}
 		@ui.Fact("Works until") {
 			@ui.At(t.ExpiresAt, "")
 		}
 	}
-	@guidesSection(list)
+	@ui.Section("Configuration of your program", tokenAdvice) {
+		@programs(list)
+	}
 }
 
-templ guidesSection(list []guide) {
-	@ui.Section("Configuration of your program", "Put the token into the environment variable "+tokenVariable+", or into the secret store of the program. It is not part of these texts, so you can share them.") {
-		for _, g := range list {
-			@ui.Fold(g.Client, false) {
-				<p>
-					@inWords(g.How)
-				</p>
-				@ui.Code(g.Place, g.Text)
-			}
+const tokenAdvice = "Put the token into the environment variable " + tokenVariable + ", or into the secret store of the program. It is not part of these texts, so you can share them."
+
+// programs are the texts for one kind of connection. They stand where that kind is explained, because the other kind needs others.
+templ programs(list []guide) {
+	for _, g := range list {
+		@ui.Fold(g.Client, false) {
+			<p>
+				@inWords(g.How)
+			</p>
+			@ui.Code(g.Place, g.Text)
 		}
 	}
 }
 
-templ connectPage(endpoint string, oauth bool, list []guide) {
+templ connectPage(endpoint string, oauth bool, agents []admin.MyAgent) {
 	@ui.Tabs("My account", accountTabs(ui.ConnectPath))
 	@ui.Facts() {
 		@ui.Fact("Address of Gatehouse for assistants") {
@@ -348,7 +405,8 @@ templ connectPage(endpoint string, oauth bool, list []guide) {
 		@ui.Section("With a sign-in in the browser", "The better way for an assistant on your own computer or phone.") {
 			@ui.Guide() {
 				@ui.GuideStep(false, "Add the address to your assistant") {
-					<p>Look for “MCP server”, “connector” or “integration” in its settings. It needs nothing but the address above.</p>
+					<p>It needs nothing but the address above. Look for “MCP server”, “connector” or “integration” in its settings, or open your program here:</p>
+					@programs(signInGuides(endpoint))
 				}
 				@ui.GuideStep(false, "Decide what it may do") {
 					<p>The assistant opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href={ ui.ConsentsPath }>My assistants</a>.</p>
@@ -356,16 +414,30 @@ templ connectPage(endpoint string, oauth bool, list []guide) {
 				@ui.GuideStep(false, "If the page says that the program is not known") {
 					<p>An administrator has to approve each kind of program once. They already see that you tried, so tell them that you want to use it.</p>
 				}
+				@ui.GuideStep(false, "If the program asks for a client ID") {
+					<p>
+						if ui.May(ctx, core.AdminClients) {
+							Most programs do not. For one that does, make the ID under <a href={ ui.ClientsPath }>Clients</a>: choose “Add client”, then “Needs an ID”.
+						} else {
+							Most programs do not. For one that does, ask an administrator: they add it under “Clients” as a program that “Needs an ID”, and send you the ID to enter.
+						}
+						If the program shows a redirect address, it belongs into that form.
+					</p>
+				}
 			}
 		}
 	}
 	@ui.Section("With an API token", "For programs that cannot open a browser, such as a script or a build server.") {
+		if useless(agents) {
+			@uselessNotice()
+		}
 		<p>Create a token first. You see its text only once.</p>
 		<div class="buttons">
-			@ui.ActionLink("New token", newTokenPath, "plus", !oauth)
+			@ui.ActionLink("New token", ui.MyNewTokenPath, "plus", !oauth)
 		</div>
+		<p>{ tokenAdvice }</p>
+		@programs(guides(endpoint))
 	}
-	@guidesSection(list)
 	@ui.Section("Check that it works", "") {
 		<p>Ask the assistant who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href={ ui.AccountPath }>what your assistants can use</a>.</p>
 	}

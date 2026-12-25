@@ -6,11 +6,13 @@ package ops
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -52,6 +54,7 @@ type Keys interface {
 type Peer struct {
 	Role  string
 	Up    bool
+	Seen  bool      // it has answered at least once since this replica started
 	Since time.Time // when Up last changed
 }
 
@@ -66,12 +69,13 @@ type Options struct {
 	Peers  func() []Peer   // nil: there are none. It must answer from memory
 }
 
-// Service implements admin.AuditLog, admin.AuditFollower, admin.AuditProgress, admin.Decisions and admin.System.
+// Service implements admin.AuditLog, admin.AuditFollower, admin.AuditReach, admin.AuditProgress, admin.Decisions and admin.System.
 type Service struct {
 	o         Options
 	guard     *admin.Guard
 	q         *db.Queries
 	inspector *audit.Inspector
+	gate      *audit.Gate // for everybody who reads the log
 	notes     notes
 	overview  cached[*overview]
 }
@@ -79,6 +83,7 @@ type Service struct {
 var (
 	_ admin.AuditLog      = (*Service)(nil)
 	_ admin.AuditFollower = (*Service)(nil)
+	_ admin.AuditReach    = (*Service)(nil)
 	_ admin.AuditProgress = (*Service)(nil)
 	_ admin.Decisions     = (*Service)(nil)
 	_ admin.System        = (*Service)(nil)
@@ -90,7 +95,9 @@ func New(o Options) (*Service, error) {
 	if o.Guard == nil || o.Guard.Pool == nil || o.Guard.Snapshots == nil || o.Guard.Audit == nil || o.Config == nil || o.Approvals == nil || o.Keys == nil {
 		return nil, errors.New("ops: a part is missing")
 	}
-	return &Service{o: o, guard: o.Guard, q: db.New(o.Guard.Pool), inspector: audit.NewInspector(o.Guard.Pool, o.Keys)}, nil
+	return &Service{
+		o: o, guard: o.Guard, q: db.New(o.Guard.Pool), inspector: audit.NewInspector(o.Guard.Pool, o.Keys), gate: audit.NewGate(o.Guard.Pool.Config().MaxConns),
+	}, nil
 }
 
 func (s *Service) now() time.Time {
@@ -150,6 +157,19 @@ func (s *Service) reach(p *core.Principal, action core.Action, resource string) 
 	return r, nil
 }
 
+// leftOut names the projects that are missing in what looks like everything.
+func (r *reach) leftOut() []admin.Ref {
+	out := make([]admin.Ref, 0, len(r.except))
+	for _, id := range r.except {
+		x := r.snap.Projects[id]
+		out = append(out, admin.Ref{ID: id, Slug: x.Slug, Name: named(id, x.Name)})
+	}
+	slices.SortFunc(out, func(a, b admin.Ref) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), bytes.Compare(a.ID[:], b.ID[:]))
+	})
+	return out
+}
+
 // names says what ids mean today. Somebody who was deleted has only the id left.
 func names(snap *snapshot.Snapshot) audit.Names {
 	return func(user, agent uuid.UUID) (string, string) {
@@ -200,13 +220,24 @@ func (s *Service) logged(ctx context.Context, p *core.Principal, a about, do fun
 		e.Detail = inJSON(a.detail, outcome)
 	}
 	if err != nil {
-		if e.Reason = string(core.Public(err).Kind); a.refused {
+		if e.Reason = reason(ctx, err); a.refused {
 			e.Status, e.Decision = audit.Refused, audit.Deny
 		}
 		return err
 	}
 	e.Status, e.Reason = audit.OK, ""
 	return nil
+}
+
+// reason is the word for the audit log when something did not end well.
+func reason(ctx context.Context, err error) string {
+	switch {
+	case errors.Is(err, errReceiver):
+		return "receiver_gone"
+	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+		return "cancelled"
+	}
+	return string(core.Public(err).Kind)
 }
 
 // inJSON puts what was asked and what came of it into one document. Both are made here, of texts, ids and numbers.

@@ -288,6 +288,16 @@ func TestUser(t *testing.T) {
 	if got := names(u.Bindings, func(b admin.Binding) string { return string(b.Kind) + ":" + b.Role.Name }); got != "group:files user:member" {
 		t.Errorf("the bindings are %q", got)
 	}
+	// The time stays when the sessions are gone, and somebody without one is not said to have never been here.
+	w.exec(`DELETE FROM iam.sessions`)
+	if u, err := w.User(t.Context(), w.as(erin), bob); err != nil || !u.LastSignIn.IsZero() {
+		t.Errorf("nobody knows when: %+v, %v", u, err)
+	}
+	at := w.Now().Add(-50 * 24 * time.Hour)
+	w.exec(`INSERT INTO iam.last_sign_ins (user_id, at) VALUES ($1, $2)`, bob, at)
+	if u, err := w.User(t.Context(), w.as(erin), bob); err != nil || !u.LastSignIn.Equal(at) || u.Sessions != 0 {
+		t.Errorf("after the end of the sessions: %+v, %v", u, err)
+	}
 	if _, err := w.User(t.Context(), w.as(erin), id(0x99)); !core.Is(err, core.NotFound) {
 		t.Errorf("%v", err)
 	}

@@ -17,11 +17,13 @@ type proxy struct {
 
 	mu    sync.Mutex
 	pipes []*pipe
+	ended bool // the test is over: a connection that was just being accepted must not outlive it
 }
 
 type pipe struct {
 	client, server net.Conn
 	dead           atomic.Bool // frozen for ever
+	gone           atomic.Bool // closed by cut
 }
 
 func newProxy(t testing.TB, to string) *proxy {
@@ -43,19 +45,33 @@ func newProxy(t testing.TB, to string) *proxy {
 				continue
 			}
 			c := &pipe{client: client, server: server}
-			p.mu.Lock()
-			p.pipes = append(p.pipes, c)
-			p.mu.Unlock()
+			if !p.hold(c) {
+				return
+			}
 			wg.Go(func() { p.copy(c, c.server, c.client, false) })
 			wg.Go(func() { p.copy(c, c.client, c.server, true) })
 		}
 	})
 	t.Cleanup(func() {
 		l.Close()
+		p.mu.Lock()
+		p.ended = true
+		p.mu.Unlock()
 		p.cut()
 		wg.Wait()
 	})
 	return p
+}
+
+func (p *proxy) hold(c *pipe) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ended {
+		c.close()
+		return false
+	}
+	p.pipes = append(p.pipes, c)
+	return true
 }
 
 func (p *proxy) copy(c *pipe, dst, src net.Conn, answer bool) {
@@ -64,13 +80,10 @@ func (p *proxy) copy(c *pipe, dst, src net.Conn, answer bool) {
 	for {
 		n, err := src.Read(buf)
 		for err == nil && (p.frozen.Load() || c.dead.Load()) {
-			time.Sleep(2 * time.Millisecond)
-			p.mu.Lock()
-			gone := p.pipes == nil
-			p.mu.Unlock()
-			if gone {
+			if c.gone.Load() {
 				return
 			}
+			time.Sleep(2 * time.Millisecond)
 		}
 		if answer {
 			time.Sleep(time.Duration(p.delay.Load()))
@@ -91,10 +104,15 @@ func (p *proxy) cut() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, c := range p.pipes {
-		c.client.Close()
-		c.server.Close()
+		c.close()
 	}
 	p.pipes = nil
+}
+
+func (c *pipe) close() {
+	c.gone.Store(true)
+	c.client.Close()
+	c.server.Close()
 }
 
 // strand freezes the connections of now for ever, as a server that lost its power does. New ones work.

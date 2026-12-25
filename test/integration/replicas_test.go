@@ -25,12 +25,7 @@ import (
 // What an administrator takes away is gone on every replica within a second.
 func TestRevocationReachesEveryReplica(t *testing.T) {
 	in := install(t, "")
-	two := []*replica{in.start("a"), in.start("b")}
-	for _, r := range two {
-		eventually(t, "both replicas know each other", 10*time.Second, func() bool {
-			return strings.Contains(do(t, http.DefaultClient, http.MethodGet, "http://"+r.admin+"/metrics", nil, "").body, "\ngatehouse_replicas 2\n")
-		})
-	}
+	two := in.both()
 	alice := in.person("Alice", "administrator")
 	for _, c := range []struct {
 		name   string
@@ -245,6 +240,67 @@ func TestKilledReplicaLosesNothing(t *testing.T) {
 	}
 	if unknown.Load() > 2*callers {
 		t.Errorf("%d calls have an unknown end, more than were running", unknown.Load())
+	}
+}
+
+// Docker Compose asks a gateway that it replaces to stop twice. The second time must not end it any earlier: a call runs, and the audit log waits for
+// what becomes of it. Only a person at a keyboard, who presses Ctrl-C once more, gets that.
+func TestAskedTwiceToStop(t *testing.T) {
+	in := install(t, "")
+	tok := in.token(app.TokenRequest{Agent: "writer", Headless: true, Roles: []string{"administrator"}}).Text
+	for _, c := range []struct {
+		name   string
+		second syscall.Signal
+		clean  bool
+	}{
+		{"a program", syscall.SIGTERM, true},
+		{"a person", syscall.SIGINT, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := in.spawn()
+			hc := in.httpClient(func() string { return p.addr })
+			defer hc.CloseIdleConnections()
+			cs, err := connect(t.Context(), hc, tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer := make(chan error, 1)
+			go func() {
+				res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "ledger_add", Arguments: map[string]any{"item": c.name, "wait_ms": 2000}})
+				if err == nil && res.IsError {
+					err = errors.New(text(res))
+				}
+				answer <- err
+			}()
+			events := func(status string) int {
+				return one[int](in, `SELECT count(*) FROM audit.events WHERE status = $1 AND request_id IN (SELECT request_id FROM audit.events
+					WHERE tool = 'ledger_add' AND status = 'started' AND detail::jsonb #>> '{args,item}' = $2)`, status, c.name)
+			}
+			eventually(t, "the call runs", 5*time.Second, func() bool { return events("started") == 1 })
+			for _, s := range []syscall.Signal{syscall.SIGTERM, c.second} {
+				if err := p.cmd.Process.Signal(s); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the process has heard it", 5*time.Second, func() bool { return strings.Contains(p.stderr.String(), "shutting down") })
+			}
+			err = <-answer
+			ended := p.cmd.Wait()
+			if !c.clean {
+				if err == nil || ended == nil {
+					t.Errorf("the process went on: %v, %v", err, ended)
+				}
+				return
+			}
+			if err != nil || ended != nil {
+				t.Errorf("the running call: %v, the process: %v", err, ended)
+			}
+			if n := events("ok"); n != 1 {
+				t.Errorf("the audit log has %d ends of the call", n)
+			}
+			if n := one[int](in, `SELECT count(*) FROM ops.replicas`); n != 0 {
+				t.Errorf("%d replicas are still on the list", n)
+			}
+		})
 	}
 }
 

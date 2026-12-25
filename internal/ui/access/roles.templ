@@ -81,7 +81,7 @@ templ roleActions(x *admin.Role) {
 		}
 		@ui.ActionLink("Make a copy", ui.With(ui.NewPath("role"), url.Values{"from": {x.ID.String()}}), "copy", false)
 		if !x.BuiltIn {
-			@ui.ActionLink("Delete", ui.RolePath(x.ID)+"/delete", "", false)
+			@ui.DangerLink("Delete role", ui.RolePath(x.ID)+"/delete")
 		}
 	}
 }
@@ -229,9 +229,9 @@ templ roleEditor(e *editor) {
 		<div class="buttons">
 			@ui.StepButton(e.last())
 			if e.Stored == nil {
-				<a class="button quiet" href={ ui.RolesPath }>Cancel</a>
+				<a class="button quiet" href={ ui.RolesPath } data-drop>Cancel</a>
 			} else {
-				<a class="button quiet" href={ ui.RolePath(e.Stored.ID) }>Cancel</a>
+				<a class="button quiet" href={ ui.RolePath(e.Stored.ID) } data-drop>Cancel</a>
 			}
 		</div>
 	}

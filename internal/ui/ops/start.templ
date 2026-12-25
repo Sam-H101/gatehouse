@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-templ dashboardPage(d *admin.Dashboard) {
+templ dashboardPage(d *admin.Dashboard, next *steps) {
 	{{ t := sum(d.Hours) }}
 	@notices(d.Notices)
 	@ui.Figures() {
@@ -19,16 +19,15 @@ templ dashboardPage(d *admin.Dashboard) {
 		if ui.May(ctx, core.AdminClients, core.AdminRead) {
 			@ui.Figure("New clients", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve")
 		}
-		@ui.Figure("Calls", ui.Number(t.Calls), logLink(ctx, "action", "tool:call"), "")
-		@ui.Figure("Denied", ui.Number(t.Denied), logLink(ctx, "outcome", "denied"), t.share(t.Denied))
-		@ui.Figure("Failed", ui.Number(t.Failed), logLink(ctx, "outcome", "failed"), t.share(t.Failed))
+		@ui.Figure("Calls", ui.Number(t.Calls), callsLink(ctx, ""), "")
+		@ui.Figure("Denied", ui.Number(t.Denied), callsLink(ctx, "denied"), t.share(t.Denied))
+		@ui.Figure("Failed", ui.Number(t.Failed), callsLink(ctx, "failed"), t.share(t.Failed))
 	}
-	if t.Calls == 0 {
+	if next != nil {
+		@nextSteps(next)
+	} else if t.Calls == 0 {
 		@ui.Empty("No calls in the last 24 hours", "The calls of assistants appear here. If nobody has connected one yet, begin with your own.") {
 			@ui.ActionLink("Connect an assistant", ui.ConnectPath, "", true)
-			if ui.May(ctx, core.AdminAccess) {
-				@ui.ActionLink("Create an agent", ui.NewPath("agent"), "", false)
-			}
 		}
 	} else {
 		@ui.BarChart(chartOf(d.Hours))
@@ -54,7 +53,7 @@ templ dashboardPage(d *admin.Dashboard) {
 						}
 					}
 				}
-				<p><a href={ ui.AuditPath + "?outcome=denied" }>All that was denied</a></p>
+				<p><a href={ callsLink(ctx, "denied") }>All calls that were denied</a></p>
 			}
 		}
 	}
@@ -63,6 +62,38 @@ templ dashboardPage(d *admin.Dashboard) {
 		{ "As of " }
 		@ui.Exact(d.AsOf, "")
 	</p>
+}
+
+// nextSteps lead a new administrator to the first call. The first step that is open has the main button: the later ones need it.
+templ nextSteps(x *steps) {
+	@ui.Section("Next steps", "No assistant has made a call in the last 24 hours. This is what it takes.") {
+		@ui.Guide() {
+			@ui.GuideStep(x.Agent, "Create an agent") {
+				<p>An assistant acts as an agent, and never has more rights than that agent. Make one for each kind of work.</p>
+				if !x.Agent {
+					<div class="buttons">
+						@ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true)
+					</div>
+				}
+			}
+			@ui.GuideStep(x.Roles, "Give a role to the agent and to yourself") {
+				<p>A tool can be used only when both have a role for it. An administrator has one for every tool.</p>
+				if !x.Roles {
+					<div class="buttons">
+						@ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", x.Agent)
+					</div>
+				}
+			}
+			@ui.GuideStep(x.Connected, "Connect an assistant") {
+				<p>Give your own assistant the address of Gatehouse, and ask it who you are here.</p>
+				if !x.Connected {
+					<div class="buttons">
+						@ui.ActionLink("See how to connect", ui.ConnectPath, "", x.Agent && x.Roles)
+					</div>
+				}
+			}
+		}
+	}
 }
 
 templ usedRow(x *admin.ToolUse, most int64) {
@@ -95,7 +126,11 @@ templ denialRow(e *admin.AuditEvent) {
 			</a>
 		}
 		@ui.Cell("Tool") {
-			@ui.Identifier(e.Tool)
+			if e.Tool != "" {
+				@ui.Identifier(e.Tool)
+			} else {
+				{ deed(e.Action) }
+			}
 		}
 		@ui.Cell("Who") {
 			@who(e)
@@ -106,13 +141,13 @@ templ denialRow(e *admin.AuditEvent) {
 	</tr>
 }
 
-// logLink leads to the log of the last day, for whoever may read it.
-func logLink(ctx context.Context, name, value string) string {
+// callsLink leads to the calls of the last day with an outcome, for whoever may read the log.
+func callsLink(ctx context.Context, outcome string) string {
 	if !ui.May(ctx, core.AuditRead) {
 		return ""
 	}
 	from := ui.Clock(ctx).UTC().Truncate(time.Hour).Add(-24 * time.Hour)
-	return ui.With(ui.AuditPath, url.Values{name: {value}, "from": {from.Format(time.RFC3339)}})
+	return ui.With(ui.AuditPath, url.Values{"action": {"tool:call"}, "outcome": {outcome}, "from": {from.Format(time.RFC3339)}})
 }
 
 func nouns(n int, one, many string) string {

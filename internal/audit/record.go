@@ -22,8 +22,9 @@ import (
 // hashVersion names the encoding in record.sum. A new column means a new version.
 const hashVersion = 1
 
-// maxDetail bounds one event in memory and in the database. A longer detail is replaced by its size and hash.
-const maxDetail = 64 << 10
+// MaxDetail bounds one event in memory and in the database. A longer detail is replaced by its size and hash, so whoever has to have all of it
+// in the log must refuse what is longer.
+const MaxDetail = 64 << 10
 
 // record is one row of audit.events, exactly as PostgreSQL holds it. It tells NULL from empty, and it can hold what only a
 // forged row contains (an address with a mask, an infinite time), so that such a row is a finding and not an error.
@@ -115,7 +116,7 @@ func storable(detail []byte) []byte {
 	if len(detail) == 0 {
 		return nil
 	}
-	if len(detail) > maxDetail {
+	if len(detail) > MaxDetail {
 		sum := sha256.Sum256(detail)
 		return fmt.Appendf(nil, `{"omitted_bytes":%d,"sha256":%q}`, len(detail), hex.EncodeToString(sum[:]))
 	}

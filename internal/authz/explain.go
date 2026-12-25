@@ -1,8 +1,6 @@
 package authz
 
 import (
-	"fmt"
-
 	"example.com/gatehouse/internal/core"
 )
 
@@ -67,9 +65,9 @@ func (p *Policy) steps(out []Step, side SubjectKind, via string, bs []bound, x *
 func (f failure) text(arg string) string {
 	switch f {
 	case argMissing:
-		return fmt.Sprintf("the argument %q is missing", arg)
+		return "the argument " + quoted(arg) + " is missing"
 	case argDiffers:
-		return fmt.Sprintf("the argument %q does not match", arg)
+		return "the argument " + quoted(arg) + " does not match"
 	case wrongNetwork:
 		return "the caller's address is not in one of the networks"
 	case wrongTime:

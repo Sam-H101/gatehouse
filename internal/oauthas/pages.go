@@ -6,12 +6,15 @@ import (
 )
 
 // Pages draws what a person sees. Everything in the values is plain text that comes from strangers or from administrators, so it has to
-// be escaped, and invisible characters in it shown. The headers are already set and must stay: the consent page may post to one more
-// address than others, and nothing here is cached.
+// be escaped, and invisible characters in it shown. The headers are already set and must stay: nothing here is cached, and ShowReturn has
+// one that leads on.
 type Pages interface {
 	// ShowConsent asks the person. The form posts to Action, with Transaction in the field TransactionField, the form token of
-	// httpx.CrossSite, and DecisionField with Allow or Deny.
+	// httpx.CrossSite, and DecisionField with Allow or Deny. With httpx.AgainField instead of a decision, the question is asked once more.
 	ShowConsent(w http.ResponseWriter, r *http.Request, c Consent)
+	// ShowReturn is the answer to the form: the browser goes on to the assistant by itself, at once. The page has a link for the case that it does
+	// not, which can happen when an app has to open.
+	ShowReturn(w http.ResponseWriter, r *http.Request, b Return)
 	// ShowBlocked says why this assistant cannot be used and what an administrator has to do. The status is 403.
 	ShowBlocked(w http.ResponseWriter, r *http.Request, b Blocked)
 	// ShowError shows a message that is safe to show. With the status 401 the person has to sign in, or to sign in again (httpx.SignInAgain),
@@ -35,8 +38,8 @@ type Consent struct {
 	// that opens addresses with a scheme of its own, RedirectScheme.
 	RedirectHost   string
 	RedirectScheme string
-	// Local: the answer goes to a program on the person's own computer, and nothing proves which one. The page has to warn: allow it only
-	// if you have just started this yourself.
+	// Local: the answer goes to a program on the person's own computer or to an app, and nothing proves to which one. The page has to warn: allow
+	// it only if you have just started this yourself.
 	Local bool
 
 	Agent  string  // whose rights the assistant gets, cut by those of the person
@@ -47,6 +50,8 @@ type Consent struct {
 	Before bool
 	// Stays is how long the client can go on without asking again. Zero: only until its access token ends.
 	Stays time.Duration
+	// StaysNew: the person has not agreed to that yet. They may have allowed the same scopes for a short time only.
+	StaysNew bool
 
 	Action      string // where the form goes
 	Transaction string // works once and in this session only
@@ -58,6 +63,9 @@ type Scope struct {
 	Name string
 	New  bool // the person has not allowed it yet
 }
+
+// Return is the way back to the client. To is one of its redirect addresses with the answer in it, so it is a secret.
+type Return struct{ Client, To string }
 
 // Blocked is a client that nobody can use at the moment.
 type Blocked struct {

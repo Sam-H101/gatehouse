@@ -74,9 +74,6 @@ templ agentEdit(action, submit, cancel string, in agentForm, fresh bool) {
 			{Value: actsForPeople, Text: "Only for a person", Hint: "Each call is made for somebody who has signed in. It can do what both the person and the agent may do."},
 			{Value: actsAlone, Text: "Also on its own", Hint: "For scripts and scheduled jobs. Its own roles are then the only limit, so keep them small. It can have an API token without a person."},
 		})
-		@ui.CheckboxField(ui.Field{
-			Name: "discovery", Label: "Let it search for tools", Hint: "Good when it may use many tools: it gets a search instead of the whole list, which leaves an assistant more room to work.",
-		}, in.Discovery)
 	}
 }
 
@@ -114,13 +111,6 @@ templ agentBody(x agentPage) {
 		@ui.Fact("Works") {
 			{ acts(&x.Agent) }
 		}
-		@ui.Fact("Gets") {
-			if x.Discovery {
-				A search for tools
-			} else {
-				The list of all tools that it may use
-			}
-		}
 		@ui.Fact("Created") {
 			@ui.At(x.CreatedAt, "")
 		}
@@ -136,8 +126,16 @@ templ agentBody(x agentPage) {
 		}
 	}
 	@ui.Section("Clients", "Programs that connect as this agent.") {
-		if len(x.Clients) == 0 {
+		if len(x.Clients) == 0 && x.Headless {
 			<p class="none">None.</p>
+		} else if len(x.Clients) == 0 {
+			<p>None yet. An assistant with a sign-in in the browser is linked to an agent when somebody approves it here.</p>
+			<div class="buttons">
+				@ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false)
+				if ui.May(ctx, core.AdminClients) {
+					@ui.ActionLink("Add client", ui.NewPath("client"), "plus", false)
+				}
+			</div>
 		} else {
 			@links(x.Clients, func(r admin.Ref) string { return ui.ClientPath(r.ID) })
 		}
@@ -146,6 +144,10 @@ templ agentBody(x agentPage) {
 		@ui.Section("API tokens", "Those of the agent on its own, and those that people made for it.") {
 			if len(x.Tokens) == 0 {
 				<p class="none">No tokens that work.</p>
+				if !x.Headless && x.Active {
+					<p>For a program that cannot open a browser, people make a token that acts for them.</p>
+					<p><a class="button quiet" href={ ui.With(ui.MyNewTokenPath, url.Values{"agent": {x.ID.String()}}) }>New token for yourself</a></p>
+				}
 			} else {
 				@tokenTable("API tokens of "+ui.Visible(x.Name), x.Tokens, hideAgent)
 				if x.AgentDetail.Tokens > len(x.Tokens) {

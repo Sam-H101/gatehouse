@@ -21,6 +21,7 @@ import (
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/oauthas/grants"
 )
 
 const (
@@ -55,7 +56,7 @@ func New(g *admin.Guard, c *config.Config) (*Service, error) {
 	if err != nil || u.Host == "" {
 		return nil, errors.New("clients: public_url is not an address")
 	}
-	r := rules{public: public, scheme: u.Scheme, hosts: append([]string{u.Host}, c.HTTP.AllowedHosts...)}
+	r := rules{public: public, addresses: grants.Addresses{Scheme: u.Scheme, Hosts: append([]string{u.Host}, c.HTTP.AllowedHosts...)}}
 	for _, e := range c.Auth.External {
 		r.issuers = append(r.issuers, e.Issuer)
 	}

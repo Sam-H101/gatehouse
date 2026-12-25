@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"crypto/elliptic"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 
 	"example.com/gatehouse/internal/admin"
@@ -253,7 +255,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 			token(w.session(carol), core.ScopeMCP), func(string) bool { return false }, "", // the kinds differ, see below
 		},
 		"a manager's plain token":         {token(w.session(dave), core.ScopeMCP), func(string) bool { return false }, ""},
-		"an administrator's token for it": {token(w.session(alice), core.ScopeAdmin), func(string) bool { return true }, ""},
+		"an administrator's token for it": {token(w.session(alice), core.ScopeAdmin), func(c string) bool { return !slices.Contains(mine, c) }, core.Forbidden},
 		"an agent on its own": {
 			token(&core.Principal{AgentID: robot, AgentOnly: true}, core.ScopeAdmin), func(c string) bool { return !slices.Contains(mine, c) }, core.Forbidden,
 		},
@@ -382,6 +384,49 @@ func TestCreate(t *testing.T) {
 	}
 	if n := w.text(t, `SELECT count(*) FROM oauth.clients`); n != "3" {
 		t.Errorf("%s clients", n)
+	}
+}
+
+// Everything about the largest client that is accepted is in the audit log, also when a change replaces all of it.
+func TestTheLargestClientIsInTheLog(t *testing.T) {
+	w := setup(t)
+	w.exec(t, `SELECT audit.ensure_partitions(current_date, 2)`)
+	e := linked(valid(kindRegistered), helper)
+	e.Name = strings.Repeat("\U0001F511", maxName)
+	e.Scopes, e.GrantTypes, e.AuthMethod = scopes, grantTypes, authKey
+	keys := make([]string, maxKeys)
+	for i := range keys {
+		keys[i] = jwk(t, jose.JSONWebKey{Key: ecKey(t, elliptic.P256()).Public(), KeyID: fmt.Sprintf("%0*d", maxName, i), Use: "sig"})
+	}
+	e.JWKS, e.RedirectURIs = json.RawMessage(set(keys...)), addresses("old", maxTogether)
+	c := w.create(t, e)
+	e = edit(&c.Client)
+	e.JWKS, e.JWKSURI, e.RedirectURIs = nil, "https://client.example.com/"+strings.Repeat("k", maxAddress-27), addresses("new", maxTogether)
+	if _, err := w.update(t.Context(), w.session(alice), c.ID, e); err != nil {
+		t.Fatal(err)
+	}
+
+	writer, err := audit.Open(t.Context(), w.d.Pool, audit.Options{Replica: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close(context.Background())
+	for _, event := range w.log.events {
+		if err := writer.LogSync(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(action string) string {
+		t.Helper()
+		return w.text(t, `SELECT string_agg(detail::text, ' ') FROM audit.events WHERE action = $1`, action)
+	}
+	for action, want := range map[string][]string{"oauth.client.create": append(c.RedirectURIs, c.Name), "oauth.client.update": append(e.RedirectURIs, e.JWKSURI)} {
+		kept := read(action)
+		for _, x := range want {
+			if !strings.Contains(kept, x) {
+				t.Fatalf("%s: the log does not have %.60s: %.200s", action, x, kept)
+			}
+		}
 	}
 }
 
@@ -636,30 +681,50 @@ func TestTakingAwayEndsGrants(t *testing.T) {
 	place := linked(signsWithKeys(""), helper)
 	place.JWKS, place.JWKSURI = nil, "https://client.example.com/keys"
 
+	type fields = map[string]string
+	inJSON := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	prints := func(keys string) string {
+		list, err := thumbprints([]byte(keys))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inJSON(list)
+	}
+	scopes, addresses := fields{"scopes": inJSON(web.Scopes)}, fields{"redirect_uris": inJSON(web.RedirectURIs)}
 	for name, tc := range map[string]struct {
 		from     admin.ClientEdit
 		edit     func(*admin.ClientEdit)
-		ends     bool // the grants of the client
-		consents bool // are gone too
+		ends     bool   // the grants of the client
+		consents bool   // are gone too
+		before   fields // what the audit log says about the values that there were
 	}{
-		"nothing":                       {web, func(*admin.ClientEdit) {}, false, false},
-		"another name":                  {web, func(e *admin.ClientEdit) { e.Name = "Other" }, false, false},
-		"more scopes":                   {web, func(e *admin.ClientEdit) { e.Scopes = append(e.Scopes, core.ScopeCodeRun) }, false, false},
-		"the same in another order":     {web, func(e *admin.ClientEdit) { slices.Reverse(e.Scopes); slices.Reverse(e.RedirectURIs) }, false, false},
-		"a block":                       {web, func(e *admin.ClientEdit) { e.Approved = false }, true, false},
-		"another agent":                 {web, func(e *admin.ClientEdit) { e.Agent = other }, true, true},
-		"fewer scopes":                  {web, func(e *admin.ClientEdit) { e.Scopes = e.Scopes[:1] }, true, false},
-		"other scopes":                  {web, func(e *admin.ClientEdit) { e.Scopes = []string{core.ScopeMCP, core.ScopeCodeRun} }, true, false},
-		"one redirect address less":     {web, func(e *admin.ClientEdit) { e.RedirectURIs = e.RedirectURIs[:1] }, true, false},
-		"one redirect address more":     {web, func(e *admin.ClientEdit) { e.RedirectURIs = append(e.RedirectURIs, "https://c.example.com/") }, true, false},
-		"other redirect addresses":      {web, func(e *admin.ClientEdit) { e.RedirectURIs = []string{"https://c.example.com/"} }, true, false},
-		"no refresh tokens":             {web, func(e *admin.ClientEdit) { e.GrantTypes = []string{grantCode} }, true, false},
-		"another way to sign in":        {web, func(e *admin.ClientEdit) { e.AuthMethod = authBasic }, true, false},
-		"one key less":                  {keys, func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(keyA) }, true, false},
-		"one key more":                  {linked(signsWithKeys(keyA), helper), func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(both) }, false, false},
-		"another key with the same kid": {linked(signsWithKeys(keyA), helper), func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(keyB) }, true, false},
-		"keys at another address":       {place, func(e *admin.ClientEdit) { e.JWKSURI += "2" }, true, false},
-		"keys at an address":            {keys, func(e *admin.ClientEdit) { e.JWKS, e.JWKSURI = nil, "https://client.example.com/keys" }, true, false},
+		"nothing":                       {web, func(*admin.ClientEdit) {}, false, false, nil},
+		"another name":                  {web, func(e *admin.ClientEdit) { e.Name = "Other" }, false, false, fields{"name": `"Example client"`}},
+		"more scopes":                   {web, func(e *admin.ClientEdit) { e.Scopes = append(e.Scopes, core.ScopeCodeRun) }, false, false, scopes},
+		"the same in another order":     {web, func(e *admin.ClientEdit) { slices.Reverse(e.Scopes); slices.Reverse(e.RedirectURIs) }, false, false, nil},
+		"a block":                       {web, func(e *admin.ClientEdit) { e.Approved = false }, true, false, fields{"approved": "true"}},
+		"another agent":                 {web, func(e *admin.ClientEdit) { e.Agent = other }, true, true, fields{"agent": inJSON(helper)}},
+		"fewer scopes":                  {web, func(e *admin.ClientEdit) { e.Scopes = e.Scopes[:1] }, true, false, scopes},
+		"other scopes":                  {web, func(e *admin.ClientEdit) { e.Scopes = []string{core.ScopeMCP, core.ScopeCodeRun} }, true, false, scopes},
+		"one redirect address less":     {web, func(e *admin.ClientEdit) { e.RedirectURIs = e.RedirectURIs[:1] }, true, false, addresses},
+		"one redirect address more":     {web, func(e *admin.ClientEdit) { e.RedirectURIs = append(e.RedirectURIs, "https://c.example.com/") }, true, false, addresses},
+		"other redirect addresses":      {web, func(e *admin.ClientEdit) { e.RedirectURIs = []string{"https://c.example.com/"} }, true, false, addresses},
+		"no refresh tokens":             {web, func(e *admin.ClientEdit) { e.GrantTypes = []string{grantCode} }, true, false, fields{"grant_types": inJSON(web.GrantTypes)}},
+		"another way to sign in":        {web, func(e *admin.ClientEdit) { e.AuthMethod = authBasic }, true, false, fields{"auth_method": `"none"`}},
+		"one key less":                  {keys, func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(keyA) }, true, false, fields{"keys": prints(both)}},
+		"one key more":                  {linked(signsWithKeys(keyA), helper), func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(both) }, false, false, fields{"keys": prints(keyA)}},
+		"another key with the same kid": {linked(signsWithKeys(keyA), helper), func(e *admin.ClientEdit) { e.JWKS = json.RawMessage(keyB) }, true, false, fields{"keys": prints(keyA)}},
+		"keys at another address":       {place, func(e *admin.ClientEdit) { e.JWKSURI += "2" }, true, false, fields{"jwks_uri": inJSON(place.JWKSURI)}},
+		"keys at an address": {
+			keys, func(e *admin.ClientEdit) { e.JWKS, e.JWKSURI = nil, "https://client.example.com/keys" }, true, false,
+			fields{"keys": prints(both), "jwks_uri": `""`},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -688,8 +753,31 @@ func TestTakingAwayEndsGrants(t *testing.T) {
 			if e := w.log.last(t); e.Action != "oauth.client.update" || e.Status != audit.OK || !strings.Contains(string(e.Detail), `"revoked_grants":`) {
 				t.Errorf("the audit log says %+v %s", e, e.Detail)
 			}
+			before := w.before(t)
+			for field, value := range tc.before {
+				if got := string(before[field]); got != value {
+					t.Errorf("the audit log says that %s was %s, want %s", field, got, value)
+				}
+			}
+			if len(before) != len(tc.before) {
+				t.Errorf("the audit log says of what did not change: %s", before)
+			}
 		})
 	}
+}
+
+// before returns what the last event of a change says about the values that were there.
+func (w *world) before(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	var detail struct {
+		Outcome struct {
+			Before map[string]json.RawMessage `json:"before"`
+		} `json:"outcome"`
+	}
+	if err := json.Unmarshal(w.log.last(t).Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	return detail.Outcome.Before
 }
 
 // A client of another server can have the id of one of ours. Our grants belong to ours.
@@ -716,6 +804,54 @@ func TestGrantsOfAnotherServer(t *testing.T) {
 	}
 }
 
+// Which client it was is in the event itself: it can be gone when somebody reads the log.
+func TestEventsNameTheClient(t *testing.T) {
+	w := setup(t)
+	ctx, p := t.Context(), w.session(alice)
+	c := w.create(t, linked(machine(), helper))
+	named := func(event, whom string) {
+		t.Helper()
+		var d struct {
+			Names admin.Names `json:"names"`
+		}
+		e := w.log.last(t)
+		if err := json.Unmarshal(e.Detail, &d); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if d.Names.Subject != nil {
+			got = d.Names.Subject.Name
+		}
+		if e.Action != event || d.Names.Client == nil || *d.Names.Client != (admin.Ref{ID: c.ID, Name: "Example client"}) || got != whom {
+			t.Errorf("%s: %s %s", event, e.Action, e.Detail)
+		}
+	}
+	named("oauth.client.create", "")
+	changed := edit(&c.Client)
+	changed.Name, changed.Approved = "Another name", false
+	if _, err := w.update(ctx, p, c.ID, changed); err != nil {
+		t.Fatal(err)
+	}
+	named("oauth.client.update", "")
+	changed.Name = "Example client"
+	if _, err := w.update(ctx, p, c.ID, changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.NewClientSecret(ctx, p, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	named("oauth.client.secret", "")
+	w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash) VALUES ($1, $2, 'r', '{mcp}', '')`, bob, c.ClientID)
+	if err := w.WithdrawConsent(ctx, p, bob, c.ClientID, "r"); err != nil {
+		t.Fatal(err)
+	}
+	named("oauth.consent.withdraw", w.text(t, `SELECT display_name FROM iam.users WHERE id = $1`, bob))
+	if err := w.DeleteClient(ctx, p, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	named("oauth.client.delete", "")
+}
+
 func TestDelete(t *testing.T) {
 	w := setup(t)
 	c := w.create(t, linked(valid(kindMetadata), helper))
@@ -730,8 +866,14 @@ func TestDelete(t *testing.T) {
 		w.text(t, `SELECT count(*) FROM oauth.clients`) != "0" {
 		t.Error("something of the client is left")
 	}
-	if d := string(w.log.last(t).Detail); !strings.Contains(d, c.ClientID) {
-		t.Errorf("the audit log does not say which client it was: %s", d)
+	d := string(w.log.last(t).Detail)
+	for _, want := range []string{
+		`"client_id":"` + c.ClientID + `"`, `"name":"Example client"`, `"agent":"` + helper.String() + `"`, `"approved":true`, `"scopes":["mcp"]`,
+		`"revoked_grants":1`, `"withdrawn_consents":1`,
+	} {
+		if !strings.Contains(d, want) {
+			t.Errorf("the audit log does not say what the client was: no %s in %s", want, d)
+		}
 	}
 	if err := w.DeleteClient(t.Context(), w.session(alice), c.ID); !core.Is(err, core.NotFound) {
 		t.Errorf("a second time: %v", err)
@@ -1034,7 +1176,8 @@ func TestConsents(t *testing.T) {
 	w.create(t, linked(valid(""), other)) // "client-7" of another server
 	consent := func(user uuid.UUID, client, resource string, at time.Duration) {
 		t.Helper()
-		w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, granted_at) VALUES ($1, $2, $3, '{mcp}', '', $4)`, user, client, resource, w.now.Add(-at))
+		w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, granted_at, agent_id)
+			VALUES ($1, $2, $3, '{mcp}', '', $4, (SELECT agent_id FROM oauth.clients WHERE client_id = $2 AND issuer = ''))`, user, client, resource, w.now.Add(-at))
 	}
 	consent(bob, c.ClientID, "https://gatehouse.example.com/mcp", time.Hour)
 	consent(bob, "client-7", "https://gatehouse.example.com/mcp", 2*time.Hour)
@@ -1101,17 +1244,59 @@ func TestConsents(t *testing.T) {
 	}
 }
 
-// "Nobody" never means "everybody": an agent on its own withdraws nothing, whatever its role allows.
-func TestAgentHasNoConsents(t *testing.T) {
+// A person withdraws a consent while an administrator deletes the client. Deleting ends the grants first and then forgets the consents. The other way
+// round, each of the two would wait for the other until the database ends one of them with an error.
+func TestWithdrawalMeetsADeletion(t *testing.T) {
+	w := setup(t)
+	c := w.create(t, linked(valid(kindMetadata), helper))
+	const resource = "https://gatehouse.example.com/mcp"
+	w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash, agent_id) VALUES ($1, $2, $3, '{mcp}', '', $4)`, bob, c.ClientID, resource, helper)
+	w.grant(t, "bob", c.ClientID, &bob, 0, 0, true)
+	tx, err := w.d.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := grants.Revoke(t.Context(), tx, grants.Which{ClientID: c.ClientID}, "client deleted"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.WithdrawMyConsent(t.Context(), w.session(bob), c.ClientID, resource) }()
+	for w.text(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == "0" {
+		select {
+		case err := <-done:
+			t.Fatalf("it did not wait: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `DELETE FROM oauth.consents WHERE client_id = $1`, c.ClientID); err != nil {
+		t.Errorf("the deletion: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Errorf("the deletion: %v", err)
+	}
+	if err := <-done; !core.Is(err, core.NotFound) {
+		t.Errorf("the withdrawal: %v", err)
+	}
+}
+
+// The consents of a person are managed at a browser, like the rest of their account, and "nobody" never means "everybody": an agent on its own
+// withdraws nothing, whatever its role allows.
+func TestConsentsArePersonal(t *testing.T) {
 	w := setup(t)
 	w.grant(t, "machine", "one", nil, 0, 0, false)
 	w.grant(t, "bob", "one", &bob, 0, 0, true)
-	agent := &core.Principal{AgentID: robot, AgentOnly: true, Credential: core.APIToken, Scopes: []string{core.ScopeAdmin}}
-	if _, err := w.MyConsents(t.Context(), agent); !core.Is(err, core.Forbidden) {
-		t.Error(err)
-	}
-	if err := w.WithdrawMyConsent(t.Context(), agent, "one", "r"); !core.Is(err, core.Forbidden) {
-		t.Error(err)
+	for who, p := range map[string]*core.Principal{
+		"an agent":         {AgentID: robot, AgentOnly: true, Credential: core.APIToken, Scopes: []string{core.ScopeAdmin}},
+		"an agent for Bob": {UserID: bob, AgentID: robot, Credential: core.APIToken, Scopes: []string{core.ScopeAdmin}},
+		"a token of Bob":   {UserID: bob, Credential: core.APIToken, Scopes: []string{core.ScopeAdmin}},
+	} {
+		if _, err := w.MyConsents(t.Context(), p); !core.Is(err, core.Forbidden) {
+			t.Errorf("%s: %v", who, err)
+		}
+		if err := w.WithdrawMyConsent(t.Context(), p, "one", "r"); !core.Is(err, core.Forbidden) {
+			t.Errorf("%s: %v", who, err)
+		}
 	}
 	if err := w.WithdrawConsent(t.Context(), w.session(alice), uuid.UUID{}, "one", "r"); !core.Is(err, core.NotFound) {
 		t.Error(err)

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,12 +46,12 @@ func TestPages(t *testing.T) {
 	denied := w.event(bob, w.agents[0].ID, "files_write", audit.Deny, 7)
 	allowed := w.event(bob, uuid.UUID{}, "whoami", audit.Allow, 7)
 	for path, want := range map[string][]string{
-		ui.PeoplePath:                           {"Alice Example", "carol@example.com", "Disabled"},
+		ui.PeoplePath:                           {"Alice Example", "carol@example.com", "Disabled", "Not known"},
 		ui.PeoplePath + "?q=bob":                {"Bob Example"},
 		ui.PeoplePath + "?q=nobody":             {"Nobody"},
 		ui.PersonPath(bob):                      {"Bob Example", "Engineering", "draft-writer", "Laptop", "Desk Assistant", "Sign out everywhere"},
 		ui.PersonPath(alice):                    {"This is you."},
-		ui.PersonPath(carol):                    {"This person is disabled", "Enable"},
+		ui.PersonPath(carol):                    {"This person is disabled", "Enable", "Not known", "No browser at the moment"},
 		ui.GroupsPath:                           {"Engineering", "Support"},
 		ui.GroupPath(w.groups[0].ID):            {"belongs to login.example.com", "file-reader", "Bob Example"},
 		ui.GroupPath(w.groups[1].ID):            {"Add a person", "Remove"},
@@ -111,6 +112,46 @@ func TestWhatIsNotThere(t *testing.T) {
 	for _, path := range []string{ui.BindingsPath + "?who=x&who_text=x&who_for=x", ui.TokensPath + "?agent=x&agent_text=x&agent_for=x", ui.TokensPath + "?ended=perhaps", ui.MatrixPath + "?kind=robot"} {
 		if a := v.get(path); a.status != http.StatusBadRequest {
 			t.Errorf("%s: %d\n%s", path, a.status, a.text())
+		}
+	}
+}
+
+// A name that somebody typed into a filter and did not choose from the list must not leave the list as it was.
+func TestTypedNamesInFilters(t *testing.T) {
+	w := small()
+	v := newApp(t, w).visitor(t)
+	for _, c := range []struct {
+		path   string
+		status int
+		has    []string
+		not    []string
+	}{
+		{ui.BindingsPath + "?who_text=nightly", 200, []string{"Nightly report", "draft-writer"}, []string{"Engineering", "administrator"}},
+		{ui.BindingsPath + "?role_text=administrator", 200, []string{"Alice Example"}, []string{"Engineering"}},
+		{ui.BindingsPath + "?project_text=web-shop", 200, []string{"draft-writer"}, []string{"Engineering"}},
+		{ui.BindingsPath + "?who_text=Zoe", 400, []string{"Nothing was looked up", "Nothing fits “Zoe”.", "Clear"}, []string{"Engineering"}},
+		{ui.BindingsPath + "?who_text=Example", 400, []string{"More than one fits.", "Alice Example", "Bob Example"}, []string{"Engineering"}},
+		// A name that no longer belongs to the chosen id counts, and not the id.
+		{ui.BindingsPath + "?who=user:" + alice.String() + "&who_for=Alice+Example&who_text=nightly", 200, []string{"Nightly report"}, []string{"administrator"}},
+		{ui.TokensPath + "?agent_text=release-notes", 200, []string{"Laptop"}, []string{"Build server"}},
+		{ui.TokensPath + "?user_text=Bob", 200, []string{"Laptop"}, []string{"Build server"}},
+		{ui.TokensPath + "?user_text=Zoe", 400, []string{"Nothing was looked up", "Nothing fits “Zoe”."}, []string{"Laptop", "Build server"}},
+	} {
+		a := v.get(c.path)
+		if a.status != c.status {
+			t.Errorf("%s: %d", c.path, a.status)
+		}
+		text := a.text()
+		for _, x := range c.has {
+			if !strings.Contains(text, x) {
+				t.Errorf("%s does not say %q:\n%s", c.path, x, text)
+			}
+		}
+		_, rows, _ := strings.Cut(a.body, `class="list"`)
+		for _, x := range c.not {
+			if strings.Contains(rows, x) {
+				t.Errorf("%s shows %q", c.path, x)
+			}
 		}
 	}
 }
@@ -197,6 +238,38 @@ func TestButtonsFollowTheRights(t *testing.T) {
 		}
 	}
 	v.get(ui.RolePath(w.roles[0].ID)).hasNot("/edit")
+}
+
+// Nobody fills in a form, or answers a question, only to hear that it was not meant for them. What is sent goes to the service layer in any
+// case, because a refusal belongs into the audit log.
+func TestFormsAreForThoseWhoMaySendThem(t *testing.T) {
+	a := newApp(t, small())
+	v := a.visitor(t)
+	forms := map[string]bool{}
+	a.screens.Routes(func(pattern string, _ http.Handler) {
+		if path, ok := strings.CutPrefix(pattern, "POST "); ok && path != ui.SimulatorPath { // the simulator changes nothing
+			forms[regexp.MustCompile(`\{\w+\}`).ReplaceAllString(path, "x")] = true
+		}
+	})
+	if len(forms) < 20 {
+		t.Fatalf("only %d forms", len(forms))
+	}
+	for path := range forms {
+		if got := v.get(path); got.status == http.StatusForbidden {
+			t.Errorf("%s refuses an administrator", path)
+		}
+	}
+	a.may = []string{string(core.AdminRead)}
+	for path := range forms {
+		got := v.get(path)
+		if path == ui.NewPath("token") { // everybody can make one for themselves
+			if got.status != http.StatusSeeOther || got.header.Get("Location") != ui.MyNewTokenPath {
+				t.Errorf("%s: %d to %q", path, got.status, got.header.Get("Location"))
+			}
+		} else if got.status != http.StatusForbidden || strings.Contains(got.text(), "Cancel") {
+			t.Errorf("%s opens for somebody who may only look: %d", path, got.status)
+		}
+	}
 }
 
 // A form that is wrong comes back with the fault at its field, and with everything that was entered.
@@ -345,6 +418,76 @@ func TestEditOfSomethingThatHasChanged(t *testing.T) {
 	}
 }
 
+// The form of an agent has no field for what does nothing yet, and leaves it as another program has set it.
+func TestAgentFormKeepsWhatItDoesNotShow(t *testing.T) {
+	w := small()
+	v := newApp(t, w).visitor(t)
+	agent := w.agents[1]
+	agent.Discovery = true
+	for _, path := range []string{ui.NewPath("agent"), ui.AgentPath(agent.Slug) + "/edit", ui.AgentPath(agent.Slug)} {
+		v.get(path).hasNot("search for tools", "discovery", "The list of all tools")
+	}
+	if a := v.post(ui.AgentPath(agent.Slug)+"/edit", "revision", strconv.Itoa(agent.Revision), "name", "Nightly 2", "acts", "alone"); a.status != http.StatusSeeOther || agent.Name != "Nightly 2" || !agent.Discovery || !agent.Active {
+		t.Errorf("%d, %+v", a.status, agent.Agent)
+	}
+	if a := v.post(ui.AgentPath(agent.Slug) + "/disable"); a.status != http.StatusSeeOther || agent.Active || !agent.Discovery || agent.Name != "Nightly 2" {
+		t.Errorf("%d, %+v", a.status, agent.Agent)
+	}
+}
+
+// Somebody who has a role in several ways is one person.
+func TestBearersAreCountedOnce(t *testing.T) {
+	w := small()
+	v := newApp(t, w).visitor(t)
+	role := w.role("counted", "")
+	group := func(name string, members ...uuid.UUID) {
+		g := w.group(name, "", members...)
+		w.bind(role, authz.GroupSubject, admin.Ref{ID: g.ID, Name: g.Name}, nil)
+	}
+	for i, x := range []struct {
+		give func()
+		says string
+	}{
+		{func() {}, "Nobody has this role yet."},
+		{func() { group("c1", carol) }, "1 group with 1 member has this role."},
+		{func() { group("c2", carol) }, "2 groups with 1 member in all have this role."},
+		{func() { w.bind(role, authz.UserSubject, admin.Ref{ID: carol, Name: "Carol Example"}, nil) }, "1 person and 2 groups with 1 member in all have this role. It is the same person each time."},
+		{func() { group("c3", bob, alice) }, "1 person and 3 groups with 3 members in all have this role. Some of them are the same: that is 3 people in all."},
+	} {
+		x.give()
+		for _, path := range []string{ui.RolePath(role.ID), ui.RolePath(role.ID) + "/delete"} {
+			if a := v.get(path); !strings.Contains(a.text(), x.says) {
+				t.Errorf("step %d: %s does not say %q:\n%s", i, path, x.says, a.text())
+			}
+		}
+	}
+}
+
+// Deleting says what it deletes and looks like what it is, whether the question comes in a dialog or on a page of its own.
+func TestDeletingLooksTheSameEverywhere(t *testing.T) {
+	w := small()
+	v := newApp(t, w).visitor(t)
+	button := regexp.MustCompile(`<(?:a|button)\b([^>]*)>\s*(Delete[^<]*?)\s*</(?:a|button)>`)
+	for path, text := range map[string]string{
+		ui.GroupPath(w.groups[1].ID): "Delete group", ui.AgentPath("nightly"): "Delete agent", ui.ProjectPath("web-shop"): "Delete project",
+		ui.RolePath(w.named("file-reader").ID): "Delete role",
+	} {
+		page := v.get(path)
+		found := button.FindAllStringSubmatch(page.body, -1)
+		if len(found) == 0 {
+			t.Errorf("%s has no button that deletes", path)
+		}
+		for i, m := range found {
+			if m[2] != text {
+				t.Errorf("%s: the button says %q, not %q", path, m[2], text)
+			}
+			if i == 0 && (!strings.Contains(m[1], "quiet") || !strings.Contains(m[1], "danger")) { // the second one is in the dialog
+				t.Errorf("%s: %q does not look like deleting: %s", path, m[2], m[1])
+			}
+		}
+	}
+}
+
 // Things that take much with them ask for the name.
 func TestDeletingAsksForTheName(t *testing.T) {
 	w := small()
@@ -428,6 +571,36 @@ func TestGivingARole(t *testing.T) {
 		done(ui.PersonPath(id(4)), "Dan Sample now has the role draft-writer.")
 }
 
+// Without our script the first button of a page on which one click decides leads to the question once more, whatever the page is about.
+func TestWithoutScriptsEverythingIsAskedTwice(t *testing.T) {
+	w := small()
+	v := newApp(t, w).visitor(t)
+	nightly := w.agents[1]
+	for path, x := range map[string]struct {
+		title string
+		form  []string
+	}{
+		ui.NewPath("binding"):                                         {"Give a role", slices.Concat([]string{"who", "user:" + bob.String(), "who_text", "Bob Example", "who_for", "Bob Example", "where", "everywhere"}, picked("role", w.roles[0].ID, "administrator"))},
+		ui.PersonPath(bob) + "/disable":                               {"Disable Bob Example?", nil},
+		ui.PersonPath(carol) + "/enable":                              {"Enable Carol Example again?", nil},
+		ui.PersonPath(bob) + "/end-sessions":                          {"Sign Bob Example out everywhere?", nil},
+		ui.AgentPath(nightly.Slug) + "/disable":                       {"Disable", nil},
+		ui.BindingsPath + "/" + w.bindings[1].ID.String() + "/remove": {"Take the role", nil},
+		ui.TokensPath + "/" + w.tokens[0].ID.String() + "/revoke":     {"Revoke", nil},
+	} {
+		w.calls = nil
+		a := v.post(path, append(x.form, httpx.AgainField, "1")...)
+		c := w.changes()
+		if a.has("Press the button once more", x.title); a.status != http.StatusOK || len(c) > 0 || !strings.Contains(a.body, `method="post"`) || strings.Contains(a.body, "<noscript>") {
+			t.Errorf("%s: %d, and it did %q", path, a.status, c)
+		}
+	}
+	// What was entered is still there, and the second button does it.
+	form := slices.Concat([]string{"who", "user:" + bob.String(), "who_text", "Bob Example", "who_for", "Bob Example", "where", "everywhere"}, picked("role", w.roles[0].ID, "administrator"))
+	v.post(ui.NewPath("binding"), append(form, httpx.AgainField, "1")...).has(`value="user:`+bob.String()+`"`, `value="`+w.roles[0].ID.String()+`"`)
+	v.post(ui.NewPath("binding"), form...).done(ui.PersonPath(bob), "Bob Example now has the role administrator.")
+}
+
 func TestNewToken(t *testing.T) {
 	w := small()
 	v := newApp(t, w, func(o *access.Options) { o.TokenMax = 40 * 24 * time.Hour }).visitor(t)
@@ -473,6 +646,12 @@ func TestSimulator(t *testing.T) {
 	v.change(page, ui.SimulatorPath, slices.Concat(night, tool("files_write"), []string{"arg", "path", "value", "drafts/a", "arg", "workspace", "value", "docs", "from", "192.0.2.9", "at", "2026-12-21T10:00"})...).
 		has("The agent Nightly report uses files_write on its own.")
 	v.change(page, ui.SimulatorPath, slices.Concat(him, tool("jira_create"))...).has("No role of the person says anything about it.")
+	// Somebody who may not read the roles of the agent is not told that it has none.
+	w.hideAgents = true
+	a = v.change(page, ui.SimulatorPath, slices.Concat(him, notes, tool("files_read"), []string{"arg", "path", "value", "docs/a.md"})...)
+	a.has("Yes, this is allowed", "Only administrators see the roles of an agent.")
+	a.hasNot("No role of the agent")
+	w.hideAgents = false
 	// What counts is above what does not.
 	text := v.change(page, ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "docs/a.md"})...).text()
 	if strings.Index(text, "This grant counts") > strings.Index(text, "It does not count") {

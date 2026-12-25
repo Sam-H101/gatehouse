@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
+
 	"example.com/gatehouse/internal/ui/gallery"
 )
 
@@ -100,12 +102,13 @@ func TestFilters(t *testing.T) {
 	b.Fill("State", "Disabled")
 	b.At("/agents?q=Report%20builder%207&state=disabled")
 	b.See("No agent fits")
+	b.until("a screen reader hears the number of agents", func() (string, bool) { // before the pictures: it is gone after ten seconds
+		got, err := eval[string](b, `document.getElementById("said").textContent`)
+		return got, err == nil && got == "Agents: 0 rows"
+	})
 	b.Screens("agents-empty")
 	if !Get[bool](b, `!!window.sameagain`) {
 		t.Error("the page was loaded again")
-	}
-	if got := Get[string](b, `document.getElementById("said").textContent`); got != "Agents: 0 rows" {
-		t.Errorf("a screen reader hears %q", got)
 	}
 	b.Reload() // the address says it all
 	b.See("No agent fits")
@@ -248,7 +251,7 @@ func TestForm(t *testing.T) {
 	if title := Get[string](b, `document.title`); title != "Error: New agent - Gatehouse" {
 		t.Errorf("title %s", title)
 	}
-	b.Click("The slug may have small letters, digits and hyphens only.")
+	b.Click("Slug: The slug may have small letters, digits and hyphens only.")
 	b.Focused("input#f-slug")
 	if d := Get[string](b, `document.activeElement.getAttribute("aria-describedby").split(" ").map((i) => document.getElementById(i).textContent.trim()).join("|")`); d !=
 		"Small letters, digits and hyphens. It never changes.|The slug may have small letters, digits and hyphens only." {
@@ -266,6 +269,7 @@ func TestForm(t *testing.T) {
 	b.Follow("Create agent")
 	b.At("/agents/new-helper")
 	b.See("The agent New <helper> was created.", "192.0.2.0/24", "198.51.100.7/32")
+	b.Eval(`document.querySelector("[data-toast]").dispatchEvent(new Event("pointerenter"))`) // it stays while the pointer is on it
 	b.Screens("toast")
 	b.Click("Close this message")
 	b.Miss("was created")
@@ -605,10 +609,29 @@ func TestMenu(t *testing.T) {
 	b.Press(Escape)
 	b.Miss("Permission matrix")
 	b.Click("Menu")
+	b.Click("Close the menu")
+	b.Miss("Permission matrix")
+	b.Click("Menu")
+	b.See("Permission matrix")
+	// Whoever leaves the menu with the Tab key goes on in the page, which must not lie below it.
+	b.Eval(`document.querySelector("#menu form button").focus()`)
+	b.See("Permission matrix")
+	b.Press(TabKey)
+	b.Miss("Permission matrix")
+	if at := Get[string](b, `document.activeElement.closest("main, .bar") ? "the page" : document.activeElement.outerHTML`); at != "the page" {
+		t.Errorf("after the menu the focus is on %s", at)
+	}
+	b.Click("Menu")
+	b.Eval(`document.querySelector("#menu button").focus()`)
+	b.Press(TabKey) // stays in the menu
+	b.See("Permission matrix")
 	b.Follow("Permission matrix")
 	b.At("/matrix")
 
 	b.Show(Desktop, false)
+	if n := Get[int](b, `[...document.querySelectorAll("#menu .top button")].filter((e) => e.checkVisibility()).length`); n != 0 {
+		t.Error("a menu that is always there has a button to close it")
+	}
 	a.Allow("audit:read")
 	b.Reload()
 	b.Miss("Agents", "People", "Simulator")
@@ -621,6 +644,7 @@ func TestWaiting(t *testing.T) {
 	b := enter(s)
 	b.Open("/agents")
 	release := a.Slow()
+	b.Eval(`htmx.config.timeout = 0`) // the pictures can take longer than a request may
 	b.Click("Next page")
 	b.until("the page shows that it waits", func() (string, bool) {
 		return "", Get[bool](b, `document.documentElement.classList.contains("loading") && document.getElementById("agents").ariaBusy === "true"`)
@@ -634,9 +658,40 @@ func TestWaiting(t *testing.T) {
 
 	// Two clicks on a button are one action.
 	b.Open("/agents/agent-001")
+	b.locate("calm", "", "")
 	b.leave(func() {
 		b.Eval(`document.querySelector("form.inline button").click(); document.querySelector("form.inline button").click()`)
 	})
+	b.See("The agent is disabled.")
+}
+
+// The second click of a double click on a page of another site lands on one of ours. What is there must not change anything, and also not when a window
+// of the other site has only covered our page.
+func TestClicksThatWereMeantForAnotherPage(t *testing.T) {
+	t.Parallel()
+	_, s := openGallery(t)
+	b := enter(s)
+	const refused = "Nothing was changed, because this page had only just come to the front."
+	b.Lure("/agents/agent-001", "Disable")
+	b.See(refused, "Release notes 1")
+	b.Reload()
+	b.locate("click", "Disable", "")
+
+	// The page is there for a while, and then it comes to the front, right before the click. It does so while the button of the mouse goes up, which is
+	// part of the same click: a slow machine would otherwise click after the moment in which the page refuses, and that click counts.
+	at := b.locate("click", "Disable", "")
+	for _, front := range []string{`window.dispatchEvent(new Event("focus"))`, `document.dispatchEvent(new Event("visibilitychange"))`, `window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`} {
+		b.Eval(`document.querySelector(".toasts .toast")?.remove(); addEventListener("mouseup", () => { ` + front + ` }, { capture: true, once: true })`)
+		b.must("click", b.do(chromedp.MouseClickXY(at.X, at.Y)))
+		b.See(refused, "Disable")
+	}
+	// The second click of a double click never counts, whatever the first one has hit.
+	b.locate("calm", "", "")
+	b.Eval(`document.querySelector(".toasts .toast")?.remove()`)
+	b.must("click", b.do(chromedp.MouseClickXY(at.X, at.Y, chromedp.ClickCount(2))))
+	b.See("Nothing was changed")
+	b.Reload()
+	b.Follow("Disable")
 	b.See("The agent is disabled.")
 }
 

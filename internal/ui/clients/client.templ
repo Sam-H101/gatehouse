@@ -39,6 +39,11 @@ templ (s *Screens) clientPage(c *admin.Client) {
 	if c.Issuer == "" {
 		@s.switchedOff()
 	}
+	if s.idle(c.Agent.ID) {
+		@ui.Notice(ui.Warn, "This client can do nothing at the moment") {
+			<p>It acts as the agent <a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ ui.Visible(c.Agent.Name) }</bdi></a>, and no role gives this agent a tool. People can connect the client, and then it finds no tools. Give the agent a role.</p>
+		}
+	}
 	if hasSecret(c.AuthMethod) && c.Issuer == "" && !c.HasSecret {
 		@ui.Notice(ui.Warn, "This client has no secret yet") {
 			<p>It proves who it is with a secret, and until somebody makes one here and enters it in the program, it cannot connect.</p>

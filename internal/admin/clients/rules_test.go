@@ -20,6 +20,7 @@ import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/oauthas/grants"
 )
 
 func testRules(t testing.TB) *rules {
@@ -29,8 +30,8 @@ func testRules(t testing.TB) *rules {
 		t.Fatal(err)
 	}
 	return &rules{
-		public: public, scheme: "https", hosts: []string{"gatehouse.example.com:8443", "assistants.example.com", "[2001:db8::7]:8443"},
-		issuers: []string{"https://login.example.com"},
+		public: public, issuers: []string{"https://login.example.com"},
+		addresses: grants.Addresses{Scheme: "https", Hosts: []string{"gatehouse.example.com:8443", "assistants.example.com", "[2001:db8::7]:8443"}},
 	}
 }
 
@@ -217,6 +218,21 @@ func signsWithKeys(keys string) admin.ClientEdit {
 	return e
 }
 
+// addresses are as many redirect addresses as a client may have, with so many characters together.
+func addresses(path string, together int) []string {
+	out := make([]string, maxRedirects)
+	for i := range out {
+		out[i] = fmt.Sprintf("https://client.example.com/%s/%02d/", path, i)
+		together -= len(out[i])
+	}
+	for i := range out {
+		n := together / (maxRedirects - i)
+		out[i] += strings.Repeat("x", n)
+		together -= n
+	}
+	return out
+}
+
 func TestEdits(t *testing.T) {
 	r := testRules(t)
 	key := publicKeys(t)
@@ -262,6 +278,8 @@ func TestEdits(t *testing.T) {
 		"no redirect address":                    {valid(kindRegistered), func(e *admin.ClientEdit) { e.RedirectURIs = nil }, "redirect_uris"},
 		"a bad second redirect address":          {valid(kindRegistered), func(e *admin.ClientEdit) { e.RedirectURIs = append(e.RedirectURIs, "javascript:x") }, "redirect_uris/1"},
 		"too many redirect addresses":            {valid(kindRegistered), func(e *admin.ClientEdit) { e.RedirectURIs = slices.Repeat(e.RedirectURIs, 51) }, "redirect_uris"},
+		"redirect addresses that are long":       {valid(kindRegistered), func(e *admin.ClientEdit) { e.RedirectURIs = addresses("a", maxTogether) }, ""},
+		"redirect addresses that are too long":   {valid(kindRegistered), func(e *admin.ClientEdit) { e.RedirectURIs = addresses("a", maxTogether+1) }, "redirect_uris"},
 		"no grant types":                         {valid(kindRegistered), func(e *admin.ClientEdit) { e.GrantTypes = nil }, "grant_types"},
 		"refresh tokens alone":                   {valid(kindRegistered), func(e *admin.ClientEdit) { e.GrantTypes = []string{grantRefresh} }, "grant_types"},
 		"passwords":                              {valid(kindRegistered), func(e *admin.ClientEdit) { e.GrantTypes = []string{"password"} }, "grant_types"},

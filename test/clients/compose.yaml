@@ -71,5 +71,17 @@ services:
     build: ../../test/clients/python
     environment: {<<: *environment, CLIENT_ID: "https://clients.example.com/python.json"}
 
+  # Not a client that anybody uses, but the official suite with its scenarios for authorization servers.
+  conformance:
+    <<: *client
+    image: gatehouse-clients-conformance:${GATEHOUSE_VERSION:-dev}
+    build: ../../test/conformance/runner
+    entrypoint: [bash, authorization.sh]
+    environment:
+      <<: *environment
+      ISSUER: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}
+      RESOURCE: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}/mcp
+      CLIENT_ID: https://clients.example.com/conformance.json
+
 volumes:
   documents-state:

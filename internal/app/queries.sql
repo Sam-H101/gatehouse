@@ -1,9 +1,10 @@
 -- name: TryJobLock :one
 SELECT pg_try_advisory_xact_lock(hashtextextended('gatehouse.job.' || @name::text, 0));
 
--- name: Beat :exec
+-- name: Beat :one
+-- Returns the clock of the database.
 INSERT INTO ops.replicas (boot_id, name, version) VALUES (@boot_id, @name, @version)
-ON CONFLICT (boot_id) DO UPDATE SET seen_at = now();
+ON CONFLICT (boot_id) DO UPDATE SET seen_at = now() RETURNING clock_timestamp()::timestamptz AS now;
 
 -- name: CountReplicas :one
 SELECT count(*) FROM ops.replicas WHERE seen_at > now() - make_interval(secs => @within::float8);

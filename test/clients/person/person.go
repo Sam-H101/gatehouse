@@ -62,7 +62,7 @@ type form struct {
 type input struct{ kind, name, value string }
 
 const (
-	mostPages = 12 // a sign-in and a consent need about six
+	mostPages = 12 // a sign-in and a consent need about seven
 	mostHops  = 10
 	maxPage   = 1 << 20
 )
@@ -172,10 +172,14 @@ func (b *Browser) fill(at *page) (*form, url.Values, string) {
 			case (in.kind == "text" || in.kind == "email") && !named:
 				fields.Set(in.name, b.who.Name)
 				named = true
-			case in.kind == "submit":
+			case in.kind == "submit": // of all buttons, only the pressed one is sent
 				if in.name == "decision" && in.value == b.who.Decision {
-					fields.Set(in.name, in.value) // of all buttons, only the pressed one is sent
+					fields.Set(in.name, in.value)
 					what = "chooses " + in.value
+				}
+				if in.name == "_again" && what == "" { // on a page for browsers without scripts, which decides nothing before it has asked twice
+					fields.Set(in.name, in.value)
+					what = "presses a button, and is asked once more"
 				}
 			case in.kind == "checkbox", in.kind == "radio":
 			default:
@@ -216,8 +220,20 @@ func (b *Browser) load(ctx context.Context, from *page, method string, u *url.UR
 			return nil, err
 		}
 		if resp.StatusCode/100 != 3 || resp.Header.Get("Location") == "" {
-			defer resp.Body.Close()
-			return read(u, resp)
+			at, err := read(u, resp)
+			_ = resp.Body.Close()
+			on, leads := strings.CutPrefix(resp.Header.Get("Refresh"), "0; url=")
+			if err != nil || !leads {
+				return at, err
+			}
+			// The page goes on by itself, and that is a way of its own: the policy for its forms does not hold for it.
+			next, err := u.Parse(on)
+			if err != nil {
+				return nil, err
+			}
+			from, origin = &page{url: u}, "none"
+			method, fields, u = http.MethodGet, nil, next
+			continue
 		}
 		_ = resp.Body.Close()
 		next, err := u.Parse(resp.Header.Get("Location"))

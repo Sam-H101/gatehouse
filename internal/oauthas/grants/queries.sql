@@ -1,3 +1,6 @@
+-- name: HoldState :exec
+SELECT ops.hold_state();
+
 -- name: Revoke :execrows
 -- Locked in the order of the ids, so that two revocations at the same time wait for each other and never deadlock. The trigger on the table
 -- tells every replica.

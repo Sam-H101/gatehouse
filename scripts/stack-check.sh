@@ -35,12 +35,14 @@ echo "ok      every service is running and healthy"
 
 stack cp gateway:/certs/server/ca.crt dist/stack-check-ca.crt
 # curl takes every name under "localhost" for this machine, so it has to be told where the gateway is.
-visit() {
+visit() { # service, options
   docker run --rm --network "${project}_edge" -v "$PWD/dist/stack-check-ca.crt:/ca.crt:ro" "$image" \
-    curl -sS --max-time 10 --connect-to "::$1:$GATEHOUSE_PORT" "${@:2}" "https://gatehouse.localhost:$GATEHOUSE_PORT/"
+    curl -fsS --max-time 10 --connect-to "::$1:$GATEHOUSE_PORT" "${@:2}" "https://gatehouse.localhost:$GATEHOUSE_PORT/"
 }
 check "the gateway answers with a certificate from the development authority" visit gateway --cacert /ca.crt
 check "the second gateway too" visit gateway-2 --cacert /ca.crt
+check "also under the port that it has on the host" visit gateway-2 --cacert /ca.crt -H "Host: gatehouse.localhost:$GATEHOUSE_PORT_2"
+check "but under no other name" refused visit gateway-2 --cacert /ca.crt -H "Host: gatehouse.example.com"
 check "nobody else trusts that authority" refused visit gateway
 
 # An assistant: a token from the command line, and the official MCP library as the client. </dev/null, because exec reads what is left

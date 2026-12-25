@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +16,10 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/admin/access"
 	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/authn"
+	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
 )
@@ -97,7 +101,7 @@ func TestReach(t *testing.T) {
 			for _, e := range events {
 				exported = append(exported, e["tool"].(string))
 			}
-			if !end.Complete || end.Events != len(events) {
+			if end.Complete != (name != "all but one") || end.Events != len(events) {
 				t.Errorf("%s: the export ends with %+v", name, end)
 			}
 		} else if out.Len() > 0 {
@@ -273,6 +277,7 @@ func TestNotesAreBounded(t *testing.T) {
 func TestNothingIsShownWithoutRecord(t *testing.T) {
 	w := setup(t)
 	w.spread()
+	w.store(audit.Event{Action: "tool:call", Resource: "tool/files_read", Tool: "files_read", User: erin, Agent: helper, Decision: audit.Deny, Status: audit.Refused})
 	w.audit.down.Store(true)
 	p := session(alice)
 	_, events := w.Events(t.Context(), p, audit.Filter{}, admin.Listing{})
@@ -280,7 +285,13 @@ func TestNothingIsShownWithoutRecord(t *testing.T) {
 	_, event := w.Event(t.Context(), p, value[uuid.UUID](w, `SELECT event_id FROM audit.events LIMIT 1`))
 	var out bytes.Buffer
 	export := w.Export(t.Context(), p, audit.Filter{}, &out)
-	for name, err := range map[string]error{"events": events, "follow": follow, "event": event, "export": export} {
+	explainer, err := access.New(access.Options{Guard: w.guard, Sessions: noSessions{}, Events: w.Service, TokenMax: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := value[uuid.UUID](w, `SELECT event_id FROM audit.events WHERE tool = 'files_read'`)
+	_, _, why := explainer.WhyDenied(t.Context(), p, refused)
+	for name, err := range map[string]error{"events": events, "follow": follow, "event": event, "export": export, "explanation": why} {
 		isKind(t, name, err, core.Unavailable)
 	}
 	if out.Len() > 0 {
@@ -293,6 +304,88 @@ func TestNothingIsShownWithoutRecord(t *testing.T) {
 	w.audit.down.Store(false)
 	if err := w.Export(t.Context(), p, audit.Filter{}, &out); err != nil { // the lease was given back
 		t.Error(err)
+	}
+	// The page of an explanation reads the event as well. That is one look, and not two.
+	reads := func() int {
+		return value[int](w, `SELECT count(*) FROM audit.events WHERE action = 'audit.read' AND detail::jsonb @> '{"asked": {"single_events": true}}'`)
+	}
+	if n := reads(); n != 0 {
+		t.Fatalf("%d", n)
+	}
+	if _, _, err := explainer.WhyDenied(t.Context(), p, refused); err != nil {
+		t.Error(err)
+	}
+	if n := reads(); n != 1 {
+		t.Errorf("an explanation left %d events", n)
+	}
+	if _, err := w.Event(t.Context(), p, refused); err != nil || reads() != 1 {
+		t.Errorf("with the event itself there are %d, %v", reads(), err)
+	}
+}
+
+type noSessions struct{}
+
+func (noSessions) List(context.Context, uuid.UUID) ([]authn.Session, error) { return nil, nil }
+
+// Somebody who reads the log of the whole installation hears which projects are missing in it.
+func TestLeftOut(t *testing.T) {
+	w := setup(t)
+	w.spread()
+	for name, x := range map[string]struct {
+		who    *core.Principal
+		filter audit.Filter
+		out    []admin.Ref // of the list
+		end    lastLine
+	}{
+		"nothing is hidden":        {session(alice), audit.Filter{}, []admin.Ref{}, lastLine{Type: "end", Events: 4, Complete: true}},
+		"a role hides a project":   {session(bob), audit.Filter{}, []admin.Ref{{ID: two, Slug: "two", Name: "Two"}}, lastLine{Type: "end", Events: 3, Reason: "left_out_projects", LeftOut: []admin.Ref{{ID: two, Slug: "two", Name: "Two"}}}},
+		"they ask for another one": {session(bob), audit.Filter{Project: one}, []admin.Ref{{ID: two, Slug: "two", Name: "Two"}}, lastLine{Type: "end", Events: 1, Complete: true}},
+		"they have one only":       {session(carol), audit.Filter{}, []admin.Ref{}, lastLine{Type: "end", Events: 1, Complete: true}},
+	} {
+		got, err := w.LeftOut(t.Context(), x.who)
+		if err != nil || !reflect.DeepEqual(got, x.out) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+		var out bytes.Buffer
+		ctx, r := request(t)
+		x.filter.Action = "tool:call"
+		if err := w.Export(ctx, x.who, x.filter, &out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, end := lines(t, out.String()); !reflect.DeepEqual(end, x.end) {
+			t.Errorf("%s: %+v, want %+v", name, end, x.end)
+		}
+		if _, detail := w.events(r, 2); strings.Contains(detail, "left_out_projects") == x.end.Complete {
+			t.Errorf("%s: the event says %s", name, detail)
+		}
+	}
+	_, err := w.LeftOut(t.Context(), session(erin))
+	isKind(t, "somebody who may not read the log", err, core.Forbidden)
+
+	w.snaps.mu.Lock()
+	hidden := *w.snaps.snap
+	hidden.Policy, err = authz.Compile(&authz.Source{
+		Version: 9, Users: []authz.Subject{{ID: dave, Name: "Dave"}},
+		Roles: []authz.Role{
+			{ID: id(100), Name: "all", Grants: []byte(`[{"action":"*","resource":"**"}]`)},
+			{ID: id(101), Name: "quiet", Grants: []byte(`[{"action":"audit:read","resource":"**","effect":"deny"}]`)},
+		},
+		Bindings: []authz.Binding{
+			{ID: id(102), Role: id(100), Kind: authz.UserSubject, Subject: dave}, {ID: id(103), Role: id(101), Kind: authz.UserSubject, Subject: dave, Project: one},
+		},
+	})
+	w.snaps.snap = &hidden
+	w.snaps.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := w.Dashboard(t.Context(), session(dave))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(d.Notices, func(n admin.Notice) bool { return n.Code == "log_left_out" })
+	if i < 0 || !strings.HasSuffix(d.Notices[i].Text, ": One.") || len(d.Denials) != 3 {
+		t.Errorf("%+v, with %d denials", d.Notices, len(d.Denials))
 	}
 }
 
@@ -326,6 +419,45 @@ func TestFollow(t *testing.T) {
 	}
 }
 
+// What has begun and has no end in the log says so, however somebody comes to it.
+func TestStartsAndEnds(t *testing.T) {
+	w := setup(t)
+	p, write, lost := session(carol), uuid.New(), uuid.New()
+	event := func(request uuid.UUID, status audit.Status, tool string) {
+		w.store(audit.Event{Action: "tool:call", RequestID: request, Tool: tool, Project: one, User: erin, Agent: helper, Status: status})
+	}
+	event(write, audit.Started, "ends")
+	event(write, audit.OK, "ends")
+	event(lost, audit.Started, "lost")
+	type read func(context.Context, *core.Principal, audit.Filter, admin.Listing) (admin.Page[admin.AuditEvent], error)
+	ids := map[string]uuid.UUID{}
+	for name, list := range map[string]read{"list": w.Events, "live": w.Follow} {
+		for once, want := range map[bool]string{false: "lost started open, ends ok, ends started", true: "lost started open, ends ok"} {
+			page, err := list(t.Context(), p, audit.Filter{Once: once}, admin.Listing{})
+			var got []string
+			for _, e := range page.Items {
+				line := e.Tool + " " + string(e.Status)
+				if ids[line] = e.ID; e.Open {
+					line += " open"
+				}
+				got = append(got, line)
+			}
+			if err != nil || strings.Join(got, ", ") != want {
+				t.Errorf("%s: %q, want %q; %v", name, got, want, err)
+			}
+		}
+	}
+	for line, other := range map[string]string{"ends started": "ends ok", "ends ok": "ends started", "lost started": ""} {
+		e, err := w.Event(t.Context(), p, ids[line])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Open != (other == "") || (e.Other == nil) != (other == "") || e.Other != nil && e.Other.ID != ids[other] {
+			t.Errorf("%s: open %t, the other is %+v", line, e.Open, e.Other)
+		}
+	}
+}
+
 func TestPagesHaveALimit(t *testing.T) {
 	for in, want := range map[int]int{-1: 50, 0: 50, 1: 1, 200: 200, 1 << 40: 200} {
 		if got := pageSize(admin.Listing{Limit: in}); got != want {
@@ -346,7 +478,7 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	events, end := lines(t, out.String())
-	if len(events) != 5 || end != (lastLine{Type: "end", Events: 5, Complete: true}) {
+	if len(events) != 5 || !reflect.DeepEqual(end, lastLine{Type: "end", Events: 5, Complete: true}) {
 		t.Errorf("%d, %+v", len(events), end)
 	}
 	for i, e := range events[1:] {
@@ -411,6 +543,48 @@ func TestExportOnePerPerson(t *testing.T) {
 	}
 }
 
+// All auditors together get a part of the connections. The calls of tools need the others.
+func TestSearchesLeaveConnections(t *testing.T) {
+	w := setup(t)
+	all := int(w.Pool.Config().MaxConns)
+	places := max(all/4, 1)
+	who := []uuid.UUID{alice, bob, carol}
+	for _, p := range who {
+		if _, err := w.Events(t.Context(), session(p), audit.Filter{}, admin.Listing{}); err != nil { // so that this is on record
+			t.Fatal(err)
+		}
+	}
+	tx, err := w.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE audit.events IN ACCESS EXCLUSIVE MODE`); err != nil { // so every search takes its time
+		t.Fatal(err)
+	}
+	ends := make(chan error, all+places)
+	for i := range cap(ends) {
+		go func() {
+			_, err := w.Events(t.Context(), session(who[i%len(who)]), audit.Filter{}, admin.Listing{})
+			ends <- err
+		}()
+	}
+	for range all { // those without a place are sent away, and those with one still wait for the database
+		isKind(t, "one search more", <-ends, core.Unavailable)
+	}
+	if n := w.Pool.Stat().AcquiredConns(); int(n) != places {
+		t.Errorf("searches hold %d of %d connections, want %d", n, all, places)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range places {
+		if err := <-ends; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 // receiver is a client over HTTP that fails after some writes.
 type receiver struct {
 	http.ResponseWriter
@@ -469,7 +643,7 @@ func TestExportToASlowReceiver(t *testing.T) {
 	if len(r.deadlines) != 3 { // the one of the failed write stays, so that nothing more waits for this receiver
 		t.Errorf("deadlines: %v", r.deadlines)
 	}
-	if list, detail := w.events(id, 2); list[1] != "audit.export failed allow internal" || !strings.Contains(detail, `"complete":false`) {
+	if list, detail := w.events(id, 2); list[1] != "audit.export failed allow receiver_gone" || !strings.Contains(detail, `"complete":false`) {
 		t.Errorf("%q, %s", list, detail)
 	}
 	if err := w.Export(t.Context(), session(alice), audit.Filter{Tool: "big"}, io.Discard); err != nil {
@@ -495,7 +669,8 @@ func TestExportSaysThatItIsNotComplete(t *testing.T) {
 	for range 90 { // more than one part of 4 MiB
 		w.store(audit.Event{Action: "tool:call", Tool: "big", User: erin, Detail: big})
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, id := request(t)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	n := 0
 	b := &breaking{do: func() {
@@ -510,6 +685,9 @@ func TestExportSaysThatItIsNotComplete(t *testing.T) {
 	var end lastLine
 	if err := json.Unmarshal([]byte(all[len(all)-1]), &end); err != nil || end.Complete || end.Events == 0 || end.Events >= 90 || end.ContinueFrom.IsZero() {
 		t.Fatalf("%+v, %v", end, err)
+	}
+	if list, _ := w.events(id, 2); end.Reason != "cancelled" || list[1] != "audit.export failed allow cancelled" {
+		t.Errorf("%q, %q", end.Reason, list)
 	}
 	// Whoever goes on from there has everything.
 	var rest bytes.Buffer

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/test/browser"
@@ -27,7 +28,7 @@ func prove(tab *browser.Tab, name string) {
 
 // allow presses the button and waits until the browser is with the assistant.
 func allow(tab *browser.Tab) {
-	tab.Follow("Allow")
+	tab.Decide("Allow")
 	tab.See(back)
 }
 
@@ -52,14 +53,14 @@ func TestConnect(t *testing.T) {
 	prove(tab, "alice")
 
 	tab.See(question, "Desk Assistant wants to use Gatehouse as you, alice.", "Comes from assistant.example.com", "Sends you back to app.example.com", "Read files in workspaces",
-		"through the agent Team helper", "At the moment 2 tools, which only read")
+		"as the agent Team helper", "At the moment 2 tools, which only read")
 	tab.Miss("What it calls itself", "Write a file", "start again from there")
 	if n := w.consents(); n != 0 {
 		t.Fatalf("%d consents before the answer", n)
 	}
 	page := w.exchanges("GET", "/oauth/authorize")
 	h := page[len(page)-1].header
-	if csp := h.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "form-action 'self' https://app.example.com") || !strings.Contains(csp, "frame-ancestors 'none'") {
+	if csp := h.Get("Content-Security-Policy"); !strings.HasSuffix(csp, "form-action 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Errorf("policy %q", csp)
 	}
 	if h.Get("X-Frame-Options") != "DENY" || h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "same-origin" {
@@ -145,39 +146,47 @@ func TestProgramOnThePersonsComputer(t *testing.T) {
 	}
 }
 
-// If something could change the page, its form would still lead to us and to this assistant only.
-func TestTheFormLeadsOnlyToTheAssistant(t *testing.T) {
+// If something could change the page, its form would still lead to nobody but us.
+func TestTheFormLeadsNowhereElse(t *testing.T) {
 	w := newWorld(t)
 	w.approve(desk, "Desk Assistant")
 	tab := w.person("alice")
-	a := w.attempt(desk, webBack)
-	tab.Open(a.address("mcp"))
-	tab.Eval(`document.querySelector("form").action = "https://evil.example.com/take"`)
-	tab.Click("Allow")
-	tab.See("Your browser has stopped on the way back")
-	if p := strings.Join(tab.Problems(), "\n"); !strings.Contains(p, `the content security policy stopped form-action of "https://evil.example.com/take"`) {
-		t.Errorf("the browser says %s", p)
+	for _, evil := range []string{"https://evil.example.com/take", webBack} { // also not to the assistant itself, which could not tell the answer from its own
+		a := w.attempt(desk, webBack)
+		tab.Open(a.address("mcp"))
+		tab.Eval(`document.querySelector("form").action = ` + quote(evil))
+		tab.Click("Allow")
+		said := ""
+		for end := time.Now().Add(10 * time.Second); !strings.Contains(said, `the content security policy stopped form-action of "`+evil+`"`); time.Sleep(20 * time.Millisecond) {
+			if said += strings.Join(tab.Problems(), "\n"); time.Now().After(end) {
+				t.Fatalf("the browser says %s", said)
+			}
+		}
+		if got := a.answers(); len(got) > 0 {
+			t.Errorf("the assistant got %v", got)
+		}
 	}
 	if got := w.astray(); len(got) > 0 {
 		t.Errorf("the answer went to %v", got)
 	}
 }
 
-// Some assistants send people on from the redirect address to another host of theirs. The policy of our page holds there as well, and a browser
-// stops without a word. The page has to say so, and the assistant has got its code all the same.
+// Some assistants send people on from the redirect address to another host of theirs. After a redirect, the policy for the form would hold there as
+// well, and the browser would stop without a word. That is why a page of ours leads back.
 func TestAssistantThatSendsPeopleOn(t *testing.T) {
 	w := newWorld(t)
 	w.approve(desk, "Desk Assistant")
 	tab := w.person("alice")
-	a := w.attempt(desk, "https://app.example.com/onward")
-	tab.Open(a.address("mcp"))
-	tab.Click("Allow")
-	tab.See("Your browser has stopped on the way back", "Go back to it, and look whether it is connected.")
-	tab.Miss("Refuse")
-	tab.Focused("div")
-	tab.Problems() // the browser tells developers why it stopped
-	tab.Screens("oauth-stopped")
-	a.connected()
+	for _, scripts := range []bool{true, false} {
+		tab.Scripts(scripts)
+		a := w.attempt(desk, "https://app.example.com/onward")
+		tab.Open(a.address("mcp", map[bool]string{true: "files:read", false: "files:write"}[scripts]))
+		allow(tab)
+		if at := tab.URL(); at != "https://other.example.com/welcome" {
+			t.Errorf("scripts %v: the browser is at %s", scripts, at)
+		}
+		a.connected()
+	}
 }
 
 // Another page must not be able to show the question inside itself and catch a click on it (clickjacking).
@@ -206,12 +215,30 @@ func TestNoPageShowsTheQuestionInAFrame(t *testing.T) {
 	}
 }
 
+// Another site opens the question between the two clicks of a double click.
+func TestAClickThatWasMeantForAnotherPageAllowsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.approve(desk, "Desk Assistant")
+	tab := w.person("alice")
+	a := w.attempt(desk, webBack)
+	path := a.address("mcp")
+	tab.Lure(path, "Allow")
+	tab.See(question)
+	time.Sleep(time.Second) // for an answer that is on its way
+	if n := len(w.exchanges("POST", "/oauth/consent")); n != 0 || w.consents() != 0 {
+		t.Fatalf("%d answers, %d consents", n, w.consents())
+	}
+	allow(tab)
+	a.connected()
+}
+
 func TestADoubleClickIsOneAnswer(t *testing.T) {
 	w := newWorld(t)
 	w.approve(desk, "Desk Assistant")
 	tab := w.person("alice")
 	a := w.attempt(desk, webBack)
 	tab.Open(a.address("mcp"))
+	tab.Eval(`new Promise((done) => { const wait = () => document.querySelector("html.settled") ? done() : setTimeout(wait, 20); wait(); })`)
 	tab.Eval(`{ const b = document.querySelector("button[value=allow]"); b.click(); b.click(); document.querySelector("button[value=deny]").click(); }`)
 	tab.See(back)
 	a.connected()

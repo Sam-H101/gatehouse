@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 	"testing"
 	"time"
 
@@ -41,7 +39,7 @@ func TestMain(m *testing.M) {
 type addresses struct{ Public, Admin string }
 
 func child(file string) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := app.Signals(context.Background())
 	defer stop()
 	cfg, err := config.Load(file, nil)
 	if err != nil {

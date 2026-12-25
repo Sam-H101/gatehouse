@@ -168,7 +168,7 @@ func TestAdministratorsRemoveEachOther(t *testing.T) {
 			if i%2 == 1 { // another replica
 				var err error
 				g := &admin.Guard{Pool: w.d.Pool, Snapshots: w, Audit: w.log, Fresh: time.Hour, Now: w.Now}
-				if s, err = New(Options{Guard: g, Sessions: sessions{w}, Events: w.events, TokenMax: time.Hour}); err != nil {
+				if s, err = New(Options{Guard: g, Sessions: sessions{w}, Events: reader{w}, TokenMax: time.Hour}); err != nil {
 					t.Fatal(err)
 				}
 			}

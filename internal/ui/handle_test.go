@@ -212,10 +212,12 @@ func TestDoneAndStop(t *testing.T) {
 	if f, ok := readFlash(cookie, res.Result().Cookies()[0].Value, now); res.Code != 303 || !ok || f.Tone != Bad || f.Text != "It is in use." {
 		t.Errorf("%d %+v", res.Code, f)
 	}
-	if res := run(func(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
-		return u.Stop(w, r, "/agents", core.Missing("agent"))
-	}); res.Code != 404 {
-		t.Errorf("something that is not there: %d", res.Code)
+	for status, err := range map[int]error{404: core.Missing("agent"), 403: core.Errorf(core.Forbidden, "you do not have the right to do this")} {
+		if res := run(func(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
+			return u.Stop(w, r, "/agents", err)
+		}); res.Code != status {
+			t.Errorf("%v: %d", err, res.Code)
+		}
 	}
 }
 
@@ -224,7 +226,7 @@ func TestRetryShowsTheFormAgain(t *testing.T) {
 	show := func(err error) *httptest.ResponseRecorder {
 		return ask(t, u.Handle(func(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
 			return u.Retry(w, r, err, View{Title: "New agent", Body: templ.Join(
-				InputField(Field{Name: "display_name", Label: "Name", Hint: "Shown to people", Value: `a"b`}), InputField(Field{Name: "slug", Label: "Slug"}))})
+				InputField(Field{Name: "display_name", Label: "Name", Hint: "Shown to people", Value: `a"b`}), InputField(Field{Name: "slug", Label: "Short name"}))})
 		}), "POST", "/new/agent", form())
 	}
 	res := show(&core.Error{Kind: core.Conflict, Field: "display_name", Message: "this name is taken"})
@@ -232,11 +234,14 @@ func TestRetryShowsTheFormAgain(t *testing.T) {
 	if res.Code != 409 {
 		t.Errorf("%d", res.Code)
 	}
-	has(t, body, "<title>Error: New agent - Gatehouse</title>", `role="alert" tabindex="-1" data-focus`, `<a href="#f-display-name">This name is taken.</a>`,
+	has(t, body, "<title>Error: New agent - Gatehouse</title>", `role="alert" tabindex="-1" data-focus`, `<a href="#f-display-name">Name: This name is taken.</a>`, `</svg> This name is taken.</p>`,
 		`aria-invalid="true"`, `aria-describedby="f-display-name-hint f-display-name-fault"`, `id="f-display-name-fault"`, `value="a&#34;b"`)
 	if n := strings.Count(body, `aria-invalid`); n != 1 {
 		t.Errorf("%d fields are wrong", n)
 	}
+	// The list names a field as the page does, and not as the form does.
+	body = show(Faults{{"slug", "Slug: this is needed."}, {"display_name", "Name: use another one."}, {"", "Try again."}, {"gone", "No such field."}}).Body.String()
+	has(t, body, `<a href="#f-slug">Short name: this is needed.</a>`, `</svg> Short name: this is needed.</p>`, `<a href="#f-display-name">Name: use another one.</a>`, "<li>Try again.</li>", ">No such field.</a>")
 	res = show(core.Errorf(core.Limited, "too many changes"))
 	has(t, res.Body.String(), "This did not work", "Too many changes.")
 	if res.Code != 429 || res.Header().Get("Retry-After") == "" {

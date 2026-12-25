@@ -151,7 +151,7 @@ func TestConfirmNo(t *testing.T) {
 	if len(g.events) != 2 || g.events[0].Action != "approval.withdraw" || g.events[0].User != id(1) {
 		t.Errorf("%+v", g.events)
 	}
-	for st, text := range map[approvals.Status]string{approvals.Denied: "refused", approvals.Expired: "too old"} {
+	for st, text := range map[approvals.Status]string{approvals.Denied: "a person denied this call. They wrote: not on a Friday", approvals.Expired: "too old"} {
 		state, record := g.question("tok-alice")
 		g.decide(record, st)
 		if r := g.send(again(deleteArgs, state, "accept")); !r.Result.IsError || !strings.Contains(r.text(), text) {

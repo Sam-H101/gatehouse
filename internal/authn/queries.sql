@@ -11,6 +11,18 @@ RETURNING issuer, state, nonce, verifier, return_path, expires_at, again_for;
 -- Two first sign-ins of one person at the same moment must not create two users.
 SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('authn.person', @issuer::text, @subject::text)::text, 0));
 
+-- name: JoinsRole :one
+-- Whether a sign-in puts somebody into a group that has a role. They may be unknown yet, and so may be the groups.
+SELECT EXISTS (SELECT FROM iam.groups g
+  WHERE g.issuer = @issuer::text AND g.claim_value = ANY(@claims::text[])
+    AND EXISTS (SELECT FROM policy.bindings b WHERE b.group_id = g.id)
+    AND NOT EXISTS (SELECT FROM iam.memberships m JOIN iam.identities i ON i.user_id = m.user_id
+      WHERE m.group_id = g.id AND i.issuer = @issuer::text AND i.subject = @subject::text));
+
+-- name: LockPolicy :exec
+-- The lock of admin.Change.Policy.
+SELECT pg_advisory_xact_lock(hashtextextended('gatehouse.policy', 0));
+
 -- name: FindPerson :one
 SELECT u.id, u.display_name, u.email, u.status
 FROM iam.identities i JOIN iam.users u ON u.id = i.user_id
@@ -69,6 +81,16 @@ ON CONFLICT DO NOTHING RETURNING id;
 DELETE FROM iam.memberships m USING iam.groups g
 WHERE g.id = m.group_id AND g.issuer = @issuer::text AND m.user_id = @user_id AND NOT (g.id = ANY(@keep::uuid[]));
 
+-- name: GroupsToJoin :many
+-- Those of some groups in which the person is not yet.
+SELECT g.id, EXISTS (SELECT FROM policy.bindings b WHERE b.group_id = g.id) AS has_role FROM iam.groups g
+WHERE g.id = ANY(@groups::uuid[]) AND NOT EXISTS (SELECT FROM iam.memberships m WHERE m.group_id = g.id AND m.user_id = @user_id::uuid)
+ORDER BY g.id;
+
+-- name: ForgetLeftOut :exec
+-- What the sign-in before left out. This one finds out anew.
+DELETE FROM iam.left_out l USING iam.groups g WHERE g.id = l.group_id AND g.issuer = @issuer::text AND l.user_id = @user_id;
+
 -- name: JoinGroups :execrows
 INSERT INTO iam.memberships (group_id, user_id) SELECT unnest(@groups::uuid[]), @user_id::uuid ON CONFLICT DO NOTHING;
 
@@ -78,6 +100,11 @@ INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, s
                           source_ip, user_agent)
 VALUES (@id_hash, @id, @user_id, @issuer, @subject, sqlc.narg(provider_sid), sqlc.narg(sealed_id_token), @signed_in_at, @now::timestamptz,
         @now::timestamptz, @expires_at, sqlc.narg(source_ip), sqlc.narg(user_agent));
+
+-- name: NoteSignIn :exec
+-- Sessions are deleted, and this stays.
+INSERT INTO iam.last_sign_ins (user_id, at) VALUES (@user_id, @at)
+ON CONFLICT (user_id) DO UPDATE SET at = excluded.at WHERE last_sign_ins.at < excluded.at;
 
 -- name: FindSession :one
 SELECT s.id, s.user_id, u.display_name, s.issuer, s.signed_in_at, s.seen_at, s.expires_at
@@ -133,3 +160,7 @@ JOIN iam.api_tokens t ON t.id = n.id
 ORDER BY t.id
 ON CONFLICT (token_id) DO UPDATE SET used_at = excluded.used_at, source_ip = excluded.source_ip
 WHERE api_token_use.used_at < excluded.used_at;
+
+-- name: FormerToken :one
+-- An API token that works no longer, to say which one somebody still uses.
+SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens WHERE secret_hash = @hash::bytea;

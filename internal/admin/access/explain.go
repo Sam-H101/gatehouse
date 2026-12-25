@@ -46,8 +46,12 @@ var reasons = map[authz.Reason]string{
 	authz.BrokenRole:       "A role cannot be read, and whoever has it is refused everything until somebody repairs it.",
 }
 
+// agentMayNot is all that somebody without admin:read hears when the agent is what stands in the way: whether it lacks a role, has one that
+// forbids it, or is disabled, is for administrators to know.
+const agentMayNot authz.Reason = "agent_may_not"
+
 // Simulate says what would happen to a call. Everybody may ask about themselves; what the agent may do is then left out, because it
-// is not theirs to know.
+// is not theirs to know. Neither is a tool that none of their roles gives them: it is answered like one that does not exist.
 func (s *Service) Simulate(ctx context.Context, p *core.Principal, q admin.Question) (*admin.Answer, error) {
 	reader := s.guard.May(p, core.AdminRead, "bindings", core.NoProject)
 	if reader != nil {
@@ -79,17 +83,35 @@ func (s *Service) Simulate(ctx context.Context, p *core.Principal, q admin.Quest
 	}
 	question := authz.Query{Action: q.Action, Resource: q.Resource, Project: q.Project, Args: q.Args, Scopes: q.Action.Scopes(), Now: q.At}
 	if tool, ok := strings.CutPrefix(q.Resource, "tool/"); ok && q.Action == core.ToolCall {
-		if t := snap.Catalog.Get(tool); t != nil {
+		if t := snap.Catalog.Get(tool); t != nil && (reader == nil || s.shows(snap, q.User, tool)) {
 			if err := aim(ctx, t, &question); err != nil {
 				return nil, err
 			}
 		}
 	}
-	out := s.answer(snap, &q, &question)
-	if reader != nil {
-		out.Steps = slices.DeleteFunc(out.Steps, func(x admin.Step) bool { return x.Side == authz.AgentSubject })
+	if reader == nil {
+		return s.answer(snap, &q, &question), nil
 	}
-	return out, nil
+	// Their own side alone comes first: what it refuses is explained without a word about the agent.
+	own := q
+	own.Agent = uuid.UUID{}
+	out := s.answer(snap, &own, &question)
+	out.AgentHidden = q.Agent != uuid.UUID{}
+	if !out.Allowed || !out.AgentHidden {
+		return out, nil
+	}
+	both := s.answer(snap, &q, &question)
+	both.Steps, both.AgentHidden = out.Steps, true
+	if !both.Allowed {
+		both.Reason, both.Text, both.MissingScopes = agentMayNot, "The agent may not do this.", nil
+	}
+	return both, nil
+}
+
+// shows reports whether the roles of a person give them a tool, at least with some arguments.
+func (s *Service) shows(snap *snapshot.Snapshot, user uuid.UUID, tool string) bool {
+	p := &core.Principal{UserID: user, Credential: core.APIToken, Scopes: core.TokenScopes}
+	return slices.Contains(snap.Policy.VisibleTools(p, s.now()), tool)
 }
 
 // aim fills in what the path of a call finds out from the tool: scopes, project and arguments in the form that the policy compares.
@@ -160,18 +182,16 @@ func (s *Service) answer(snap *snapshot.Snapshot, q *admin.Question, x *authz.Qu
 }
 
 // WhyDenied asks the policy of now about an event of the audit log, as of the time of that event. The second result says whether the policy has
-// changed since. Of the arguments it knows what the log has.
+// changed since. Of the arguments it knows what the log has. It reads the log like everybody else, so that is recorded.
 func (s *Service) WhyDenied(ctx context.Context, p *core.Principal, event uuid.UUID) (*admin.Answer, bool, error) {
 	if err := s.guard.May(p, core.AdminRead, "bindings", core.NoProject); err != nil {
 		return nil, false, err
 	}
-	e, err := s.o.Events.Get(ctx, event)
+	found, err := s.o.Events.Event(ctx, p, event)
 	if err != nil {
 		return nil, false, err
 	}
-	if s.guard.May(p, core.AuditRead, "audit", e.Project) != nil {
-		return nil, false, core.Missing("audit event")
-	}
+	e := &found.Entry
 	var detail struct {
 		Args   json.RawMessage `json:"args"`   // of a tool call
 		Needed core.Action     `json:"needed"` // of a change by an administrator

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
-	"slices"
 	"time"
 	"uuid"
 
@@ -21,27 +20,34 @@ type tokenFilter struct {
 	Ended bool      `form:"ended"`
 }
 
-func (f *tokenFilter) active() bool { return f.Agent.ID+f.User.ID != "" || f.Ended }
+func (f *tokenFilter) active() bool {
+	return f.Agent.ID+f.Agent.Text+f.User.ID+f.User.Text != "" || f.Ended
+}
 
 func (s *Screens) tokens(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var f tokenFilter
 	if err := ui.DecodeQuery(r, &f); err != nil {
 		return err
 	}
+	view := func(page admin.Page[admin.Token], wrong string) ui.View {
+		return ui.View{
+			Title: "API tokens", Lead: "With an API token, a program works without a sign-in. People make those that act for them on their own account page.", Actions: tokensActions(),
+			Body: tokenList(ui.Listing(r), f, page, ui.Pages(r, page.Next), wrong),
+		}
+	}
 	q := admin.TokenFilter{Listing: ui.Listing(r), Dead: f.Ended}
-	var known, right bool
-	q.Agent, known = idOf(f.Agent)
-	if q.User, right = idOf(f.User); !known || !right {
-		return core.Errorf(core.Invalid, "this address is not complete. Start again from the list")
+	var err error
+	if q.Agent, err = pickID(r.Context(), p, &f.Agent, "agent", s.findAgents); err == nil { // somebody can have typed a name without choosing it
+		q.User, err = pickID(r.Context(), p, &f.User, "user", s.findPeople)
+	}
+	if err != nil {
+		return s.ui.Retry(w, r, err, view(admin.Page[admin.Token]{}, sentences(err)))
 	}
 	page, err := s.Tokens.Tokens(r.Context(), p, q)
 	if err != nil {
 		return err
 	}
-	return s.ui.Show(w, r, ui.View{
-		Title: "API tokens", Lead: "With an API token, a program works without a sign-in. People make those that act for them on their own account page.", Actions: tokensActions(),
-		Body: tokenList(q.Listing, f, page, ui.Pages(r, page.Next)),
-	})
+	return s.ui.Show(w, r, view(page, ""))
 }
 
 // tokensOf is the list for one agent or one person.
@@ -73,45 +79,15 @@ type tokenForm struct {
 	Networks []string  `form:"networks"`
 }
 
-const untilDate = "until"
-
-type life struct {
-	name, text string
-	span       time.Duration
-}
-
-var lives = []life{
-	{"day", "1 day", 24 * time.Hour},
-	{"week", "7 days", 7 * 24 * time.Hour},
-	{"month", "30 days", 30 * 24 * time.Hour},
-	{"quarter", "90 days", 90 * 24 * time.Hour},
-	{"year", "1 year", 365 * 24 * time.Hour},
-}
-
-func (s *Screens) lives() []ui.Option {
-	var out []ui.Option
-	for _, l := range lives {
-		if l.span <= s.TokenMax {
-			out = append(out, ui.Option{Value: l.name, Text: l.text})
-		}
-	}
-	return append(out, ui.Option{Value: untilDate, Text: "Until a date", Opens: true})
-}
-
 func (s *Screens) tokenView(in tokenForm) ui.View {
 	return ui.View{
 		Title: "New API token", Lead: "For a script or a service that works without a person. It can do what its agent may do.", Crumbs: []ui.Link{tokensCrumb}, In: ui.TokensPath,
-		Body: tokenEdit(in, s.lives()),
+		Body: tokenEdit(in, ui.LifeOptions(s.TokenMax)),
 	}
 }
 
 func (s *Screens) newToken(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	in := tokenForm{Scopes: []string{core.ScopeMCP}, Life: untilDate}
-	for _, l := range lives[:4] { // a quarter of a year, or the longest that is possible here
-		if l.span <= s.TokenMax {
-			in.Life = l.name
-		}
-	}
+	in := tokenForm{Scopes: []string{core.ScopeMCP}, Life: ui.UsualLife(s.TokenMax)}
 	if slug := r.URL.Query().Get("agent"); slug != "" {
 		a, err := s.People.Agent(r.Context(), p, slug)
 		if err != nil {
@@ -133,10 +109,9 @@ func (s *Screens) createToken(w http.ResponseWriter, r *http.Request, p *core.Pr
 		n.Networks, err = networksOf(in.Networks)
 	}
 	if err == nil {
-		switch i := slices.IndexFunc(lives, func(l life) bool { return l.name == in.Life }); {
-		case i >= 0:
-			n.Life = lives[i].span
-		case in.Life != untilDate:
+		switch n.Life = ui.LifeOf(in.Life); {
+		case n.Life > 0:
+		case in.Life != ui.UntilDate:
 			err = ui.Faults{{Field: "life", Text: "Choose how long the token works."}}
 		case in.Expires.IsZero():
 			err = ui.Faults{{Field: "expires_at", Text: "Enter the day on which the token ends."}}

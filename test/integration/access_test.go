@@ -36,9 +36,13 @@ func approved(t *testing.T, name, got string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
-		t.Errorf("%s has changed. If that is right, run the test with -update and have the difference reviewed.\ngot:\n%s\nwant:\n%s", name, got, want)
+	if got == string(want) {
+		return
 	}
+	only := func(in, other string) string {
+		return strings.Join(slices.DeleteFunc(strings.Split(in, "\n"), func(l string) bool { return slices.Contains(strings.Split(other, "\n"), l) }), "\n")
+	}
+	t.Errorf("%s has changed. If that is right, run the test with -update and have the difference reviewed.\nnew:\n%s\ngone:\n%s", name, only(got, string(want)), only(string(want), got))
 }
 
 // person makes somebody who has signed in at some time.
@@ -46,15 +50,17 @@ func (in *installation) person(name string, roles ...string) string {
 	in.t.Helper()
 	id := newID()
 	in.admin(func(c *pgx.Conn) error {
-		if _, err := c.Exec(in.t.Context(), `INSERT INTO iam.users (id, display_name) VALUES ($1, $2)`, id, name); err != nil {
-			return err
-		}
-		for _, r := range roles {
-			if _, err := c.Exec(in.t.Context(), `INSERT INTO policy.bindings (role_id, user_id) SELECT id, $2 FROM policy.roles WHERE name = $1`, r, id); err != nil {
+		return pgx.BeginFunc(in.t.Context(), c, func(tx pgx.Tx) error { // as a sign-in does it: nobody sees the person without the roles
+			if _, err := tx.Exec(in.t.Context(), `INSERT INTO iam.users (id, display_name) VALUES ($1, $2)`, id, name); err != nil {
 				return err
 			}
-		}
-		return nil
+			for _, r := range roles {
+				if _, err := tx.Exec(in.t.Context(), `INSERT INTO policy.bindings (role_id, user_id) SELECT id, $2 FROM policy.roles WHERE name = $1`, r, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	})
 	return id
 }

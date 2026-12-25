@@ -49,7 +49,9 @@ more.
 **Groups** come from two places:
 
 - *From your sign-in provider.* They appear by themselves, and the provider decides who is in them. Gatehouse learns about a change **when the
-  person signs in the next time**, not before.
+  person signs in the next time**, not before. There is one exception: the last person who is allowed everything does not get into a group whose role
+  forbids something, because nobody could administer Gatehouse then. The dashboard shows it. Give the role `administrator` to somebody else as well,
+  or take that role from the group, and the next sign-in puts the person into it.
 - *Made here.* You decide who is in them.
 
 Give roles to groups rather than to single people. Then a new colleague has the right roles after the first sign-in, and nobody has to clean up later.
@@ -62,6 +64,8 @@ assistants and API tokens do not sign in there. Disabling a person works at once
 - Their API tokens stop. If you enable them later, those that have not expired work again. Revoke them if you do not want that.
 
 *Sign out everywhere* does less: it ends their browser sessions and nothing else. Assistants and API tokens go on working.
+
+*Last sign-in* stays when the session has ended. "Not known" means that it was before Gatehouse began to keep this time.
 
 ## Agents
 
@@ -78,7 +82,8 @@ An agent works in one of two ways:
 A headless agent can still act for people as well. But whoever holds a token of the agent alone can use its full rights. So do not make the assistant
 of a team headless only because one script needs it. Make a second agent.
 
-Disabling an agent stops it for everybody, and you can enable it again. Deleting it also ends its tokens and the approvals of its clients.
+Disabling an agent stops it for everybody, and you can enable it again. Until then its programs are told to try again later. They stay signed in, and
+nobody has to allow them a second time. Deleting it also ends its tokens and the approvals of its clients.
 
 ## Roles
 
@@ -198,6 +203,9 @@ a change, ask somebody with more rights, or give away less.
 Two more things are refused, so that an installation cannot lose its administrators: taking the role `administrator` from the last person who has it
 everywhere without an end, and changing the built-in roles.
 
+And only somebody with the role `administrator` everywhere can write or give a role that forbids `audit:read`. Whoever manages one project could
+otherwise hide what happens there from those who watch over the whole installation.
+
 ## Projects
 
 A project keeps workspaces, repositories, connectors and collections of code together. A role that is given in a project counts for things in that
@@ -208,7 +216,11 @@ A role can also belong to a project. Then it can be given only there. Use that f
 Example: Carol leads the project "Billing" and shall decide who may use its tools. Give her a role with `admin:access` *in that project*. She can then
 give others roles there, as far as she has them herself, and nowhere else. The lists of people, groups and agents belong to the whole installation, so
 reading them needs a role that is given everywhere, such as `auditor`. That role also shows the audit log. If this is too much, write a role that
-allows only `admin:read`.
+allows only `admin:read`. It shows the whole administration and changes nothing: also who has which API token and which clients are approved, but
+never the text of a token.
+
+The same holds for a role with `admin:clients` or `admin:tokens` alone. Its holder can manage OAuth clients or API tokens, but choosing an agent for
+them means reading the list of agents. So put `admin:read` into such a role as well.
 
 With only `whoami` as a tool, projects have little to do yet. A project can be deleted only when it is empty.
 
@@ -229,7 +241,14 @@ What happens:
    deny it.
 3. The assistant calls again with the same arguments, and now the tool runs. A decision counts once. Another argument needs another decision.
 
-Some assistants wait for the decision by themselves, others have to be told to try again. All calls that wait are under *Approvals*.
+Some assistants wait for the decision by themselves, others have to be told to try again.
+
+**After a no**, the assistant is told that a person has denied the call, and the same call gets that answer without a new question until the time to
+decide has passed. So nobody is asked again and again until they give in. If the no was a mistake, wait until then, or let the assistant call with
+other arguments.
+
+*Approvals* lists the calls that you can decide. Under *Your calls that wait for somebody else* are those that your assistants made for you and that
+need the approval of another person. The page of such a call has a link that you can send to somebody who may decide.
 
 Three things about this are on purpose. An assistant cannot answer for a person, because the page needs a signed-in browser. A person can never
 approve their own call. And decisions are not possible through the REST API.
@@ -281,7 +300,8 @@ What a program may ask for:
 
 - Give only the scopes that the tools of the agent need. The program chooses among them, and the person agrees to what it asks for, or refuses.
 - *It may stay connected* lets a program work on without asking the person each time. Then it stays connected until it was not used for 7 days, and
-  for 30 days at most. Without it, the person is asked again about every 10 minutes, which few people accept.
+  for 30 days at most. Without it, the person is asked again about every 10 minutes, which few people accept. When you allow it later, everybody who
+  uses the program sees the page once more, because they agreed to a short time only.
 - The scope for the administration is not offered to programs that sign in this way. It exists for API tokens only.
 
 A program on the person's own computer gets its answer at an address of that computer, and nothing proves which program listens there. The page says
@@ -294,6 +314,10 @@ person belongs to a headless agent, and no person is asked.
 it to another agent, take a scope away or make a new secret. People can take back what they allowed themselves under *My assistants*, and an
 administrator can do it for them on their page.
 
+**When the key of a program has leaked**, it does not help much that its maker removes the key: Gatehouse notices that after up to 5 minutes, or a day
+if the key stands in the program's own description. Block the program at once, and approve it again after 5 minutes. If the key stands in the
+description, delete the program here and approve it anew. If Gatehouse keeps the secret or the key, make a new secret or enter another key.
+
 ## API tokens
 
 A token is for programs that cannot open a browser. It is a password in everything but name: whoever has it can use it.
@@ -305,6 +329,8 @@ A token is for programs that cannot open a browser. It is a password in everythi
 - Name the networks from which it is used, if you know them. A stolen token is then of no use elsewhere.
 - Its text is shown once, when it is made. Gatehouse stores only a fingerprint of it and cannot show it again. If it is lost, make another one and
   revoke the old one.
+- The form says how many tools each assistant could use for the person, and the list says it for each token. With **no tools**, a role is missing: one
+  of the person, one of the agent, or the scope of the token. The token works as soon as somebody gives the role.
 - The scope for the administration (`admin`) opens the REST API to a token. Only an administrator can give it. See [api.md](api.md).
 
 The lists show when and from where a token was used last. Revoke those that nobody uses. Revoking works on all gateways within about a second and
@@ -316,7 +342,9 @@ Whoever finds your browser open could give themselves rights that stay. So Gateh
 away**, when the last one is more than 15 minutes ago: roles and who has them, groups, agents, tokens, clients, keys. You come back to the form, and
 what you entered is still there.
 
-Changes that only **take something away** never ask: disabling, revoking, blocking, ending sessions. In an emergency nothing stands in your way.
+Changes that only **take something away** never ask: disabling a person or an agent, deleting an agent, revoking, blocking, ending sessions. In an
+emergency nothing stands in your way. These ask all the same, because they put something new in place of the old, or cannot be undone and stop nobody
+faster than the steps above: a new secret of a client, a new key, and deleting a group, a role or a project.
 
 How long a sign-in counts as fresh is the setting `auth.fresh_sign_in`. With single sign-on, a provider may let you through without asking for the
 password. Then the time of the last real password counts, if the provider reports it. Set `require_auth_time` for providers that do, so that a
@@ -329,21 +357,42 @@ to the administration. A call that changes something is written down *before* it
 
 - **Find something** with the filters for time, person, agent, tool and outcome. Every event has the number of its request, which leads to everything
   that belongs to it.
+- **What changes something has two events**, one before it begins and one when it has ended. The list shows the second only, and its page leads to the
+  first. Choose *Show starts as well* to see both. An export always has both.
+- ***Began, end unknown*** means that the log has no end. Either it is still going on, or the gateway stopped in the middle of it. Then look at what it
+  was about, because nobody knows how far it came. The filter *Outcome* finds these events.
+- **Somebody gives you the number of a request** from an error page or a message. Enter it into the filter *Request*. It finds calls of tools and
+  changes, also those that were refused or failed. It finds nothing when somebody was not allowed to open a page or a page could not be shown: that is
+  only in the log of the gateways, in the line `request` with the same number as `request_id`.
 - **Arguments** that look like a password or a key are hidden before they are stored. Still, the log contains private things. Give the role `auditor`
   with care. That somebody has read or exported the log is written into it.
 - **Export** writes the events as a file with one JSON object in each line, a million at most. The last line says whether it is complete.
+- **A project can be missing.** A role can forbid somebody to read the events of a project. Then the log, the page for the export and the dashboard
+  name the project, and the last line of an export says `"complete":false` and names it under `left_out_projects`.
+- **A change** has what was there before: the old agent and scopes of a client, the old grants of a role, and the clients, tokens and roles that went
+  with something that was deleted. Of a request that was refused, the log keeps about one kilobyte and a fingerprint of the rest.
+- **A refused API token** is named when Gatehouse knows it: it was used from a network that it is not meant for, it has ended, or its owner or agent
+  is disabled. The action is `iam.token.refuse`. If you did not expect it, somebody may have a copy of the token.
 - **A change to it is found.** Each event contains a fingerprint of the one before it, and Gatehouse signs the newest ones every few seconds. Under
   *System*, *Check of the audit log*, you can check a day. If Gatehouse itself finds that events are missing, *System* shows it.
 
 One gap can only be closed outside: the owner of the database can cut off the *end* of the log. That shows only if somebody else has a copy of the
-signatures. So send the log or the event stream of Gatehouse to another system (`audit.stream` in [configuration.md](configuration.md)). *System*
-warns as long as there is none.
+signatures. Gatehouse gives them away in two ways: to the receiver of the event stream (`audit.stream` in [configuration.md](configuration.md)), and in
+the log of each gateway unless `log_level` is above `info`. *System* warns when it does neither. **That somebody collects the log and keeps it on
+another machine is up to you**, and Gatehouse cannot see whether it happens.
 
 Old days leave the database only when `gatehouse audit retention` runs once a day. See [architecture.md](architecture.md#life-of-a-process).
 
+## Clocks
+
+The machines of all gateways and of the database need synchronised clocks, by NTP for example. Gateways check the times in the access tokens of each
+other: one whose clock is more than a minute behind refuses every new token of the others, and one whose clock is ahead ends tokens too early. A
+gateway compares its clock with the one of the database every few seconds. From a difference of one second on it writes a warning into its log, "the
+clock of this machine differs from the one of the database", with how much it is behind. A second line says when they agree again.
+
 ## Every week, five minutes
 
-1. **Start page:** warnings, and refused calls. Many refusals of one agent mean that it misses a role, or that it tries something that it should not.
+1. **Dashboard:** warnings, and refused calls. Many refusals of one agent mean that it misses a role, or that it tries something that it should not.
 2. **Clients:** is there a request that nobody has answered?
 3. **API tokens:** is there one that nobody uses, or that ends next week?
 4. **Agents:** is there a warning?
@@ -363,19 +412,33 @@ If nobody can administer Gatehouse any more, for example because the only admini
 2. Restart the gateways.
 3. Sign in. Whoever is still signed in has to sign out first, because the role is given at the sign-in.
 
-This is for whoever controls the servers, on purpose. There is no other way in, and no password that the makers of Gatehouse know.
+If the new administrator has signed in before, there is a way without a restart. Run this where a gateway has its configuration:
+
+```sh
+gatehouse admin restore --config /etc/gatehouse/gatehouse.yaml --person alice@example.com
+```
+
+It gives the role `administrator` to that person, enables them if they were disabled, puts damaged built-in roles back, and says what else is in the
+way. With the local stack, `docker compose -f deploy/compose/compose.yaml exec gateway gatehouse admin restore …` runs it.
+
+Both ways are for whoever controls the servers, on purpose. There is no other way in, and no password that the makers of Gatehouse know. The audit
+log has an event for each.
 
 If the sign-in itself fails, the message on the page and the log of the gateway say why. "Your account is disabled" means that another administrator
 has to enable you.
 
-If you can sign in and are still refused everything, a role that denies something counts more than the role `administrator`. The page of a refused
-call in the audit log names it. Somebody whom it does not concern can take it away, such as a new administrator from the steps above.
+If you can sign in and are still refused everything, a role that denies something counts more than the role `administrator`. The audit log does not
+name it, because it has no events for pages that were refused. `gatehouse admin restore --person …` does: it lists every role that still stands in the
+way, and whether the person or a group has it. Somebody whom it does not concern can take it away, such as a new administrator from the steps above. If
+there is nobody, the same command with `--unblock` takes such roles away from the person. When a group has the role, the whole group loses it.
 
 An administrator from the configuration keeps the role as long as the entry stands there. It can be taken away only there, followed by a restart.
 
 ## When a credential has leaked
 
-First stop it, then find out what happened. All the steps that stop something work at once and need no fresh sign-in.
+First stop it, then find out what happened. The steps that stop something work at once and need no fresh sign-in: revoking, blocking, disabling, signing
+out, deleting an agent. Two steps below ask for one when your last sign-in is more than 15 minutes ago, because they make something new: *a new secret*
+of a client, and *Replace at once* for a key. If you cannot sign in at that moment, block the client first.
 
 ### An API token
 
@@ -383,7 +446,7 @@ First stop it, then find out what happened. All the steps that stop something wo
 2. If you do not know which token it was, disable the agent, or the person. This stops all of their tokens. Then revoke them one by one before you
    enable the agent or the person again, because enabling brings back those that have not expired.
 3. Look into the audit log: filter by the agent and the time since the leak, and look at the network addresses. Everything that the token did is
-   there.
+   there. What somebody still tries with it afterwards is there as well, under the action `iam.token.refuse`.
 4. If the token had the scope `admin`, look at every change since then: new roles, tokens, agents, clients, and who has which role. Somebody who had
    it for a minute may have made themselves a second way in.
 5. Make a new token, with a shorter life and limited to a network. Put it into a secret store and not into the place where the old one leaked.

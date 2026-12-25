@@ -159,6 +159,12 @@ func (s *DB) Open(ctx context.Context, p *core.Principal, r Request) (id uuid.UU
 		if id, err = q.FindPending(ctx, find); !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		switch no, err := q.FindDenied(ctx, db.FindDeniedParams(find)); {
+		case err == nil:
+			return refusal(no.ExpiresAt, value(no.Comment))
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
 		n, err := q.CountPending(ctx, db.CountPendingParams{Now: now, UserID: find.UserID, AgentID: find.AgentID})
 		if err != nil {
 			return err
@@ -168,8 +174,12 @@ func (s *DB) Open(ctx context.Context, p *core.Principal, r Request) (id uuid.UU
 			e.RetryAfter = time.Minute
 			return e
 		}
+		var client *string
+		if p.ClientID != "" {
+			client = &p.ClientID
+		}
 		id, err = q.Insert(ctx, db.InsertParams{
-			Kind: kind, ProjectID: find.ProjectID, UserID: find.UserID, AgentID: find.AgentID, Tool: r.Tool,
+			Kind: kind, ProjectID: find.ProjectID, UserID: find.UserID, AgentID: find.AgentID, ClientID: client, Tool: r.Tool,
 			Arguments: string(r.Args), Digest: find.Digest, Now: now, ExpiresAt: now.Add(s.lifetime(kind)),
 		})
 		return err
@@ -180,6 +190,26 @@ func (s *DB) Open(ctx context.Context, p *core.Principal, r Request) (id uuid.UU
 	return id, nil
 }
 
+// refusal tells the caller what a person has decided. What they wrote comes last, because a long text can be cut off.
+func refusal(until time.Time, comment string) error {
+	text := "a person denied this call. The same call gets the same answer until " + until.UTC().Format("2006-01-02 15:04") + " UTC"
+	if comment != "" {
+		text += ". They wrote: " + comment
+	}
+	return core.Errorf(core.Forbidden, "%s", text).Because(ErrDenied)
+}
+
+func (s *DB) Refusal(ctx context.Context, p *core.Principal, id uuid.UUID) error {
+	r, err := s.look(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if Status(r.Status) != Denied {
+		return core.Errorf(core.Conflict, "nobody has denied this call")
+	}
+	return refusal(r.ExpiresAt, value(r.Comment))
+}
+
 func (s *DB) Withdraw(ctx context.Context, p *core.Principal, id uuid.UUID) error {
 	n, err := s.q.Withdraw(ctx, db.WithdrawParams{Now: s.o.Now(), ID: id, UserID: nullable(p.UserID), AgentID: nullable(p.AgentID)})
 	if err != nil {
@@ -188,22 +218,22 @@ func (s *DB) Withdraw(ctx context.Context, p *core.Principal, id uuid.UUID) erro
 	if n > 0 {
 		return nil
 	}
-	st, err := s.look(ctx, p, id)
-	if err == nil && st == Used {
+	r, err := s.look(ctx, p, id)
+	if err == nil && Status(r.Status) == Used {
 		return core.Errorf(core.Conflict, "this call has already run")
 	}
 	return err // nil: denied or withdrawn before, which is what the caller wants
 }
 
-func (s *DB) look(ctx context.Context, p *core.Principal, id uuid.UUID) (Status, error) {
+func (s *DB) look(ctx context.Context, p *core.Principal, id uuid.UUID) (db.LookRow, error) {
 	r, err := s.q.Look(ctx, db.LookParams{ID: id, UserID: nullable(p.UserID), AgentID: nullable(p.AgentID)})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", missing()
+		return r, missing()
 	}
 	if err != nil {
-		return "", unavailable(err)
+		return r, unavailable(err)
 	}
-	return s.status(r.Status, r.ExpiresAt), nil
+	return r, nil
 }
 
 func missing() error { return core.Missing("call") }
@@ -227,6 +257,7 @@ type Record struct {
 	Project uuid.UUID // core.NoProject: only somebody with a grant for the whole installation can approve
 	User    uuid.UUID // zero: the agent acts on its own
 	Agent   uuid.UUID
+	Client  string // id of the OAuth client that asked first, for whoever decides; the record is not bound to it. Empty: an API token
 	Tool    string
 	Args    json.RawMessage // exactly what will run. List leaves it out.
 
@@ -272,7 +303,7 @@ func (s *DB) get(ctx context.Context, id uuid.UUID) (Record, error) {
 		return Record{}, unavailable(err)
 	}
 	return s.record(db.ListRow{
-		ID: r.ID, Kind: r.Kind, Status: r.Status, ProjectID: r.ProjectID, UserID: r.UserID, AgentID: r.AgentID, Tool: r.Tool,
+		ID: r.ID, Kind: r.Kind, Status: r.Status, ProjectID: r.ProjectID, UserID: r.UserID, AgentID: r.AgentID, ClientID: r.ClientID, Tool: r.Tool,
 		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, DecidedAt: r.DecidedAt, DecidedBy: r.DecidedBy, Comment: r.Comment, UsedAt: r.UsedAt,
 	}, r.Arguments), nil
 }
@@ -283,7 +314,7 @@ func (s *DB) record(r db.ListRow, args []byte) Record {
 		mode = core.ConfirmUser
 	}
 	return Record{
-		ID: r.ID, Mode: mode, Status: s.status(r.Status, r.ExpiresAt), Project: value(r.ProjectID), User: value(r.UserID), Agent: value(r.AgentID),
+		ID: r.ID, Mode: mode, Status: s.status(r.Status, r.ExpiresAt), Project: value(r.ProjectID), User: value(r.UserID), Agent: value(r.AgentID), Client: value(r.ClientID),
 		Tool: r.Tool, Args: args, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, DecidedAt: value(r.DecidedAt), DecidedBy: value(r.DecidedBy),
 		Comment: value(r.Comment), UsedAt: value(r.UsedAt),
 	}
@@ -372,11 +403,21 @@ type Filter struct {
 	Projects     []uuid.UUID // calls about these projects
 	EveryProject bool        // for a grant that applies everywhere; also finds calls that belong to no project
 
+	Which   Which            // for Queue
 	Mode    core.ConfirmMode // empty: both
 	Waiting bool             // only those that can still be decided
 	Before  uuid.UUID        // the last id of the page before
 	Limit   int              // default 50, at most 200
 }
+
+// Which says what Queue returns.
+type Which uint8
+
+const (
+	ToDecide Which = iota // what the viewer can decide, and could
+	Asked                 // the viewer's own calls that somebody else has to approve
+	Both
+)
 
 // List returns records without their arguments, newest first.
 func (s *DB) List(ctx context.Context, f Filter) ([]Record, error) {
@@ -410,16 +451,17 @@ type Reach struct {
 }
 
 // Queue returns what waits, or waited, for the viewer, newest first and without the arguments: confirmations of calls that are made for
-// them, and in their reach the calls of others that need an approval. An agent sees the confirmations of its own calls only. Of f it uses
-// Mode, Waiting, Before and Limit. more: there is another page.
+// them, and in their reach the calls of others that need an approval. With Which it also returns, or instead, their own calls that somebody
+// else has to approve. An agent sees its own calls only. Of f it uses Which, Mode, Waiting, Before and Limit. more: there is another page.
 func (s *DB) Queue(ctx context.Context, viewer *core.Principal, reach Reach, f Filter) (page []Record, more bool, err error) {
 	if viewer == nil {
 		return nil, false, nil
 	}
 	limit := rows(f.Limit)
+	decides, asked := f.Which != Asked, f.Which != ToDecide
 	p := db.QueueParams{
-		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), Confirms: f.Mode != core.ConfirmApproval,
-		Approves: f.Mode != core.ConfirmUser, EveryProject: reach.Every, Except: list(reach.Except), Projects: list(reach.Projects),
+		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), Confirms: decides && f.Mode != core.ConfirmApproval,
+		Approves: decides && f.Mode != core.ConfirmUser, Asked: asked && f.Mode != core.ConfirmUser, EveryProject: reach.Every, Except: list(reach.Except), Projects: list(reach.Projects),
 		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: limit + 1,
 	}
 	if f.Mode != core.ConfirmNone {

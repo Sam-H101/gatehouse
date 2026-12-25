@@ -1,10 +1,12 @@
 package oauthas
 
 import (
+	"encoding/json/v2"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,6 +105,81 @@ func TestDocumentsComeFromPublicAddresses(t *testing.T) {
 	o.Metrics, o.Client = nil, &http.Client{}
 	if _, err := New(o); err == nil {
 		t.Error("a client without a guard was accepted")
+	}
+}
+
+// The page tells the person where the code goes. So a document may name no redirect address that a browser reads in another way than the page, and
+// none that the rules for registered clients refuse.
+func TestDocumentRedirects(t *testing.T) {
+	const good = "https://app.example.com/callback"
+	document := func(redirects ...string) string {
+		all, err := json.Marshal(redirects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return `{"client_id":"%ID%","client_name":"x","redirect_uris":` + string(all) + `,"token_endpoint_auth_method":"none","application_type":"` +
+			map[bool]string{true: "web", false: "native"}[strings.HasPrefix(redirects[len(redirects)-1], "https:")] + `"}`
+	}
+	for name, address := range map[string]string{
+		"no host":                   "https:///attacker.example.net/callback", // a browser goes to attacker.example.net
+		"no host, one slash":        "https:/attacker.example.net/callback",
+		"no slashes":                "https:attacker.example.net/callback",
+		"a user name":               "https://app.example.com@attacker.example.net/callback",
+		"a backslash":               `https://attacker.example.net\@app.example.com/callback`,
+		"letters that look alike":   "https://\u0430pp.example.com/callback",
+		"a full stop that is none":  "https://app\u3002example.com/callback",
+		"an address as a number":    "https://2130706433/callback",
+		"an address of ours":        "%OURS%/oauth/authorize",
+		"a parameter of the answer": good + "?iss=https://other.example.com",
+		"a fragment":                good + "#x",
+		"a port that is none":       "https://app.example.com:99999/callback",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := setup(t)
+			address := strings.ReplaceAll(address, "%OURS%", e.base)
+			b := e.signIn(alice)
+			id := e.approve(e.publish("/odd.json", document(good, address)))
+			refused := func(what, id, scope string) {
+				t.Helper()
+				for _, redirect := range []string{good, address} { // the whole document is refused, and not only the address
+					if r := b.open(e.query(id, redirect, newVerifier(), "scope", scope)); r.consent != nil || r.to != nil || r.status != http.StatusBadRequest {
+						t.Errorf("%s, %s: %d %v %s", what, redirect, r.status, r.to, r.body)
+					}
+				}
+			}
+			refused("fetched", id, "mcp")
+			// A version that did not know the rule has kept it. The copy serves nobody, and the host is asked again.
+			kept := e.approve(e.publish("/kept.json", document(good)))
+			ask := func() reply { return b.open(e.query(kept, good, newVerifier())) }
+			if r := ask(); r.consent == nil {
+				t.Fatalf("%d %s", r.status, r.body)
+			}
+			change := `UPDATE oauth.documents SET metadata = jsonb_set(metadata, '{redirect_uris}', jsonb_build_array($2::text, $3::text)) WHERE client_id = $1`
+			e.exec(change, kept, good, address)
+			if r := ask(); r.consent == nil || e.count(`SELECT count(*) FROM oauth.documents WHERE client_id = $1 AND jsonb_array_length(metadata->'redirect_uris') > 1`, kept) != 0 {
+				t.Errorf("the host has a better one: %d %s", r.status, r.body)
+			}
+			e.exec(change, kept, good, address)
+			e.publish("/kept.json", document(good, address))
+			refused("kept", kept, "mcp")
+			if r := e.token(refreshForm(id, "x.y")); r.Error != "invalid_client" {
+				t.Errorf("the token endpoint: %+v", r)
+			}
+			// The last line, for a client that has such an address in spite of everything: no page, and no error that goes there.
+			e.register(client{id: "web", redirects: []string{address}})
+			refused("registered", "web", "mcp")
+			refused("registered, with a mistake of which clients hear", "web", "nonsense")
+		})
+	}
+	e := setup(t)
+	for i, address := range []string{
+		good, good + "?x=1", "http://127.0.0.1:3000/callback", "http://[::1]/callback", "http://localhost/callback", "com.example.app:/callback",
+	} {
+		id := e.approve(e.publish("/good-"+strconv.Itoa(i)+".json", document(address)))
+		if r := e.signIn(alice).open(e.query(id, address, newVerifier())); r.consent == nil {
+			t.Errorf("%s: %d %v %s", address, r.status, r.to, r.body)
+		}
 	}
 }
 

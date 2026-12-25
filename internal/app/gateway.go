@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/trace"
 
+	"example.com/gatehouse/internal/admin/access"
 	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/audit"
@@ -198,12 +199,12 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 	}
 	if g.signIn, err = authn.NewSignIn(authn.SignInOptions{
 		Config: c, Pool: g.pool, Sessions: g.sessions, Secrets: box, Audit: g.audit, Limits: g.limits, CrossSite: crossSite, CatchUp: g.holder.CatchUp,
-		ErrorPage: ui.ErrorPage, Log: log,
+		Join: access.Join, ErrorPage: ui.ErrorPage, Log: log,
 	}); err != nil {
 		return nil, err
 	}
 	if g.verifier, err = authn.NewVerifier(authn.VerifierOptions{
-		Config: c, Pool: g.pool, Snapshot: g.holder, Keys: g.keys, Limits: g.limits, Log: log,
+		Config: c, Pool: g.pool, Snapshot: g.holder, Keys: g.keys, Limits: g.limits, Audit: g.audit, Log: log,
 	}); err != nil {
 		return nil, err
 	}
@@ -218,7 +219,7 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 		return nil, err
 	}
 
-	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite})
+	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite}) //nolint:contextcheck // the pages take the context of each request
 	if err != nil {
 		return nil, err
 	}

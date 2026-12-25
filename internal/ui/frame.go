@@ -99,7 +99,12 @@ type scene struct {
 	token  string // for forms
 	now    time.Time
 	faults Faults
+	labels map[string]string // of the fields on the page, by name: whoever reads the list of faults looks for a label
 	may    func() (actions []string, known bool)
+
+	foreign string // see foreign
+	again   bool   // see Again
+	answer  bool   // the page answers a form that was sent
 }
 
 type sceneKey struct{}
@@ -114,7 +119,8 @@ func sceneOf(ctx context.Context) scene {
 func (u *UI) scene(r *http.Request) scene {
 	return scene{
 		token: httpx.FormToken(authn.SessionToken(r)), now: u.o.Now(),
-		may: sync.OnceValues(func() ([]string, bool) { return u.may(r) }), // the menu and the components ask, and one answer is enough
+		may:     sync.OnceValues(func() ([]string, bool) { return u.may(r) }), // the menu and the components ask, and one answer is enough
+		foreign: foreign(r), again: Again(r), answer: r.Method == http.MethodPost,
 	}
 }
 
@@ -145,17 +151,36 @@ func Now(ctx context.Context) time.Time { return sceneOf(ctx).now }
 //	}
 func May(ctx context.Context, actions ...core.Action) bool {
 	s := sceneOf(ctx)
-	if s.may == nil {
-		return true
-	}
-	may, known := s.may()
+	return s.may == nil || holds(s.may, actions)
+}
+
+func holds(ask func() (actions []string, known bool), actions []core.Action) bool {
+	may, known := ask()
 	return !known || slices.ContainsFunc(actions, func(a core.Action) bool { return slices.Contains(may, string(a)) })
+}
+
+// For goes around a page with a form that only some people may send. Whoever has no grant for one of these actions gets otherwise, or without
+// it the refusal that the form would get, before they have filled it in. A form that is sent goes to h in any case: the service layer decides
+// about it, and writes a refusal into the audit log.
+func (u *UI) For(h, otherwise http.Handler, actions ...core.Action) http.Handler {
+	if otherwise == nil {
+		otherwise = u.Handle(func(http.ResponseWriter, *http.Request, *core.Principal) error {
+			return core.Errorf(core.Forbidden, "you do not have the right to do this")
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && !holds(func() ([]string, bool) { return u.may(r) }, actions) {
+			otherwise.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // frame prepares a page for the person who is signed in.
 func (u *UI) frame(w http.ResponseWriter, r *http.Request, v *View) frame {
 	f := frame{scene: u.scene(r)}
-	f.faults = v.faults
+	f.faults, f.labels = v.faults, map[string]string{}
 	p := core.PrincipalFrom(r.Context())
 	if p == nil {
 		return f

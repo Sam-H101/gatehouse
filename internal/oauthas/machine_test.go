@@ -20,7 +20,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/jackc/pgx/v5"
 
+	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/oauthas/grants"
 )
@@ -331,3 +333,150 @@ func TestKeysAtAnAddress(t *testing.T) {
 		}
 	}
 }
+
+// A key that a client has taken out of its key set lets nobody in for long.
+func TestRemovedKey(t *testing.T) {
+	if keysLife > 5*time.Minute {
+		t.Errorf("the threat model promises less than %v", keysLife)
+	}
+	const life = time.Second
+	e := setup(t, func(o *Options) { o.keysLife = life })
+	leaked, fresh := newECKey(t), newECKey(t)
+	uri := e.publish("/keys", string(jwks(t, leaked)))
+	e.register(client{id: "robot", auth: authKey, jwksURI: &uri, agent: robot, types: []string{grantMachine}})
+	if r := e.token(assertionForm(e.assertion(leaked, "robot"))); r.status != http.StatusOK {
+		t.Fatalf("%+v", r)
+	}
+	e.publish("/keys", string(jwks(t, fresh)))
+	time.Sleep(life)
+	if r := e.token(assertionForm(e.assertion(leaked, "robot"))); r.Error != "invalid_client" {
+		t.Errorf("the key that was removed: %+v", r)
+	}
+	if r := e.token(assertionForm(e.assertion(fresh, "robot"))); r.status != http.StatusOK {
+		t.Errorf("the new key: %+v", r)
+	}
+}
+
+// An administrator changes a client between the moment at which it shows its secret and the one at which it gets its token. The administrator ends
+// every grant that there is, and would miss this one.
+func TestClientChangesWhileItAsks(t *testing.T) {
+	var arm atomic.Pointer[func()]
+	e := setup(t, func(o *Options) {
+		cfg := o.Pool.Config()
+		cfg.ConnConfig.Tracer = tracer(func(sql string) {
+			if f := arm.Load(); f != nil && strings.Contains(sql, "-- name: Standing ") {
+				arm.Store(nil)
+				(*f)()
+			}
+		})
+		o.Pool = newPool(t, cfg)
+	})
+	key, next := newECKey(t), newECKey(t)
+	uri := e.publish("/keys", string(jwks(t, key)))
+	bySecret := func(id, secret string) url.Values {
+		return url.Values{"grant_type": {grantMachine}, "client_id": {id}, "client_secret": {secret}}
+	}
+	const set = `UPDATE oauth.clients SET `
+	for _, c := range []struct {
+		name, change string
+		arg          any
+		keys, uri    bool // how the client proves who it is
+	}{
+		{name: "another secret", change: set + `secret_hash = $2 WHERE client_id = $1`, arg: second(newSecret(t))},
+		{name: "other keys", change: set + `jwks = $2 WHERE client_id = $1`, arg: jwks(t, next), keys: true},
+		{name: "keys at another address", change: set + `jwks_uri = $2 WHERE client_id = $1`, arg: e.docs.URL + "/others", uri: true},
+		{name: "blocked", change: set + `status = 'blocked' WHERE client_id = $1`},
+		{name: "another agent", change: set + `agent_id = $2 WHERE client_id = $1`, arg: other},
+		{name: "fewer scopes", change: set + `scopes = '{mcp}' WHERE client_id = $1`},
+		{name: "for people only", change: set + `grant_types = '{authorization_code}' WHERE client_id = $1`},
+		{name: "deleted", change: `DELETE FROM oauth.clients WHERE client_id = $1`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			id := rndName()
+			secret, hash := newSecret(t)
+			row, form := client{id: id, auth: authForm, secret: &hash, agent: robot, types: []string{grantMachine}}, bySecret(id, secret)
+			ask := func() tokens { return e.token(form) }
+			if c.keys || c.uri {
+				row.auth, row.secret = authKey, nil
+				if row.jwks = jwks(t, key); c.uri {
+					row.jwks, row.jwksURI = nil, &uri
+				}
+				ask = func() tokens { return e.token(assertionForm(e.assertion(key, id))) }
+			}
+			e.register(row)
+			if r := ask(); r.status != http.StatusOK {
+				t.Fatalf("before the change: %+v", r)
+			}
+			args := []any{id}
+			if c.arg != nil {
+				args = append(args, c.arg)
+			}
+			change := func() {
+				if err := pgx.BeginFunc(t.Context(), e.d.Pool, func(tx pgx.Tx) error {
+					if _, err := tx.Exec(t.Context(), c.change, args...); err != nil {
+						return err
+					}
+					_, err := grants.Revoke(t.Context(), tx, grants.Which{ClientID: id}, "changed")
+					return err
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+			arm.Store(&change)
+			if r := ask(); r.Error != "invalid_client" || r.Access != "" {
+				t.Errorf("%+v", r)
+			}
+			if arm.Load() != nil {
+				t.Fatal("nothing has changed in between")
+			}
+			if n := e.count(`SELECT count(*) FROM oauth.grants WHERE client_id = $1 AND revoked_at IS NULL`, id); n != 0 {
+				t.Errorf("%d grants outlive the change", n)
+			}
+			if ev := e.audit.of(eventCreate); ev[len(ev)-1].Status != audit.Failed || ev[len(ev)-1].Reason != "invalid_client" {
+				t.Errorf("%+v", ev[len(ev)-1])
+			}
+		})
+	}
+	// The change has begun and is not finished: the token waits for it.
+	t.Run("at the same moment", func(t *testing.T) {
+		secret, hash := newSecret(t)
+		fresh, freshHash := newSecret(t)
+		id := e.register(client{id: rndName(), auth: authForm, secret: &hash, agent: robot, types: []string{grantMachine}})
+		tx, err := e.d.Pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		change := func() {
+			if _, err := tx.Exec(t.Context(), set+`secret_hash = $2 WHERE client_id = $1`, id, freshHash); err != nil {
+				t.Error(err)
+			}
+		}
+		arm.Store(&change)
+		answer := make(chan tokens, 1)
+		go func() { answer <- e.token(bySecret(id, secret)) }()
+		for end := time.Now().Add(10 * time.Second); e.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0; {
+			if time.Now().After(end) {
+				t.Fatal("the token did not wait")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err := grants.Revoke(t.Context(), tx, grants.Which{ClientID: id}, "changed"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if r := <-answer; r.Error != "invalid_client" {
+			t.Errorf("%+v", r)
+		}
+		if n := e.count(`SELECT count(*) FROM oauth.grants WHERE client_id = $1 AND revoked_at IS NULL`, id); n != 0 {
+			t.Errorf("%d grants outlive the change", n)
+		}
+		if r := e.token(bySecret(id, fresh)); r.status != http.StatusOK {
+			t.Errorf("with the new secret: %+v", r)
+		}
+	})
+}
+
+func second(_, b string) string { return b }

@@ -6,6 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -78,6 +83,8 @@ type state struct {
 	mu       sync.Mutex
 	problems []string
 	expected []int
+	leaving  bool // the page may ask whether to leave it
+	asked    bool // and it has
 }
 
 // Tab opens an empty tab: a desktop with light colours, in UTC, that wants no animations.
@@ -135,6 +142,10 @@ func (b *Tab) must(what string, err error) {
 
 // ---- What goes wrong by itself ----
 
+// toldAnyway is what htmx writes about an answer with an error, which is judged by its status, and about a request that a newer one replaced. The end
+// of a request (afterRequest) comes together with the reason for it, and the other reasons count.
+var toldAnyway = regexp.MustCompile(`^"(Response Status Error Code |htmx:(sendAbort|afterRequest), )`)
+
 func (b *Tab) event(ev any) {
 	switch e := ev.(type) {
 	case *runtime.EventExceptionThrown:
@@ -149,7 +160,7 @@ func (b *Tab) event(ev any) {
 			for _, a := range e.Args {
 				words = append(words, string(a.Value)+a.Description)
 			}
-			if text := strings.Join(words, " "); !strings.HasPrefix(text, `"Response Status Error Code `) { // htmx about an answer that is judged below
+			if text := strings.Join(words, " "); !toldAnyway.MatchString(text) {
 				b.problem("the console has: %s", text)
 			}
 		}
@@ -178,11 +189,17 @@ func (b *Tab) event(ev any) {
 			}
 		}
 	case *page.EventJavascriptDialogOpening:
-		b.problem("a dialog of the browser: %s", e.Message)
+		b.mu.Lock()
+		leave := b.leaving && e.Type == page.DialogTypeBeforeunload
+		b.asked = b.asked || leave
+		b.mu.Unlock()
+		if !leave {
+			b.problem("a dialog of the browser: %s %s", e.Type, e.Message)
+		}
 		go func() { // nothing on the page goes on before somebody answers, and an event must not wait
 			ctx, stop := context.WithTimeout(b.ctx, oneCall)
 			defer stop()
-			_, _ = chromedp.Call(ctx, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: false})
+			_, _ = chromedp.Call(ctx, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: leave})
 		}()
 	}
 }
@@ -272,9 +289,7 @@ func (b *Tab) Clipboard(allowed bool) {
 // Open loads a page: a path of the site, or a whole address.
 func (b *Tab) Open(path string) {
 	b.t.Helper()
-	if strings.HasPrefix(path, "/") {
-		path = Origin + path
-	}
+	path = whole(path)
 	b.leave(func() {
 		if e := call(b, page.Navigate, page.NavigateParams{URL: path}).ErrorText; e != "" {
 			b.t.Fatalf("open %s: %s", path, e)
@@ -282,10 +297,17 @@ func (b *Tab) Open(path string) {
 	})
 }
 
+func whole(path string) string {
+	if strings.HasPrefix(path, "/") {
+		return Origin + path
+	}
+	return path
+}
+
 // Back is the button of the browser.
 func (b *Tab) Back() {
 	b.t.Helper()
-	b.leave(func() { b.Eval(`history.back()`) })
+	b.leave(func() { b.Eval(`setTimeout(() => history.back())`) }) // after the answer: the page that gives it is about to go
 }
 
 // Reload loads the page again.
@@ -294,10 +316,35 @@ func (b *Tab) Reload() {
 	b.leave(func() { call(b, page.Reload, page.ReloadParams{}) })
 }
 
+// Leave does something that leads away from a page with a draft, and says yes when the browser asks whether to leave it. It has to ask.
+func (b *Tab) Leave(act func()) {
+	b.t.Helper()
+	b.mu.Lock()
+	b.leaving, b.asked = true, false
+	b.mu.Unlock()
+	act()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.asked {
+		b.t.Error("the page can be left without a question")
+	}
+	b.leaving = false
+}
+
 // Follow clicks something that leads to another page, a link or the button of a form, and waits for that page.
 func (b *Tab) Follow(name string) {
 	b.t.Helper()
 	b.leave(func() { b.Click(name) })
+}
+
+// Decide presses a button on which one click decides. Without scripts the page asks once more.
+func (b *Tab) Decide(name string) {
+	b.t.Helper()
+	b.Follow(name)
+	if b.mute {
+		b.See("Press the button once more")
+		b.Follow(name)
+	}
 }
 
 // leave does something that replaces the page, and waits until the new one is there.
@@ -380,6 +427,40 @@ func (b *Tab) Click(name string) {
 	b.must("click", b.do(chromedp.MouseClickXY(at.X, at.Y)))
 }
 
+// lure is a page that opens another one as soon as the button of the mouse goes down.
+const lure = `<!doctype html><html lang="en"><title>Win a prize</title><link rel="icon" href="data:,"><h1>Double click to win a prize</h1>
+<script>addEventListener("mousedown", () => { location.href = new URLSearchParams(location.search).get("to"); })</script></html>`
+
+// Lure is a double click on a page of another site, which opens a page of ours between the two clicks. The second one goes to where the button of this
+// name stands when the person opens the page themselves. The caller looks at what has come of it.
+func (b *Tab) Lure(path, button string) {
+	b.t.Helper()
+	const host = "prize.example.net"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, lure)
+	}))
+	defer s.Close()
+	b.site.Route(host+":80", s.Listener.Addr().String())
+	press := func(at looked, count int64) {
+		b.t.Helper()
+		for _, what := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
+			call(b, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: what, X: at.X, Y: at.Y, Button: input.MouseButtonLeft, ClickCount: count})
+		}
+	}
+	for range 5 {
+		b.Open(path)
+		at := b.locate("click", button, "")
+		b.Open("http://" + host + "/?to=" + url.QueryEscape(whole(path)))
+		b.leave(func() { press(at, 1) })
+		press(at, 2)
+		if early, err := eval[bool](b, `!document.documentElement.matches(".settled")`); err == nil && early {
+			return // the click came as fast as that of a person
+		}
+	}
+	b.t.Fatal("this machine is too slow for a double click")
+}
+
 // Point moves the pointer to something without clicking.
 func (b *Tab) Point(x, y float64) {
 	b.t.Helper()
@@ -425,11 +506,21 @@ func (b *Tab) Type(text string) {
 	b.must("type", b.do(chromedp.KeyEvent(text)))
 }
 
-// Press presses keys: Enter, Escape, Down.
+// Press presses keys: Enter, Escape, Down. Somebody has had time to read the page before.
 func (b *Tab) Press(keys ...string) {
 	b.t.Helper()
-	for _, k := range keys {
-		b.must("press", b.do(chromedp.KeyEvent(k)))
+	b.locate("calm", "", "")
+	for _, r := range strings.Join(keys, "") {
+		events := kb.Encode(r)
+		if len(events) == 3 {
+			// The text belongs to the key that goes down. As an event of its own it would come through even when the page has taken the key for
+			// itself, and Enter in an open list would send the form behind it. No browser does that.
+			events[0].Text, events[0].UnmodifiedText = events[1].Text, events[1].UnmodifiedText
+			events = slices.Delete(events, 1, 2)
+		}
+		for _, e := range events {
+			call(b, input.DispatchKeyEvent, *e)
+		}
 	}
 }
 

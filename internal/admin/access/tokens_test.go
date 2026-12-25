@@ -2,6 +2,7 @@ package access
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 )
@@ -262,7 +264,11 @@ func TestAccountIsPersonal(t *testing.T) {
 	}
 	for name, call := range calls {
 		for who, p := range callers {
+			before := w.log.count()
 			w.refused(who+": "+name, core.Forbidden, func() error { return call(p) })
+			if changes := strings.Contains(name, " "); changes != (w.log.count() > before) || changes && w.log.last().Status != audit.Refused {
+				t.Errorf("%s: %s: the audit log has %d new events", who, name, w.log.count()-before)
+			}
 		}
 		w.refused("nobody: "+name, core.Unauthenticated, func() error { return call(nil) })
 	}
@@ -290,11 +296,31 @@ func TestAccount(t *testing.T) {
 	if boss, err := w.Me(ctx, w.as(alice)); err != nil || !slices.Contains(boss.May, "admin:access") || slices.Contains(boss.May, "tool:call") {
 		t.Errorf("%+v, %v", boss, err)
 	}
-	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, func(r admin.Ref) string { return r.Slug }) != "helper robot" {
+	// Those that have a tool in common with the person come first.
+	agents := func(a admin.MyAgent) string { return fmt.Sprintf("%s:%d", a.Slug, a.Tools) }
+	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "helper:0 robot:0" {
 		t.Errorf("%v, %v", got, err)
 	}
+	w.bind(authz.AgentSubject, robot, roleEvery, nil, time.Time{})
+	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "robot:3 helper:0" {
+		t.Errorf("with a role: %v, %v", got, err)
+	}
+	for scopes, want := range map[string]int{core.ScopeFilesRead: 1, core.ScopeRepoRead: 0, core.ScopeFilesRead + " " + core.ScopeFilesWrite: 2} {
+		made, err := w.CreateMyToken(ctx, p, admin.NewToken{Name: "for " + scopes, Agent: robot, Scopes: strings.Fields(scopes), Life: time.Hour})
+		if err != nil || made.Tools == nil || *made.Tools != want {
+			t.Fatalf("a token with %s: %+v, %v", scopes, made, err)
+		}
+		list, err := w.MyTokens(ctx, p, admin.TokenFilter{Listing: admin.Listing{Limit: 1}})
+		if err != nil || list.Items[0].ID != made.ID || *list.Items[0].Tools != want {
+			t.Errorf("in the list: %+v, %v", list, err)
+		}
+		w.done("revoke it", w.RevokeMyToken(ctx, p, made.ID))
+		if list, err = w.MyTokens(ctx, p, admin.TokenFilter{Dead: true}); err != nil || list.Items[0].Tools != nil {
+			t.Errorf("when it has ended: %+v, %v", list, err)
+		}
+	}
 	w.exec(`UPDATE iam.agents SET status = 'disabled' WHERE id = $1`, robot)
-	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, func(r admin.Ref) string { return r.Slug }) != "helper" {
+	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "helper:0" {
 		t.Errorf("with a disabled agent: %v, %v", got, err)
 	}
 

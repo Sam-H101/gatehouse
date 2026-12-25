@@ -116,7 +116,7 @@ const (
 
 	AdminRead        Action = "admin:read"        // see everything below without changing it
 	AdminAccess      Action = "admin:access"      // users/…, groups/…, agents/…, roles/…, bindings, projects/…
-	AdminClients     Action = "admin:clients"     // clients/…
+	AdminClients     Action = "admin:clients"     // clients
 	AdminTokens      Action = "admin:tokens"      // tokens of other people and agents
 	AdminTools       Action = "admin:tools"       // workspace/<slug>, repo/<slug>, connector/<slug>, code/<collection>
 	AdminApprovals   Action = "admin:approvals"   // decide calls that wait for approval

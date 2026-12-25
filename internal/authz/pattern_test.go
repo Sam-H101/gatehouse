@@ -156,3 +156,19 @@ func fold(s, alphabet string) string {
 	}
 	return string(b)
 }
+
+// Whoever reads a message about a pattern finds it there as they entered it.
+func TestPatternIsQuotedAsEntered(t *testing.T) {
+	for entered, want := range map[string]string{
+		`tool\files/`:                     `the pattern "tool\files/" has an empty part`,
+		`/"Übersicht"`:                    `the pattern "/"Übersicht"" has an empty part`,
+		"a\u202e/":                        `the pattern "a\u202e/" has an empty part`,
+		"a\x00":                           `the pattern "a\x00" contains a control character`,
+		"a\xff":                           `the pattern "a\xff" is not valid UTF-8`,
+		strings.Repeat("ü", maxNameBytes): `the pattern "` + strings.Repeat("ü", 16) + `..." is longer than`,
+	} {
+		if _, err := CompilePattern(entered); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", entered, err)
+		}
+	}
+}

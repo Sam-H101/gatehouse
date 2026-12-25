@@ -18,7 +18,7 @@ func (s *Screens) agents(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Agents", Lead: "An agent is an assistant or a script with rights of its own. When it works for a person, it can do only what both may do.",
+		Title: "Agents", Lead: "An assistant or a script acts as an agent, and has the rights of that agent. When it works for a person, it can do only what both may do.",
 		Actions: agentsActions(), Body: agentList(q, page, ui.Pages(r, page.Next)),
 	})
 }
@@ -28,8 +28,7 @@ type agentForm struct {
 	Name        string `form:"name,required"`
 	Description string `form:"description"`
 	Acts        string `form:"acts,required"` // actsForPeople or actsAlone
-	Discovery   bool   `form:"discovery"`
-	Revision    int    `form:"revision"` // of the agent when the form was drawn
+	Revision    int    `form:"revision"`      // of the agent when the form was drawn
 }
 
 const (
@@ -37,14 +36,15 @@ const (
 	actsAlone     = "alone"
 )
 
-func (in agentForm) edit(slug string, active bool) admin.AgentEdit {
+// edit is the change that a form asks for. What the form does not have stays as it is.
+func (in agentForm) edit(now admin.Agent) admin.AgentEdit {
 	return admin.AgentEdit{
-		Slug: slug, Name: in.Name, Description: in.Description, Active: active, Headless: in.Acts == actsAlone, Discovery: in.Discovery, Revision: in.Revision,
+		Slug: now.Slug, Name: in.Name, Description: in.Description, Active: now.Active, Headless: in.Acts == actsAlone, Discovery: now.Discovery, Revision: in.Revision,
 	}
 }
 
 func formOfAgent(a *admin.Agent) agentForm {
-	in := agentForm{Slug: a.Slug, Name: a.Name, Description: a.Description, Acts: actsForPeople, Discovery: a.Discovery, Revision: a.Revision}
+	in := agentForm{Slug: a.Slug, Name: a.Name, Description: a.Description, Acts: actsForPeople, Revision: a.Revision}
 	if a.Headless {
 		in.Acts = actsAlone
 	}
@@ -69,7 +69,7 @@ func (s *Screens) createAgent(w http.ResponseWriter, r *http.Request, p *core.Pr
 	var in agentForm
 	err := ui.Decode(r, &in)
 	if err == nil {
-		_, err = s.People.CreateAgent(r.Context(), p, in.edit(in.Slug, true))
+		_, err = s.People.CreateAgent(r.Context(), p, in.edit(admin.Agent{Slug: in.Slug, Active: true}))
 	}
 	if err != nil {
 		return s.ui.Retry(w, r, renamed(err, agentFields), newAgentView(in))
@@ -122,7 +122,7 @@ func (s *Screens) updateAgent(w http.ResponseWriter, r *http.Request, p *core.Pr
 		err = sameStill(&in.Revision, a.Revision, "agent")
 	}
 	if err == nil {
-		_, err = s.People.UpdateAgent(r.Context(), p, in.edit(a.Slug, a.Active)) // whether it is active is not part of this form
+		_, err = s.People.UpdateAgent(r.Context(), p, in.edit(a.Agent))
 	}
 	if err != nil {
 		return s.ui.Retry(w, r, renamed(err, agentFields), editAgentView(&a.Agent, in))
@@ -182,7 +182,9 @@ func (s *Screens) askAgent(r *http.Request, p *core.Principal, page, then string
 }
 
 func (s *Screens) switchAgent(ctx context.Context, p *core.Principal, a *admin.Agent, active bool) error {
-	_, err := s.People.UpdateAgent(ctx, p, formOfAgent(a).edit(a.Slug, active))
+	now := *a
+	now.Active = active
+	_, err := s.People.UpdateAgent(ctx, p, formOfAgent(a).edit(now))
 	return err
 }
 

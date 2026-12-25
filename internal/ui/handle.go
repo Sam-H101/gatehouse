@@ -79,10 +79,11 @@ func (u *UI) Done(w http.ResponseWriter, r *http.Request, to, message string) er
 	return u.leave(w, r, to, Good, message)
 }
 
-// Stop is Done for an action that did not work and has no form to show again. The message comes from a *core.Error.
+// Stop is Done for an action that did not work and has no form to show again. The message comes from a *core.Error. A refusal has a page of its
+// own: whoever has no right to the action may not be able to open the page that it would lead to.
 func (u *UI) Stop(w http.ResponseWriter, r *http.Request, to string, err error) error {
 	f, ok := faultsOf(err)
-	if !ok {
+	if !ok || core.Is(err, core.Forbidden) {
 		return err
 	}
 	if e := core.Public(err); httpx.Status(e.Kind) >= http.StatusInternalServerError {

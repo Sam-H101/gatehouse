@@ -23,9 +23,12 @@ type watch struct {
 }
 
 func (s *DB) Wait(ctx context.Context, p *core.Principal, id uuid.UUID, max time.Duration) (Status, error) {
-	st, err := s.look(ctx, p, id)
-	if err != nil || st != Pending || max <= 0 {
-		return st, err
+	r, err := s.look(ctx, p, id)
+	if err != nil {
+		return "", err
+	}
+	if st := s.status(r.Status, r.ExpiresAt); st != Pending || max <= 0 {
+		return st, nil
 	}
 	return s.await(ctx, id, max)
 }

@@ -16,6 +16,9 @@ import (
 const (
 	// FormTokenField is the name of the hidden field in every form.
 	FormTokenField = "_token"
+	// AgainField says that a form was sent without our script from a page on which one click decides something. The answer is the question once more,
+	// and only the button of that page decides. See ui.Deciding.
+	AgainField = "_again"
 	// FormTokenHeader carries the token of a request that a script makes, and of every upload.
 	FormTokenHeader = "X-Form-Token" //nolint:gosec // the name of a header
 

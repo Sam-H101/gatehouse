@@ -13,14 +13,16 @@ templ bindingsActions() {
 	}
 }
 
-templ bindingList(q admin.Listing, f bindingFilter, page admin.Page[admin.Binding], pages ui.Paging) {
+templ bindingList(q admin.Listing, f bindingFilter, page admin.Page[admin.Binding], pages ui.Paging, wrong string) {
 	@ui.Filter(ui.FilterBar{List: "bindings", Path: ui.BindingsPath, Search: q.Search, Label: "Search", Hint: "Part of the name of a person, a group, an agent or a role", Active: f.active()}) {
 		@ui.PickField(ui.Field{Name: "role", Label: "Role"}, f.Role, ui.PickPath("roles"))
 		@ui.PickField(ui.Field{Name: "who", Label: "Person, group or agent"}, f.Who, ui.PickPath("subjects"))
 		@ui.PickField(ui.Field{Name: "project", Label: "Project"}, f.Project, ui.PickPath("projects"))
 	}
 	@ui.List("bindings", bindingsTitle) {
-		if len(page.Items) == 0 && q.Search == "" && !f.active() {
+		if wrong != "" {
+			@ui.Unlisted(wrong)
+		} else if len(page.Items) == 0 && q.Search == "" && !f.active() {
 			@ui.Empty("Nobody has a role yet", "Without a role, nobody can do anything. Give one to a person, a group or an agent.") {
 				@bindingsActions()
 			}
@@ -128,17 +130,46 @@ templ ends(b admin.Binding) {
 	}
 }
 
+// bindingEdit is the form for giving a role. A link can fill it in, and then one click is enough.
 templ bindingEdit(in bindingForm) {
-	@ui.Form(ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
-		@ui.PickField(ui.Field{Name: "who", Label: "Who gets it", Hint: "A person, a group or an agent", Required: true}, in.Who, ui.PickPath("subjects"))
-		@ui.PickField(ui.Field{Name: "role", Label: "Role", Required: true}, in.Role, ui.PickPath("roles"))
-		@ui.RadioField(ui.Field{Name: "where", Label: "It counts", Value: in.Where, Required: true}, []ui.Option{
-			{Value: everywhere, Text: "Everywhere"},
-			{Value: inProject, Text: "Only in one project", Hint: "For the workspaces, repositories, connectors and stored code of that project.", Opens: true},
-		})
-		@ui.Opened() {
-			@ui.PickField(ui.Field{Name: "project", Label: "Project"}, in.Project, ui.PickPath("projects"))
+	if in.Who.ID != "" && in.Role.ID != "" {
+		@ui.DecidingForm(bindingFacts(in), ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
+			@bindingFields(in)
 		}
-		@ui.TimeField(ui.Field{Name: "until", Label: "Until", Hint: "Leave it empty for a role without an end. If they have the role there already, this changes its end."}, in.Until)
+	} else {
+		@ui.Form(ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
+			@bindingFields(in)
+		}
 	}
+}
+
+templ bindingFacts(in bindingForm) {
+	@ui.Facts() {
+		@ui.Fact("Who gets it") {
+			<strong><bdi>{ ui.Visible(in.Who.Text) }</bdi></strong>
+		}
+		@ui.Fact("Role") {
+			<strong><bdi>{ ui.Visible(in.Role.Text) }</bdi></strong>
+		}
+		@ui.Fact("It counts") {
+			if in.Where == inProject {
+				In the project <bdi>{ ui.Visible(in.Project.Text) }</bdi>
+			} else {
+				Everywhere
+			}
+		}
+	}
+}
+
+templ bindingFields(in bindingForm) {
+	@ui.PickField(ui.Field{Name: "who", Label: "Who gets it", Hint: "A person, a group or an agent", Required: true}, in.Who, ui.PickPath("subjects"))
+	@ui.PickField(ui.Field{Name: "role", Label: "Role", Required: true}, in.Role, ui.PickPath("roles"))
+	@ui.RadioField(ui.Field{Name: "where", Label: "It counts", Value: in.Where, Required: true}, []ui.Option{
+		{Value: everywhere, Text: "Everywhere"},
+		{Value: inProject, Text: "Only in one project", Hint: "For the workspaces, repositories, connectors and stored code of that project.", Opens: true},
+	})
+	@ui.Opened() {
+		@ui.PickField(ui.Field{Name: "project", Label: "Project"}, in.Project, ui.PickPath("projects"))
+	}
+	@ui.TimeField(ui.Field{Name: "until", Label: "Until", Hint: "Leave it empty for a role without an end. If they have the role there already, this changes its end."}, in.Until)
 }

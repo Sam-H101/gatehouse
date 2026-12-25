@@ -28,6 +28,9 @@ type Filter struct {
 	Action   string
 	Decision Decision
 	Status   Status
+	// Once leaves out the start of whatever has an end in the log, so that everything has one line. A start alone stays: it still runs, or the
+	// replica died with it.
+	Once bool
 }
 
 type textFilter struct{ column, value string }
@@ -62,6 +65,7 @@ const (
 type Reader struct {
 	DB    db.DBTX
 	Scope *Scope // nil: everything
+	Gate  *Gate  // nil: no limit
 }
 
 // Scope limits a Reader to the events that somebody may see. The zero value is nothing.
@@ -146,9 +150,18 @@ func (r *Reader) query(f *Filter) (*query, error) {
 
 // List returns the newest events that match f, or those after a page. An event that is logged meanwhile never moves the pages.
 //
-// Only time, person, agent, project and denied calls have an index. The others are filtered while reading backwards, so a rare value in a
+// Only time, person, agent, project, request and denied calls have an index. The others are filtered while reading backwards, so a rare value in a
 // long time span can take too long; the error then says to narrow the time span.
 func (r *Reader) List(ctx context.Context, f Filter, after string, limit int) (*Page, error) {
+	leave, err := r.search(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	return r.list(ctx, f, after, limit)
+}
+
+func (r *Reader) list(ctx context.Context, f Filter, after string, limit int) (*Page, error) {
 	if limit <= 0 {
 		limit = defaultPage
 	}
@@ -164,6 +177,12 @@ func (r *Reader) List(ctx context.Context, f Filter, after string, limit int) (*
 		}
 		q.add("e.logged_at <= ?", time.UnixMicro(p.at)) // alone, so that partitions are left out
 		q.add("(e.logged_at, e.writer_id, e.seq) < (?, ?, ?)", time.UnixMicro(p.at), p.chain, p.seq)
+	}
+	switch {
+	case f.Once && f.Status == Started: // whoever looks for what has no end wants to know that now, and not how it was then
+		q.once(time.Time{})
+	case f.Once:
+		q.once(f.To)
 	}
 	found, err := r.read(ctx, fmt.Sprintf("SELECT %s FROM audit.events e%s ORDER BY e.logged_at DESC, e.writer_id DESC, e.seq DESC LIMIT %d",
 		selected, q, limit+1), q.args)
@@ -196,6 +215,11 @@ func (r *Reader) Get(ctx context.Context, id uuid.UUID) (*Entry, error) {
 		ms := int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...))) //nolint:gosec // G115: 48 bits
 		q.add("e.logged_at >= ?", time.UnixMilli(ms).Add(-time.Hour))
 	}
+	leave, err := r.search(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	found, err := r.read(ctx, "SELECT "+selected+" FROM audit.events e"+q.String()+" ORDER BY e.logged_at LIMIT 1", q.args)
 	if err != nil {
 		return nil, err

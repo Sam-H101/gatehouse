@@ -18,7 +18,6 @@ import (
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
-	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
@@ -37,9 +36,9 @@ type SessionLister interface {
 	List(ctx context.Context, user uuid.UUID) ([]authn.Session, error)
 }
 
-// EventReader finds an event of the audit log. *audit.Reader fits.
+// EventReader finds an event of the audit log for somebody who may read it, and records that they did. admin.AuditLog fits.
 type EventReader interface {
-	Get(ctx context.Context, id uuid.UUID) (*audit.Entry, error)
+	Event(ctx context.Context, p *core.Principal, id uuid.UUID) (*admin.AuditEvent, error)
 }
 
 // Options of a Service. All are needed.
@@ -159,13 +158,15 @@ type change struct {
 	now time.Time
 	own *authz.Policy // what the caller may do now
 	c   admin.Change
+	// names are for the audit log. They are set as soon as they are known, so that a change that is refused has them as well.
+	names *admin.Names
 }
 
 // change runs do under the lock of the policy, after asking once more whether the caller may do this.
 func (s *Service) change(ctx context.Context, p *core.Principal, c admin.Change, do func(*change) (outcome any, err error)) error {
-	c.Policy = true
+	c.Policy, c.Names = true, &admin.Names{}
 	return s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
-		x := &change{Service: s, ctx: ctx, tx: tx, q: db.New(tx), p: p, now: asStored(s.now()), c: c}
+		x := &change{Service: s, ctx: ctx, tx: tx, q: db.New(tx), p: p, now: asStored(s.now()), c: c, names: c.Names}
 		var err error
 		if x.own, err = x.policyOf([]uuid.UUID{p.UserID}, []uuid.UUID{p.AgentID}); err != nil {
 			return nil, err

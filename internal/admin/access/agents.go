@@ -109,17 +109,29 @@ func (s *Service) CreateAgent(ctx context.Context, p *core.Principal, e admin.Ag
 }
 
 // UpdateAgent changes an agent. One that is enabled again, or that no longer needs a person behind it, can use all of its roles, so that
-// needs what giving it these roles needs.
+// needs what giving it these roles needs. An edit that only disables it is Routine: it has to work at once when something goes wrong.
 func (s *Service) UpdateAgent(ctx context.Context, p *core.Principal, e admin.AgentEdit) (*admin.Agent, error) {
 	if err := cleanAgent(&e); err != nil {
 		return nil, err
 	}
+	c := admin.Change{Event: "iam.agent.update", Action: core.AdminAccess, Resource: "agents/" + e.Slug, Detail: e}
+	if !e.Active && s.guard.Can(p, c.Action, c.Resource, core.NoProject) {
+		rows, err := s.q.Agents(ctx, db.AgentsParams{Slug: &e.Slug, Pattern: "%", MaxRows: 1})
+		if err != nil {
+			return nil, fmt.Errorf("read an agent: %w", err)
+		}
+		// Every edit moves the revision, and with another one than this nothing is changed below. So what is compared here still holds there.
+		off := e
+		off.Active = true
+		c.Routine = len(rows) == 1 && off == editOf(&rows[0])
+	}
 	var out admin.Agent
-	err := s.change(ctx, p, admin.Change{Event: "iam.agent.update", Action: core.AdminAccess, Resource: "agents/" + e.Slug, Detail: e}, func(x *change) (any, error) {
+	err := s.change(ctx, p, c, func(x *change) (any, error) {
 		now, err := x.q.LockAgent(ctx, e.Slug)
 		if now, err = found(now, err, "agent"); err != nil {
 			return nil, err
 		}
+		x.names.Agent = &admin.Ref{ID: now.ID, Slug: e.Slug, Name: now.Name}
 		if int(now.Revision) != e.Revision {
 			return nil, lost("agent")
 		}
@@ -152,19 +164,29 @@ func (s *Service) UpdateAgent(ctx context.Context, p *core.Principal, e admin.Ag
 	return &out, nil
 }
 
-// DeleteAgent removes an agent with its bindings, tokens and clients.
+// editOf is the edit that changes nothing.
+func editOf(r *db.AgentsRow) admin.AgentEdit {
+	return admin.AgentEdit{
+		Slug: r.Slug, Name: r.Name, Description: r.Description, Active: r.Active, Headless: r.Headless, Discovery: r.Discovery, Revision: int(r.Revision),
+	}
+}
+
+// DeleteAgent removes an agent with its bindings, tokens and clients, and with what people allowed these clients. It gives nobody anything: what a
+// role refused to the agent, it refused to nobody else.
 func (s *Service) DeleteAgent(ctx context.Context, p *core.Principal, agent string) error {
 	agent, err := slug("slug", agent)
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, p, admin.Change{Event: "iam.agent.delete", Action: core.AdminAccess, Resource: "agents/" + agent}, func(x *change) (any, error) {
+	c := admin.Change{Event: "iam.agent.delete", Action: core.AdminAccess, Resource: "agents/" + agent, Routine: true}
+	return s.change(ctx, p, c, func(x *change) (any, error) {
 		now, err := x.q.LockAgent(ctx, agent)
 		if now, err = found(now, err, "agent"); err != nil {
 			return nil, err
 		}
-		// What clients got from the authorization server names them by a text and stays when they go. A client with the same id that somebody
-		// registers later must not find it.
+		x.names.Agent = &admin.Ref{ID: now.ID, Slug: agent, Name: now.Name}
+		// What clients got from the authorization server, and what people allowed them, names them by a text and stays when they go. A client
+		// with the same id that somebody approves later must not find it: it may act as an agent that can do more.
 		clients, err := x.q.OwnClientsOf(ctx, now.ID)
 		if err != nil {
 			return nil, fmt.Errorf("read the clients of an agent: %w", err)
@@ -177,10 +199,25 @@ func (s *Service) DeleteAgent(ctx context.Context, p *core.Principal, agent stri
 			}
 			revoked += n
 		}
+		forgot, err := x.q.ForgetConsents(ctx, db.ForgetConsentsParams{ClientIds: clients, AgentID: now.ID})
+		if err != nil {
+			return nil, fmt.Errorf("forget consents: %w", err)
+		}
+		if err := x.q.ForgetDocuments(ctx, clients); err != nil {
+			return nil, fmt.Errorf("forget the documents of clients: %w", err)
+		}
+		out := removed{"id": now.ID, "name": now.Name, "revoked_grants": revoked, "withdrawn_consents": forgot}
+		keep(out, "clients", clients, int64(len(clients)), roomLost)
+		if err := x.bindings(out, db.BindingsLostParams{AgentID: &now.ID}, roomLost); err != nil {
+			return nil, err
+		}
+		if err := x.tokens(out, now.ID); err != nil {
+			return nil, err
+		}
 		if err := x.q.DeleteAgent(ctx, now.ID); err != nil {
 			return nil, fmt.Errorf("delete an agent: %w", err)
 		}
-		return map[string]any{"id": now.ID, "name": now.Name, "clients": len(clients), "revoked_grants": revoked}, nil
+		return out, nil
 	})
 }
 
@@ -297,12 +334,19 @@ func (s *Service) DeleteProject(ctx context.Context, p *core.Principal, project 
 		if now, err = found(now, err, "project"); err != nil {
 			return nil, err
 		}
+		out := removed{"id": now.ID, "name": now.Name, "description": now.Description}
+		if err := x.roles(out, now.ID); err != nil {
+			return nil, err
+		}
+		if err := x.bindings(out, db.BindingsLostParams{ProjectID: &now.ID}, roomLost); err != nil {
+			return nil, err
+		}
 		if err := x.q.DeleteProject(ctx, now.ID); err != nil {
 			if violates(err, restrictViolation, foreignKeyViolation) {
 				return nil, core.Errorf(core.Conflict, "the project still holds workspaces, repositories, connectors or collections; delete them first").Because(err)
 			}
 			return nil, fmt.Errorf("delete a project: %w", err)
 		}
-		return about{ID: &now.ID, Name: now.Name}, nil
+		return out, nil
 	})
 }

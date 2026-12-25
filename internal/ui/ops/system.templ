@@ -9,7 +9,7 @@ import (
 )
 
 templ statusPage(d *admin.Dashboard) {
-	@ui.Tabs("System", systemTabs(ui.SystemPath))
+	@ui.Tabs("System", systemTabs(ctx, ui.SystemPath))
 	if len(d.Notices) == 0 {
 		@ui.Notice(ui.Good, "Everything looks right") {
 			<p>The audit log, the keys and the roles are checked all the time.</p>
@@ -24,7 +24,7 @@ templ statusPage(d *admin.Dashboard) {
 }
 
 templ settingsPage(groups []settingGroup, shown, all int, search string, changed bool) {
-	@ui.Tabs("System", systemTabs(settingsPath))
+	@ui.Tabs("System", systemTabs(ctx, settingsPath))
 	@ui.Filter(ui.FilterBar{List: "settings", Path: settingsPath, Search: search, Label: "Search settings", Hint: "Name, meaning or value", Active: changed}) {
 		@ui.CheckboxField(ui.Field{Name: "changed", Label: "Only what was changed"}, changed)
 	}
@@ -99,7 +99,7 @@ templ inWords(text string) {
 }
 
 templ keysPage(groups []keyGroup) {
-	@ui.Tabs("System", systemTabs(keysPath))
+	@ui.Tabs("System", systemTabs(ctx, keysPath))
 	@ui.Alike() {
 		for i := range groups {
 			@keySection(i, &groups[i])
@@ -146,7 +146,7 @@ templ keySection(i int, g *keyGroup) {
 }
 
 templ checkPageBody(c *checkView) {
-	@ui.Tabs("System", systemTabs(checkPath))
+	@ui.Tabs("System", systemTabs(ctx, checkPath))
 	@ui.List("check", "Check") {
 		if c.Running {
 			@runningCheck(c)

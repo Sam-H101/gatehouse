@@ -289,6 +289,15 @@ func Lifted(old, now []Grant) []Grant {
 	return out
 }
 
+// Refuses reports whether grants can refuse somebody an action on a resource, under whatever condition. A grant that is not valid can refuse
+// everything.
+func Refuses(grants []Grant, action core.Action, resource string) bool {
+	return slices.ContainsFunc(grants, func(x Grant) bool {
+		g, err := compileGrant(&x)
+		return err != nil || g.deny && g.actions&actionBits[action] != 0 && g.res.match(resource)
+	})
+}
+
 // ---- What one subject may do, for people who look at the policy ----
 
 // Reach says what the grants of one side allow for a tool, before anybody makes a call.

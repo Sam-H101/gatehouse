@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -26,31 +25,49 @@ type bindingFilter struct {
 	Project ui.Picked `form:"project"`
 }
 
-func (f *bindingFilter) active() bool { return f.Who.ID+f.Role.ID+f.Project.ID != "" }
+func (f *bindingFilter) active() bool {
+	return f.Who.ID+f.Who.Text+f.Role.ID+f.Role.Text+f.Project.ID+f.Project.Text != ""
+}
+
+// resolve looks for the names that somebody typed and did not choose, and makes the filter for the service.
+func (s *Screens) resolveBindings(ctx context.Context, p *core.Principal, f *bindingFilter, l admin.Listing) (q admin.BindingFilter, err error) {
+	q.Listing = l
+	if err = f.Who.Resolve(ctx, p, "who", s.findSubjects); err != nil {
+		return q, err
+	}
+	if f.Who.ID != "" {
+		var ok bool
+		if _, q.Subject, ok = subjectOf(f.Who.ID); !ok {
+			return q, ui.Faults{{Field: "who", Text: "Choose one from the list."}}
+		}
+	}
+	if q.Role, err = pickID(ctx, p, &f.Role, "role", s.findRoles); err != nil {
+		return q, err
+	}
+	q.Project, err = pickID(ctx, p, &f.Project, "project", s.findProjects)
+	return q, err
+}
 
 func (s *Screens) bindings(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var f bindingFilter
 	if err := ui.DecodeQuery(r, &f); err != nil {
 		return err
 	}
-	q := admin.BindingFilter{Listing: ui.Listing(r)}
-	var ok [3]bool
-	if _, q.Subject, ok[0] = subjectOf(f.Who.ID); f.Who.ID == "" {
-		ok[0] = true
+	view := func(page admin.Page[admin.Binding], wrong string) ui.View {
+		return ui.View{
+			Title: bindingsTitle, Lead: "A person, a group or an agent has a role everywhere or in one project. The newest are first.", Actions: bindingsActions(),
+			Body: bindingList(ui.Listing(r), f, page, ui.Pages(r, page.Next), wrong),
+		}
 	}
-	q.Role, ok[1] = idOf(f.Role)
-	q.Project, ok[2] = idOf(f.Project)
-	if slices.Contains(ok[:], false) {
-		return core.Errorf(core.Invalid, "this address is not complete. Start again from the list")
+	q, err := s.resolveBindings(r.Context(), p, &f, ui.Listing(r))
+	if err != nil {
+		return s.ui.Retry(w, r, err, view(admin.Page[admin.Binding]{}, sentences(err)))
 	}
 	page, err := s.Policy.Bindings(r.Context(), p, q)
 	if err != nil {
 		return err
 	}
-	return s.ui.Show(w, r, ui.View{
-		Title: bindingsTitle, Lead: "A person, a group or an agent has a role everywhere or in one project. The newest are first.", Actions: bindingsActions(),
-		Body: bindingList(q.Listing, f, page, ui.Pages(r, page.Next)),
-	})
+	return s.ui.Show(w, r, view(page, ""))
 }
 
 type bindingForm struct {
@@ -165,6 +182,9 @@ func (s *Screens) createBinding(w http.ResponseWriter, r *http.Request, p *core.
 		names["project"] = "where" // the field of the project is not to be seen
 	default:
 		err = ui.Faults{{Field: "where", Text: "Choose where the role counts."}}
+	}
+	if err == nil && ui.Again(r) {
+		return s.ui.Show(w, r, newBindingView(in))
 	}
 	var made *admin.Binding
 	if err == nil {

@@ -70,14 +70,14 @@ type (
 		Description string `json:"description,omitzero" doc:"What the agent is for."`
 		Active      *bool  `json:"active,omitzero" default:"true" doc:"Whether the agent may use Gatehouse."`
 		Headless    bool   `json:"headless,omitzero" default:"false" doc:"The agent may act without a person, with its own roles only."`
-		Discovery   bool   `json:"discovery,omitzero" default:"false" doc:"The agent searches for tools and does not get the whole list."`
+		Discovery   bool   `json:"discovery,omitzero" default:"false" doc:"The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list."`
 	}
 	agentChange struct {
 		Name        *string           `json:"name,omitzero" doc:"Name for people."`
 		Description clearable[string] `json:"description,omitzero" doc:"What the agent is for."`
 		Active      *bool             `json:"active,omitzero" doc:"Whether the agent may use Gatehouse."`
 		Headless    *bool             `json:"headless,omitzero" doc:"The agent may act without a person, with its own roles only."`
-		Discovery   *bool             `json:"discovery,omitzero" doc:"The agent searches for tools and does not get the whole list."`
+		Discovery   *bool             `json:"discovery,omitzero" doc:"The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list."`
 	}
 	newProject struct {
 		Slug        string `json:"slug" doc:"Short name for addresses and policies. It never changes."`
@@ -133,7 +133,7 @@ type (
 		Agent        uuid.UUID       `json:"agent" doc:"Id of the agent as which the client acts."`
 		Approved     bool            `json:"approved,omitzero" default:"false" doc:"Whether the client can be used."`
 		Scopes       []string        `json:"scopes" doc:"The most that the client can ask for."`
-		RedirectURIs []string        `json:"redirect_uris,omitzero" doc:"Where people are sent back to. Only for registered clients."`
+		RedirectURIs []string        `json:"redirect_uris,omitzero" doc:"Where people are sent back to. Only for registered clients, at most 50 addresses with 16 KiB together."`
 		GrantTypes   []string        `json:"grant_types,omitzero" doc:"How the client gets tokens. Only for registered clients."`
 		AuthMethod   string          `json:"auth_method,omitzero" doc:"How the client proves who it is. Only for registered clients."`
 		JWKS         json.RawMessage `json:"jwks,omitzero" doc:"The public keys of the client, a JSON Web Key Set. Only for private_key_jwt."`
@@ -144,7 +144,7 @@ type (
 		Agent        *uuid.UUID                 `json:"agent,omitzero" doc:"Id of the agent as which the client acts. Another one ends the sign-ins of the client."`
 		Approved     *bool                      `json:"approved,omitzero" doc:"Whether the client can be used. False ends its sign-ins."`
 		Scopes       *[]string                  `json:"scopes,omitzero" doc:"The most that the client can ask for. The new list replaces the old one."`
-		RedirectURIs *[]string                  `json:"redirect_uris,omitzero" doc:"Where people are sent back to. The new list replaces the old one."`
+		RedirectURIs *[]string                  `json:"redirect_uris,omitzero" doc:"Where people are sent back to. The new list replaces the old one, with the same limits as for a new client."`
 		GrantTypes   *[]string                  `json:"grant_types,omitzero" doc:"How the client gets tokens. The new list replaces the old one."`
 		AuthMethod   *string                    `json:"auth_method,omitzero" doc:"How the client proves who it is."`
 		JWKS         clearable[json.RawMessage] `json:"jwks,omitzero" doc:"The public keys of the client, a JSON Web Key Set."`
@@ -228,6 +228,8 @@ type auditEvent struct {
 	Reason          string          `json:"reason,omitzero" doc:"Why it was allowed, denied or failed, as one word."`
 	PolicyVersion   int64           `json:"policy_version" doc:"The version of the policy that decided."`
 	Status          audit.Status    `json:"status" doc:"started: written before a change. ok, failed: it ran. refused: it did not run."`
+	Open            bool            `json:"open,omitzero" doc:"Only with the status started: the log has no end of it. It still runs, or the replica stopped before it could write one."`
+	OtherID         uuid.UUID       `json:"other_id,omitzero" doc:"The event with the end that belongs to a start, or with the start that belongs to an end. Lists leave it out."`
 	BytesIn         int             `json:"bytes_in"`
 	BytesOut        int             `json:"bytes_out"`
 	DurationSeconds float64         `json:"duration_seconds"`
@@ -249,12 +251,20 @@ func eventOf(e *admin.AuditEvent) auditEvent {
 	if e.TraceID != ([16]byte{}) {
 		out.TraceID = hex.EncodeToString(e.TraceID[:])
 	}
+	if out.Open = e.Open; e.Other != nil {
+		out.OtherID = e.Other.ID
+	}
 	if d := jsontext.Value(e.Detail); d.IsValid() {
 		out.Detail = d
 	} else if len(d) > 0 {
 		out.DetailText = string(d) // one forged row must not hide the page that it is on
 	}
 	return out
+}
+
+type auditEventPage struct {
+	admin.Page[auditEvent]
+	LeftOut []admin.Ref `json:"left_out_projects,omitempty" doc:"Projects whose events are missing here, because a role forbids you to read them."`
 }
 
 func eventsOf(in []admin.AuditEvent) []auditEvent {
@@ -277,13 +287,16 @@ type approval struct {
 	Project   *admin.Ref       `json:"project,omitzero" doc:"Without it, the call belongs to no project."`
 	User      *admin.Ref       `json:"user,omitzero" doc:"The person for whom the call is made. Without it, the agent acts on its own."`
 	Agent     *admin.Ref       `json:"agent,omitzero"`
+	Client    string           `json:"client_id,omitzero" doc:"The program that made the call. Without it, the call came with an API token."`
+	Program   string           `json:"client_name,omitzero" doc:"Name of this program, or its id if nobody can say which client it is."`
 	Tool      string           `json:"tool"`
 	Arguments json.RawMessage  `json:"arguments,omitzero" doc:"Exactly what will run. Lists leave it out."`
 	CreatedAt time.Time        `json:"created_at"`
 	ExpiresAt time.Time        `json:"expires_at" doc:"After this it is too late for the decision, or for the call."`
 	DecidedAt time.Time        `json:"decided_at,omitzero"`
 	DecidedBy uuid.UUID        `json:"decided_by_id,omitzero" doc:"Id of the person who decided."`
-	Comment   string           `json:"comment,omitzero" doc:"What the person who decided wrote about it."`
+	Decider   string           `json:"decided_by_name,omitzero" doc:"Name of the person who decided."`
+	Comment   string           `json:"comment,omitzero" doc:"What the person who decided wrote about it. The assistant is told too."`
 	UsedAt    time.Time        `json:"used_at,omitzero" doc:"When the call was made."`
 }
 
@@ -296,15 +309,15 @@ func approvalOf(w *admin.Waiting) approval {
 	}
 	return approval{
 		ID: w.ID, Mode: w.Mode, Status: w.Status, Project: ref(w.Project, w.ProjectName), User: ref(w.User, w.UserName),
-		Agent: ref(w.Agent, w.AgentName), Tool: w.Tool, Arguments: w.Args, CreatedAt: w.CreatedAt, ExpiresAt: w.ExpiresAt,
-		DecidedAt: w.DecidedAt, DecidedBy: w.DecidedBy, Comment: w.Comment, UsedAt: w.UsedAt,
+		Agent: ref(w.Agent, w.AgentName), Client: w.Client, Program: w.ClientName, Tool: w.Tool, Arguments: w.Args, CreatedAt: w.CreatedAt, ExpiresAt: w.ExpiresAt,
+		DecidedAt: w.DecidedAt, DecidedBy: w.DecidedBy, Decider: w.DeciderName, Comment: w.Comment, UsedAt: w.UsedAt,
 	}
 }
 
 type dashboard struct {
 	Hours    []admin.Hour    `json:"hours" doc:"The last 24 hours, the oldest first."`
 	Tools    []toolUse       `json:"tools" doc:"The ten tools that were used most."`
-	Denials  []auditEvent    `json:"denials" doc:"The latest calls that were denied."`
+	Denials  []auditEvent    `json:"denials" doc:"The latest calls that did not run: denied by the policy, or refused for another reason."`
 	Waiting  int             `json:"waiting" doc:"Approvals that the caller can decide."`
 	Requests int             `json:"requests" doc:"Clients that wait to be approved."`
 	Replicas []admin.Replica `json:"replicas"`

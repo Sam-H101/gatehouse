@@ -36,7 +36,7 @@ type Route struct {
 type table struct {
 	mux      *http.ServeMux
 	sessions *authn.Sessions
-	// settle and limit stand between the session and everything behind it: see gateway.settled and authn.LimitRequests.
+	// settle and limit stand between the session and everything behind it: see gateway.settled, authn.LimitRequests and authn.AtOnce.
 	settle, limit func(http.Handler) http.Handler
 	routes        []Route
 	errs          []error

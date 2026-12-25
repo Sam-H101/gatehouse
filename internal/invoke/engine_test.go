@@ -14,6 +14,7 @@ import (
 	"time"
 	"uuid"
 
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
@@ -117,6 +118,9 @@ func TestOutcomes(t *testing.T) {
 		{name: "confirmation", grants: confirmed, kind: core.NeedsDecision, reason: needsConfirm, events: refused},
 		{name: "approval", grants: approved, kind: core.NeedsDecision, reason: needsApproval, events: refused},
 		{name: "confirmed", grants: confirmed, set: []func(*bench, *catalog.Tool){func(b *bench, _ *catalog.Tool) { b.decisions.approved = true }}, ran: true, reason: "allowed", events: ok},
+		{name: "denied by a person", grants: confirmed, set: []func(*bench, *catalog.Tool){func(b *bench, _ *catalog.Tool) {
+			b.decisions.openErr = core.Errorf(core.Forbidden, "a person denied this call").Because(approvals.ErrDenied)
+		}}, kind: core.Forbidden, reason: deniedByPerson, events: refused},
 		{name: "take fails", grants: confirmed, set: []func(*bench, *catalog.Tool){func(b *bench, _ *catalog.Tool) { b.decisions.takeErr = down() }}, kind: core.Unavailable, reason: noDecision, events: refused},
 		{name: "open fails", grants: confirmed, set: []func(*bench, *catalog.Tool){func(b *bench, _ *catalog.Tool) { b.decisions.openErr = errDown }}, kind: core.Internal, reason: noDecision, events: refused},
 		{name: "audit down before a change", set: []func(*bench, *catalog.Tool){mutates, func(b *bench, _ *catalog.Tool) { b.audit.syncErr = errDown }}, kind: core.Unavailable, reason: auditUnavailable, events: refused},

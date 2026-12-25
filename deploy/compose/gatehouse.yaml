@@ -30,6 +30,7 @@ oauth:
   dynamic_registration: false
 internal:
   cert_dir: /certs/gateway
+  # These two run with the profile "tools" only. Without it, the dashboard says that they have not answered.
   executor_addr: executor:7443
   datanode_addr: datanode:7443
 telemetry: # traces are sent only when GATEHOUSE_OTLP is set, see compose.yaml

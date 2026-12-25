@@ -5,11 +5,6 @@
 package pin
 
 import (
-	_ "authelia.com/provider/oauth2/compose"
-	_ "authelia.com/provider/oauth2/handler/cimd"
-	_ "authelia.com/provider/oauth2/handler/oauth2"
-	_ "authelia.com/provider/oauth2/handler/rfc7591"
-	_ "authelia.com/provider/oauth2/token/jwt"
 	_ "github.com/yosida95/uritemplate/v3"
 	_ "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	_ "go.starlark.net/lib/json"

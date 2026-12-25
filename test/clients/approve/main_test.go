@@ -122,7 +122,7 @@ func TestApprove(t *testing.T) {
 		}
 	}
 	slices.Sort(approved)
-	want := []string{"go", "python", "typescript-v1", "typescript"} // and not the stranger
+	want := []string{"conformance", "go", "python", "typescript-v1", "typescript"} // and not the stranger
 	for i := range want {
 		want[i] = "https://clients.example.com/" + want[i] + ".json"
 	}

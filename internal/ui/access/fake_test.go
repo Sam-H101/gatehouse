@@ -54,6 +54,8 @@ type world struct {
 	fail     map[string]error // by the name of the method
 	before   func()           // runs once, when a role is about to be stored
 	next     int
+
+	hideAgents bool // the visitor may not know what the roles of an agent say
 }
 
 func newWorld() *world {
@@ -773,8 +775,11 @@ func (w *world) Simulate(_ context.Context, _ *core.Principal, q admin.Question)
 	e := w.policy().Explain(p, &x)
 	out := &admin.Answer{Allowed: e.Decision.Allowed, Reason: e.Decision.Reason, Text: "This is the sentence of the policy.", MissingScopes: e.Decision.MissingScopes, Confirm: e.Decision.Confirm, PolicyVersion: 7}
 	for _, s := range e.Steps {
-		out.Steps = append(out.Steps, admin.Step(s))
+		if !w.hideAgents || s.Side != authz.AgentSubject {
+			out.Steps = append(out.Steps, admin.Step(s))
+		}
 	}
+	out.AgentHidden = w.hideAgents && q.Agent != uuid.UUID{}
 	return out, nil
 }
 
@@ -955,6 +960,7 @@ type app struct {
 	*world
 	sessions sync.Map // token to *core.Principal
 	may      []string
+	screens  *access.Screens
 }
 
 func newApp(t testing.TB, w *world, change ...func(*access.Options)) *app {
@@ -979,6 +985,7 @@ func newApp(t testing.TB, w *world, change ...func(*access.Options)) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.screens = screens
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", pages.Home)
 	mux.HandleFunc("GET /static/{file}", ui.Static)

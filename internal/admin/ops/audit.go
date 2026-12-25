@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -25,6 +26,8 @@ const (
 	writeChunk = 64 << 10
 	writeLimit = 30 * time.Second
 	maxValues  = 2000 // for the lists of the filters
+	// mostLeftOut is how many projects the event of an export names.
+	mostLeftOut = 50
 )
 
 // reader returns a Reader that shows the caller what they may see. A filter for a project out of their reach is refused, whether that project
@@ -40,7 +43,16 @@ func (s *Service) reader(p *core.Principal, f *audit.Filter) (*audit.Reader, *sn
 	if err := f.Check(); err != nil {
 		return nil, nil, err
 	}
-	return &audit.Reader{DB: s.guard.Pool, Scope: &audit.Scope{Every: r.every, Except: r.except, Projects: r.projects}}, r.snap, nil
+	return &audit.Reader{DB: s.guard.Pool, Scope: &audit.Scope{Every: r.every, Except: r.except, Projects: r.projects}, Gate: s.gate}, r.snap, nil
+}
+
+// LeftOut names the projects that are missing in the log of the whole installation as the caller sees it. See admin.AuditReach.
+func (s *Service) LeftOut(_ context.Context, p *core.Principal) ([]admin.Ref, error) {
+	r, err := s.reach(p, core.AuditRead, auditLog)
+	if err != nil {
+		return nil, err
+	}
+	return r.leftOut(), nil
 }
 
 // Events returns a page of the log, the newest first.
@@ -70,7 +82,24 @@ func (s *Service) page(ctx context.Context, p *core.Principal, f audit.Filter, l
 	if err != nil {
 		return out, unavailable(err)
 	}
-	return admin.Page[admin.AuditEvent]{Items: withNames(snap, found.Events), Next: found.Next}, nil
+	out = admin.Page[admin.AuditEvent]{Items: withNames(snap, found.Events), Next: found.Next}
+	var starts []audit.Entry
+	for i := range found.Events {
+		if found.Events[i].Status == audit.Started {
+			starts = append(starts, found.Events[i])
+		}
+	}
+	ends, err := r.Others(ctx, starts)
+	if err != nil {
+		return admin.Page[admin.AuditEvent]{}, unavailable(err)
+	}
+	for i := range out.Items {
+		if e := &out.Items[i]; e.Status == audit.Started {
+			_, ended := ends[e.ID]
+			e.Open = !ended
+		}
+	}
+	return out, nil
 }
 
 func withNames(snap *snapshot.Snapshot, in []audit.Entry) []admin.AuditEvent {
@@ -95,7 +124,16 @@ func (s *Service) Event(ctx context.Context, p *core.Principal, id uuid.UUID) (*
 	if err != nil {
 		return nil, unavailable(err)
 	}
-	return &withNames(snap, []audit.Entry{*e})[0], nil
+	others, err := r.Others(ctx, []audit.Entry{*e})
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	out := &withNames(snap, []audit.Entry{*e})[0]
+	if other, ok := others[e.ID]; ok {
+		out.Other = &other
+	}
+	out.Open = e.Status == audit.Started && out.Other == nil
+	return out, nil
 }
 
 // Values returns the actions and the tools that occur in what the caller may see of the log. Run collects them.
@@ -124,7 +162,8 @@ func (s *Service) Values(ctx context.Context, p *core.Principal) (actions, tools
 // list is never NULL, which would be neither true nor false in a condition.
 func list(ids []uuid.UUID) []uuid.UUID { return append([]uuid.UUID{}, ids...) }
 
-// shown is a filter for the audit log. The time is cut to the hour, or each page of a list that begins "24 hours ago" would be a new one.
+// shown is a filter for the audit log. The time is cut to the hour, or each page of a list that begins "24 hours ago" would be a new one. That a
+// list leaves out starts with an end is not said: their ends tell the same.
 type shown struct {
 	From     time.Time      `json:"from,omitzero"`
 	To       time.Time      `json:"to,omitzero"`
@@ -221,6 +260,8 @@ type lastLine struct {
 	Events   int    `json:"events"`
 	Complete bool   `json:"complete"` // everything that matched and was stored when it was read
 	Reason   string `json:"reason,omitzero"`
+	// LeftOut are projects whose events may have matched and which the reader may not see.
+	LeftOut []admin.Ref `json:"left_out_projects,omitempty"`
 	// ContinueFrom is the time of an event near the end. An export from there on has the rest, and some of the same events once more. Not
 	// set: begin again.
 	ContinueFrom time.Time `json:"continue_from,omitzero"`
@@ -229,12 +270,20 @@ type lastLine struct {
 // Export writes the events that match, oldest first, as lines of JSON with the names that the event stream uses. The last line says whether
 // it is complete. Events that come while it runs are not part of it. An error before the first line writes nothing.
 //
+// An export of everything is not complete when a role hides a project from the reader: somebody who archives it has to hear that.
+//
 // Each person can have one export at a time in the whole installation. Every write has a deadline if w is an http.ResponseWriter or has
 // SetWriteDeadline; any other w must not block for ever.
 func (s *Service) Export(ctx context.Context, p *core.Principal, f audit.Filter, w io.Writer) error {
 	r, snap, err := s.reader(p, &f)
 	if err != nil {
 		return s.refuse(ctx, p, about{event: "audit.export", resource: auditLog, project: f.Project, detail: show(&f, time.Microsecond)}, err)
+	}
+	var hidden []admin.Ref
+	if f.Project == core.NoProject {
+		if hidden, err = s.LeftOut(ctx, p); err != nil {
+			return err
+		}
 	}
 	if now := s.now(); f.To.IsZero() || f.To.After(now) {
 		f.To = now
@@ -256,7 +305,7 @@ func (s *Service) Export(ctx context.Context, p *core.Principal, f audit.Filter,
 	defer cancel()
 	return s.logged(ctx, p, about{event: "audit.export", resource: auditLog, project: f.Project, detail: show(&f, time.Microsecond)},
 		func(ctx context.Context) (any, error) {
-			out, end := newSink(w), lastLine{Type: "end"}
+			out, end := newSink(w), lastLine{Type: "end", LeftOut: hidden}
 			more, err := r.Each(ctx, f, maxExport, names(snap), func(part audit.Part) error {
 				for b := part.Lines; len(b) > 0; {
 					if err := one.keep(ctx, nil); err != nil {
@@ -276,9 +325,11 @@ func (s *Service) Export(ctx context.Context, p *core.Principal, f audit.Filter,
 			case err != nil && end.Events == 0 && !out.started:
 				return nil, unavailable(err)
 			case err != nil:
-				end.Reason = string(core.Public(err).Kind)
+				end.Reason = reason(ctx, err)
 			case more:
 				end.Reason = "limit"
+			case len(hidden) > 0:
+				end.Reason, end.ContinueFrom = "left_out_projects", time.Time{}
 			default:
 				end.Complete, end.ContinueFrom = true, time.Time{}
 			}
@@ -291,6 +342,7 @@ func (s *Service) Export(ctx context.Context, p *core.Principal, f audit.Filter,
 					err = last
 				}
 			}
+			end.LeftOut = end.LeftOut[:min(len(end.LeftOut), mostLeftOut)] // an event has little room, and the reader has all of them
 			return end, err
 		})
 }
@@ -309,6 +361,10 @@ func wholeLines(b []byte, limit int) int {
 	}
 	return len(b)
 }
+
+// errReceiver says that an answer could not be written, because nobody reads it any more or too slowly. That is no fault of Gatehouse, and an
+// operator who looks for the cause has to know on which side it is.
+var errReceiver = errors.New("the receiver has gone or is too slow")
 
 // sink writes with a deadline and sends on what it has written.
 type sink struct {
@@ -347,6 +403,9 @@ func (s *sink) write(ctx context.Context, b []byte) error {
 		if s.err = s.flush(); errors.Is(s.err, http.ErrNotSupported) {
 			s.err, s.flush = nil, nil
 		}
+	}
+	if s.err != nil {
+		s.err = fmt.Errorf("%w: %w", errReceiver, s.err)
 	}
 	return s.err
 }

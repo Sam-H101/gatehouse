@@ -47,10 +47,11 @@ func describe(id uuid.UUID, e *admin.ClientEdit) (about, error) {
 
 // outcome of a change, for the audit log.
 type outcome struct {
-	Gives   []string `json:"gives,omitempty"`
-	Takes   []string `json:"takes,omitempty"`
-	Revoked int64    `json:"revoked_grants"`
-	Forgot  int64    `json:"withdrawn_consents,omitempty"`
+	Gives   []string       `json:"gives,omitempty"`
+	Takes   []string       `json:"takes,omitempty"`
+	Before  map[string]any `json:"before,omitempty"` // what the changed values were
+	Revoked int64          `json:"revoked_grants"`
+	Forgot  int64          `json:"withdrawn_consents,omitempty"`
 }
 
 // may asks the policy before anything is looked up or checked. A refusal goes through Change, which writes it into the log.
@@ -81,6 +82,7 @@ func (s *Service) CreateClient(ctx context.Context, p *core.Principal, e admin.C
 	if c.Detail, err = describe(id, &e); err != nil {
 		return nil, err
 	}
+	c.Names = &admin.Names{Client: &admin.Ref{ID: id, Name: e.Name}}
 
 	made := &admin.CreatedClient{}
 	var secret, stored string
@@ -152,6 +154,7 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 	if c.Detail, err = describe(id, &e); err != nil {
 		return nil, err
 	}
+	c.Names = &admin.Names{Client: &admin.Ref{ID: id, Name: before.Name}}
 	// A new name is what people read before they consent, so it needs a fresh sign-in as well.
 	c.Routine = len(expected.gives) == 0 && e.Name == before.Name && e.Revision == before.Revision
 	c.Policy = !c.Routine
@@ -182,6 +185,9 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 			return nil, fmt.Errorf("store a client: %w", err)
 		}
 		out := outcome{Gives: d.gives, Takes: d.takes}
+		if out.Before, err = changed(now, &e, &d); err != nil {
+			return nil, err
+		}
 		if len(d.takes) > 0 {
 			if out.Revoked, err = revoke(ctx, tx, now, "client changed: "+strings.Join(d.takes, ", ")); err != nil {
 				return nil, err
@@ -204,7 +210,7 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 
 // NewClientSecret replaces the secret of a client. The old one ends at once, with everything that the client got with it.
 func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uuid.UUID) (*admin.CreatedClient, error) {
-	c := admin.Change{Event: "oauth.client.secret", Action: core.AdminClients, Resource: resource, Detail: about{ID: &id}, Policy: true}
+	c := admin.Change{Event: "oauth.client.secret", Action: core.AdminClients, Resource: resource, Detail: about{ID: &id}, Names: &admin.Names{}, Policy: true}
 	made := &admin.CreatedClient{}
 	secret, stored := grants.NewSecret()
 	err := s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
@@ -213,6 +219,7 @@ func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uui
 		if err != nil {
 			return nil, err
 		}
+		c.Names.Client = &admin.Ref{ID: id, Name: now.Name}
 		if !hasSecret(now.AuthMethod) {
 			return nil, core.Errorf(core.Invalid, "this client does not sign in with a secret")
 		}
@@ -242,22 +249,24 @@ func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uui
 
 // DeleteClient removes a client with its grants, and what people allowed it: whoever registers the same client again has to ask them anew.
 func (s *Service) DeleteClient(ctx context.Context, p *core.Principal, id uuid.UUID) error {
-	c := admin.Change{Event: "oauth.client.delete", Action: core.AdminClients, Resource: resource, Detail: about{ID: &id}, Routine: true}
+	c := admin.Change{Event: "oauth.client.delete", Action: core.AdminClients, Resource: resource, Detail: about{ID: &id}, Names: &admin.Names{}, Routine: true}
 	return s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		q := db.New(tx)
 		now, err := lock(ctx, q, id)
 		if err != nil {
 			return nil, err
 		}
+		c.Names.Client = &admin.Ref{ID: id, Name: now.Name}
 		if err := q.Delete(ctx, id); err != nil {
 			return nil, fmt.Errorf("delete a client: %w", err)
 		}
-		out := struct {
+		var out struct {
+			about // the client as it was: nothing else remembers it
 			outcome
-			ClientID string `json:"client_id"`
-			Issuer   string `json:"issuer,omitempty"`
-			Name     string `json:"name"`
-		}{ClientID: now.ClientID, Issuer: now.Issuer, Name: now.Name}
+		}
+		if out.about, err = describe(id, now); err != nil {
+			return nil, err
+		}
 		if now.Issuer != "" {
 			return out, nil
 		}
@@ -358,6 +367,30 @@ func (d *difference) list(field string, old, to []string) (more, fewer bool) {
 		d.takes = append(d.takes, field)
 	}
 	return more, fewer
+}
+
+// changed says what the values were that an edit changes. The names are those in about.
+func changed(old, to *admin.ClientEdit, d *difference) (map[string]any, error) {
+	keys, err := thumbprints(old.JWKS)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]any{
+		"approved": old.Approved, "agent": old.Agent, "scopes": old.Scopes, "redirect_uris": old.RedirectURIs, "grant_types": old.GrantTypes,
+		"auth_method": old.AuthMethod, "jwks": keys, "jwks_uri": old.JWKSURI,
+	}
+	out := map[string]any{}
+	for _, field := range slices.Concat(d.gives, d.takes) {
+		out[field] = all[field]
+	}
+	if out["jwks"] != nil {
+		delete(out, "jwks")
+		out["keys"] = keys
+	}
+	if old.Name != to.Name {
+		out["name"] = old.Name
+	}
+	return out, nil
 }
 
 func compare(old, to *admin.ClientEdit) (d difference, err error) {

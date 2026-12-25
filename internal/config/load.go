@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -327,8 +328,11 @@ func display(v reflect.Value) string {
 		slices.Sort(l)
 		return strings.Join(l, ", ")
 	}
-	return fmt.Sprint(v.Interface())
+	return userInfo.ReplaceAllString(fmt.Sprint(v.Interface()), "://"+hidden+"@")
 }
+
+// userInfo is a user name and password in an address. A setting that is an address and no Secret can have them, such as audit.stream.
+var userInfo = regexp.MustCompile(`://[^/?#\s,]*@`)
 
 // duration writes 5m and not 5m0s.
 func duration(d time.Duration) string {

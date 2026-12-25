@@ -42,7 +42,7 @@ templ consentPage(c consentView) {
 		}
 	}
 	@ui.Section("What it wants", "") {
-		if c.Before && len(fresh(c.Scopes)) == 0 {
+		if c.Before && len(fresh(c.Scopes)) == 0 && !c.StaysNew {
 			<p>You have allowed all of this before. Nothing is new.</p>
 		} else if c.Before {
 			<p>You have allowed this assistant before. It now wants more, and that is marked as new.</p>
@@ -59,6 +59,9 @@ templ consentPage(c consentView) {
 			<li>
 				if c.Stays > 0 {
 					Stay connected for up to { span(c.Stays) }, without asking you again
+					if c.Before && c.StaysNew {
+						@ui.Badge(ui.Warn, "New")
+					}
 				} else {
 					Do this for a short time only. Then it has to ask you again
 				}
@@ -67,7 +70,7 @@ templ consentPage(c consentView) {
 	}
 	@ui.Section("What it can do at most", "") {
 		<p>
-			It acts for you through the agent <strong><bdi>{ ui.Visible(c.Agent) }</bdi></strong>, and can do only what both you and this agent may do.
+			It acts as the agent <strong><bdi>{ ui.Visible(c.Agent) }</bdi></strong>, and can do only what both you and this agent may do.
 		</p>
 		if c.Known && len(c.Tools) == 0 {
 			<p>At the moment that is nothing: there is no tool that both of you may use.</p>
@@ -79,13 +82,19 @@ templ consentPage(c consentView) {
 		}
 	}
 	@ui.AnswerForm(c.Action, oauthas.DecisionField, []ui.Hidden{{Name: oauthas.TransactionField, Value: c.Transaction}}, ui.Answer{Value: oauthas.Allow, Text: "Allow"}, ui.Answer{Value: oauthas.Deny, Text: "Refuse"})
-	@ui.Stopped("Your browser has stopped on the way back") {
-		<p>The assistant has your answer. Go back to it, and look whether it is connected. If it is not, start again from there.</p>
-	}
 	<p class="note">
 		{ "You can take this back at any time under “My assistants”. This page works until " }
 		@ui.At(c.Expires, "")
 	</p>
+}
+
+// returnPage is there for a moment only, unless the browser asks before it opens an app, or does not open one.
+templ returnPage(b oauthas.Return) {
+	<p>Your browser now takes your answer to <strong><bdi>{ ui.Visible(b.Client) }</bdi></strong>. If nothing happens, go on by hand.</p>
+	<div class="buttons">
+		<a class="button" href={ redirectTo(b.To) }>Go on</a>
+	</div>
+	<p class="note">After that you can close this page.</p>
 }
 
 templ toolNames(heading string, list []tool) {
@@ -110,7 +119,7 @@ templ blockedPage(b oauthas.Blocked) {
 		case oauthas.Refused:
 			<p>An administrator has blocked <strong>@blockedName(b)</strong>. If you need it, ask them why.</p>
 		case oauthas.AgentDisabled:
-			<p><strong>@blockedName(b)</strong> works through an agent that an administrator has switched off. Ask them when it comes back.</p>
+			<p><strong>@blockedName(b)</strong> acts as an agent that an administrator has switched off. Ask them when it comes back.</p>
 		default:
 			<p>
 				<strong>@blockedName(b)</strong>

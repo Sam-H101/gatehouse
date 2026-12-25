@@ -126,7 +126,7 @@ func TestConsentPage(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-	if csp := r.header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.HasSuffix(csp, "form-action 'self' http://127.0.0.1:49152") {
+	if csp := r.header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.HasSuffix(csp, "form-action 'self'") {
 		t.Errorf("policy: %s", csp)
 	}
 	if c.Client != "Approved name" || c.ClientID != id || c.ClientHost != strings.TrimPrefix(e.docs.URL, "https://") || c.RedirectHost != "127.0.0.1:49152" || c.RedirectScheme != "" ||
@@ -169,7 +169,8 @@ func TestConsentPage(t *testing.T) {
 		t.Fatalf("%d consents", n)
 	}
 	// Nothing of this has used it up. It works once.
-	if r := b.decide(c, Allow); r.status != http.StatusSeeOther || r.client.Get("code") == "" || r.client.Get("iss") != e.base || r.client.Get("state") != "state-1234567890" ||
+	// The answer is no redirect: the browser would apply the policy of the page to it, and to every redirect that the client adds.
+	if r := b.decide(c, Allow); r.status != http.StatusOK || r.header.Get("Location") != "" || r.client.Get("code") == "" || r.client.Get("iss") != e.base || r.client.Get("state") != "state-1234567890" ||
 		r.to.Host != "127.0.0.1:49152" || r.header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %v %s", r.status, r.to, r.body)
 	}
@@ -194,7 +195,7 @@ func TestConsentPage(t *testing.T) {
 	if want := []string{eventShow + " ok", eventGive + " started", eventGive + " ok", eventShow + " ok"}; !slices.Equal(actions, want) {
 		t.Errorf("audit: %q", actions)
 	}
-	if d := e.detailOf(e.audit.of(eventGive)[0]); d.Client != id || d.Redirect != "http://127.0.0.1:49152" || !slices.Equal(d.Scopes, []string{"mcp", "files:read", "files:write"}) {
+	if d := e.detailOf(e.audit.of(eventGive)[0]); d.Client != id || d.Name == "" || d.Redirect != "http://127.0.0.1:49152" || !slices.Equal(d.Scopes, []string{"mcp", "files:read", "files:write"}) {
 		t.Errorf("%+v", d)
 	}
 }
@@ -206,7 +207,7 @@ func TestConsentRefused(t *testing.T) {
 	q := e.query(id, "https://app.example.com/callback", newVerifier())
 	c := b.open(q).consent
 	r := b.decide(c, Deny)
-	if r.client.Get("error") != "access_denied" || r.client.Get("iss") != e.base || r.client.Get("state") == "" || r.client.Has("code") || r.status != http.StatusSeeOther {
+	if r.client.Get("error") != "access_denied" || r.client.Get("iss") != e.base || r.client.Get("state") == "" || r.client.Has("code") || r.status != http.StatusOK || r.header.Get("Location") != "" {
 		t.Errorf("%d %v", r.status, r.to)
 	}
 	if r := b.decide(c, Allow); r.status != http.StatusForbidden || r.to != nil {
@@ -220,6 +221,30 @@ func TestConsentRefused(t *testing.T) {
 	}
 	if c := b.open(q).consent; c == nil || c.Before || c.Local || c.RedirectHost != "app.example.com" {
 		t.Errorf("asked again: %+v", c)
+	}
+}
+
+// A browser without scripts sends the first button of the page as a wish to be asked once more, and only the second page decides.
+func TestConsentIsAskedOnceMore(t *testing.T) {
+	e := setup(t)
+	id := e.approve("/web.json")
+	b := e.signIn(alice)
+	c := b.open(e.query(id, "https://app.example.com/callback", newVerifier(), "scope", "mcp files:read")).consent
+	again := func(c *Consent) url.Values {
+		return with(with(b.form(c, ""), DecisionField, ""), httpx.AgainField, "1")
+	}
+	r := b.send(http.MethodPost, e.base+consentPath, again(c))
+	if r.consent == nil || r.to != nil || r.consent.Transaction == c.Transaction || r.consent.Client != c.Client || !slices.Equal(r.consent.Scopes, c.Scopes) {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if n := e.count(`SELECT count(*) FROM oauth.consents`); n != 0 {
+		t.Errorf("the first button has allowed it: %d", n)
+	}
+	if r := b.send(http.MethodPost, e.base+consentPath, again(c)); r.status != http.StatusForbidden {
+		t.Errorf("the first page works twice: %d", r.status)
+	}
+	if r = b.decide(r.consent, Allow); r.client.Get("code") == "" {
+		t.Errorf("the second page: %d %s", r.status, r.body)
 	}
 }
 
@@ -280,6 +305,186 @@ func TestConsentIsRemembered(t *testing.T) {
 	e.exec(`DELETE FROM oauth.consents WHERE client_id = $1`, id)
 	if r := ask(b, id, redirect, "mcp"); r.consent == nil || r.consent.Before {
 		t.Errorf("after the consent was withdrawn: %d %s", r.status, r.body)
+	}
+}
+
+// People allow a client to act as one agent. When the agent goes, the ids of its clients can come back for another one, which may do far more,
+// and then everybody decides anew.
+func TestConsentIsForOneAgent(t *testing.T) {
+	const redirect = "https://app.example.com/callback"
+	for name, leave := range map[string]string{
+		"the agent was deleted":                `DELETE FROM iam.agents WHERE id = $1`,
+		"only the client was":                  `DELETE FROM oauth.clients WHERE agent_id = $1`,
+		"a replica of the version before":      `WITH x AS (UPDATE oauth.consents SET agent_id = NULL) DELETE FROM oauth.clients WHERE agent_id = $1`,
+		"the client was linked to another one": `UPDATE oauth.clients SET agent_id = '0193b3a0-0000-7000-8000-0000000000f1' WHERE agent_id = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			next := uuid.MustParse("0193b3a0-0000-7000-8000-0000000000f1")
+			e.exec(`INSERT INTO iam.agents (id, slug, name) VALUES ($1, 'next', 'Next')`, next)
+			id := e.approve("/web.json")
+			b := e.signIn(alice)
+			ask := func() reply { return b.open(e.query(id, redirect, newVerifier(), "scope", "mcp files:read")) }
+			b.decide(ask().consent, Allow)
+			if r := ask(); r.client.Get("code") == "" {
+				t.Fatalf("asked twice: %d %s", r.status, r.body)
+			}
+			e.exec(leave, helper)
+			e.exec(`INSERT INTO oauth.clients (client_id, kind, name, agent_id, scopes) VALUES ($1, 'metadata', 'Approved name', $2, $3) ON CONFLICT DO NOTHING`, id, next, everything)
+			e.settle()
+			r := ask()
+			if c := r.consent; c == nil || r.client.Has("code") || c.Before || !c.Scopes[0].New {
+				t.Fatalf("a code for another agent without a question: %d %v %+v", r.status, r.to, c)
+			}
+			if r = b.decide(r.consent, Allow); r.client.Get("code") == "" {
+				t.Errorf("%d %s", r.status, r.body)
+			}
+			if r = ask(); r.client.Get("code") == "" {
+				t.Errorf("asked again about the same agent: %d %s", r.status, r.body)
+			}
+		})
+	}
+}
+
+// The page says whether the client stays connected. Whoever has allowed it for a short time only is asked again when an administrator lets it stay.
+func TestLastingConnection(t *testing.T) {
+	const redirect = "https://app.example.com/callback"
+	for kind, prepare := range map[string]func(e *env) string{
+		"document":   func(e *env) string { return e.approve("/web.json", "mcp", "files:read") },
+		"registered": func(e *env) string { return e.register(client{id: "web", scopes: []string{"mcp", "files:read"}}) },
+	} {
+		t.Run(kind, func(t *testing.T) {
+			e := setup(t)
+			id := prepare(e)
+			b := e.signIn(alice)
+			lets := func(scopes string) {
+				t.Helper()
+				e.exec(`UPDATE oauth.clients SET scopes = $1::text[]`, scopes)
+				e.settle()
+			}
+			// Many clients never name offline_access.
+			ask := func() (string, reply) {
+				t.Helper()
+				v := newVerifier()
+				return v, b.open(e.query(id, redirect, v, "scope", "mcp files:read"))
+			}
+			redeem := func(v string, r reply) tokens {
+				t.Helper()
+				tok := e.token(e.codeForm(id, redirect, v, r.client.Get("code")))
+				if tok.status != http.StatusOK {
+					t.Fatalf("%d %s: %+v", r.status, r.body, tok)
+				}
+				return tok
+			}
+			v, r := ask()
+			if r.consent == nil || r.consent.Stays != 0 || r.consent.StaysNew {
+				t.Fatalf("%+v", r.consent)
+			}
+			open := r.consent // answered after the administrator's change
+			v2, r := ask()
+			if tok := redeem(v2, b.decide(r.consent, Allow)); tok.Refresh != "" {
+				t.Errorf("more than the page has said: %+v", tok)
+			}
+			if v2, r = ask(); redeem(v2, r).Refresh != "" { // no question, and no refresh token
+				t.Error("a refresh token without offline_access")
+			}
+
+			lets("{mcp,files:read,offline_access}")
+			if tok := redeem(v, b.decide(open, Allow)); tok.Refresh != "" {
+				t.Errorf("the page said nothing of a lasting connection: %+v", tok)
+			}
+			v, r = ask()
+			if c := r.consent; c == nil || r.client.Has("code") || !c.Before || c.Stays != e.cfg.OAuth.RefreshMax || !c.StaysNew || slices.ContainsFunc(c.Scopes, func(s Scope) bool { return s.New }) {
+				t.Fatalf("not asked about the lasting connection: %d %v %+v", r.status, r.to, c)
+			}
+			shown := e.audit.of(eventShow)
+			if d := e.detailOf(shown[len(shown)-1]); !d.Stays || !slices.Equal(d.New, []string{core.ScopeOffline}) {
+				t.Errorf("%+v", d)
+			}
+			tok := redeem(v, b.decide(r.consent, Allow))
+			if tok.Refresh == "" {
+				t.Errorf("%+v", tok)
+			}
+			given := e.audit.of(eventGive)
+			if d := e.detailOf(given[len(given)-1]); !d.Stays {
+				t.Errorf("%+v", d)
+			}
+			if v, r = ask(); redeem(v, r).Refresh == "" {
+				t.Error("asked for the second time, or no refresh token")
+			}
+			// More rights: the lasting connection is not new on that page.
+			if c := b.open(e.query(id, redirect, newVerifier(), "scope", "mcp files:read files:write")).consent; c != nil {
+				t.Errorf("a scope that the client may not have: %+v", c)
+			}
+			lets("{mcp,files:read,files:write,offline_access}")
+			if c := b.open(e.query(id, redirect, newVerifier(), "scope", "mcp files:write")).consent; c == nil || c.StaysNew || c.Stays == 0 {
+				t.Errorf("%+v", c)
+			}
+			// Without it for a while, and agreed to anew in that time: the last page counts.
+			lets("{mcp,files:read,files:write}")
+			v, r = ask()
+			redeem(v, r)
+			b.decide(b.open(e.query(id, redirect, newVerifier(), "scope", "mcp files:write")).consent, Allow)
+			lets("{mcp,files:read,files:write,offline_access}")
+			if _, r = ask(); r.consent == nil || !r.consent.StaysNew {
+				t.Errorf("%d %v %s", r.status, r.to, r.body)
+			}
+		})
+	}
+	// On a computer the page comes each time. It marks the lasting connection once.
+	e := setup(t)
+	id := e.approve("/desktop.json")
+	b := e.signIn(alice)
+	first := b.open(e.query(id, loopback, newVerifier())).consent
+	b.decide(first, Allow)
+	if c := b.open(e.query(id, loopback, newVerifier())).consent; !first.StaysNew || c == nil || c.StaysNew || c.Stays == 0 {
+		t.Errorf("%+v, then %+v", first, c)
+	}
+}
+
+// https proves who gets the code only when a name on the internet belongs to somebody. A program on the computer can listen at https://localhost.
+func TestProven(t *testing.T) {
+	for address, want := range map[string]bool{
+		"https://app.example.com/callback":      true,
+		"https://app.example.com:8443/callback": true,
+		"https://192.0.2.1/callback":            true,
+		"https://[2001:db8::1]/callback":        true,
+		"https://localhost.example.com/":        true,
+		"https://notlocalhost/":                 true,
+		"https://localhost/callback":            false,
+		"https://localhost:8443/callback":       false,
+		"https://LOCALHOST/callback":            false,
+		"https://localhost./callback":           false,
+		"https://app.localhost/callback":        false,
+		"https://127.0.0.1/callback":            false,
+		"https://127.8.9.10/callback":           false,
+		"https://[::1]/callback":                false,
+		"https://[::ffff:127.0.0.1]/callback":   false,
+		"https://0.0.0.0/callback":              false,
+		"https://[::]/callback":                 false,
+		"https:///callback":                     false,
+		"http://localhost/callback":             false,
+		"http://127.0.0.1:3000/callback":        false,
+		"com.example.app:/callback":             false,
+	} {
+		u, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if proven(u) != want {
+			t.Errorf("%s: %v", address, !want)
+		}
+	}
+	e := setup(t)
+	b := e.signIn(alice)
+	for _, address := range []string{"https://localhost:8443/callback", "https://app.localhost/callback", "https://127.0.0.1/callback"} {
+		id := e.register(client{id: rndName(), redirects: []string{address}})
+		if r := b.allow(e.query(id, address, newVerifier())); r.client.Get("code") == "" {
+			t.Fatalf("%s: %d %s", address, r.status, r.body)
+		}
+		if r := b.open(e.query(id, address, newVerifier())); r.consent == nil || !r.consent.Local || !r.consent.Before || r.to != nil {
+			t.Errorf("%s: a program on the computer got a code without a question: %d %v %+v", address, r.status, r.to, r.consent)
+		}
 	}
 }
 
@@ -546,7 +751,7 @@ func TestLoopbackPorts(t *testing.T) {
 	}
 	r := e.signIn(alice).open(e.query("program", "com.example.app:/callback", newVerifier()))
 	if c := r.consent; c == nil || !c.Local || c.RedirectHost != "" || c.RedirectScheme != "com.example.app" || c.ClientHost != "" ||
-		!strings.HasSuffix(r.header.Get("Content-Security-Policy"), "form-action 'self' com.example.app:") {
+		!strings.HasSuffix(r.header.Get("Content-Security-Policy"), "form-action 'self'") {
 		t.Errorf("%+v %s", r.consent, r.header.Get("Content-Security-Policy"))
 	}
 }
@@ -634,7 +839,7 @@ func TestFreshSignIn(t *testing.T) {
 	b2 := e.signIn(alice)
 	c := b2.open(q).consent
 	b2.p.SignedInAt = e.clock.now().Add(-e.cfg.Auth.FreshSignIn - time.Second)
-	// The browser would not follow a redirect to the provider from this form, see AllowFormTarget.
+	// The browser would not follow a redirect to the provider from this form, see httpx.AllowFormTarget.
 	if r := b2.decide(c, Allow); r.status != http.StatusUnauthorized || r.to != nil || !strings.Contains(r.message, "too long ago") {
 		t.Errorf("the button: %d %v %q", r.status, r.to, r.message)
 	}

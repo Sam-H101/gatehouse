@@ -211,6 +211,29 @@ func TestAsOf(t *testing.T) {
 	}
 }
 
+// PostgreSQL would compile the statement each time, for a second or more, whatever there is to count.
+func TestCountsWithoutCompiling(t *testing.T) {
+	w := setup(t)
+	w.exec(`CREATE TABLE public.seen (jit text)`)
+	w.exec(`GRANT INSERT ON public.seen TO gatehouse_app`)
+	w.exec(`CREATE FUNCTION public.note() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO public.seen VALUES (current_setting(''jit'')); RETURN NEW; END'`)
+	w.exec(`CREATE TRIGGER note BEFORE UPDATE ON ops.usage_state FOR EACH ROW EXECUTE FUNCTION public.note()`)
+	c, err := w.Pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Exec(t.Context(), `SET jit = on`); err != nil { // as behind a pooler, whatever store.Open has said
+		t.Fatal(err)
+	}
+	c.Release()
+	if _, err := w.count(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.texts(`SELECT DISTINCT jit FROM public.seen`); !slices.Equal(got, []string{"off"}) {
+		t.Errorf("jit is %q while it counts", got)
+	}
+}
+
 func TestRunCounts(t *testing.T) {
 	w := setup(t)
 	w.call("files_read", one)
@@ -257,15 +280,15 @@ func TestForget(t *testing.T) {
 func TestHoursOf(t *testing.T) {
 	now := time.Date(2026, 3, 1, 5, 59, 0, 0, time.FixedZone("x", 5*3600+1800)) // 00:29 UTC
 	at := func(h int) time.Time { return time.Date(2026, 3, 1, h, 0, 0, 0, time.UTC) }
-	out := hoursOf([]db.HoursRow{{Hour: at(-24), Calls: 9}, {Hour: at(-23), Calls: 1}, {Hour: at(0).Local(), Calls: 5, Denied: 2, Failed: 1}, {Hour: at(1), Calls: 9}}, now)
-	if len(out) != 24 || !out[0].Start.Equal(at(-23)) || !out[23].Start.Equal(at(0)) || out[0].Calls != 1 || out[23].Calls != 5 || out[23].Denied != 2 || out[23].Failed != 1 {
+	out := hoursOf([]db.HoursRow{{Hour: at(-24), Calls: 9}, {Hour: at(-23), Calls: 1}, {Hour: at(0).Local(), Calls: 9, Denied: 2, Refused: 3, Failed: 1}, {Hour: at(1), Calls: 9}}, now)
+	if len(out) != 24 || !out[0].Start.Equal(at(-23)) || !out[23].Start.Equal(at(0)) || out[0].Calls != 1 || out[23].Calls != 9 || out[23].Denied != 2 || out[23].Refused != 3 || out[23].Failed != 1 {
 		t.Errorf("%+v", out)
 	}
 	sum := int64(0)
 	for _, h := range out {
 		sum += h.Calls
 	}
-	if sum != 6 {
+	if sum != 10 {
 		t.Errorf("%d calls", sum)
 	}
 }

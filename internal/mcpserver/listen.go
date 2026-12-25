@@ -152,6 +152,8 @@ func (s *Server) listening(next mcp.MethodHandler) mcp.MethodHandler {
 		defer stop()
 		st := s.hub.add(r.Session, stop)
 		defer s.hub.remove(r.Session)
+		// Before the acknowledgement, because from then on the client relies on hearing about every change.
+		first := s.view(ctx, p, *r.Params.Notifications)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -161,7 +163,7 @@ func (s *Server) listening(next mcp.MethodHandler) mcp.MethodHandler {
 					s.logPanic(ctx, methodListen, v)
 				}
 			}()
-			s.watch(ctx, p, st, *r.Params.Notifications, sessionNotices{r.Session})
+			s.watch(ctx, p, st, *r.Params.Notifications, first, sessionNotices{r.Session})
 		}()
 		res, err := next(ctx, method, req)
 		stop()
@@ -190,12 +192,14 @@ func (n sessionNotices) prompts(ctx context.Context) error {
 }
 
 // watch returns when the stream has to end: the token expired or was revoked, the client went away, or the server stops.
-func (s *Server) watch(ctx context.Context, p *core.Principal, st *stream, want mcp.NotificationSubscriptions, tell notices) {
+// It compares the lists with last, which is nil when they could not be read.
+func (s *Server) watch(
+	ctx context.Context, p *core.Principal, st *stream, want mcp.NotificationSubscriptions, last *listView, tell notices,
+) {
 	token := ""
 	if x := exchangeFrom(ctx); x != nil {
 		token = x.token
 	}
-	last, known := s.view(ctx, p, want)
 	select {
 	case <-st.open:
 	case <-ctx.Done():
@@ -238,14 +242,14 @@ func (s *Server) watch(ctx context.Context, p *core.Principal, st *stream, want 
 			continue // cannot be checked at the moment; the next round tries again
 		}
 		p = now
-		view, ok := s.view(ctx, p, want)
-		if !ok {
+		view := s.view(ctx, p, want)
+		if view == nil {
 			continue
 		}
-		if known && !s.tellChanges(ctx, last, view, tell) {
+		if !s.tellChanges(ctx, want, last, view, tell) {
 			return
 		}
-		last, known = view, true
+		last = view
 	}
 }
 
@@ -262,17 +266,20 @@ func (s *Server) authenticateAgain(ctx context.Context, token string, p *core.Pr
 	return now, nil
 }
 
-// tellChanges returns false when the client cannot be reached.
-func (s *Server) tellChanges(ctx context.Context, before, after listView, tell notices) bool {
+// tellChanges returns false when the client cannot be reached. When nobody knows what was there before, everything that the client
+// asked about may have changed.
+func (s *Server) tellChanges(
+	ctx context.Context, want mcp.NotificationSubscriptions, before, after *listView, tell notices,
+) bool {
 	ctx, cancel := context.WithTimeout(ctx, s.timing.write)
 	defer cancel()
 	for _, c := range []struct {
 		changed bool
 		tell    func(context.Context) error
 	}{
-		{before.tools != after.tools, tell.tools},
-		{before.resources != after.resources, tell.resources},
-		{before.prompts != after.prompts, tell.prompts},
+		{want.ToolsListChanged && (before == nil || before.tools != after.tools), tell.tools},
+		{want.ResourcesListChanged && (before == nil || before.resources != after.resources), tell.resources},
+		{want.PromptsListChanged && (before == nil || before.prompts != after.prompts), tell.prompts},
 	} {
 		if c.changed && c.tell(ctx) != nil {
 			return false
@@ -287,27 +294,28 @@ type listView struct {
 	resources, prompts string
 }
 
-func (s *Server) view(ctx context.Context, p *core.Principal, want mcp.NotificationSubscriptions) (listView, bool) {
+// view returns nil when the lists cannot be read at the moment.
+func (s *Server) view(ctx context.Context, p *core.Principal, want mcp.NotificationSubscriptions) *listView {
 	ctx, cancel := context.WithTimeout(ctx, s.d.Config.CallTimeout)
 	defer cancel()
 	var v listView
 	if want.ToolsListChanged {
 		tools, err := s.visible(p)
 		if err != nil {
-			return v, false
+			return nil
 		}
 		v.tools = digestOf(tools)
 	}
 	var err error
 	if want.ResourcesListChanged {
 		if v.resources, err = s.d.Resources.ResourcesVersion(ctx, p); err != nil {
-			return v, false
+			return nil
 		}
 	}
 	if want.PromptsListChanged {
 		if v.prompts, err = s.d.Prompts.PromptsVersion(ctx, p); err != nil {
-			return v, false
+			return nil
 		}
 	}
-	return v, true
+	return &v
 }

@@ -8,6 +8,7 @@ import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
 	"example.com/gatehouse/internal/authn"
+	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/oauthas/grants"
 )
@@ -31,7 +32,7 @@ func userOf(r *db.UsersRow) admin.User {
 	return admin.User{ID: r.ID, Name: r.DisplayName, Email: r.Email, Active: r.Active, CreatedAt: r.CreatedAt, LastSignIn: r.LastSignIn}
 }
 
-// Users lists people by name. LastSignIn is known as long as the session of that sign-in is there.
+// Users lists people by name. LastSignIn is zero for somebody who last signed in before Gatehouse kept that time.
 func (s *Service) Users(ctx context.Context, p *core.Principal, l admin.Listing) (admin.Page[admin.User], error) {
 	if err := s.reads(p, "users", core.NoProject); err != nil {
 		return admin.Page[admin.User]{}, err
@@ -113,6 +114,7 @@ func (s *Service) SetUserActive(ctx context.Context, p *core.Principal, id uuid.
 		if now, err = found(now, err, "person"); err != nil {
 			return nil, err
 		}
+		x.names.Kind, x.names.Subject = authz.UserSubject, &admin.Ref{ID: id, Name: now.DisplayName}
 		if now.Active == active {
 			return "was so already", nil
 		}
@@ -153,9 +155,10 @@ func (s *Service) EndSessions(ctx context.Context, p *core.Principal, user uuid.
 	var n int64
 	err := s.change(ctx, p, c, func(x *change) (any, error) {
 		row, err := x.q.LockUser(ctx, user)
-		if _, err = found(row, err, "person"); err != nil {
+		if row, err = found(row, err, "person"); err != nil {
 			return nil, err
 		}
+		x.names.Kind, x.names.Subject = authz.UserSubject, &admin.Ref{ID: user, Name: row.DisplayName}
 		n, err = authn.EndAll(ctx, x.tx, user, uuid.Nil())
 		return map[string]int64{"ended_sessions": n}, err
 	})
@@ -225,6 +228,7 @@ func (s *Service) CreateGroup(ctx context.Context, p *core.Principal, groupName,
 		Event: "iam.group.create", Action: core.AdminAccess, Resource: "groups/" + out.ID.String(), Detail: about{Name: out.Name, Description: out.Description},
 	}
 	err = s.change(ctx, p, c, func(x *change) (any, error) {
+		x.names.Group = &admin.Ref{ID: out.ID, Name: out.Name}
 		if err := x.q.InsertGroup(ctx, db.InsertGroupParams{ID: out.ID, Name: out.Name, Description: out.Description}); err != nil {
 			return nil, taken(err, "name", "there is a group with this name already")
 		}
@@ -252,6 +256,7 @@ func (s *Service) UpdateGroup(ctx context.Context, p *core.Principal, id uuid.UU
 		if now, err = found(now, err, "group"); err != nil {
 			return nil, err
 		}
+		x.names.Group = &admin.Ref{ID: id, Name: now.Name}
 		if int(now.Revision) != e.Revision {
 			return nil, lost("group")
 		}
@@ -279,11 +284,11 @@ func (s *Service) DeleteGroup(ctx context.Context, p *core.Principal, id uuid.UU
 		if now, err = found(now, err, "group"); err != nil {
 			return nil, err
 		}
+		x.names.Group = &admin.Ref{ID: id, Name: now.Name}
 		roles, err := x.q.Given(ctx, db.GivenParams{Subject: &id, Now: x.now})
 		if err != nil {
 			return nil, fmt.Errorf("read the roles of a group: %w", err)
 		}
-		lost := make([]string, 0, len(roles))
 		for _, r := range roles {
 			if r.Configured {
 				return nil, conflict("the configuration makes this group an administrator; take it out of auth.administrators first")
@@ -291,7 +296,13 @@ func (s *Service) DeleteGroup(ctx context.Context, p *core.Principal, id uuid.UU
 			if err := x.covers(lifted(r.Name, r.Grants, value(r.ProjectID), r.ExpiresAt)); err != nil {
 				return nil, err
 			}
-			lost = append(lost, r.Name)
+		}
+		out := removed{"name": now.Name, "description": now.Description, "issuer": now.Issuer}
+		if err := x.bindings(out, db.BindingsLostParams{GroupID: &id}, roomLost); err != nil {
+			return nil, err
+		}
+		if err := x.members(out, id); err != nil {
+			return nil, err
 		}
 		if err := x.keepsAdministrator(func() error {
 			if err := x.q.DeleteGroup(ctx, id); err != nil {
@@ -301,7 +312,7 @@ func (s *Service) DeleteGroup(ctx context.Context, p *core.Principal, id uuid.UU
 		}); err != nil {
 			return nil, err
 		}
-		return map[string]any{"name": now.Name, "issuer": now.Issuer, "roles": lost}, nil
+		return out, nil
 	})
 }
 
@@ -323,13 +334,15 @@ func (s *Service) SetMember(ctx context.Context, p *core.Principal, group, user 
 		if now, err = found(now, err, "group"); err != nil {
 			return nil, err
 		}
+		x.names.Group = &admin.Ref{ID: group, Name: now.Name}
 		if now.Issuer != "" {
 			return nil, conflict("the sign-in provider decides who is in this group")
 		}
-		if row, err := x.q.LockUser(ctx, user); err != nil {
-			_, err = found(row, err, "person")
+		row, err := x.q.LockUser(ctx, user)
+		if row, err = found(row, err, "person"); err != nil {
 			return nil, err
 		}
+		x.names.Kind, x.names.Subject = authz.UserSubject, &admin.Ref{ID: user, Name: row.DisplayName}
 		var gifts []gift
 		if member {
 			if gifts, err = x.given(group); err != nil {
@@ -361,7 +374,18 @@ func (s *Service) SetMember(ctx context.Context, p *core.Principal, group, user 
 			if n == 0 { // a second click gives and takes nothing
 				return nil
 			}
-			return x.covers(gifts...)
+			if err := x.covers(gifts...); err != nil {
+				return err
+			}
+			for _, g := range gifts {
+				if !member {
+					break
+				}
+				if err := x.keepsLogOpen(g.role, g.grants); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return nil, err

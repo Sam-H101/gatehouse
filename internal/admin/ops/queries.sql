@@ -46,6 +46,12 @@ SELECT greatest(0, coalesce((SELECT c.reltuples FROM pg_catalog.pg_class c WHERE
 SELECT count(*) FROM (SELECT FROM oauth.client_requests r
   WHERE NOT EXISTS (SELECT FROM oauth.clients c WHERE c.issuer = '' AND c.client_id = r.client_id) LIMIT @most::int) x;
 
+-- name: LeftOut :many
+-- People whom a sign-in did not put into a group that their provider names, see access.Join.
+SELECT u.display_name AS person, g.name AS group_name FROM iam.left_out l
+JOIN iam.users u ON u.id = l.user_id JOIN iam.groups g ON g.id = l.group_id
+WHERE u.status = 'active' ORDER BY g.name, u.display_name, u.id LIMIT 200;
+
 -- name: Replicas :many
 SELECT name, version, started_at, seen_at FROM ops.replicas ORDER BY name, started_at LIMIT 200;
 
@@ -55,6 +61,7 @@ SELECT CASE WHEN isfinite(as_of) THEN as_of ELSE '0001-01-01 00:00:00+00' END::t
 
 -- name: Hours :many
 SELECT hour, sum(calls)::bigint AS calls, coalesce(sum(calls) FILTER (WHERE result = 'denied'), 0)::bigint AS denied,
+  coalesce(sum(calls) FILTER (WHERE result = 'refused'), 0)::bigint AS refused,
   coalesce(sum(calls) FILTER (WHERE result = 'failed'), 0)::bigint AS failed
 FROM ops.call_hours WHERE hour >= @since::timestamptz GROUP BY hour ORDER BY hour;
 
