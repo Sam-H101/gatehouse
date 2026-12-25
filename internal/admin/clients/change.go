@@ -101,7 +101,7 @@ func (s *Service) CreateClient(ctx context.Context, p *core.Principal, e admin.C
 		}); err != nil {
 			var pg *pgconn.PgError
 			if errors.As(err, &pg) && pg.Code == "23505" { // unique_violation
-				return nil, core.Errorf(core.Conflict, "this client exists already").Because(err)
+				return nil, core.Errorf(core.Conflict, "this client ID is in use already").Because(err)
 			}
 			return nil, fmt.Errorf("store a client: %w", err)
 		}
@@ -140,7 +140,7 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 		is    string
 	}{{"issuer", &e.Issuer, before.Issuer}, {"client_id", &e.ClientID, before.ClientID}, {"kind", &e.Kind, before.Kind}} {
 		if *f.to != "" && *f.to != f.is {
-			return nil, invalid(f.field, "cannot be changed: make a new client")
+			return nil, invalid(f.field, "cannot be changed: make a new one")
 		}
 		*f.to = f.is
 	}
@@ -171,7 +171,7 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 			return nil, err
 		}
 		if now.Revision != e.Revision { // so what was compared before the transaction is what is compared here, and Routine is still right
-			return nil, core.Errorf(core.Conflict, "somebody has changed this client in the meantime; load it again")
+			return nil, core.Errorf(core.Conflict, "somebody has changed this in the meantime; load it again")
 		}
 		if len(d.gives) > 0 {
 			if err := s.covers(ctx, q, p, e.Agent); err != nil {
@@ -221,7 +221,7 @@ func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uui
 		}
 		c.Names.Client = &admin.Ref{ID: id, Name: now.Name}
 		if !hasSecret(now.AuthMethod) {
-			return nil, core.Errorf(core.Invalid, "this client does not sign in with a secret")
+			return nil, core.Errorf(core.Invalid, "it does not sign in with a secret")
 		}
 		// Whoever has the secret can act as the client, and the caller is about to see it.
 		if err := s.covers(ctx, q, p, now.Agent); err != nil {

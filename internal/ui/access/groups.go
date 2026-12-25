@@ -21,7 +21,7 @@ func (s *Screens) groups(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Groups", Lead: "Give a role to a group, and everybody in it has the role.", Actions: groupsActions(), Body: groupList(q, page, ui.Pages(r, page.Next)),
+		Title: "Groups", Lead: "Assign a role to a group, and everybody in it has the role.", Actions: groupsActions(), Body: groupList(q, page, ui.Pages(r, page.Next)),
 	})
 }
 

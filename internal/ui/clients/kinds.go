@@ -128,7 +128,7 @@ func (i identity) name() string {
 	case i.Self != nil && i.Self.Name != "":
 		return "“" + ui.Visible(i.Self.Name) + "”"
 	case i.Self != nil:
-		return "a program without a name"
+		return "an app without a name"
 	}
 	return "“" + ui.Visible(shorten(i.ID, 60)) + "”"
 }
@@ -144,10 +144,10 @@ func shorten(s string, n int) string {
 func local(address string) bool { return !strings.HasPrefix(address, "https://") }
 
 var proofs = []ui.Option{
-	{Value: basicProof, Text: "With a secret", Hint: "For programs on a server, where nobody else can read it. You see it once, on the next page."},
+	{Value: basicProof, Text: "With a secret", Hint: "For apps on a server, where nobody else can read it. You see it once, on the next page."},
 	{Value: formProof, Text: "With a secret that it sends inside its request", Hint: "Only when its instructions say " + formProof + "."},
 	{Value: keyProof, Text: "With a key pair of its own", Hint: "The safest way. You enter the public half here.", Opens: true},
-	{Value: noProof, Text: "Not at all", Hint: "For programs on people's own computers and in browsers, which cannot keep a secret."},
+	{Value: noProof, Text: "Not at all", Hint: "For apps on people's own computers and in browsers, which cannot keep a secret."},
 }
 
 // proof says in words how a client proves who it is.

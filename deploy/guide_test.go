@@ -57,11 +57,11 @@ func TestGettingStarted(t *testing.T) {
 	follow("Create agent")
 	b.See("The agent My assistant was created")
 
-	b.In("main").Follow("Give a role")
+	b.In("main").Follow("Assign a role")
 	b.Fill("Role", "connect")
-	b.See("The least that an assistant needs")
+	b.See("The least that an app needs")
 	b.In("[role=listbox]").Click("connect")
-	follow("Give the role")
+	follow("Assign the role")
 	b.See("My assistant now has the role connect")
 
 	follow("My account")
@@ -88,10 +88,10 @@ func TestGettingStarted(t *testing.T) {
 	b.Eval(`document.querySelector("#events tbody tr td:nth-child(2) code").closest("tr").querySelector("a").click()`)
 	b.See("Everything that belongs to it", "My assistant", "Done")
 
-	follow("Who has which role")
-	b.In("tbody tr:has(a[href*='my-assistant'])").Click("Take away")
+	follow("Role assignments")
+	b.In("tbody tr:has(a[href*='my-assistant'])").Click("Remove")
 	look()
-	b.In("dialog[open]").Follow("Take away")
+	b.In("dialog[open]").Follow("Remove")
 	text := ""
 	for range 40 { // the change needs a moment
 		if text = browser.Get[string](b, request(t, guide, token)); strings.Contains(text, "unknown tool") {
@@ -123,11 +123,11 @@ func TestGettingStarted(t *testing.T) {
 		"&resource=https%3A%2F%2Fgatehouse.localhost%3A8443%2Fmcp")
 	follow("Review it now")
 	b.See("clients.example.com")
-	b.Fill("Name", "Some program")
+	b.Fill("Name", "Some app")
 	b.Fill("Acts as the agent", "My")
 	b.See("my-assistant")
 	b.In("[role=listbox]").Click("My assistant")
-	follow("Approve client")
+	follow("Approve app")
 	b.See("Approved")
 	look()
 

@@ -96,14 +96,14 @@ func (r *rules) clean(e admin.ClientEdit, known bool) (admin.ClientEdit, error) 
 				return e, err
 			}
 		}
-		return elsewhere(e, "the document of the client decides about this")
+		return elsewhere(e, "the published document decides about this")
 	case e.Kind == kindRegistered:
 		if self, ok := grants.SelfRegistered(e.ClientID); ok {
 			if e, err = asRegistered(e, self); err != nil {
 				return e, err
 			}
 		} else if !known && e.ClientID != "" {
-			return e, invalid("client_id", "leave this empty: Gatehouse makes the id of a client that did not register itself")
+			return e, invalid("client_id", "leave this empty: Gatehouse makes this ID")
 		}
 		return r.registered(e)
 	}
@@ -130,7 +130,7 @@ func asRegistered(e admin.ClientEdit, self grants.Registration) (admin.ClientEdi
 		{"jwks_uri", e.JWKSURI != ""},
 	} {
 		if f.differs {
-			return e, invalid(f.field, "leave this empty: the client has registered itself, and its id stands for what it registered")
+			return e, invalid(f.field, "leave this empty: the ID stands for what was registered")
 		}
 	}
 	e.RedirectURIs, e.GrantTypes, e.AuthMethod = self.RedirectURIs, types, authNone
@@ -144,15 +144,15 @@ func (r *rules) external(e admin.ClientEdit, known bool) (admin.ClientEdit, erro
 			return e, invalid("issuer", "auth.external in the configuration does not name this issuer")
 		}
 		if e.Kind != "" && e.Kind != kindRegistered {
-			return e, invalid("kind", `must be "registered" for a client of another authorization server`)
+			return e, invalid("kind", `must be "registered" for another authorization server`)
 		}
 		e.Kind = kindRegistered
 		// RFC 6749, appendix A.1. A space at an end is more likely a mistake than a part of the id.
 		if e.ClientID == "" || len(e.ClientID) > maxAddress || strings.Trim(e.ClientID, " ") != e.ClientID || strings.ContainsFunc(e.ClientID, notVisible) {
-			return e, invalid("client_id", "must be the id of the client at that authorization server")
+			return e, invalid("client_id", "must be the client ID at that authorization server")
 		}
 	}
-	return elsewhere(e, "the authorization server of the client decides about this")
+	return elsewhere(e, "that authorization server decides about this")
 }
 
 func notVisible(c rune) bool { return c < ' ' || c > '~' }
@@ -185,7 +185,7 @@ func (r *rules) registered(e admin.ClientEdit) (admin.ClientEdit, error) {
 	case slices.Contains(e.GrantTypes, grantRefresh) && !code:
 		return e, invalid("grant_types", "refresh_token works together with authorization_code only")
 	case machine && e.AuthMethod == authNone:
-		return e, invalid("auth_method", "a client that acts on its own (client_credentials) must prove who it is")
+		return e, invalid("auth_method", "must be a way to prove who it is, because with client_credentials no person signs in")
 	case code && len(e.RedirectURIs) == 0:
 		return e, invalid("redirect_uris", "authorization_code needs at least one redirect address")
 	case !code && len(e.RedirectURIs) > 0:
@@ -213,7 +213,7 @@ func (r *rules) registered(e admin.ClientEdit) (admin.ClientEdit, error) {
 	case e.AuthMethod != authKey:
 		e.JWKS = nil
 	case hasKeys == (e.JWKSURI != ""):
-		return e, invalid("jwks", "private_key_jwt needs either the public keys of the client or the address where they are")
+		return e, invalid("jwks", "private_key_jwt needs either the public keys or the address where they are")
 	case hasKeys:
 		e.JWKS, err = cleanKeys(e.JWKS)
 	default:
@@ -355,7 +355,7 @@ func cleanKeys(raw []byte) ([]byte, error) {
 		}
 		for _, name := range private {
 			if _, ok := members[name]; ok {
-				return nil, invalid(at, "is not a public key. Whoever saw it can act as the client: make a new pair and send its public half")
+				return nil, invalid(at, "is not a public key. Whoever saw it can sign in with it: make a new pair and send its public half")
 			}
 		}
 		var k jose.JSONWebKey

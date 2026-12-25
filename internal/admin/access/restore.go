@@ -24,14 +24,14 @@ type builtInRole struct{ name, description, grants string }
 
 // builtInRoles are the roles that come with the program, as the migrations make them.
 var builtInRoles = []builtInRole{
-	{administrator, "Everything, including people, roles and settings.", `[{"action": "*", "resource": "**"}]`},
+	{administrator, "Everything, including people, roles, apps and keys.", `[{"action": "*", "resource": "**"}]`},
 	{
 		"auditor", "Reads the audit log and the configuration, changes nothing.",
 		`[{"action": "audit:read", "resource": "**"}, {"action": "admin:read", "resource": "**"}]`,
 	},
 	{"member", "Signs in and manages their own tokens and consents. Grants no tool.", `[{"action": "account:manage", "resource": "account"}]`},
 	{
-		"connect", "Connects and asks who it is (the tool whoami). The least that an assistant needs.",
+		"connect", "Connects and asks who it is (the tool whoami). The least that an app needs.",
 		`[{"action": "tool:call", "resource": "tool/whoami"}]`,
 	},
 }

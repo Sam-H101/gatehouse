@@ -53,7 +53,7 @@ func (s *Screens) queue(w http.ResponseWriter, r *http.Request, p *core.Principa
 		v.Asked, v.MoreAsked = asked.Items, asked.Next != ""
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Approvals", Lead: "Calls of assistants that a person has to allow first: your own, and those of others that you may approve.", Body: queueList(p, &v),
+		Title: "Approvals", Lead: "Calls of apps that a person has to allow first: your own, and those of others that you may approve.", Body: queueList(p, &v),
 	})
 }
 
@@ -200,15 +200,15 @@ func (c *call) state() string {
 		}
 		return "This call waits for a decision."
 	case approvals.Approved:
-		return "This call was allowed. The assistant can make it now, once."
+		return "This call was allowed. The app can make it now, once."
 	case approvals.Denied:
-		return "This call was denied. The assistant is told so when it makes the call again."
+		return "This call was denied. The app is told so when it makes the call again."
 	case approvals.Used:
-		return "This call was allowed, and the assistant has made it."
+		return "This call was allowed, and the app has made it."
 	case approvals.Withdrawn:
 		return "This call is no longer wanted."
 	}
-	return "It is too late for a decision about this call. The assistant can ask again."
+	return "It is too late for a decision about this call. The app can ask again."
 }
 
 // actor is the agent as which an assistant made a call. It can be gone.

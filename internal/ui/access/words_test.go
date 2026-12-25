@@ -61,7 +61,7 @@ func TestExplain(t *testing.T) {
 		{`{"action":"admin:access","resource":"agents/**"}`, "Can manage people, groups, agents, roles and projects, but only “agents/**”"},
 		{`{"action":"audit:read","resource":"audit"}`, "Can read the audit log"},
 		{`{"action":"*","resource":"**"}`, "Can do anything"},
-		{`{"effect":"deny","action":"admin:*","resource":"**"}`, "Can never use the whole administration: people, roles, clients, tokens and settings"},
+		{`{"effect":"deny","action":"admin:*","resource":"**"}`, "Can never use the whole administration: people, roles, apps, tokens and settings"},
 	} {
 		if got := explain(&parse(t, "["+x.grant+"]")[0]).String(); got != x.want {
 			t.Errorf("%s\n got  %s\n want %s", x.grant, got, x.want)

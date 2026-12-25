@@ -307,7 +307,7 @@ func rights(o *own) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("What your assistants can use", "An assistant acts as an agent, and can use a tool only if the roles of the agent allow that as well.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var11), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("What your apps can use", "An app acts as an agent, and can use a tool only if the roles of the agent allow that as well.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var11), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -324,7 +324,7 @@ func rights(o *own) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(o.Bindings) == 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p>You have no role yet. An administrator gives roles, to you or to a group that you are in.</p>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p>You have no role yet. An administrator assigns roles, to you or to a group that you are in.</p>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -733,12 +733,12 @@ func welcomePage(v welcome) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					if v.OAuth {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "Give your assistant the address of Gatehouse. It opens this site, and you decide what it may do. ")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "Give your app the address of Gatehouse. It opens this site, and you decide what it may do. ")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					} else {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "Make an API token, and give it to your assistant together with the address of Gatehouse. ")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "Make an API token, and give it to your app together with the address of Gatehouse. ")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -760,7 +760,7 @@ func welcomePage(v welcome) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = ui.Copyable(v.Endpoint, "the address for assistants").Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.Copyable(v.Endpoint, "the address for apps").Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -770,7 +770,7 @@ func welcomePage(v welcome) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.GuideStep(v.Connected, "Connect your assistant").Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.GuideStep(v.Connected, "Connect your app").Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -786,7 +786,7 @@ func welcomePage(v welcome) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "<p>Begin with the question who you are in Gatehouse. When a call needs your decision, the assistant shows you a link to a page here.</p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "<p>Begin with the question who you are in Gatehouse. When a call needs your decision, the app shows you a link to a page here.</p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -823,7 +823,7 @@ func waitingWords(n int, more bool) string {
 	case more:
 		return "More than " + count(int64(n-1), "call waits", "calls wait") + " for your decision"
 	case n == 1:
-		return "A call of an assistant waits for your decision"
+		return "A call of an app waits for your decision"
 	}
 	return count(int64(n), "call waits", "calls wait") + " for your decision"
 }
@@ -910,13 +910,13 @@ func tokensPage(page admin.Page[admin.Token], ended bool, pages ui.Paging) templ
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = ui.ActionLink("How to connect an app", ui.ConnectPath, "", false).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						return nil
 					})
-					templ_7745c5c3_Err = ui.Empty("No tokens that work", "An assistant that opens a browser for the sign-in does not need one. Make a token for a program that cannot do that.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var41), templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.Empty("No tokens that work", "An app that opens a browser for the sign-in does not need one. Make a token for an app that cannot do that.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var41), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -1316,7 +1316,7 @@ func tokenRow(t *admin.Token) templ.Component {
 				ctx = templ.InitializeContext(ctx)
 				templ_7745c5c3_Err = ui.ConfirmButton(ui.Confirmation{
 					Action: ui.MyTokensPath + "/" + t.ID.String() + "/revoke", Title: "Revoke the token " + ui.Visible(t.Name) + "?", Button: "Revoke", About: ui.Visible(t.Name),
-					Effects: []string{"Every program that uses it is refused at once.", "This cannot be undone. You can create a new token at any time."},
+					Effects: []string{"Every app that uses it is refused at once.", "This cannot be undone. You can create a new token at any time."},
 				}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -1390,7 +1390,7 @@ func uselessNotice() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<p>No assistant can do anything for you at the moment: a tool needs a role of yours and a role of the agent that the assistant acts as. ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<p>No app can do anything for you at the moment: a tool needs a role of yours and a role of the agent that the app acts as. ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1408,7 +1408,7 @@ func uselessNotice() templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\">Give the role</a> that is missing.")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\">Assign the role</a> that is missing.")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1473,7 +1473,7 @@ func newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives [
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Empty("There is no agent yet", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Create one first, and give it a role.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var64), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("There is no agent yet", "An app with a token acts as an agent, and the roles of the agent limit what it can do. Create one first, and give it a role.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var64), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1496,7 +1496,7 @@ func newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives [
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Empty("There is no agent to make a token for", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Ask an administrator to create one.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var65), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("There is no agent to make a token for", "An app with a token acts as an agent, and the roles of the agent limit what it can do. Ask an administrator to create one.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var65), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1528,7 +1528,7 @@ func newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives [
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = ui.SelectField(ui.Field{Name: "agent", Label: "Acts as", Hint: "The agent whose rights the program gets, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents)).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.SelectField(ui.Field{Name: "agent", Label: "Acts as", Hint: "The agent whose rights the app gets, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents)).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1562,7 +1562,7 @@ func newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives [
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24. Leave it empty if the program can be anywhere.", Code: true}, f.Networks).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24. Leave it empty if the app can be anywhere.", Code: true}, f.Networks).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1794,7 +1794,7 @@ func createdPage(t *admin.CreatedToken, list []guide) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("Configuration of your program", tokenAdvice).Render(templ.WithChildren(ctx, templ_7745c5c3_Var77), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("Configuration of your app", tokenAdvice).Render(templ.WithChildren(ctx, templ_7745c5c3_Var77), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1802,7 +1802,7 @@ func createdPage(t *admin.CreatedToken, list []guide) templ.Component {
 	})
 }
 
-const tokenAdvice = "Put the token into the environment variable " + tokenVariable + ", or into the secret store of the program. It is not part of these texts, so you can share them."
+const tokenAdvice = "Put the token into the environment variable " + tokenVariable + ", or into the secret store of the app. It is not part of these texts, so you can share them."
 
 // programs are the texts for one kind of connection. They stand where that kind is explained, because the other kind needs others.
 func programs(list []guide) templ.Component {
@@ -1907,13 +1907,13 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = ui.Copyable(endpoint, "the address for assistants").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Copyable(endpoint, "the address for apps").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.Fact("Address of Gatehouse for assistants").Render(templ.WithChildren(ctx, templ_7745c5c3_Var82), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Fact("Address of Gatehouse for apps").Render(templ.WithChildren(ctx, templ_7745c5c3_Var82), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1982,7 +1982,7 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 							}()
 						}
 						ctx = templ.InitializeContext(ctx)
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<p>It needs nothing but the address above. Look for “MCP server”, “connector” or “integration” in its settings, or open your program here:</p>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, "<p>It needs nothing but the address above. Look for “MCP server”, “connector” or “integration” in its settings, or open your app here:</p>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1992,7 +1992,7 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 						}
 						return nil
 					})
-					templ_7745c5c3_Err = ui.GuideStep(false, "Add the address to your assistant").Render(templ.WithChildren(ctx, templ_7745c5c3_Var86), templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.GuideStep(false, "Add the address to your app").Render(templ.WithChildren(ctx, templ_7745c5c3_Var86), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -2008,20 +2008,20 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 							}()
 						}
 						ctx = templ.InitializeContext(ctx)
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "<p>The assistant opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "<p>The app opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var88 string
 						templ_7745c5c3_Var88, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ui.ConsentsPath).ResolveURL(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 412, Col: 168}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 412, Col: 162}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var88)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "\">My assistants</a>.</p>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "\">My connected apps</a>.</p>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -2043,13 +2043,13 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 							}()
 						}
 						ctx = templ.InitializeContext(ctx)
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "<p>An administrator has to approve each kind of program once. They already see that you tried, so tell them that you want to use it.</p>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "<p>An administrator has to approve each kind of app once. They already see that you tried, so tell them that you want to use it.</p>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						return nil
 					})
-					templ_7745c5c3_Err = ui.GuideStep(false, "If the page says that the program is not known").Render(templ.WithChildren(ctx, templ_7745c5c3_Var89), templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.GuideStep(false, "If the page says that the app is not known").Render(templ.WithChildren(ctx, templ_7745c5c3_Var89), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -2070,36 +2070,36 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 							return templ_7745c5c3_Err
 						}
 						if ui.May(ctx, core.AdminClients) {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "Most programs do not. For one that does, make the ID under <a href=\"")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "Most apps do not. For one that does, make the ID under <a href=\"")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 							var templ_7745c5c3_Var91 string
 							templ_7745c5c3_Var91, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ui.ClientsPath).ResolveURL(ctx)
 							if templ_7745c5c3_Err != nil {
-								return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 420, Col: 90}
+								return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 420, Col: 86}
 							}
 							_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var91)
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "\">Clients</a>: choose “Add client”, then “Needs an ID”. ")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "\">Connected apps</a>: choose “Add app”, then “Needs an ID”. ")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 						} else {
-							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "Most programs do not. For one that does, ask an administrator: they add it under “Clients” as a program that “Needs an ID”, and send you the ID to enter. ")
+							templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "Most apps do not. For one that does, ask an administrator: they add it under “Connected apps” as an app that “Needs an ID”, and send you the ID to enter. ")
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err
 							}
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "If the program shows a redirect address, it belongs into that form.</p>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "If the app shows a redirect address, it belongs into that form.</p>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						return nil
 					})
-					templ_7745c5c3_Err = ui.GuideStep(false, "If the program asks for a client ID").Render(templ.WithChildren(ctx, templ_7745c5c3_Var90), templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.GuideStep(false, "If the app asks for a client ID").Render(templ.WithChildren(ctx, templ_7745c5c3_Var90), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -2111,7 +2111,7 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.Section("With a sign-in in the browser", "The better way for an assistant on your own computer or phone.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var84), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Section("With a sign-in in the browser", "The better way for an app on your own computer or phone.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var84), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2165,7 +2165,7 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("With an API token", "For programs that cannot open a browser, such as a script or a build server.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var92), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("With an API token", "For apps that cannot open a browser, such as a script or a build server.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var92), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -2181,20 +2181,20 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "<p>Ask the assistant who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "<p>Ask your app who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var95 string
 			templ_7745c5c3_Var95, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ui.AccountPath).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 442, Col: 194}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/ops/account.templ`, Line: 442, Col: 189}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var95)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "\">what your assistants can use</a>.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "\">what your apps can use</a>.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2236,7 +2236,7 @@ func sessionsPage(list []admin.Session) templ.Component {
 			}
 			templ_7745c5c3_Err = ui.ConfirmButton(ui.Confirmation{
 				Action: ui.MySessionsPath + "/others/end", Title: "Sign out everywhere else?", Button: "Sign out everywhere else", Mild: true,
-				Effects: []string{"You stay signed in in this browser.", "Assistants and API tokens go on working. Revoke those on their own pages."},
+				Effects: []string{"You stay signed in in this browser.", "Apps and API tokens go on working. Revoke those on their own pages."},
 			}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

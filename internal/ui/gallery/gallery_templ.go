@@ -86,7 +86,7 @@ func dashboard(c ui.Chart) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = ui.Figure("Clients to approve", ui.Number(1), ui.ClientRequestsPath, "").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Figure("Apps to approve", ui.Number(1), ui.ClientRequestsPath, "").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -872,7 +872,7 @@ func agentPage(a agent) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("Configuration of the client", "Put this into the settings of the assistant.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var42), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("Configuration of the app", "Put this into the settings of the app.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var42), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

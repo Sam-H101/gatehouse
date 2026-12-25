@@ -3,7 +3,7 @@ package ui
 import "example.com/gatehouse/internal/authn"
 
 templ signInBody(choices []authn.Choice) {
-	<p>Gatehouse gives assistants controlled access to files, repositories, internal APIs and stored tools.</p>
+	<p>Gatehouse gives AI assistants and other apps controlled access to files, repositories, internal APIs and stored tools.</p>
 	@providers(choices)
 }
 
@@ -28,7 +28,7 @@ templ signInAgain(message, address string) {
 	<p class="needs-script">You come back to the form afterwards. What you entered stays in this browser tab until then.</p>
 	<div class="buttons" data-keep>
 		<a class="button" href={ address } data-signin>Sign in again</a>
-		<a class="button quiet" href="/">Go to the start page</a>
+		<a class="button quiet" href="/">Go to the home page</a>
 	</div>
 }
 
@@ -41,10 +41,10 @@ templ errorBody(p problem) {
 	} else if p.Back != "" {
 		<div class="buttons" data-keep>
 			<a class="button" href={ p.Back }>Back to the form</a>
-			<a class="button quiet" href="/">Go to the start page</a>
+			<a class="button quiet" href="/">Go to the home page</a>
 		</div>
 	} else {
-		<p><a href="/">Go to the start page</a></p>
+		<p><a href="/">Go to the home page</a></p>
 	}
 	if p.Request != "" {
 		<p class="note">Request <code>{ p.Request }</code></p>

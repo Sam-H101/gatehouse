@@ -17,7 +17,7 @@ func (s *Screens) tools(w http.ResponseWriter, r *http.Request, p *core.Principa
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Tools", Lead: "What assistants can use here, as far as you may see it.", Body: toolsPage(q, page, ui.Pages(r, page.Next)),
+		Title: "Tools", Lead: "What apps can use here, as far as you may see it.", Body: toolsPage(q, page, ui.Pages(r, page.Next)),
 	})
 }
 

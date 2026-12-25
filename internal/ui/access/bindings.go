@@ -15,7 +15,7 @@ import (
 	"example.com/gatehouse/internal/ui"
 )
 
-const bindingsTitle = "Who has which role"
+const bindingsTitle = "Role assignments"
 
 var bindingsCrumb = ui.Link{Text: bindingsTitle, Path: ui.BindingsPath}
 
@@ -85,7 +85,7 @@ const (
 
 func newBindingView(in bindingForm) ui.View {
 	return ui.View{
-		Title: "Give a role", Lead: "It counts within seconds, also for assistants that are connected already.", Crumbs: []ui.Link{bindingsCrumb}, In: ui.BindingsPath, Body: bindingEdit(in),
+		Title: "Assign a role", Lead: "It counts within seconds, also for apps that are connected already.", Crumbs: []ui.Link{bindingsCrumb}, In: ui.BindingsPath, Body: bindingEdit(in),
 	}
 }
 
@@ -207,7 +207,7 @@ func placeOf(b *admin.Binding) string {
 func takeAway(b *admin.Binding, to string) ui.Confirmation {
 	c := ui.Confirmation{
 		Action: ui.With(ui.BindingsPath+"/"+b.ID.String()+"/remove", url.Values{"to": {to}}),
-		Title:  "Take the role " + b.Role.Name + " from " + ui.Visible(b.Subject.Name) + "?", Button: "Take away", About: b.Role.Name + " from " + ui.Visible(b.Subject.Name), Cancel: to,
+		Title:  "Remove the role " + b.Role.Name + " from " + ui.Visible(b.Subject.Name) + "?", Button: "Remove", About: b.Role.Name + " from " + ui.Visible(b.Subject.Name), Cancel: to,
 	}
 	switch b.Kind {
 	case authz.GroupSubject:

@@ -59,7 +59,7 @@ func (s pages) ShowConsent(w http.ResponseWriter, r *http.Request, c oauthas.Con
 			v.Changes++
 		}
 	}
-	s.show(w, r, ui.View{Title: "Allow this assistant to act for you?", Body: consentPage(v)})
+	s.show(w, r, ui.View{Title: "Allow this app to act for you?", Body: consentPage(v)})
 }
 
 // atMost are the tools that person, agent and scopes leave together. It is there to help with the decision and decides nothing. So without an
@@ -98,7 +98,7 @@ func rank(t tool) int {
 }
 
 func (s pages) ShowReturn(w http.ResponseWriter, r *http.Request, b oauthas.Return) {
-	s.show(w, r, ui.View{Title: "Back to the assistant", Body: returnPage(b)})
+	s.show(w, r, ui.View{Title: "Back to the app", Body: returnPage(b)})
 }
 
 // redirectTo is a link to a redirect address, which can have the scheme of an app. templ knows the usual ones only. A scheme with a name in it is
@@ -112,12 +112,12 @@ func redirectTo(address string) templ.SafeURL {
 }
 
 func (s pages) ShowBlocked(w http.ResponseWriter, r *http.Request, b oauthas.Blocked) {
-	title := "This assistant is not approved yet"
+	title := "This app is not approved yet"
 	switch b.Why {
 	case oauthas.Refused:
-		title = "This assistant is blocked"
+		title = "This app is blocked"
 	case oauthas.AgentDisabled:
-		title = "This assistant is switched off"
+		title = "This app is switched off"
 	}
 	s.show(w, r, ui.View{Title: title, Status: http.StatusForbidden, Body: blockedPage(b)})
 }
@@ -135,7 +135,7 @@ func (s pages) ShowError(w http.ResponseWriter, r *http.Request, status int, mes
 	if id := httpx.RequestID(r.Context()); id != (uuid.UUID{}) {
 		request = id.String()
 	}
-	s.show(w, r, ui.View{Title: "The assistant could not connect", Status: status, Body: failurePage(message, request)})
+	s.show(w, r, ui.View{Title: "The app could not connect", Status: status, Body: failurePage(message, request)})
 }
 
 // span says how long something lasts, in the largest unit that fits.

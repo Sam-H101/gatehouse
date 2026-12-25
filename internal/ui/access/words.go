@@ -124,10 +124,10 @@ var deeds = []deed{
 		One: "publish and revoke stored code in the collection", Some: "publish and revoke stored code in any collection that fits", Part: "publish and revoke", Of: "collection", Root: "code",
 	},
 	{Action: core.AuditRead, Name: "Read the audit log", All: "read the audit log", Only: "audit", Root: "audit"},
-	{Action: core.AccountManage, Name: "Manage the own account", All: "manage their own account: tokens, sessions and what they allowed to assistants", Only: "account", Root: "account"},
+	{Action: core.AccountManage, Name: "Manage the own account", All: "manage their own account: tokens, sessions and what they allowed to apps", Only: "account", Root: "account"},
 	{Action: core.AdminRead, Name: "See the administration without changing it", All: "see the whole administration without changing anything"},
 	{Action: core.AdminAccess, Name: "Manage people, groups, agents, roles and projects", All: "manage people, groups, agents, roles and projects"},
-	{Action: core.AdminClients, Name: "Manage clients that connect to Gatehouse", All: "manage the clients that connect to Gatehouse", Only: "clients"},
+	{Action: core.AdminClients, Name: "Manage apps that connect to Gatehouse", All: "manage the apps that connect to Gatehouse", Only: "clients"},
 	{Action: core.AdminTokens, Name: "Manage the API tokens of others", All: "manage the API tokens of others", Only: "tokens"},
 	{Action: core.AdminTools, Name: "Manage workspaces, repositories, connectors and collections", All: "manage any workspace, repository, connector and collection"},
 	{Action: core.AdminApprovals, Name: "Decide about calls that wait for an approval", All: "decide about calls that wait for an approval", Only: "approvals"},
@@ -136,7 +136,7 @@ var deeds = []deed{
 	// Families.
 	{Action: "workspace:*", Name: "Read and change workspaces", All: "read and change any workspace in the web interface and the API", One: "read and change the workspace", Some: "read and change any workspace that fits", Part: "read and change", Of: "workspace", Root: "workspace"},
 	{Action: "code:*", Name: "Everything with stored code", All: "read, write, review and publish any stored code", One: "read, write, review and publish the stored code of the collection", Some: "read, write, review and publish stored code in any collection that fits", Part: "read, write, review and publish", Of: "collection", Root: "code"},
-	{Action: "admin:*", Name: "The whole administration", All: "use the whole administration: people, roles, clients, tokens and settings"},
+	{Action: "admin:*", Name: "The whole administration", All: "use the whole administration: people, roles, apps, tokens and settings"},
 	{Action: "*", Name: "Everything", All: "do anything"},
 }
 

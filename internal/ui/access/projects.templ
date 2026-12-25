@@ -65,7 +65,7 @@ templ projectEdit(action, submit, cancel string, in projectForm, fresh bool) {
 
 templ projectActions(x *admin.Project) {
 	if ui.May(ctx, core.AdminAccess) {
-		@ui.ActionLink("Give a role here", ui.With(ui.NewPath("binding"), url.Values{"project": {x.Slug}}), "plus", true)
+		@ui.ActionLink("Assign a role here", ui.With(ui.NewPath("binding"), url.Values{"project": {x.Slug}}), "plus", true)
 		@ui.ActionLink("Edit", ui.ProjectPath(x.Slug)+"/edit", "edit", false)
 		@ui.ConfirmButton(deleteProject(x))
 	}
@@ -79,7 +79,7 @@ templ projectBody(x *admin.Project, bindings admin.Page[admin.Binding]) {
 	}
 	@ui.Section("Who has a role here", "Whoever has a role everywhere has it here as well and is not in this list.") {
 		if len(bindings.Items) == 0 {
-			@ui.Empty("Nobody has a role in this project only", "Give a role in this project to a person, a group or an agent.")
+			@ui.Empty("Nobody has a role in this project only", "Assign a role in this project to a person, a group or an agent.")
 		} else {
 			@bindingTable("Roles in "+ui.Visible(x.Name), bindings.Items, showBoth, nil)
 			if bindings.Next != "" {

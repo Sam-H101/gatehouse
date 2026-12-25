@@ -1030,7 +1030,7 @@ func roleEditor(e *editor) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if e.Stored == nil {
-				templ_7745c5c3_Err = ui.PickField(ui.Field{Name: "project", Label: "Only for the project", Hint: "Leave it empty for a role that can be given everywhere. This cannot be changed later."}, e.Project, ui.PickPath("projects")).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.PickField(ui.Field{Name: "project", Label: "Only for the project", Hint: "Leave it empty for a role that can be assigned everywhere. This cannot be changed later."}, e.Project, ui.PickPath("projects")).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1569,8 +1569,8 @@ func grantFields(e *editor, title string) templ.Component {
 							ctx = templ.InitializeContext(ctx)
 							templ_7745c5c3_Err = ui.RadioField(ui.Field{Name: "confirm", Label: "Before each call", Value: c.Confirm}, []ui.Option{
 								{Value: string(core.ConfirmNone), Text: "Ask nobody"},
-								{Value: string(core.ConfirmUser), Text: "Ask the person whom the assistant works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
-								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the assistant works for."},
+								{Value: string(core.ConfirmUser), Text: "Ask the person whom the app works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
+								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the app works for."},
 							}).Render(ctx, templ_7745c5c3_Buffer)
 							if templ_7745c5c3_Err != nil {
 								return templ_7745c5c3_Err

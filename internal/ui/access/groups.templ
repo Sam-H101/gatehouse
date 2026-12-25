@@ -68,7 +68,7 @@ templ groupEdit(action, submit, cancel string, in groupForm, fresh bool) {
 
 templ groupActions(g *admin.GroupDetail) {
 	if ui.May(ctx, core.AdminAccess) {
-		@ui.ActionLink("Give a role", giveTo(authz.GroupSubject, g.ID.String()), "plus", true)
+		@ui.ActionLink("Assign a role", giveTo(authz.GroupSubject, g.ID.String()), "plus", true)
 		if g.Issuer == "" {
 			@ui.ActionLink("Edit", ui.GroupPath(g.ID)+"/edit", "edit", false)
 		}

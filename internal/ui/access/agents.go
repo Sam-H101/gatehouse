@@ -18,7 +18,7 @@ func (s *Screens) agents(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Agents", Lead: "An assistant or a script acts as an agent, and has the rights of that agent. When it works for a person, it can do only what both may do.",
+		Title: "Agents", Lead: "An app that connects acts as an agent, and has the rights of that agent. When it works for a person, it can do only what both may do.",
 		Actions: agentsActions(), Body: agentList(q, page, ui.Pages(r, page.Next)),
 	})
 }
@@ -145,7 +145,7 @@ func disableAgent(a *admin.AgentDetail) ui.Confirmation {
 	return ui.Confirmation{
 		Action: ui.AgentPath(a.Slug) + "/disable", Title: "Disable the agent " + ui.Visible(a.Name) + "?", Button: "Disable", Cancel: ui.AgentPath(a.Slug),
 		Effects: []string{
-			"All calls that it makes are refused, for everybody who uses it.", "Its roles, clients and API tokens stay as they are, so you can enable it again later.",
+			"All calls that it makes are refused, for everybody who uses it.", "Its roles, apps and API tokens stay as they are, so you can enable it again later.",
 		},
 	}
 }
@@ -153,7 +153,7 @@ func disableAgent(a *admin.AgentDetail) ui.Confirmation {
 func enableAgent(a *admin.AgentDetail) ui.Confirmation {
 	return ui.Confirmation{
 		Action: ui.AgentPath(a.Slug) + "/enable", Title: "Enable the agent " + ui.Visible(a.Name) + " again?", Button: "Enable", Mild: true, Cancel: ui.AgentPath(a.Slug),
-		Effects: []string{"It has all of its roles again, and its API tokens and clients work again at once."},
+		Effects: []string{"It has all of its roles again, and its API tokens and apps work again at once."},
 	}
 }
 
@@ -162,7 +162,7 @@ func deleteAgent(a *admin.AgentDetail) ui.Confirmation {
 		Action: ui.AgentPath(a.Slug) + "/delete", Title: "Delete the agent " + ui.Visible(a.Name) + "?", Button: "Delete agent", Type: a.Slug, Cancel: ui.AgentPath(a.Slug),
 		Effects: []string{
 			"Its API tokens stop working at once: " + ui.Number(a.Tokens) + ".",
-			"The clients that are linked to it cannot connect any more, and their approval is gone: " + ui.Number(len(a.Clients)) + ".",
+			"The apps that are linked to it cannot connect any more, and their approval is gone: " + ui.Number(len(a.Clients)) + ".",
 			"The audit log keeps what it has done. This cannot be undone.",
 		},
 	}

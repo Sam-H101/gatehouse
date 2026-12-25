@@ -44,7 +44,7 @@ func signInGuides(endpoint string) []guide {
 			Text: "[mcp_servers.gatehouse]\nurl = " + strconv.Quote(endpoint),
 		},
 		{
-			Client: "Other programs", How: "Many programs read this form. Look up in their documentation where it belongs, and how to start the sign-in.", Place: "JSON",
+			Client: "Other apps", How: "Many apps read this form. Look up in their documentation where it belongs, and how to start the sign-in.", Place: "JSON",
 			Text: indented(object{
 				{"mcpServers", object{{"gatehouse", object{{"type", "http"}, {"url", endpoint}}}}},
 			}),
@@ -78,7 +78,7 @@ func guides(endpoint string) []guide {
 			Text: "[mcp_servers.gatehouse]\nurl = " + strconv.Quote(endpoint) + "\nbearer_token_env_var = " + strconv.Quote(tokenVariable),
 		},
 		{
-			Client: "Other programs", How: "Many programs read this form. Look up in their documentation where it belongs, and how they fill in a variable.", Place: "JSON",
+			Client: "Other apps", How: "Many apps read this form. Look up in their documentation where it belongs, and how they fill in a variable.", Place: "JSON",
 			Text: indented(object{
 				{"mcpServers", object{{"gatehouse", object{{"type", "http"}, {"url", endpoint}, {"headers", object{{"Authorization", header}}}}}}},
 			}),

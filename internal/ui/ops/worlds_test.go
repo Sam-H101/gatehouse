@@ -41,7 +41,7 @@ func asLeftOut(w *world) {
 	w.leftOut = []admin.Ref{{ID: docs, Slug: "handbook", Name: "Handbook"}, {ID: id(301), Slug: "web-shop", Name: "Web shop"}}
 	w.dashboard.Notices = []admin.Notice{
 		{Level: "warning", Code: "log_left_out", Text: "A role forbids you to read the audit log of projects, so their events are missing in the log, in exports and in the denied calls here: Handbook, Web shop."},
-		{Level: "warning", Code: "membership_left_out", Text: "A sign-in did not put people into a group that the sign-in provider names: Alice Example (staff). A role of the group forbids something, and nobody would be left who is allowed everything. Give the role administrator to somebody else as well, or take that role from the group. The next sign-in tries again."},
+		{Level: "warning", Code: "membership_left_out", Text: "A sign-in did not put people into a group that the sign-in provider names: Alice Example (staff). A role of the group forbids something, and nobody would be left who is allowed everything. Assign the role administrator to somebody else as well, or take that role from the group. The next sign-in tries again."},
 	}
 }
 

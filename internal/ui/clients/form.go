@@ -117,7 +117,7 @@ func (in *entry) edit(k kind, now *admin.Client) (e admin.ClientEdit, faults ui.
 			wrong("client_id", "Client ID: this is needed.")
 		}
 		if k == foreign && in.Issuer == "" {
-			wrong("issuer", "Choose the server that signs the client in.")
+			wrong("issuer", "Choose the server that signs the app in.")
 		}
 	}
 	e.Name = in.Name

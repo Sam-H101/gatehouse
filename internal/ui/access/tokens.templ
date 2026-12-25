@@ -22,7 +22,7 @@ templ tokenList(q admin.Listing, f tokenFilter, page admin.Page[admin.Token], pa
 		if wrong != "" {
 			@ui.Unlisted(wrong)
 		} else if len(page.Items) == 0 && q.Search == "" && !f.active() {
-			@ui.Empty("No API tokens", "Assistants that sign in with a browser need none. Make a token for a script or a service.") {
+			@ui.Empty("No API tokens", "Apps that sign in with a browser need none. Make a token for a script or a service.") {
 				@tokensActions()
 			}
 		} else if len(page.Items) == 0 {
@@ -131,7 +131,7 @@ templ tokenEdit(in tokenForm, lives []ui.Option) {
 	@ui.Form(ui.NewPath("token"), "Create token", ui.TokensPath) {
 		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "What uses it, such as nightly report on the build server.", Value: in.Name, Required: true, Max: 200})
 		@ui.PickField(ui.Field{Name: "agent", Label: "Agent", Hint: "Only agents that also work on their own are in this list.", Required: true}, in.Agent, ui.PickPath("headless-agents"))
-		@ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "The roles of the agent are the limit in any case. Choose only what the program needs.", Required: true}, ui.ScopeOptions(core.TokenScopes, in.Scopes))
+		@ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "The roles of the agent are the limit in any case. Choose only what the app needs.", Required: true}, ui.ScopeOptions(core.TokenScopes, in.Scopes))
 		@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: in.Life, Required: true}, lives)
 		@ui.Opened() {
 			@ui.TimeField(ui.Field{Name: "expires_at", Label: "It ends on"}, in.Expires)

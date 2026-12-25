@@ -77,8 +77,8 @@ var manage = []core.Action{core.AdminClients, core.AdminRead}
 
 // Menu is what these screens bring to the navigation.
 var Menu = []ui.Entry{
-	{Area: ui.AreaAccess, Text: "Clients", Path: ui.ClientsPath, Icon: "client", Needs: manage},
-	{Area: ui.AreaPersonal, Text: "My assistants", Path: ui.ConsentsPath, Icon: "agent"},
+	{Area: ui.AreaAccess, Text: "Connected apps", Path: ui.ClientsPath, Icon: "client", Needs: manage},
+	{Area: ui.AreaPersonal, Text: "My connected apps", Path: ui.ConsentsPath, Icon: "client"},
 }
 
 const (
@@ -181,7 +181,7 @@ func (s *Screens) findAgents(headless bool) ui.Search {
 		l := admin.Listing{Search: text, Limit: 200} // enough to find one with headless among them
 		page, err := s.People.Agents(ctx, p, l)
 		if core.Is(err, core.Forbidden) {
-			return nil, core.Errorf(core.Forbidden, "you manage clients, but you may not see the agents. An administrator can give you a role with %s", core.AdminRead).Because(err)
+			return nil, core.Errorf(core.Forbidden, "you manage apps, but you may not see the agents. An administrator can give you a role with %s", core.AdminRead).Because(err)
 		}
 		if err != nil {
 			return nil, err

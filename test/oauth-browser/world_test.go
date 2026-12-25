@@ -291,7 +291,7 @@ func (w *world) arrive(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(rw, `<!doctype html><html lang="en"><head><title>The assistant</title></head><body><h1>Back at the assistant</h1></body></html>`)
+	_, _ = io.WriteString(rw, `<!doctype html><html lang="en"><head><title>The app</title></head><body><h1>Back at the app</h1></body></html>`)
 }
 
 // watch keeps what the browser asks of the authorization server and the sign-in, and what it gets.

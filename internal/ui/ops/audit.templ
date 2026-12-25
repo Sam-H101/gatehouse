@@ -47,7 +47,7 @@ templ eventsPage(v *eventList) {
 		} else if f.active() {
 			@ui.Empty("No event fits", "Choose a longer time, or clear the filters.")
 		} else {
-			@ui.Empty("No events yet", "Whatever people and assistants do is written down here.")
+			@ui.Empty("No events yet", "Whatever people and apps do is written down here.")
 		}
 		@ui.Pager(v.Paging)
 	}
@@ -329,7 +329,7 @@ templ eventPage(x *record) {
 	if len(x.Args) > 0 || len(x.Rest) > 0 {
 		@ui.Section("Details", "") {
 			if len(x.Masked) > 0 {
-				<p>The answer had something that looks like a credential, and the assistant did not get to see it: { strings.Join(x.Masked, ", ") }.</p>
+				<p>The answer had something that looks like a credential, and the app did not get to see it: { strings.Join(x.Masked, ", ") }.</p>
 			}
 			if len(x.Args) > 0 {
 				@ui.JSON("Arguments of the call", x.Args)

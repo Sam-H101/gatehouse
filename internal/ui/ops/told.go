@@ -68,7 +68,7 @@ func tell(e *audit.Entry) (t told) {
 // happened is the deed, and which way when it can go two ways.
 func (t *told) happened(e *audit.Entry) string {
 	if t.switched != nil {
-		if way, ok := map[string][2]string{"iam.agent.update": {"Agent disabled", "Agent enabled"}, "oauth.client.update": {"Client blocked", "Client approved"}}[e.Action]; ok {
+		if way, ok := map[string][2]string{"iam.agent.update": {"Agent disabled", "Agent enabled"}, "oauth.client.update": {"App blocked", "App approved"}}[e.Action]; ok {
 			if *t.switched {
 				return way[1]
 			}
@@ -172,9 +172,9 @@ func (t *told) facts(action string) (out []fact) {
 		add("Role", t.Role, ui.RolePath(t.Role.ID))
 	}
 	if t.Client != nil {
-		add("Client", t.Client, ui.ClientPath(t.Client.ID))
+		add("App", t.Client, ui.ClientPath(t.Client.ID))
 	} else {
-		add("Client", &admin.Ref{Name: t.client}, "")
+		add("App", &admin.Ref{Name: t.client}, "")
 	}
 	if t.Token != nil {
 		add("API token", t.Token, "")

@@ -60,7 +60,7 @@ func disablePerson(u *admin.User) ui.Confirmation {
 	return ui.Confirmation{
 		Action: ui.PersonPath(u.ID) + "/disable", Title: "Disable " + ui.Visible(u.Name) + "?", Button: "Disable", Cancel: ui.PersonPath(u.ID),
 		Effects: []string{
-			"They are signed out everywhere, and cannot sign in again.", "Assistants can no longer work for them, and their API tokens stop working.",
+			"They are signed out everywhere, and cannot sign in again.", "Apps can no longer work for them, and their API tokens stop working.",
 			"Their roles and groups stay as they are, so you can enable them again later.",
 		},
 	}
@@ -76,7 +76,7 @@ func enablePerson(u *admin.User) ui.Confirmation {
 func endSessions(u *admin.User) ui.Confirmation {
 	return ui.Confirmation{
 		Action: ui.PersonPath(u.ID) + "/end-sessions", Title: "Sign " + ui.Visible(u.Name) + " out everywhere?", Button: "Sign out everywhere", Mild: true, Cancel: ui.PersonPath(u.ID),
-		Effects: []string{"All of their browsers are signed out. They can sign in again.", "Their assistants and API tokens go on working. To stop those as well, disable the person."},
+		Effects: []string{"All of their browsers are signed out. They can sign in again.", "Their apps and API tokens go on working. To stop those as well, disable the person."},
 	}
 }
 

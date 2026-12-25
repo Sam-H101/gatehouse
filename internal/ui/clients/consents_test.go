@@ -19,7 +19,7 @@ func TestMyConsents(t *testing.T) {
 	v := a.visitor(t)
 	const connect = `href="/account/connect"`
 	none := v.get("/account/assistants")
-	none.has(t, "You have not allowed any assistant", "Connect an assistant")
+	none.has(t, "You have not allowed any app", "Connect an app")
 	if n := strings.Count(main(none.body), connect); n != 2 {
 		t.Errorf("without an assistant, %d buttons lead to connecting one, and not one beside the title and one in the list", n)
 	}
@@ -68,8 +68,8 @@ func TestConsentsOfAPerson(t *testing.T) {
 	v := a.visitor(t)
 	path := ui.PersonConsentsPath(bob)
 	none := v.get(path)
-	none.has(t, "No assistants", "Assistants of Bob Example", `href="/people/`+bob.String()+`"`)
-	none.hasNot(t, "Connect an assistant") // nobody can do that for somebody else
+	none.has(t, "No apps", "Connected apps of Bob Example", `href="/people/`+bob.String()+`"`)
+	none.hasNot(t, "Connect an app") // nobody can do that for somebody else
 	fillConsents(t, a, admin.Ref{ID: bob})
 	v.get(path).has(t, "Desk Assistant", `href="/agents/team-helper"`)
 	got := v.post(path+"/withdraw", "client_id", published, "resource", endpoint)
@@ -83,7 +83,7 @@ func TestConsentsOfAPersonWithoutTheirName(t *testing.T) {
 	a.hidden = true
 	fillConsents(t, a, admin.Ref{ID: bob})
 	got := a.visitor(t).get(ui.PersonConsentsPath(bob))
-	got.has(t, "Assistants of this person", "Desk Assistant")
+	got.has(t, "Connected apps of this person", "Desk Assistant")
 	got.hasNot(t, "Bob Example")
 }
 
@@ -242,16 +242,16 @@ func TestBlockedPages(t *testing.T) {
 		b         oauthas.Blocked
 		has, lack []string
 	}{
-		"noted":     {noted, []string{"This assistant is not approved yet", "Administrators can see your request now", published, review}, []string{"Nobody has been told"}},
+		"noted":     {noted, []string{"This app is not approved yet", "Administrators can see your request now", published, review}, []string{"Nobody has been told"}},
 		"not-noted": {oauthas.Blocked{Why: oauthas.NotApproved, ClientID: published, ClientHost: "assistant.example"}, []string{"Nobody has been told", review}, nil},
 		"itself": {
 			oauthas.Blocked{Why: oauthas.NotApproved, Client: "Notes", SelfNamed: true, ClientID: self(t, "Notes"), Redirects: []string{"http://127.0.0.1/cb"}},
-			[]string{"A program that calls itself “<bdi>Notes</bdi>”", "Not known: it registered itself", "on your own device", review},
+			[]string{"An app that calls itself “<bdi>Notes</bdi>”", "Not known: it registered itself", "on your own device", review},
 			nil,
 		},
-		"unknown":  {oauthas.Blocked{Why: oauthas.NotApproved, ClientID: "some-id"}, []string{"The program uses an ID that is not known here"}, []string{review, "approve it first"}},
-		"refused":  {oauthas.Blocked{Why: oauthas.Refused, Client: "Desk Assistant", ClientID: published}, []string{"This assistant is blocked", "An administrator has blocked"}, []string{review}},
-		"disabled": {oauthas.Blocked{Why: oauthas.AgentDisabled, Client: "Desk Assistant", ClientID: published}, []string{"This assistant is switched off"}, []string{review}},
+		"unknown":  {oauthas.Blocked{Why: oauthas.NotApproved, ClientID: "some-id"}, []string{"The app uses an ID that is not known here"}, []string{review, "approve it first"}},
+		"refused":  {oauthas.Blocked{Why: oauthas.Refused, Client: "Desk Assistant", ClientID: published}, []string{"This app is blocked", "An administrator has blocked"}, []string{review}},
+		"disabled": {oauthas.Blocked{Why: oauthas.AgentDisabled, Client: "Desk Assistant", ClientID: published}, []string{"This app is switched off"}, []string{review}},
 	} {
 		got := a.visitor(t).get(a.blocked(name, x.b))
 		if got.status != http.StatusForbidden {
@@ -273,7 +273,7 @@ func TestErrorPages(t *testing.T) {
 	}
 	v := a.visitor(t)
 	got := v.get(draw("expired", http.StatusForbidden, "This page has expired. <b>"))
-	got.has(t, "The assistant could not connect", "This page has expired. &lt;b&gt;", "Request <code>", `href="/"`)
+	got.has(t, "The app could not connect", "This page has expired. &lt;b&gt;", "Request <code>", `href="/"`)
 	if got.status != http.StatusForbidden {
 		t.Error(got.status)
 	}

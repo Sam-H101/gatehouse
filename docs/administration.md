@@ -30,14 +30,14 @@ What no role allows is refused. A new agent has no role at all, and a new person
 |---|---|
 | **Person** | Somebody who has signed in at least once |
 | **Group** | People who get the same roles |
-| **Agent** | An assistant or a script, as Gatehouse knows it, with roles of its own |
+| **Agent** | What an app or a script acts as in Gatehouse. It has roles of its own |
 | **Role** | A list of rules about what is allowed or forbidden |
-| **Client** | The program that connects, such as an editor with an assistant in it. An administrator links it to one agent |
-| **API token** | A secret text that a program sends instead of a sign-in. It belongs to one agent and often to one person |
+| **App** | A program that connects, such as an editor with an assistant in it. An administrator links it to one agent. The API and OAuth call it a *client* |
+| **API token** | A secret text that an app sends instead of a sign-in. It belongs to one agent and often to one person |
 | **Project** | Things that belong together. A role can be given for one project only |
 
-Why agents and clients are different things: an agent is what you give rights to, and a client is a program that can prove that it comes from a
-certain maker. You can link two programs to the same agent, and they have the same rights.
+Why agents and apps are different things: an agent is what you give rights to, and an app is a program that can prove that it comes from a
+certain maker. You can link two apps to the same agent, and they have the same rights.
 
 ## People and groups
 
@@ -109,9 +109,9 @@ Confirmations and limits are for tools only. A role can have 200 rules.
 | `administrator` | Everything |
 | `auditor` | Reading the audit log and the whole configuration, changing nothing |
 | `member` | Managing one's own tokens, sessions and assistants. No tool. Everybody gets it at the first sign-in |
-| `connect` | The tool `whoami`. The least that is of any use for an assistant |
+| `connect` | The tool `whoami`. The least that is of any use |
 
-**Who has a role** is a matter of its own, under *Who has which role*: a role, somebody who gets it (a person, a group or an agent), where it counts
+**Who has a role** is a matter of its own, under *Role assignments*: a role, somebody who gets it (a person, a group or an agent), where it counts
 (everywhere or in one project), and an end if you want one. Use an end for everything that is an exception.
 
 ### How rules work together
@@ -285,42 +285,42 @@ No warning does not mean no danger. Gatehouse knows which tools read and which s
 
 Descriptions of tools are read by the assistant too, and can mislead it in the same way. This matters as soon as tools come from outside of your team.
 
-## Clients: programs that sign in
+## Connected apps
 
-Assistants on people's computers usually connect through the browser: the program opens a page of Gatehouse, the person signs in, reads what the
-program wants and agrees. No secret has to be copied. For this, **an administrator approves each kind of program once**. Nothing is approved at the
+Apps on people's computers usually connect through the browser: the app opens a page of Gatehouse, the person signs in, reads what the
+app wants and agrees. No secret has to be copied. For this, **an administrator approves each kind of app once**. Nothing is approved at the
 start.
 
-1. Somebody tries to connect a program. They see a page that says that an administrator has to approve it.
-2. The program appears under *Clients*, in the list of those that wait. Look at **where it comes from**. The host in its address is what counts:
-   anybody can give a program any name, and nobody can fake the host.
-3. Choose the agent that it acts as and what it may ask for, and approve it. The person starts again from the program.
+1. Somebody tries to connect an app. They see a page that says that an administrator has to approve it.
+2. The app appears under *Connected apps*, in the list of those that wait. Look at **where it comes from**. The host in its address is what counts:
+   anybody can give an app any name, and nobody can fake the host.
+3. Choose the agent that it acts as and what it may ask for, and approve it. The person starts again from the app.
 
-What a program may ask for:
+What an app may ask for:
 
-- Give only the scopes that the tools of the agent need. The program chooses among them, and the person agrees to what it asks for, or refuses.
-- *It may stay connected* lets a program work on without asking the person each time. Then it stays connected until it was not used for 7 days, and
+- Give only the scopes that the tools of the agent need. The app chooses among them, and the person agrees to what it asks for, or refuses.
+- *It may stay connected* lets an app work on without asking the person each time. Then it stays connected until it was not used for 7 days, and
   for 30 days at most. Without it, the person is asked again about every 10 minutes, which few people accept. When you allow it later, everybody who
-  uses the program sees the page once more, because they agreed to a short time only.
-- The scope for the administration is not offered to programs that sign in this way. It exists for API tokens only.
+  uses the app sees the page once more, because they agreed to a short time only.
+- The scope for the administration is not offered to apps that sign in this way. It exists for API tokens only.
 
-A program on the person's own computer gets its answer at an address of that computer, and nothing proves which program listens there. The page says
+An app on the person's own computer gets its answer at an address of that computer, and nothing proves which app listens there. The page says
 so. Tell people to allow such a request only when they have just started it themselves.
 
-Some programs need to be added by hand, with an ID and perhaps a secret that Gatehouse makes. The secret is shown once. A program that works without a
+Some apps need to be added by hand, with an ID and perhaps a secret that Gatehouse makes. The secret is shown once. An app that works without a
 person belongs to a headless agent, and no person is asked.
 
-**To stop a program**, block it. All of its connections end at once, and nobody can make a new one. The same happens to its connections when you link
-it to another agent, take a scope away or make a new secret. People can take back what they allowed themselves under *My assistants*, and an
+**To stop an app**, block it. All of its connections end at once, and nobody can make a new one. The same happens to its connections when you link
+it to another agent, take a scope away or make a new secret. People can take back what they allowed themselves under *My connected apps*, and an
 administrator can do it for them on their page.
 
-**When the key of a program has leaked**, it does not help much that its maker removes the key: Gatehouse notices that after up to 5 minutes, or a day
-if the key stands in the program's own description. Block the program at once, and approve it again after 5 minutes. If the key stands in the
-description, delete the program here and approve it anew. If Gatehouse keeps the secret or the key, make a new secret or enter another key.
+**When the key of an app has leaked**, it does not help much that its maker removes the key: Gatehouse notices that after up to 5 minutes, or a day
+if the key stands in the app's own description. Block the app at once, and approve it again after 5 minutes. If the key stands in the
+description, delete the app here and approve it anew. If Gatehouse keeps the secret or the key, make a new secret or enter another key.
 
 ## API tokens
 
-A token is for programs that cannot open a browser. It is a password in everything but name: whoever has it can use it.
+A token is for apps that cannot open a browser. It is a password in everything but name: whoever has it can use it.
 
 - **A token that acts for a person** is made by that person under *My account*. Nobody else can do that, not even an administrator, because it would
   let them act in the name of somebody else. The person needs the role `member`, which everybody has from the first sign-in.
@@ -329,8 +329,8 @@ A token is for programs that cannot open a browser. It is a password in everythi
 - Name the networks from which it is used, if you know them. A stolen token is then of no use elsewhere.
 - Its text is shown once, when it is made. Gatehouse stores only a fingerprint of it and cannot show it again. If it is lost, make another one and
   revoke the old one.
-- The form says how many tools each assistant could use for the person, and the list says it for each token. With **no tools**, a role is missing: one
-  of the person, one of the agent, or the scope of the token. The token works as soon as somebody gives the role.
+- The form says how many tools each agent could use for the person, and the list says it for each token. With **no tools**, a role is missing: one
+  of the person, one of the agent, or the scope of the token. The token works as soon as somebody assigns the role.
 - The scope for the administration (`admin`) opens the REST API to a token. Only an administrator can give it. See [api.md](api.md).
 
 The lists show when and from where a token was used last. Revoke those that nobody uses. Revoking works on all gateways within about a second and
@@ -339,12 +339,12 @@ cannot be undone.
 ## Fresh sign-in
 
 Whoever finds your browser open could give themselves rights that stay. So Gatehouse asks for a new sign-in before changes that **give something
-away**, when the last one is more than 15 minutes ago: roles and who has them, groups, agents, tokens, clients, keys. You come back to the form, and
+away**, when the last one is more than 15 minutes ago: roles and who has them, groups, agents, tokens, apps, keys. You come back to the form, and
 what you entered is still there.
 
 Changes that only **take something away** never ask: disabling a person or an agent, deleting an agent, revoking, blocking, ending sessions. In an
 emergency nothing stands in your way. These ask all the same, because they put something new in place of the old, or cannot be undone and stop nobody
-faster than the steps above: a new secret of a client, a new key, and deleting a group, a role or a project.
+faster than the steps above: a new secret of an app, a new key, and deleting a group, a role or a project.
 
 How long a sign-in counts as fresh is the setting `auth.fresh_sign_in`. With single sign-on, a provider may let you through without asking for the
 password. Then the time of the last real password counts, if the provider reports it. Set `require_auth_time` for providers that do, so that a
@@ -393,7 +393,7 @@ clock of this machine differs from the one of the database", with how much it is
 ## Every week, five minutes
 
 1. **Dashboard:** warnings, and refused calls. Many refusals of one agent mean that it misses a role, or that it tries something that it should not.
-2. **Clients:** is there a request that nobody has answered?
+2. **Connected apps:** is there a request that nobody has answered?
 3. **API tokens:** is there one that nobody uses, or that ends next week?
 4. **Agents:** is there a warning?
 
@@ -451,10 +451,10 @@ of a client, and *Replace at once* for a key. If you cannot sign in at that mome
    it for a minute may have made themselves a second way in.
 5. Make a new token, with a shorter life and limited to a network. Put it into a secret store and not into the place where the old one leaked.
 
-### The secret of a client
+### The secret of an app
 
-1. Open the client and make a new secret. The old one stops at once, and so does every connection that the client had. If you cannot enter the new
-   secret soon, block the client.
+1. Open the app and make a new secret. The old one stops at once, and so does every connection that the app had. If you cannot enter the new
+   secret soon, block the app.
 2. Look into the audit log for its agent, as above.
 
 ### A browser session, or a lost computer

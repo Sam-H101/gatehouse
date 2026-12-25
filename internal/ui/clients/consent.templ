@@ -11,7 +11,7 @@ templ consentPage(c consentView) {
 	if c.Local {
 		@ui.Notice(ui.Warn, "Allow this only if you have just started it yourself") {
 			if c.RedirectHost != "" {
-				<p>The answer goes to a program on this computer, and nothing proves which program that is.</p>
+				<p>The answer goes to an app on this computer, and nothing proves which app that is.</p>
 			} else {
 				<p>The answer goes to an app on this device, and nothing proves which app that is.</p>
 			}
@@ -45,7 +45,7 @@ templ consentPage(c consentView) {
 		if c.Before && len(fresh(c.Scopes)) == 0 && !c.StaysNew {
 			<p>You have allowed all of this before. Nothing is new.</p>
 		} else if c.Before {
-			<p>You have allowed this assistant before. It now wants more, and that is marked as new.</p>
+			<p>You have allowed this app before. It now wants more, and that is marked as new.</p>
 		}
 		<ul class="effects">
 			for _, x := range c.Scopes {
@@ -83,7 +83,7 @@ templ consentPage(c consentView) {
 	}
 	@ui.AnswerForm(c.Action, oauthas.DecisionField, []ui.Hidden{{Name: oauthas.TransactionField, Value: c.Transaction}}, ui.Answer{Value: oauthas.Allow, Text: "Allow"}, ui.Answer{Value: oauthas.Deny, Text: "Refuse"})
 	<p class="note">
-		{ "You can take this back at any time under “My assistants”. This page works until " }
+		{ "You can take this back at any time under “My connected apps”. This page works until " }
 		@ui.At(c.Expires, "")
 	</p>
 }
@@ -129,16 +129,16 @@ templ blockedPage(b oauthas.Blocked) {
 				}
 			</p>
 			if !id.approvable() {
-				@ui.Notice(ui.Warn, "The program uses an ID that is not known here") {
-					<p>Ask an administrator to add the program. You get another ID from them, to enter in its settings.</p>
+				@ui.Notice(ui.Warn, "The app uses an ID that is not known here") {
+					<p>Ask an administrator to add the app. You get another ID from them, to enter in its settings.</p>
 				}
 			} else if b.Noted {
 				@ui.Notice(ui.Wait, "Administrators can see your request now") {
-					<p>After somebody has approved it, start again from the assistant.</p>
+					<p>After somebody has approved it, start again from the app.</p>
 				}
 			} else {
 				@ui.Notice(ui.Warn, "Nobody has been told") {
-					<p>Send the ID below to an administrator. After somebody has approved it, start again from the assistant.</p>
+					<p>Send the ID below to an administrator. After somebody has approved it, start again from the app.</p>
 				}
 			}
 	}
@@ -163,7 +163,7 @@ templ blockedPage(b oauthas.Blocked) {
 		if b.Why == oauthas.NotApproved && id.approvable() && ui.May(ctx, core.AdminClients) {
 			@ui.ActionLink("Review it now", ui.ApproveClientPath(b.ClientID), "", true)
 		}
-		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+		@ui.ActionLink("Go to the home page", ui.StartPath, "", false)
 	</div>
 }
 
@@ -172,7 +172,7 @@ templ blockedName(b oauthas.Blocked) {
 	if b.Client != "" && !b.SelfNamed {
 		<bdi>{ ui.Visible(b.Client) }</bdi>
 	} else if b.Client != "" {
-		A program that calls itself “<bdi>{ ui.Visible(b.Client) }</bdi>”
+		An app that calls itself “<bdi>{ ui.Visible(b.Client) }</bdi>”
 	} else if b.ClientHost != "" {
 		<bdi>{ ui.Visible(b.ClientHost) }</bdi>
 	} else {
@@ -184,14 +184,14 @@ templ tooOldPage(message, address string) {
 	<p>{ message } Nothing has been allowed yet. After you have signed in again, you get the question once more.</p>
 	<div class="buttons">
 		@ui.ActionLink("Sign in again", address, "", true)
-		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+		@ui.ActionLink("Go to the home page", ui.StartPath, "", false)
 	</div>
 }
 
 templ failurePage(message, request string) {
 	<p>{ message }</p>
 	<div class="buttons">
-		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+		@ui.ActionLink("Go to the home page", ui.StartPath, "", false)
 	</div>
 	if request != "" {
 		<p class="note">Request <code>{ request }</code></p>

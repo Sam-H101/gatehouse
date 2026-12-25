@@ -47,7 +47,7 @@ const longAgo = "Not known"
 
 templ personActions(x personPage) {
 	if ui.May(ctx, core.AdminAccess) {
-		@ui.ActionLink("Give a role", giveTo(authz.UserSubject, x.ID.String()), "plus", true)
+		@ui.ActionLink("Assign a role", giveTo(authz.UserSubject, x.ID.String()), "plus", true)
 		if x.Sessions > 0 {
 			@ui.ConfirmButton(endSessions(&x.User))
 		}
@@ -119,11 +119,11 @@ templ personBody(x personPage) {
 		}
 	}
 	if x.SeesConsents {
-		@ui.Section("Assistants", "Programs that this person has allowed to act for them.") {
+		@ui.Section("Connected apps", "Apps that this person has allowed to act for them.") {
 			if len(x.Consents) == 0 {
 				<p class="none">None.</p>
 			} else {
-				@ui.Table("Assistants of "+ui.Visible(x.Name), ui.Columns("Assistant", "Acts as", "It may", "Last used")) {
+				@ui.Table("Connected apps of "+ui.Visible(x.Name), ui.Columns("App", "Acts as", "It may", "Last used")) {
 					for _, c := range x.Consents[:min(len(x.Consents), fewOf)] {
 						<tr>
 							@ui.MainCell() {

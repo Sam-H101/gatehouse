@@ -160,7 +160,7 @@ func TestErrorsAreShown(t *testing.T) {
 
 func TestStartOfAnAdministrator(t *testing.T) {
 	_, v := start(t)
-	v.get("/").is(200, "Dashboard", "A process is silent", "Waiting for you 2 calls", "New clients 1 to approve", "Calls 8 954", "Denied 581 6.5 %", "Failed 60 0.7 %", "Most used tools", "3 900",
+	v.get("/").is(200, "Dashboard", "A process is silent", "Waiting for you 2 calls", "New apps 1 to approve", "Calls 8 954", "Denied 581 6.5 %", "Failed 60 0.7 %", "Most used tools", "3 900",
 		"Latest denied calls", "None of the person's roles allows it.", "gateway-7c9f-qq81m", "Silent", "Runs").
 		has(`href="/audit?action=tool%3Acall&amp;from=2026-05-03T12%3A00%3A00Z&amp;outcome=denied"`)
 
@@ -205,7 +205,7 @@ func TestFirstStepsOfAnAdministrator(t *testing.T) {
 		}, 2, "/account/connect"},
 	} {
 		_, v := start(t, asEmpty, c.change)
-		page := v.get("/").is(200, guide, "Create an agent", "Give a role to the agent and to yourself", "Connect an assistant")
+		page := v.get("/").is(200, guide, "Create an agent", "Assign a role to the agent and to yourself", "Connect an app")
 		if n := strings.Count(page.main, "Done"); n != c.done {
 			t.Errorf("%s: %d steps are done", name, n)
 		}
@@ -215,7 +215,7 @@ func TestFirstStepsOfAnAdministrator(t *testing.T) {
 	}
 
 	_, v := start(t, asEmpty, func(w *world) { w.consents = []admin.Consent{{Live: 1}} }) // all is done, and it is a quiet day
-	v.get("/").is(200, "No calls in the last 24 hours", "Connect an assistant").not(guide)
+	v.get("/").is(200, "No calls in the last 24 hours", "Connect an app").not(guide)
 	_, v = start(t, asEmpty, nobody, only(core.AdminRead)) // who may only look cannot do the steps
 	v.get("/").is(200, "No calls in the last 24 hours").not(guide)
 	_, v = start(t, nobody) // there are calls: the installation works, whoever looks at it
@@ -233,7 +233,7 @@ func TestStartOfEverybodyElse(t *testing.T) {
 	v.get("/").is(200, "Alice Example ("+alice.String()+")")
 
 	_, v = start(t, asMember)
-	v.get("/").is(200, "A call of an assistant waits for your decision", "Your roles give you 3 tools.", "Handbook editor").not("What you can do here yourself")
+	v.get("/").is(200, "A call of an app waits for your decision", "Your roles give you 3 tools.", "Handbook editor").not("What you can do here yourself")
 	if n := strings.Count(v.get("/").main, "Done"); n != 2 {
 		t.Errorf("%d steps are done", n)
 	}
@@ -305,7 +305,7 @@ func TestTokens(t *testing.T) {
 	v.post("/account/tokens/"+id(52).String()+"/revoke", "surprise", "1").is(400)
 
 	_, v = start(t, asNewcomer)
-	v.get("/account/tokens").is(200, "No tokens that work", "How to connect an assistant")
+	v.get("/account/tokens").is(200, "No tokens that work", "How to connect an app")
 	v.get("/account/tokens?ended=true").is(200, "You have never made an API token.")
 	v.get("/new/account-token").is(200, "There is no agent to make a token for", "Ask an administrator").hasNot("<form method=\"post\" action=\"/new/account-token\"")
 }
@@ -314,7 +314,7 @@ func TestTokens(t *testing.T) {
 // assistant only says that there are no tools.
 func TestTokensWithoutUse(t *testing.T) {
 	const (
-		nothing = "No assistant can do anything for you at the moment"
+		nothing = "No app can do anything for you at the moment"
 		after   = "This token can do nothing at the moment"
 	)
 	form := func(agent uuid.UUID, scope string) []string {
@@ -328,7 +328,7 @@ func TestTokensWithoutUse(t *testing.T) {
 	v.post("/new/account-token", form(night, core.ScopeAdmin)...).is(200, "Your new API token").not(after) // it is not for tools
 
 	_, v = start(t, func(w *world) { w.agents = w.agents[1:] })
-	v.get("/new/account-token").is(200, nothing, "Give the role that is missing").has(`name="scopes"`, `href="/new/binding"`) // for whom the role comes later
+	v.get("/new/account-token").is(200, nothing, "Assign the role that is missing").has(`name="scopes"`, `href="/new/binding"`) // for whom the role comes later
 	v.get("/account/connect").is(200, nothing)
 	_, v = start(t, asNewcomer)
 	v.get("/account/connect").is(200, nothing, "Ask an administrator which of the two is missing")
@@ -337,18 +337,18 @@ func TestTokensWithoutUse(t *testing.T) {
 // Whoever follows the recommended way finds the texts for it, and not those that want a token.
 func TestConnect(t *testing.T) {
 	_, v := start(t)
-	page := v.get("/account/connect").is(200, "claude mcp add --transport http gatehouse "+endpoint+" Visual Studio Code", "codex mcp login gatehouse", "choose “Add client”, then “Needs an ID”")
+	page := v.get("/account/connect").is(200, "claude mcp add --transport http gatehouse "+endpoint+" Visual Studio Code", "codex mcp login gatehouse", "choose “Add app”, then “Needs an ID”")
 	signIn, token, ok := strings.Cut(page.main, "With an API token")
 	if !ok || strings.Contains(signIn, "GATEHOUSE_TOKEN") || !strings.Contains(token, "GATEHOUSE_TOKEN") {
 		t.Errorf("the texts are not where their way is explained:\n%s", page.main)
 	}
-	for _, client := range []string{"Claude Code", "Visual Studio Code", "Cursor", "Codex", "Other programs"} {
+	for _, client := range []string{"Claude Code", "Visual Studio Code", "Cursor", "Codex", "Other apps"} {
 		if !strings.Contains(signIn, client) || !strings.Contains(token, client) {
 			t.Errorf("%s is missing in one of the two", client)
 		}
 	}
 	_, v = start(t, asMember)
-	v.get("/account/connect").is(200, "If the program asks for a client ID", "ask an administrator").hasNot(`href="/clients"`)
+	v.get("/account/connect").is(200, "If the app asks for a client ID", "ask an administrator").hasNot(`href="/clients"`)
 }
 
 // A log with a hole must not look like a whole one.
@@ -543,7 +543,7 @@ func TestQueue(t *testing.T) {
 func TestCallPage(t *testing.T) {
 	_, v := start(t)
 	path := func(n int) string { return "/confirm/" + id(n).String() }
-	v.get(path(109)).is(200, "Confirm a call", "This call waits for your decision.", "Assistant Desk Assistant Acts as Helper Works for You", "files_delete - Delete a file", "The file is kept in the history", "Can delete or overwrite",
+	v.get(path(109)).is(200, "Confirm a call", "This call waits for your decision.", "App Desk Assistant Acts as Helper Works for You", "files_delete - Delete a file", "The file is kept in the history", "Can delete or overwrite",
 		`"path": "drafts/old plan.md"`, "Allow this call once", "Deny", "4 May 2026, 11:58:00 UTC").has(`<bdi>Helper</bdi>`, `name="decision" value="approve"`, `name="_token"`)
 	v.get(path(108)).is(200, "Approve a call", "Bob Example", "Approve this call once", `It prints \u202e42\u202c pages of nothing.`)
 	v.get(path(107)).is(200, "Nobody: it acts on its own", "Handbook", "Acts as Night build").not("Assistant") // an API token: no program is known
@@ -551,19 +551,19 @@ func TestCallPage(t *testing.T) {
 	for _, n := range []int{109, 108, 107, 105, 104} {
 		v.get(path(n)).is(200).not("Link for an approver")
 	}
-	for n, says := range map[int]string{105: "the assistant has made it", 104: "This call was denied.", 103: "It is too late for a decision"} {
+	for n, says := range map[int]string{105: "the app has made it", 104: "This call was denied.", 103: "It is too late for a decision"} {
 		v.get(path(n)).is(200, says).hasNot(`name="decision"`)
 	}
 	v.get(path(105)).is(200, "Decided by You")
 	v.get(path(104)).is(200).not("Can be asked again") // that was yesterday
 	_, denied := start(t, asDenied)
-	denied.get(path(106)).is(200, "The assistant is told so when it makes the call again.", "Decided by Bob Example", "Use the test project instead.", "Can be asked again After 4 May 2026").
+	denied.get(path(106)).is(200, "The app is told so when it makes the call again.", "Decided by Bob Example", "Use the test project instead.", "Can be asked again After 4 May 2026").
 		hasNot(`name="decision"`).not("Link for an approver")
 	for _, x := range []string{"x", id(1).String(), strings.Repeat("0", 5000)} {
 		v.get("/confirm/" + x).is(404)
 	}
 
-	for status, says := range map[approvals.Status]string{approvals.Approved: "The assistant can make it now, once.", approvals.Withdrawn: "no longer wanted"} {
+	for status, says := range map[approvals.Status]string{approvals.Approved: "The app can make it now, once.", approvals.Withdrawn: "no longer wanted"} {
 		_, v := start(t, func(w *world) { w.waiting[0].Status = status })
 		v.get(path(109)).is(200, says).hasNot(`name="decision"`)
 	}
@@ -700,7 +700,7 @@ func TestTools(t *testing.T) {
 
 func TestAuditFilters(t *testing.T) {
 	a, v := start(t)
-	v.get("/audit").is(200, "Role changed", "Unknown client refused", "No administrator has approved this client yet.", "Nobody signed in", "Night build on its own", "It took too long.", "30 s", "through Helper")
+	v.get("/audit").is(200, "Role changed", "Unknown app refused", "No administrator has approved this app yet.", "Nobody signed in", "Night build on its own", "It took too long.", "30 s", "through Helper")
 	for query, want := range map[string]audit.Filter{
 		"outcome=denied":  {Status: audit.Refused},
 		"outcome=failed":  {Status: audit.Failed},
@@ -783,7 +783,7 @@ func TestEvent(t *testing.T) {
 	v.get(e).is(200, "Tool call: files_delete", "Denied", "None of the person's roles allows it.", "See which roles were looked at", "45 ms", "212 bytes in, 5.2 KiB out", "Bob Example", "192.0.2.17", `"path": "plan.md"`,
 		`"tool_version": 3`, "7 / 120", "412", "00000009000000000000000000000000", id(20_119).String()).has(`href="` + ui.WhyPath(id(10_119)) + `"`)
 	v.get("/audit/"+id(10_111).String()).is(200, "Role changed policy.role.update", "None: in the web interface", `"needed"`, "Done").not("Arguments of the call", "See which roles", "Took")
-	v.get("/audit/"+id(10_128).String()).is(200, "Unknown client refused", "Nobody").not("Details", "See which roles")
+	v.get("/audit/"+id(10_128).String()).is(200, "Unknown app refused", "Nobody").not("Details", "See which roles")
 	v.get("/audit/x").is(404)
 	v.get("/audit/" + id(1).String()).is(404)
 	_, v = start(t, only(core.AuditRead)) // the simulator is not for them
@@ -979,12 +979,12 @@ func TestKeys(t *testing.T) {
 		}
 		w.keys = append(w.keys, admin.Key{ID: "n1", Purpose: "new_purpose", Status: "next", Algorithm: "X"}, admin.Key{ID: "n2", Purpose: "new_purpose", Status: "odd", Algorithm: "X"})
 	})
-	page := v.get("/system/keys").is(200, "Access tokens of assistants", "oa-2026-12 In use", "oa-2026-09 Still valid", "oa-2026-06 Out of use", "And 3 older keys that are out of use.", "new_purpose", "n1 Takes over soon", "n2 odd").not("older-4")
+	page := v.get("/system/keys").is(200, "Access tokens of apps", "oa-2026-12 In use", "oa-2026-09 Still valid", "oa-2026-06 Out of use", "And 3 older keys that are out of use.", "new_purpose", "n1 Takes over soon", "n2 odd").not("older-4")
 	page.has(`action="/system/keys/oauth_hmac/rotate"`)
 
 	path := "/system/keys/oauth_hmac/rotate"
-	v.get(path).is(200, "Replace the key for “Codes and refresh tokens of assistants”?", "Assistants stay connected").not("Type replace")
-	v.get(path+"?how=once").is(200, "at once?", "Every assistant that signed in through the browser is disconnected now.", "Type replace to confirm")
+	v.get(path).is(200, "Replace the key for “Codes and refresh tokens of apps”?", "Apps stay connected").not("Type replace")
+	v.get(path+"?how=once").is(200, "at once?", "Every app that signed in through the browser is disconnected now.", "Type replace to confirm")
 	v.post(path, "how", "overlap").is(200, "A new key was made.")
 	for _, typed := range []string{"", "Replace!", "oauth_hmac"} {
 		v.post(path, "how", "once", "typed", typed).is(400, "Type replace to confirm").has(`aria-invalid="true"`)

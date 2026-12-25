@@ -33,7 +33,7 @@ func listActions() templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if ui.May(ctx, core.AdminClients) {
-			templ_7745c5c3_Err = ui.ActionLink("Add client", newPath(published), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ActionLink("Add app", newPath(published), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -78,12 +78,12 @@ func (s *Screens) switchedOff() templ.Component {
 					return templ_7745c5c3_Err
 				}
 				if len(s.Issuers) > 0 {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "Only clients of other authorization servers can connect. ")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "Only apps of other authorization servers can connect. ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				} else {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "Programs can connect with API tokens only. ")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "Apps can connect with API tokens only. ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -94,7 +94,7 @@ func (s *Screens) switchedOff() templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.Notice(ui.Warn, "Gatehouse does not sign in clients at the moment").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Notice(ui.Warn, "Gatehouse does not sign in apps at the moment").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -124,12 +124,12 @@ func (s *Screens) clientList(tabs []ui.Tab, q admin.Listing, page admin.Page[adm
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = ui.Tabs("Clients", tabs).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Tabs("Apps", tabs).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if len(page.Items) > 0 || q.Search != "" || q.After != "" {
-			templ_7745c5c3_Err = ui.Filter(ui.FilterBar{List: "clients", Path: ui.ClientsPath, Search: q.Search, Label: "Search clients", Hint: "Name, ID or agent"}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Filter(ui.FilterBar{List: "clients", Path: ui.ClientsPath, Search: q.Search, Label: "Search apps", Hint: "Name, ID or agent"}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -147,12 +147,12 @@ func (s *Screens) clientList(tabs []ui.Tab, q admin.Listing, page admin.Page[adm
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
-				templ_7745c5c3_Err = ui.Empty("No client fits", "Search for a part of its name, of its ID or of the name of its agent.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("No app fits", "Search for a part of its name, of its ID or of the name of its agent.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else if len(page.Items) == 0 {
-				templ_7745c5c3_Err = ui.Empty("No clients yet", "Add the program that people want to use, or let somebody try it: then it waits here for an approval.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("No apps yet", "Add the app that people want to use, or let somebody try it: then it waits here for an approval.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -346,7 +346,7 @@ func (s *Screens) clientList(tabs []ui.Tab, q admin.Listing, page admin.Page[adm
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Table("Clients", ui.Columns("Client", "State", "Acts as", "#Sign-ins")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Table("Apps", ui.Columns("App", "State", "Acts as", "#Sign-ins")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -357,7 +357,7 @@ func (s *Screens) clientList(tabs []ui.Tab, q admin.Listing, page admin.Page[adm
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.List("clients", "Clients").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.List("clients", "Apps").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -418,7 +418,7 @@ func (s *Screens) requestList(tabs []ui.Tab, q admin.Listing, page admin.Page[ad
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = ui.Tabs("Clients", tabs).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Tabs("Apps", tabs).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -446,7 +446,7 @@ func (s *Screens) requestList(tabs []ui.Tab, q admin.Listing, page admin.Page[ad
 					return templ_7745c5c3_Err
 				}
 			} else if len(page.Items) == 0 {
-				templ_7745c5c3_Err = ui.Empty("Nothing waits", "When somebody tries to connect a program that is not approved, it appears here.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("Nothing waits", "When somebody tries to connect an app that is not approved, it appears here.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -471,7 +471,7 @@ func (s *Screens) requestList(tabs []ui.Tab, q admin.Listing, page admin.Page[ad
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Table("Clients that wait for approval", ui.Columns("Client", "Tried by", "Last try", "-Actions")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var20), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Table("Apps that wait for approval", ui.Columns("App", "Tried by", "Last try", "-Actions")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var20), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -482,7 +482,7 @@ func (s *Screens) requestList(tabs []ui.Tab, q admin.Listing, page admin.Page[ad
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.List("requests", "Clients that wait for approval").Render(templ.WithChildren(ctx, templ_7745c5c3_Var19), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.List("requests", "Apps that wait for approval").Render(templ.WithChildren(ctx, templ_7745c5c3_Var19), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -556,7 +556,7 @@ func requestRow(x admin.ClientRequest, id identity) templ.Component {
 				}
 			} else if id.Self != nil {
 				if id.Self.Name == "" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "A program without a name")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "An app without a name")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -790,7 +790,7 @@ func consentsActions() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = ui.ActionLink("Connect an assistant", ui.ConnectPath, "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.ActionLink("Connect an app", ui.ConnectPath, "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -846,12 +846,12 @@ func consentList(a allowed) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Empty("You have not allowed any assistant", "When you connect one, it asks you, and appears here afterwards.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var37), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("You have not allowed any app", "When you connect one, it asks you, and appears here afterwards.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var37), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else if len(a.list) == 0 {
-				templ_7745c5c3_Err = ui.Empty("No assistants", "This person has not allowed any program to act for them.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("No apps", "This person has not allowed any app to act for them.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -876,14 +876,14 @@ func consentList(a allowed) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Table("Assistants", ui.Columns("Assistant", "State", "May", "Acts as", "-Actions")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var38), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Table("Apps", ui.Columns("App", "State", "May", "Acts as", "-Actions")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var38), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.List("consents", "Assistants").Render(templ.WithChildren(ctx, templ_7745c5c3_Var36), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.List("consents", "Apps").Render(templ.WithChildren(ctx, templ_7745c5c3_Var36), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

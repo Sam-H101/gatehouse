@@ -17,7 +17,7 @@ templ dashboardPage(d *admin.Dashboard, next *steps) {
 			@ui.Figure("Waiting for you", ui.Number(d.Waiting), ui.ApprovalsPath, nouns(d.Waiting, "call", "calls"))
 		}
 		if ui.May(ctx, core.AdminClients, core.AdminRead) {
-			@ui.Figure("New clients", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve")
+			@ui.Figure("New apps", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve")
 		}
 		@ui.Figure("Calls", ui.Number(t.Calls), callsLink(ctx, ""), "")
 		@ui.Figure("Denied", ui.Number(t.Denied), callsLink(ctx, "denied"), t.share(t.Denied))
@@ -26,8 +26,8 @@ templ dashboardPage(d *admin.Dashboard, next *steps) {
 	if next != nil {
 		@nextSteps(next)
 	} else if t.Calls == 0 {
-		@ui.Empty("No calls in the last 24 hours", "The calls of assistants appear here. If nobody has connected one yet, begin with your own.") {
-			@ui.ActionLink("Connect an assistant", ui.ConnectPath, "", true)
+		@ui.Empty("No calls in the last 24 hours", "The calls of apps appear here. If nobody has connected one yet, begin with your own.") {
+			@ui.ActionLink("Connect an app", ui.ConnectPath, "", true)
 		}
 	} else {
 		@ui.BarChart(chartOf(d.Hours))
@@ -66,26 +66,26 @@ templ dashboardPage(d *admin.Dashboard, next *steps) {
 
 // nextSteps lead a new administrator to the first call. The first step that is open has the main button: the later ones need it.
 templ nextSteps(x *steps) {
-	@ui.Section("Next steps", "No assistant has made a call in the last 24 hours. This is what it takes.") {
+	@ui.Section("Next steps", "No app has made a call in the last 24 hours. This is what it takes.") {
 		@ui.Guide() {
 			@ui.GuideStep(x.Agent, "Create an agent") {
-				<p>An assistant acts as an agent, and never has more rights than that agent. Make one for each kind of work.</p>
+				<p>An app acts as an agent, and never has more rights than that agent. Make one for each kind of work.</p>
 				if !x.Agent {
 					<div class="buttons">
 						@ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true)
 					</div>
 				}
 			}
-			@ui.GuideStep(x.Roles, "Give a role to the agent and to yourself") {
+			@ui.GuideStep(x.Roles, "Assign a role to the agent and to yourself") {
 				<p>A tool can be used only when both have a role for it. An administrator has one for every tool.</p>
 				if !x.Roles {
 					<div class="buttons">
-						@ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", x.Agent)
+						@ui.ActionLink("Assign a role", ui.NewPath("binding"), "plus", x.Agent)
 					</div>
 				}
 			}
-			@ui.GuideStep(x.Connected, "Connect an assistant") {
-				<p>Give your own assistant the address of Gatehouse, and ask it who you are here.</p>
+			@ui.GuideStep(x.Connected, "Connect an app") {
+				<p>Give your own app the address of Gatehouse, and ask it who you are here.</p>
 				if !x.Connected {
 					<div class="buttons">
 						@ui.ActionLink("See how to connect", ui.ConnectPath, "", x.Agent && x.Roles)

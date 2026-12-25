@@ -76,7 +76,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	q, err := readQuery(r.URL.RawQuery)
 	if err != nil {
-		s.fail(w, r, "authorize", http.StatusBadRequest, "invalid_request", "The assistant sent a request that cannot be read. Start again from the assistant.")
+		s.fail(w, r, "authorize", http.StatusBadRequest, "invalid_request", "The app sent a request that cannot be read. Start again from the app.")
 		return
 	}
 	a := s.examine(w, r, p, q)
@@ -154,7 +154,7 @@ func (s *Server) examine(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return nil
 	}
 	if !plainID(id) {
-		s.fail(w, r, "authorize", http.StatusBadRequest, "invalid_client", "The assistant did not say correctly which one it is. Start again from the assistant.")
+		s.fail(w, r, "authorize", http.StatusBadRequest, "invalid_client", "The app did not say correctly which one it is. Start again from the app.")
 		return nil
 	}
 	if st.client() != "" {
@@ -318,7 +318,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 	}
 	decision, again := r.PostForm.Get(DecisionField), r.PostForm.Has(httpx.AgainField)
 	if decision != Allow && decision != Deny && !again {
-		s.fail(w, r, "consent", http.StatusBadRequest, "invalid_request", "Choose whether the assistant may connect.")
+		s.fail(w, r, "consent", http.StatusBadRequest, "invalid_request", "Choose whether the app may connect.")
 		return
 	}
 	if decision == Allow && !s.signedIn(p, s.o.Config.Auth.FreshSignIn) {
@@ -331,7 +331,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		IDHash: transactionHash(r.PostForm.Get(TransactionField)), SessionID: p.CredentialID, UserID: p.UserID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !s.o.Now().Before(row.ExpiresAt) {
-		s.fail(w, r, "consent", http.StatusForbidden, "access_denied", "This page has expired or was already used. Start again from the assistant.")
+		s.fail(w, r, "consent", http.StatusForbidden, "access_denied", "This page has expired or was already used. Start again from the app.")
 		return
 	}
 	var shown pending
@@ -423,7 +423,7 @@ func (o *onward) Write(b []byte) (int, error) {
 	return o.ResponseWriter.Write(b)
 }
 
-const changed = "An administrator has just changed this assistant. Start again from the assistant."
+const changed = "An administrator has just changed this app. Start again from the app."
 
 // approved lets the library send an error to the client: examine has seen its approval.
 func approved(ctx context.Context, a *question) context.Context {
@@ -495,19 +495,19 @@ func (e errorPages) WriteErrorFieldResponse(ctx context.Context, w http.Response
 		answer(w, http.StatusInternalServerError, "server_error", "The request cannot be answered.")
 		return
 	}
-	status, text := http.StatusBadRequest, "The assistant sent a request that Gatehouse does not accept. Start again from the assistant."
+	status, text := http.StatusBadRequest, "The app sent a request that Gatehouse does not accept. Start again from the app."
 	switch err.ErrorField {
 	case "invalid_client":
-		text = "The description of this assistant cannot be used at the moment. Try again later. If it stays like this, an administrator finds the reason in the log."
+		text = "The description of this app cannot be used at the moment. Try again later. If it stays like this, an administrator finds the reason in the log."
 	case "temporarily_unavailable":
-		status, text = http.StatusServiceUnavailable, "The description of this assistant cannot be read at the moment. Try again in a few minutes."
+		status, text = http.StatusServiceUnavailable, "The description of this app cannot be read at the moment. Try again in a few minutes."
 		w.Header().Set("Retry-After", httpx.RetryAfter(retryAfter))
 	case "server_error":
 		status, text = http.StatusInternalServerError, "Something went wrong. Try again."
 	case "request_not_supported", "request_uri_not_supported":
-		text = "The assistant sent its request in a form that Gatehouse does not support."
+		text = "The app sent its request in a form that Gatehouse does not support."
 	case "invalid_request":
-		text = "The assistant sent a request that Gatehouse does not accept: a part of it is missing or wrong, or it wants the answer at an address that is not one of its own."
+		text = "The app sent a request that Gatehouse does not accept: a part of it is missing or wrong, or it wants the answer at an address that is not one of its own."
 	}
 	e.s.o.Pages.ShowError(w, r, status, text)
 }

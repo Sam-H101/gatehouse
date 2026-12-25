@@ -177,7 +177,7 @@ func TestConfirmInTheBrowser(t *testing.T) {
 	if said := call(cs, sneaky); link(said) == path || rows() != 1 {
 		t.Errorf("the decision was good for two calls: %q, %d rows", said, rows())
 	}
-	if p = fresh.get(path); !strings.Contains(p.body, "the assistant has made it") || strings.Contains(p.body, `name="decision"`) {
+	if p = fresh.get(path); !strings.Contains(p.body, "the app has made it") || strings.Contains(p.body, `name="decision"`) {
 		t.Errorf("afterwards: %s", p.body)
 	}
 	eventually(t, "the decision is in the audit log", 5*time.Second, func() bool {

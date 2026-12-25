@@ -219,7 +219,7 @@ templ roleEditor(e *editor) {
 		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "Small letters, digits and hyphens, such as support-reader.", Value: e.Name, Required: true, Max: 63, Code: true})
 		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Hint: "Who needs it, and for what.", Value: e.Description, Rows: 2, Max: 1000})
 		if e.Stored == nil {
-			@ui.PickField(ui.Field{Name: "project", Label: "Only for the project", Hint: "Leave it empty for a role that can be given everywhere. This cannot be changed later."}, e.Project, ui.PickPath("projects"))
+			@ui.PickField(ui.Field{Name: "project", Label: "Only for the project", Hint: "Leave it empty for a role that can be assigned everywhere. This cannot be changed later."}, e.Project, ui.PickPath("projects"))
 		}
 		if e.View == asText {
 			@textEditor(e)
@@ -340,8 +340,8 @@ templ grantFields(e *editor, title string) {
 						@ui.Fold("Ask a person before each call", c.Confirm != "") {
 							@ui.RadioField(ui.Field{Name: "confirm", Label: "Before each call", Value: c.Confirm}, []ui.Option{
 								{Value: string(core.ConfirmNone), Text: "Ask nobody"},
-								{Value: string(core.ConfirmUser), Text: "Ask the person whom the assistant works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
-								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the assistant works for."},
+								{Value: string(core.ConfirmUser), Text: "Ask the person whom the app works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
+								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the app works for."},
 							})
 						}
 						@ui.Fold("Limit how often", c.PerMinute+c.PerDay+c.Concurrent != "") {

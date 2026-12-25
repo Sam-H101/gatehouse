@@ -23,7 +23,7 @@ import (
 func TestList(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
-	v.get("/clients").has(t, "No clients yet", `href="/new/client"`)
+	v.get("/clients").has(t, "No apps yet", `href="/new/client"`)
 
 	c := fill(t, a)
 	got := v.get("/clients")
@@ -33,7 +33,7 @@ func TestList(t *testing.T) {
 	got = v.get("/clients?q=desk")
 	got.has(t, "Desk Assistant", `value="desk"`)
 	got.hasNot(t, "Team portal")
-	v.get("/clients?q=nothing-like-this").has(t, "No client fits")
+	v.get("/clients?q=nothing-like-this").has(t, "No app fits")
 
 	for i := range 60 {
 		a.add(admin.Client{Name: fmt.Sprintf("Program %02d", i), ClientID: fmt.Sprintf("https://p%02d.example/c.json", i), Kind: "metadata", Approved: true})
@@ -51,7 +51,7 @@ func TestRequests(t *testing.T) {
 	v.get("/clients").hasNot(t, `class="count"`)
 	fillRequests(t, a)
 	got := v.get("/clients/requests")
-	got.has(t, "editor.example.net", "“Notes for Linux”", "a program without a name", "“some-id-from-elsewhere”", "Bob Example", `aria-current="page"`)
+	got.has(t, "editor.example.net", "“Notes for Linux”", "an app without a name", "“some-id-from-elsewhere”", "Bob Example", `aria-current="page"`)
 	for range 120 {
 		a.try(fmt.Sprintf("https://p%d.example/c.json", len(a.requests)), nil, 1, 0)
 	}
@@ -71,7 +71,7 @@ func TestWhoeverMayOnlyLook(t *testing.T) {
 	v := a.visitor(t)
 	for _, path := range []string{"/clients", "/clients/requests", ui.ClientPath(c["Team portal"].ID), ui.PersonConsentsPath(bob)} {
 		got := v.get(path)
-		got.hasNot(t, "Add client", "Review", "Dismiss", "Edit", "Block client", "Delete client", "Make a new secret", "Withdraw")
+		got.hasNot(t, "Add app", "Review", "Dismiss", "Edit", "Block app", "Delete app", "Make a new secret", "Withdraw")
 		if got.status != http.StatusOK {
 			t.Errorf("%s: %d", path, got.status)
 		}
@@ -105,7 +105,7 @@ func TestApprove(t *testing.T) {
 			fillRequests(t, a)
 			v := a.visitor(t)
 			page := v.get(ui.ApproveClientPath(x.id))
-			page.has(t, "Approve client", "Tried by")
+			page.has(t, "Approve app", "Tried by")
 			got := v.post(ui.ApproveClientPath(x.id), append(x.form, "client_id", x.id)...)
 			_, edits := a.made()
 			if got.status != http.StatusSeeOther || len(edits) != 1 {
@@ -117,16 +117,16 @@ func TestApprove(t *testing.T) {
 			if want := ui.ClientPath(a.clients[0].ID); got.header.Get("Location") != want {
 				t.Errorf("leads to %s and not to %s", got.header.Get("Location"), want)
 			}
-			if m := got.message(t); m != "The client Editor can connect now. Whoever tried it has to start again." {
+			if m := got.message(t); m != "The app Editor can connect now. Whoever tried it has to start again." {
 				t.Error(m)
 			}
 			// The same page once more: there is a client now, and the page about it says more.
 			again := v.get(ui.ApproveClientPath(x.id))
-			if again.status != http.StatusSeeOther || again.message(t) != "Somebody has already decided about this client." {
+			if again.status != http.StatusSeeOther || again.message(t) != "Somebody has already decided about this app." {
 				t.Errorf("%d %q", again.status, again.message(t))
 			}
 			twice := v.post(ui.ApproveClientPath(x.id), append(x.form, "client_id", x.id)...)
-			if twice.status != http.StatusSeeOther || twice.message(t) != "Somebody else has just decided about this client." || len(a.clients) != 1 {
+			if twice.status != http.StatusSeeOther || twice.message(t) != "Somebody else has just decided about this app." || len(a.clients) != 1 {
 				t.Errorf("%d %q, %d clients", twice.status, twice.message(t), len(a.clients))
 			}
 		})
@@ -138,7 +138,7 @@ func TestApprovalProposesAName(t *testing.T) {
 	a := newApp(t)
 	v := a.visitor(t)
 	v.get(ui.ApproveClientPath("https://editor.example.net/client.json")).has(t, `value="editor.example.net"`, "Make sure that you know editor.example.net")
-	v.get(ui.ApproveClientPath(self(t, "Notes for Linux"))).has(t, `value="Notes for Linux"`, "Nobody has checked who made this program", "on the person&#39;s own device")
+	v.get(ui.ApproveClientPath(self(t, "Notes for Linux"))).has(t, `value="Notes for Linux"`, "Nobody has checked who made this app", "on the person&#39;s own device")
 }
 
 func TestApprovalRefuses(t *testing.T) {
@@ -151,10 +151,10 @@ func TestApprovalRefuses(t *testing.T) {
 		status   int
 		want     string
 	}{
-		{"an id that has to be made here", "some-id", approval("client_id", "some-id"), http.StatusBadRequest, "make a new client, and enter its ID in the program"},
-		{"an id with http", "http://editor.example.net/client.json", approval("client_id", "http://editor.example.net/client.json"), http.StatusBadRequest, "make a new client"},
-		{"another id than on the page", editor, approval("client_id", "https://evil.example/client.json"), http.StatusBadRequest, "about another client than the page"},
-		{"no id in the form", editor, approval(), http.StatusBadRequest, "about another client than the page"},
+		{"an id that has to be made here", "some-id", approval("client_id", "some-id"), http.StatusBadRequest, "add the app, and enter the new ID in its settings"},
+		{"an id with http", "http://editor.example.net/client.json", approval("client_id", "http://editor.example.net/client.json"), http.StatusBadRequest, "add the app"},
+		{"another id than on the page", editor, approval("client_id", "https://evil.example/client.json"), http.StatusBadRequest, "about another app than the page"},
+		{"no id in the form", editor, approval(), http.StatusBadRequest, "about another app than the page"},
 		{"no name", editor, approval("client_id", editor)[2:], http.StatusBadRequest, "Name: this is needed."},
 		{"no scope", editor, []string{"client_id", editor, "name", "Editor", "agent", helper.ID.String()}, http.StatusBadRequest, "Choose at least one thing that it may ask for."},
 		{"an unknown field", editor, approval("client_id", editor, "approved", "on"), http.StatusBadRequest, "not known here"},
@@ -167,8 +167,8 @@ func TestApprovalRefuses(t *testing.T) {
 		got.has(t, x.want)
 	}
 	got := v.get(ui.ApproveClientPath("some-id"))
-	got.has(t, "This client cannot be approved", `href="/new/client/registered"`)
-	got.hasNot(t, "Approve client</button>")
+	got.has(t, "This app cannot be approved", `href="/new/client/registered"`)
+	got.hasNot(t, "Approve app</button>")
 }
 
 func TestDismiss(t *testing.T) {
@@ -239,7 +239,7 @@ func TestCreate(t *testing.T) {
 			}
 			// The secret is in this one answer and nowhere else.
 			secret := "ghs_" + strings.Repeat("Zm9v", 11)
-			got.has(t, secret, c.ClientID, endpoint, "The client was added", "/clients/"+c.ID.String())
+			got.has(t, secret, c.ClientID, endpoint, "The app was added", "/clients/"+c.ID.String())
 			if got.status != http.StatusOK || got.header.Get("Cache-Control") != "no-store" || got.header.Get("Location") != "" || got.message(t) != "" {
 				t.Errorf("%d %v", got.status, got.header)
 			}
@@ -310,7 +310,7 @@ func TestFaultsOfAForm(t *testing.T) {
 		{
 			"a key that the service refuses", "/new/client/service",
 			[]string{"name", "Ours", "agent", nightly.ID.String(), "scopes", core.ScopeMCP, "proof", "private_key_jwt", "keys", "{}"},
-			&core.Error{Kind: core.Invalid, Field: "jwks/keys/0", Message: "is not a public key. Whoever saw it can act as the client: make a new pair and send its public half"}, http.StatusBadRequest,
+			&core.Error{Kind: core.Invalid, Field: "jwks/keys/0", Message: "is not a public key. Whoever saw it can sign in with it: make a new pair and send its public half"}, http.StatusBadRequest,
 			map[string]string{"keys": "Key 1 is not a public key."},
 			nil,
 		},
@@ -318,14 +318,14 @@ func TestFaultsOfAForm(t *testing.T) {
 			"known already", "/new/client",
 			[]string{"name", "Ours", "agent", helper.ID.String(), "client_id", "https://known.example/c.json", "scopes", core.ScopeMCP},
 			nil, http.StatusConflict,
-			map[string]string{"": "This client exists already."},
+			map[string]string{"": "This client ID is in use already."},
 			[]string{`value="Ours"`},
 		},
 		{
 			"an id for one that is made here", "/new/client/registered",
 			[]string{"name", "Ours", "agent", helper.ID.String(), "client_id", "mine", "scopes", core.ScopeMCP, "proof", "none", "addresses", "https://a.example/cb"},
 			nil, http.StatusBadRequest,
-			map[string]string{"": "Gatehouse makes the ID of this client."},
+			map[string]string{"": "Gatehouse makes the ID of this app."},
 			nil,
 		},
 		{
@@ -399,10 +399,10 @@ func TestShow(t *testing.T) {
 	gone := a.add(admin.Client{Name: "Old login", ClientID: "old", Issuer: "https://gone.example.org", Kind: "registered", Approved: true})
 	v := a.visitor(t)
 	for name, want := range map[string][]string{
-		"Desk Assistant":  {"assistant.example", "Whoever controls this address decides what the client is", "Stays connected", "Block client", "http://localhost:8080/callback", "on the person&#39;s own device"},
+		"Desk Assistant":  {"assistant.example", "Whoever controls this address decides what the app is", "Stays connected", "Block app", "http://localhost:8080/callback", "on the person&#39;s own device"},
 		"Team portal":     {"An administrator added it.", "With a secret", "Make a new secret", endpoint, "Release notes"},
 		"Nightly export":  {"without a person", "With a key pair of its own", "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU"},
-		"Terminal helper": {"This client is blocked", "Unblock client", "registered itself", "127.0.0.1"},
+		"Terminal helper": {"This app is blocked", "Unblock app", "registered itself", "127.0.0.1"},
 		"Work login":      {"login.example.org", issuer, "work-app"},
 	} {
 		got := v.get(ui.ClientPath(c[name].ID))
@@ -411,11 +411,11 @@ func TestShow(t *testing.T) {
 			got.hasNot(t, "Make a new secret")
 		}
 	}
-	v.get(ui.ClientPath(gone.ID)).has(t, "This client cannot connect", "auth.external")
-	v.get(ui.ClientPath(c["Work login"].ID)).hasNot(t, "This client cannot connect")
+	v.get(ui.ClientPath(gone.ID)).has(t, "This app cannot connect", "auth.external")
+	v.get(ui.ClientPath(c["Work login"].ID)).hasNot(t, "This app cannot connect")
 
 	// Whoever closed the page with the secret before copying it, or made a client that proves itself in another way, finds out here.
-	portal, warning := c["Team portal"], "This client has no secret yet"
+	portal, warning := c["Team portal"], "This app has no secret yet"
 	portal.HasSecret = true
 	v.get(ui.ClientPath(portal.ID)).hasNot(t, warning)
 	portal.HasSecret = false
@@ -467,7 +467,7 @@ func TestEdit(t *testing.T) {
 
 	// Saving without a change changes nothing, and nobody is asked about losses.
 	got := v.post(path, portal(nil, "revision", page.revision(t))...)
-	if got.status != http.StatusSeeOther || got.message(t) != "The client Team portal was changed." {
+	if got.status != http.StatusSeeOther || got.message(t) != "The app Team portal was changed." {
 		t.Fatalf("%d %q\n%s", got.status, got.message(t), main(got.body))
 	}
 	slices.Sort(was.Scopes)
@@ -558,7 +558,7 @@ func TestEditOfSomethingThatHasChanged(t *testing.T) {
 	drawn := v.get(path).revision(t)
 	c.Name, c.Revision = "Renamed by somebody else", c.Revision+1
 	got := v.post(path, portal(map[string][]string{"name": {"Mine"}}, "revision", drawn)...)
-	got.has(t, "Somebody else has changed this client", `value="Mine"`)
+	got.has(t, "Somebody else has changed this app", `value="Mine"`)
 	if calls, _ := a.made(); got.status != http.StatusBadRequest || len(calls) > 0 {
 		t.Errorf("%d %v", got.status, calls)
 	}
@@ -578,7 +578,7 @@ func TestEditToASecret(t *testing.T) {
 	v := a.visitor(t)
 	form := []string{"name", c.Name, "agent", nightly.ID.String(), "agent_text", nightly.Name, "agent_for", nightly.Name, "scopes", core.ScopeMCP, "scopes", core.ScopeFilesWrite, "proof", "client_secret_basic", "keys", "", "keys_address", "", "ends", ""}
 	got := v.post(path, append(form, "revision", v.get(path).revision(t))...)
-	got.has(t, "The client has a secret now", "ghs_"+strings.Repeat("YmFy", 11))
+	got.has(t, "The app has a secret now", "ghs_"+strings.Repeat("YmFy", 11))
 	if calls, edits := a.made(); got.status != http.StatusOK || !slices.Equal(calls, []string{"UpdateClient", "NewClientSecret"}) || edits[0].JWKS != nil {
 		t.Errorf("%d %v %+v", got.status, calls, edits)
 	}
@@ -587,7 +587,7 @@ func TestEditToASecret(t *testing.T) {
 	a.reset()
 	a.fail = map[string]error{"NewClientSecret": core.Errorf(core.Unavailable, "the database cannot be reached")}
 	got = v.post(path, append(form, "revision", v.get(path).revision(t))...)
-	if m := got.message(t); got.status != http.StatusSeeOther || m != "The client was changed, but it has no secret yet and cannot connect: the database cannot be reached." {
+	if m := got.message(t); got.status != http.StatusSeeOther || m != "The app was changed, but it has no secret yet and cannot connect: the database cannot be reached." {
 		t.Errorf("%d %q", got.status, m)
 	}
 }
@@ -624,11 +624,11 @@ func TestQuestionsAboutAClient(t *testing.T) {
 		then               func(c *admin.Client) string
 		message            string
 	}{
-		{"block", "Desk Assistant", "/block", []string{"Block Desk Assistant?", "Its 12 sign-ins end at once."}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The client Desk Assistant is blocked."},
-		{"block one of another server", "Work login", "/block", []string{"does not accept its access any more, at once"}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The client Work login is blocked."},
-		{"unblock", "Terminal helper", "/unblock", []string{"People can use it again, as the agent Team helper."}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The client Terminal helper can connect again."},
-		{"delete", "Desk Assistant", "/delete", []string{"Its 12 sign-ins end at once.", "To keep it out, block it instead.", "The audit log keeps its events."}, "DeleteClient", func(*admin.Client) string { return "/clients" }, "The client Desk Assistant was deleted."},
-		{"delete one from here", "Team portal", "/delete", []string{"Its 1 sign-in ends at once.", "Its ID never comes back"}, "DeleteClient", func(*admin.Client) string { return "/clients" }, "The client Team portal was deleted."},
+		{"block", "Desk Assistant", "/block", []string{"Block Desk Assistant?", "Its 12 sign-ins end at once."}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The app Desk Assistant is blocked."},
+		{"block one of another server", "Work login", "/block", []string{"does not accept its access any more, at once"}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The app Work login is blocked."},
+		{"unblock", "Terminal helper", "/unblock", []string{"People can use it again, as the agent Team helper."}, "UpdateClient", func(c *admin.Client) string { return ui.ClientPath(c.ID) }, "The app Terminal helper can connect again."},
+		{"delete", "Desk Assistant", "/delete", []string{"Its 12 sign-ins end at once.", "To keep it out, block it instead.", "The audit log keeps its events."}, "DeleteClient", func(*admin.Client) string { return "/clients" }, "The app Desk Assistant was deleted."},
+		{"delete one from here", "Team portal", "/delete", []string{"Its 1 sign-in ends at once.", "Its ID never comes back"}, "DeleteClient", func(*admin.Client) string { return "/clients" }, "The app Team portal was deleted."},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			a := newApp(t)
@@ -705,7 +705,7 @@ func TestAgentsToChooseFrom(t *testing.T) {
 	got.hasNot(t, "Team helper")
 
 	// An agent without tools can be chosen, because its role can come later. The list says so, and so does the page of its client.
-	const idle = "This client can do nothing at the moment"
+	const idle = "This app can do nothing at the moment"
 	mine, theirs := a.add(admin.Client{Name: "Mine", Approved: true, Agent: helper}), a.add(admin.Client{Name: "Theirs", Approved: true, Agent: writer})
 	v.get(ui.ClientPath(theirs.ID)).hasNot(t, idle) // nobody can say: there is no policy yet
 	withTools(t, a, 3)

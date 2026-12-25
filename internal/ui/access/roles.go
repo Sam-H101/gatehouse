@@ -31,7 +31,7 @@ func (s *Screens) roles(w http.ResponseWriter, r *http.Request, p *core.Principa
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Roles", Lead: "A role says what is allowed. It counts for everybody that you give it to.", Actions: rolesActions(), Body: roleList(q, page, ui.Pages(r, page.Next)),
+		Title: "Roles", Lead: "A role says what is allowed. It counts for everybody that you assign it to.", Actions: rolesActions(), Body: roleList(q, page, ui.Pages(r, page.Next)),
 	})
 }
 

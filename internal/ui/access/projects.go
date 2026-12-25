@@ -18,7 +18,7 @@ func (s *Screens) projects(w http.ResponseWriter, r *http.Request, p *core.Princ
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Projects", Lead: "A project keeps workspaces, repositories and connectors together. A role that is given in a project counts only there.",
+		Title: "Projects", Lead: "A project keeps workspaces, repositories and connectors together. A role that is assigned in a project counts only there.",
 		Actions: projectsActions(), Body: projectList(q, page, ui.Pages(r, page.Next)),
 	})
 }

@@ -1,7 +1,7 @@
 # Getting started
 
 This page starts a complete Gatehouse on one machine, for a look around or for development, and leads through it once: sign in, make an agent, give it
-a role, connect an assistant, find its call in the audit log, and see a call that is refused. You need Docker, a browser and about a quarter of an
+a role, connect an app, find its call in the audit log, and see a call that is refused. You need Docker, a browser and about a quarter of an
 hour.
 
 **Never use this stack in production.** Its people share one public password, and its connections to the database and to the identity
@@ -12,7 +12,7 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 | Part | State |
 |---|---|
 | The stack: gateway, certificates, database, limits, sign-in provider, sample Git host, sample API, telemetry | Works |
-| Web pages for people, agents, roles, clients, tokens, approvals, the audit log and the system | Work |
+| Web pages for people, agents, roles, connected apps, tokens, approvals, the audit log and the system | Work |
 | REST API for the same | Works, see [api.md](api.md) |
 | MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works, with one tool: `whoami` |
 | Repositories, workspaces, API connectors and stored code as tools | Planned. The executor and the datanode start and answer the gateway, and do nothing else yet: the settings `executor.*` and `datanode.*` have no effect |
@@ -82,37 +82,37 @@ used a tool yet, so there are no calls. Two warnings stand above them, and both 
 | *The connection to the database is not verified* | The database is in a network of its own on your machine, without TLS. In production, use `sslmode=verify-full` |
 
 In the first minute, the page can also say that the calls have not been counted yet. Under *Next steps* are links to what you do now: make an agent,
-give it a role, and connect an assistant.
+give it a role, and connect an app.
 
 ## 4. Make an agent
 
-An assistant is an *agent* in Gatehouse. It has rights of its own, and when it works for you, it can do only what both of you may do.
+An app, such as an AI assistant, acts as an *agent* in Gatehouse. The agent has rights of its own, and when the app works for you, it can do only what both of you may do.
 
 1. Open *Agents*, then *New agent*. Enter the name `My assistant` and the short name `my-assistant`.
 2. Under *It works*, leave *Only for a person*, and press *Create agent*.
 
 ## 5. Give it a role
 
-The new agent can do nothing yet. On its page, press *Give a role*, choose the role `connect`, and leave the rest: it counts everywhere and has no
-end. Press *Give the role*. It allows the tool `whoami` and nothing else.
+The new agent can do nothing yet. On its page, press *Assign a role*, choose the role `connect`, and leave the rest: it counts everywhere and has no
+end. Press *Assign the role*. It allows the tool `whoami` and nothing else.
 
-You yourself need nothing more, because you are an administrator. Bob would need the role `connect` as well, or the assistant could do nothing for
+You yourself need nothing more, because you are an administrator. Bob would need the role `connect` as well, or the app could do nothing for
 him: what counts is what both sides may do.
 
 The *Simulator* shows what you have done. Ask whether `My assistant` may use the tool `whoami` for Alice. The answer is yes, together with the two
 rules that allow it: one for Alice, and one for the agent.
 
-## 6. Connect an assistant
+## 6. Connect an app
 
-There are two ways. The first works with every program and shows what happens. The second is the one for daily use.
+There are two ways. The first works with every app and shows what happens. The second is the one for daily use.
 
 ### With an API token
 
 1. Open *My account*, *API tokens*, and create a token. Give it a name and leave the rest as it is: it belongs to `My assistant`, may only connect,
    and works for 90 days.
-2. **Copy the token now.** It begins with `ght_`, and nobody can show it to you again. Below it are ready configurations for some programs.
+2. **Copy the token now.** It begins with `ght_`, and nobody can show it to you again. Below it are ready configurations for some apps.
 
-Try it without an assistant first. This is what an assistant sends when it uses a tool:
+Try it without an app first. This is what an app sends when it uses a tool:
 
 ```sh
 GATEHOUSE_TOKEN='<API token>'
@@ -124,7 +124,7 @@ curl --cacert gatehouse-ca.crt https://gatehouse.localhost:8443/mcp \
 
 The answer names Alice, `My assistant`, the kind of credential and when it ends.
 
-Now give the same to your assistant. Most need the address, the header and nothing more:
+Now give the same to your app. Most need the address, the header and nothing more:
 
 | Setting | Value |
 |---|---|
@@ -132,22 +132,22 @@ Now give the same to your assistant. Most need the address, the header and nothi
 | Transport | Streamable HTTP |
 | Header | `Authorization: Bearer <API token>` |
 
-Start the assistant so that it trusts the certificate (step 2), and ask it: "Who am I in Gatehouse?"
+Start the app so that it trusts the certificate (step 2), and ask it: "Who am I in Gatehouse?"
 
-Keep the token in an environment variable or in the secret store of the program. Do not write it into a file that others can read or that goes into a
+Keep the token in an environment variable or in the secret store of the app. Do not write it into a file that others can read or that goes into a
 repository.
 
 ### With a sign-in in the browser
 
-1. Add only the address to your assistant, without a header. It opens a page of Gatehouse in the browser.
-2. The page says that the assistant is not approved yet. Nothing is approved at the start. You are an administrator, so press *Review it now*. Later you
-   find such programs under *Clients*, *Waiting for approval*.
-3. Check the host that the program comes from. Enter a name that people will recognise, choose the agent `My assistant`, leave the rest, and press
-   *Approve client*.
-4. Start the connection again from the assistant. This time the page asks whether it may act for you. Press *Allow*.
+1. Add only the address to your app, without a header. It opens a page of Gatehouse in the browser.
+2. The page says that the app is not approved yet. Nothing is approved at the start. You are an administrator, so press *Review it now*. Later you
+   find such apps under *Connected apps*, *Waiting for approval*.
+3. Check the host that the app comes from. Enter a name that people will recognise, choose the agent `My assistant`, leave the rest, and press
+   *Approve app*.
+4. Start the connection again from the app. This time the page asks whether it may act for you. Press *Allow*.
 
-For this, the gateway has to reach the web site on which the maker of the program describes it, so your machine needs access to the internet. Which
-programs were tested, and what they need, is in [connecting-clients.md](connecting-clients.md). With one that cannot do this, use a token.
+For this, the gateway has to reach the web site on which the maker of the app describes it, so your machine needs access to the internet. Which
+apps were tested, and what they need, is in [connecting-clients.md](connecting-clients.md). With one that cannot do this, use a token.
 
 A program in a container does not find `gatehouse.localhost` on the loopback address. Let it join the network `gatehouse_edge`, where the
 same name and the same port lead to the gateway.
@@ -160,12 +160,12 @@ the token.
 
 ## 8. See a refusal, and find out why
 
-1. Open *Who has which role*. In the line with `My assistant`, press *Take away*, and confirm it.
-2. Send the request of step 6 again. The answer is the error `unknown tool`. Gatehouse does not tell an assistant that something exists which it may
+1. Open *Role assignments*. In the line with `My assistant`, press *Remove*, and confirm it.
+2. Send the request of step 6 again. The answer is the error `unknown tool`. Gatehouse does not tell an app that something exists which it may
    not use.
 3. Look at the newest call in the *Audit log*. For you it says more: *Denied*, because "None of the agent's roles allows it." *See which roles were
    looked at* leads to the explanation. It uses the rules of now, so it also shows whether a change has helped.
-4. Give the role back, and send the request once more.
+4. Assign the role again, and send the request once more.
 
 This is the way to go whenever somebody says "my assistant cannot do this". Continue with [administration.md](administration.md): how to combine
 roles, when a person should confirm a call, and which agents are dangerous.
@@ -261,10 +261,10 @@ rm -r deploy/compose/secrets/*/
 |---|---|
 | `port is already allocated`, `address already in use` | Another program uses the port. See "Change the ports" |
 | `The database volume exists, but the passwords … are gone` | The secrets folder was removed or the repository was cloned again. Restore the folder, or start over |
-| An assistant gets `401 Unauthorized` | The token is incomplete, has ended or was revoked. Make a new one |
-| An assistant sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. *My account* shows the number of tools for each token. The *Simulator* says why |
+| An app gets `401 Unauthorized` | The token is incomplete, has ended or was revoked. Make a new one |
+| An app sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. *My account* shows the number of tools for each token. The *Simulator* says why |
 | One of several gateways answers new tokens with 401 | Its clock is behind. See [administration.md](administration.md#clocks) |
-| An assistant cannot sign in with the browser | See [connecting-clients.md](connecting-clients.md#when-it-does-not-work) |
+| An app cannot sign in with the browser | See [connecting-clients.md](connecting-clients.md#when-it-does-not-work) |
 | Gatehouse asks for a new sign-in before a change | The last one is more than 15 minutes ago. See [administration.md](administration.md#fresh-sign-in) |
 | Nobody can administer Gatehouse any more | See [administration.md](administration.md#locked-out) |
 | `all predefined address pools have been fully subnetted` | Docker has no room for more networks. The stack needs seven. `docker network prune` removes those that no container uses |

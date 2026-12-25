@@ -329,7 +329,7 @@ func agentEdit(action, submit, cancel string, in agentForm, fresh bool) templ.Co
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "People see it when an assistant asks them for something.", Value: in.Name, Required: true, Max: 200}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "People see it when an app asks them for something.", Value: in.Name, Required: true, Max: 200}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -385,7 +385,7 @@ func agentActions(x agentPage) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if ui.May(ctx, core.AdminAccess) {
-			templ_7745c5c3_Err = ui.ActionLink("Give a role", giveTo(authz.AgentSubject, x.Slug), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ActionLink("Assign a role", giveTo(authz.AgentSubject, x.Slug), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -676,16 +676,16 @@ func agentBody(x agentPage) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			} else if len(x.Clients) == 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<p>None yet. An assistant with a sign-in in the browser is linked to an agent when somebody approves it here.</p><div class=\"buttons\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<p>None yet. An app with a sign-in in the browser is linked to an agent when somebody approves it here.</p><div class=\"buttons\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.ActionLink("How to connect an app", ui.ConnectPath, "", false).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if ui.May(ctx, core.AdminClients) {
-					templ_7745c5c3_Err = ui.ActionLink("Add client", ui.NewPath("client"), "plus", false).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.ActionLink("Add app", ui.NewPath("client"), "plus", false).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -702,7 +702,7 @@ func agentBody(x agentPage) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("Clients", "Programs that connect as this agent.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var29), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("Connected apps", "They act as this agent.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var29), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -725,7 +725,7 @@ func agentBody(x agentPage) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					if !x.Headless && x.Active {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "<p>For a program that cannot open a browser, people make a token that acts for them.</p><p><a class=\"button quiet\" href=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "<p>For an app that cannot open a browser, people make a token that acts for them.</p><p><a class=\"button quiet\" href=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}

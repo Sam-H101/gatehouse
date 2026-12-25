@@ -19,7 +19,7 @@ func TestScreensAddAService(t *testing.T) {
 	a := newApp(t)
 	tab := open(t, a)
 	tab.Open("/clients")
-	tab.Follow("Add client")
+	tab.Follow("Add app")
 	tab.Follow("Works without a person")
 
 	// Everything that is missing is said at once, and the browser does not stop the form before that.
@@ -27,7 +27,7 @@ func TestScreensAddAService(t *testing.T) {
 	tab.Click("With a key pair of its own")
 	tab.See("Public keys")
 	tab.Expect(400)
-	tab.Follow("Add client")
+	tab.Follow("Add app")
 	tab.See("Check what you entered", "Name: this is needed.", "Acts as the agent: this is needed.", "Enter the public keys, or the address where they are.")
 	tab.Focused("div")
 	tab.Screens("clients-faults")
@@ -38,9 +38,9 @@ func TestScreensAddAService(t *testing.T) {
 	tab.In("[role=listbox]").Click("Nightly report")
 	tab.Click("With a secret")
 	tab.In("form.form").Miss("Public keys")
-	tab.Follow("Add client")
+	tab.Follow("Add app")
 	secret := "ghs_" + strings.Repeat("Zm9v", 11)
-	tab.See("The client was added", "Enter these values in Nightly export.", "client-0123456789abcdefghijklmnop", endpoint)
+	tab.See("The app was added", "Enter these values in Nightly export.", "client-0123456789abcdefghijklmnop", endpoint)
 	if got := tab.Value("Client secret"); got != secret {
 		t.Errorf("the secret is %q", got)
 	}
@@ -80,7 +80,7 @@ func TestScreensEditWithLosses(t *testing.T) {
 	}
 	tab.Follow("Save and end 1 sign-in")
 	tab.At(ui.ClientPath(c.ID))
-	tab.See("The client Team portal was changed.")
+	tab.See("The app Team portal was changed.")
 	if slices.Contains(c.Scopes, core.ScopeCodeRun) || slices.Contains(c.GrantTypes, "refresh_token") {
 		t.Errorf("%+v", c)
 	}
@@ -93,8 +93,8 @@ func TestScreensQuestions(t *testing.T) {
 	fillRequests(t, a)
 	tab := open(t, a)
 	tab.Open(ui.ClientPath(c["Team portal"].ID))
-	tab.Click("Delete client")
-	tab.See("Delete Team portal?", "Its 1 sign-in ends at once.", "Its ID never comes back: a new client gets another one.")
+	tab.Click("Delete app")
+	tab.See("Delete Team portal?", "Its 1 sign-in ends at once.", "Its ID never comes back: a new app gets another one.")
 	tab.Screens("clients-delete")
 	tab.Press(browser.Escape)
 	tab.Miss("Delete Team portal?")
@@ -126,13 +126,13 @@ func TestScreensWithoutScripts(t *testing.T) {
 	tab.In("tbody tr:nth-child(1)").Follow("Review")
 	tab.Expect(400)
 	tab.Fill("Acts as the agent", "helper")
-	tab.Follow("Approve client")
+	tab.Follow("Approve app")
 	tab.See("More than one fits. Choose one of them.")
 	tab.Screens("clients-choose")
 	tab.Fill("Acts as the agent", "Team helper")
 	tab.Click("Team helper")
-	tab.Follow("Approve client")
-	tab.See("The client editor.example.net can connect now.")
+	tab.Follow("Approve app")
+	tab.See("The app editor.example.net can connect now.")
 
 	tab.Open("/new/client/registered")
 	tab.Miss("Public keys")
@@ -140,8 +140,8 @@ func TestScreensWithoutScripts(t *testing.T) {
 	tab.See("Public keys")
 	tab.Open(ui.ClientPath(c["Desk Assistant"].ID) + "/block")
 	tab.See("Block Desk Assistant?")
-	tab.Decide("Block client")
-	tab.See("The client Desk Assistant is blocked.")
+	tab.Decide("Block app")
+	tab.See("The app Desk Assistant is blocked.")
 }
 
 func TestScreensOnAPhone(t *testing.T) {
@@ -171,11 +171,11 @@ func TestScreensSearch(t *testing.T) {
 	}
 	tab := open(t, a)
 	tab.Open("/clients")
-	tab.Fill("Search clients", "portal")
+	tab.Fill("Search apps", "portal")
 	tab.Miss("Desk Assistant")
 	tab.See("Team portal")
 	tab.At("/clients?q=portal")
-	tab.Fill("Search clients", "no such thing")
-	tab.See("No client fits")
+	tab.Fill("Search apps", "no such thing")
+	tab.See("No app fits")
 	tab.Screens("clients-not-found")
 }

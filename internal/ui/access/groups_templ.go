@@ -386,7 +386,7 @@ func groupActions(g *admin.GroupDetail) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if ui.May(ctx, core.AdminAccess) {
-			templ_7745c5c3_Err = ui.ActionLink("Give a role", giveTo(authz.GroupSubject, g.ID.String()), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ActionLink("Assign a role", giveTo(authz.GroupSubject, g.ID.String()), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

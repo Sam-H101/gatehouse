@@ -125,7 +125,7 @@ func tokenList(q admin.Listing, f tokenFilter, page admin.Page[admin.Token], pag
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Empty("No API tokens", "Assistants that sign in with a browser need none. Make a token for a script or a service.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("No API tokens", "Apps that sign in with a browser need none. Make a token for a script or a service.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -661,7 +661,7 @@ func tokenEdit(in tokenForm, lives []ui.Option) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "The roles of the agent are the limit in any case. Choose only what the program needs.", Required: true}, ui.ScopeOptions(core.TokenScopes, in.Scopes)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "The roles of the agent are the limit in any case. Choose only what the app needs.", Required: true}, ui.ScopeOptions(core.TokenScopes, in.Scopes)).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -168,19 +168,19 @@ type purpose struct {
 
 var purposes = []purpose{
 	{
-		keys.OAuthSigning, "Access tokens of assistants", "Signs the short tokens that assistants get after a sign-in in the browser.",
+		keys.OAuthSigning, "Access tokens of apps", "Signs the short tokens that apps get after a sign-in in the browser.",
 		[]string{"A new key takes over in a few minutes. Tokens of the old one work until they end by themselves.", "Nobody has to sign in again."},
-		[]string{"Every access token that was given out stops working now.", "Assistants get a new one by themselves, so most people notice nothing."},
+		[]string{"Every access token that was given out stops working now.", "Apps get a new one by themselves, so most people notice nothing."},
 	},
 	{
-		keys.OAuthHMAC, "Codes and refresh tokens of assistants", "Protects what assistants use to stay connected.",
-		[]string{"A new key takes over in a few minutes. Assistants stay connected."},
-		[]string{"Every assistant that signed in through the browser is disconnected now.", "People have to connect their assistants again. API tokens go on working."},
+		keys.OAuthHMAC, "Codes and refresh tokens of apps", "Protects what apps use to stay connected.",
+		[]string{"A new key takes over in a few minutes. Apps stay connected."},
+		[]string{"Every app that signed in through the browser is disconnected now.", "People have to connect their apps again. API tokens go on working."},
 	},
 	{
 		keys.StateSeal, "Questions to people", "Protects calls that wait for a confirmation or an approval.",
 		[]string{"A new key takes over in a few minutes. Questions that are open stay open."},
-		[]string{"Calls that wait for a decision now cannot go on. The assistants have to ask again."},
+		[]string{"Calls that wait for a decision now cannot go on. The apps have to ask again."},
 	},
 	{
 		keys.AuditSigning, "Audit log", "Signs the audit log, so that a later change can be found.",

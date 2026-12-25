@@ -202,7 +202,7 @@ func (u *UI) sections(r *http.Request, s scene, in string) []section {
 	if len(u.o.Menu) > 0 {
 		may, _ = s.may()
 	}
-	all := append([]Entry{{Area: AreaWork, Text: "Start", Path: StartPath, Icon: "home"}}, u.o.Menu...)
+	all := append([]Entry{{Area: AreaWork, Text: "Home", Path: StartPath, Icon: "home"}}, u.o.Menu...)
 	if in == "" {
 		in = r.URL.Path
 	}

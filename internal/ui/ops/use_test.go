@@ -224,7 +224,7 @@ func TestScreensMakeAToken(t *testing.T) {
 
 	b.Open("/account/tokens")
 	b.Click("Revoke Laptop 2")
-	b.See("Revoke the token Laptop 2?", "Every program that uses it is refused at once.")
+	b.See("Revoke the token Laptop 2?", "Every app that uses it is refused at once.")
 	b.Screens("ops-token-revoke")
 	b.Press(browser.Escape)
 	b.Miss("This cannot be undone")

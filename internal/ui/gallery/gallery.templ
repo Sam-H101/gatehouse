@@ -15,7 +15,7 @@ templ dashboard(c ui.Chart) {
 	}
 	@ui.Figures() {
 		@ui.Figure("Waiting for you", ui.Number(4), ui.ApprovalsPath, "calls")
-		@ui.Figure("Clients to approve", ui.Number(1), ui.ClientRequestsPath, "")
+		@ui.Figure("Apps to approve", ui.Number(1), ui.ClientRequestsPath, "")
 		@ui.Figure("Calls", ui.Number(12408), "", "in 24 hours")
 		@ui.Figure("Denied", ui.Number(311), "", "2.5 %")
 	}
@@ -131,7 +131,7 @@ templ agentPage(a agent) {
 			}
 		}
 	}
-	@ui.Section("Configuration of the client", "Put this into the settings of the assistant.") {
+	@ui.Section("Configuration of the app", "Put this into the settings of the app.") {
 		@ui.JSON("JSON", sample)
 	}
 }

@@ -67,7 +67,7 @@ func TestSignInAndErrorPages(t *testing.T) {
 	for status, kind := range map[int]string{403: "forbidden", 404: "not_found", 409: "conflict", 429: "limited", 503: "unavailable", 500: "internal"} {
 		b.Expect(status)
 		b.Open("/fail/" + kind)
-		b.See("Go to the start page", "Signed in as Alice Example") // inside the frame
+		b.See("Go to the home page", "Signed in as Alice Example") // inside the frame
 		if strings.Contains(b.Text(), "192.0.2.1") {
 			t.Error("the page says what broke inside")
 		}
@@ -635,7 +635,7 @@ func TestMenu(t *testing.T) {
 	a.Allow("audit:read")
 	b.Reload()
 	b.Miss("Agents", "People", "Simulator")
-	b.In("nav").See("Start", "Tools", "Audit log", "My account")
+	b.In("nav").See("Home", "Tools", "Audit log", "My account")
 }
 
 func TestWaiting(t *testing.T) {

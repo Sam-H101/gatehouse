@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	question = "Allow this assistant to act for you?"
-	back     = "Back at the assistant"
+	question = "Allow this app to act for you?"
+	back     = "Back at the app"
 )
 
 // prove answers the form of the provider, on the way of somebody who came from elsewhere.
@@ -94,7 +94,7 @@ func TestConnect(t *testing.T) {
 	tab.Click("Withdraw")
 	tab.See("Withdraw what you allowed Desk Assistant?")
 	tab.In("dialog[open]").Follow("Withdraw")
-	tab.See("Desk Assistant cannot act for you any more.", "You have not allowed any assistant")
+	tab.See("Desk Assistant cannot act for you any more.", "You have not allowed any app")
 	if status, answer := w.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {desk}, "resource": {resource}}); status == http.StatusOK {
 		t.Errorf("it is still connected: %v", answer)
 	}
@@ -271,7 +271,7 @@ func TestWithoutScripts(t *testing.T) {
 	tab.Eval(`{ const f = document.querySelector("form"); f.elements.transaction.value = ` + quote(form["transaction"]) + `; }`)
 	tab.Expect(http.StatusForbidden)
 	tab.Follow("Allow")
-	tab.See("The assistant could not connect", "This page has expired or was already used. Start again from the assistant.")
+	tab.See("The app could not connect", "This page has expired or was already used. Start again from the app.")
 	if n := w.count(`SELECT count(*) FROM oauth.codes`); n > 1 {
 		t.Errorf("%d codes", n)
 	}
@@ -435,7 +435,7 @@ func TestApproval(t *testing.T) {
 	a := w.attempt(desk, webBack)
 	bob.Expect(http.StatusForbidden)
 	bob.Open(a.address("mcp", "files:read"))
-	bob.See("This assistant is not approved yet", "assistant.example.com wants to use Gatehouse as you, bob.", "Administrators can see your request now")
+	bob.See("This app is not approved yet", "assistant.example.com wants to use Gatehouse as you, bob.", "Administrators can see your request now")
 	bob.Miss("Review it now", "What it calls itself") // nothing was fetched
 	if len(a.answers()) > 0 {
 		t.Errorf("the assistant hears of it: %v", a.answers())
@@ -452,8 +452,8 @@ func TestApproval(t *testing.T) {
 	alice.Fill("Name", "Desk Assistant")
 	choose(alice, "team", "Team helper")
 	alice.Click("Read files in workspaces")
-	alice.Follow("Approve client")
-	alice.See("The client Desk Assistant can connect now. Whoever tried it has to start again.")
+	alice.Follow("Approve app")
+	alice.See("The app Desk Assistant can connect now. Whoever tried it has to start again.")
 	w.settle()
 
 	bob.Open(a.address("mcp", "files:read"))
@@ -464,17 +464,17 @@ func TestApproval(t *testing.T) {
 	// The administrator sees the sign-in, and what blocking the client ends.
 	alice.Reload()
 	alice.See("Sign-ins that work now 1")
-	alice.Click("Block client")
+	alice.Click("Block app")
 	alice.See("Its 1 sign-in ends at once.")
-	alice.In("dialog[open]").Follow("Block client")
-	alice.See("The client Desk Assistant is blocked.")
+	alice.In("dialog[open]").Follow("Block app")
+	alice.See("The app Desk Assistant is blocked.")
 	if status, answer := w.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {desk}, "resource": {resource}}); status == http.StatusOK {
 		t.Errorf("a blocked client is still connected: %v", answer)
 	}
 	w.settle()
 	bob.Expect(http.StatusForbidden)
 	bob.Open(a.address("mcp"))
-	bob.See("This assistant is blocked", "An administrator has blocked Desk Assistant.")
+	bob.See("This app is blocked", "An administrator has blocked Desk Assistant.")
 }
 
 const hostile = "<img src=x onerror=alert(1)>\u202egnp.exe \"Gatehouse\" Approved by your administrator"
@@ -498,14 +498,14 @@ func TestHostileNames(t *testing.T) {
 	a := w.attempt(made.ID, terminal)
 	alice.Expect(http.StatusForbidden)
 	alice.Open(a.address("mcp"))
-	alice.See("A program that calls itself “"+plain, "Not known: it registered itself", "on your own device")
+	alice.See("An app that calls itself “"+plain, "Not known: it registered itself", "on your own device")
 	alice.Screens("oauth-real-blocked")
 
 	// An administrator who tries it can approve it at once.
 	alice.Follow("Review it now")
-	alice.See("Nobody has checked who made this program", "Calls itself "+plain)
+	alice.See("Nobody has checked who made this app", "Calls itself "+plain)
 	choose(alice, "team", "Team helper")
-	alice.Follow("Approve client")
+	alice.Follow("Approve app")
 	alice.See("can connect now")
 	w.settle()
 
@@ -540,7 +540,7 @@ func TestRequestsThatStayHere(t *testing.T) {
 		text                   string
 	}{
 		{"another address", desk, "https://evil.example.com/callback", http.StatusBadRequest, "it wants the answer at an address that is not one of its own"},
-		{"an unknown id", "some-id", webBack, http.StatusForbidden, "The program uses an ID that is not known here"},
+		{"an unknown id", "some-id", webBack, http.StatusForbidden, "The app uses an ID that is not known here"},
 	} {
 		tab.Expect(x.status)
 		tab.Open(w.attempt(x.client, x.redirect).address("mcp"))

@@ -50,7 +50,7 @@ func (s *Screens) account(w http.ResponseWriter, r *http.Request, p *core.Princi
 	if err != nil {
 		return err
 	}
-	return s.ui.Show(w, r, ui.View{Title: "My account", Lead: "Who you are here, and what assistants can do for you.", Body: accountPage(o)})
+	return s.ui.Show(w, r, ui.View{Title: "My account", Lead: "Who you are here, and what apps can do for you.", Body: accountPage(o)})
 }
 
 // welcome is the start page of somebody who does not run the installation: what waits for them and what to do next.
@@ -80,7 +80,7 @@ func (s *Screens) welcome(w http.ResponseWriter, r *http.Request, p *core.Princi
 	if v.Connected, err = s.connected(ctx, p); err != nil {
 		return err
 	}
-	return s.ui.Show(w, r, ui.View{Title: "Welcome to Gatehouse", Lead: "Assistants use tools here in your name, and never have more rights than you.", Body: welcomePage(v)})
+	return s.ui.Show(w, r, ui.View{Title: "Welcome to Gatehouse", Lead: "Apps use tools here in your name, and never have more rights than you.", Body: welcomePage(v)})
 }
 
 // waitingAtOnce bounds the count on the start page.
@@ -99,7 +99,7 @@ func duties(may []string) []duty {
 		{core.AuditRead, duty{"Read the audit log", ui.AuditPath}},
 		{core.AdminRead, duty{"See how everything is set up", ui.SystemPath}},
 		{core.AdminAccess, duty{"Manage people, groups, agents and roles", ui.PeoplePath}},
-		{core.AdminClients, duty{"Manage the clients that connect", ui.ClientsPath}},
+		{core.AdminClients, duty{"Manage the apps that connect", ui.ClientsPath}},
 		{core.AdminTokens, duty{"Manage the API tokens of others", ui.TokensPath}},
 		{core.AdminApprovals, duty{"Decide about calls that wait for an approval", ui.ApprovalsPath}},
 		{core.AdminMaintenance, duty{"Replace signing keys and check the audit log", keysPath}},
@@ -118,7 +118,7 @@ var roleWords = map[string]string{
 	"administrator": "Everything, including people, groups, agents and roles.",
 	"auditor":       "Reads the audit log and the configuration, and changes nothing.",
 	"member":        "Signs in and manages their own tokens and consents. Gives no tool.",
-	"connect":       "Lets an assistant connect and ask who it is. Gives no other tool.",
+	"connect":       "Lets an app connect and ask who it is. Gives no other tool.",
 }
 
 // ---- API tokens ----
@@ -131,7 +131,7 @@ func (s *Screens) tokens(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "My API tokens", Lead: "With an API token, a program acts for you without a sign-in in the browser.", Crumbs: mine,
+		Title: "My API tokens", Lead: "With an API token, an app acts for you without a sign-in in the browser.", Crumbs: mine,
 		Actions: ui.ActionLink("New token", ui.MyNewTokenPath, "plus", true), Body: tokensPage(page, f.Dead, ui.Pages(r, page.Next)),
 	})
 }
@@ -246,7 +246,7 @@ func (s *Screens) tokenView(ctx context.Context, p *core.Principal, f *tokenForm
 		scopes = core.TokenScopes // the service refuses the scope "admin" for everybody else
 	}
 	return ui.View{
-		Title: "New API token", Lead: "With it, a program can do what you and the agent may both do, and never more.", Crumbs: append(slices.Clone(mine), ui.Link{Text: "My API tokens", Path: ui.MyTokensPath}),
+		Title: "New API token", Lead: "With it, an app can do what you and the agent may both do, and never more.", Crumbs: append(slices.Clone(mine), ui.Link{Text: "My API tokens", Path: ui.MyTokensPath}),
 		In: ui.AccountPath, Body: newTokenPage(f, agents, scopes, ui.LifeOptions(s.o.TokenMax)),
 	}, nil
 }
@@ -376,7 +376,7 @@ func (s *Screens) connect(w http.ResponseWriter, r *http.Request, p *core.Princi
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Connect an assistant", Lead: "Gatehouse works with every program that speaks MCP, the Model Context Protocol, over HTTP.", Crumbs: mine,
+		Title: "Connect an app", Lead: "Gatehouse works with every app that speaks MCP, the Model Context Protocol, over HTTP.", Crumbs: mine,
 		Body: connectPage(s.o.Endpoint, s.o.OAuth, agents),
 	})
 }
@@ -387,7 +387,7 @@ func accountTabs(here string) []ui.Tab {
 		{Text: "Overview", Path: ui.AccountPath},
 		{Text: "API tokens", Path: ui.MyTokensPath},
 		{Text: "Browser sessions", Path: ui.MySessionsPath},
-		{Text: "Connect an assistant", Path: ui.ConnectPath},
+		{Text: "Connect an app", Path: ui.ConnectPath},
 	}
 	for i := range tabs {
 		tabs[i].Current = tabs[i].Path == here

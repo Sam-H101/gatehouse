@@ -333,7 +333,7 @@ func projectActions(x *admin.Project) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if ui.May(ctx, core.AdminAccess) {
-			templ_7745c5c3_Err = ui.ActionLink("Give a role here", ui.With(ui.NewPath("binding"), url.Values{"project": {x.Slug}}), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ActionLink("Assign a role here", ui.With(ui.NewPath("binding"), url.Values{"project": {x.Slug}}), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -420,7 +420,7 @@ func projectBody(x *admin.Project, bindings admin.Page[admin.Binding]) templ.Com
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(bindings.Items) == 0 {
-				templ_7745c5c3_Err = ui.Empty("Nobody has a role in this project only", "Give a role in this project to a person, a group or an agent.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("Nobody has a role in this project only", "Assign a role in this project to a person, a group or an agent.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

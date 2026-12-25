@@ -103,7 +103,7 @@ func TestEverythingHasWords(t *testing.T) {
 
 func TestBecause(t *testing.T) {
 	for in, want := range map[string]string{
-		"timeout": "It took too long.", "something_new": "something_new", "revoked by the authorization server": "Revoked by the authorization server.", "client changed.": "Client changed.", "hid\u202eden": `hid\u202eden`, "a \u202eb": `A \u202eb.`, "": "",
+		"timeout": "It took too long.", "something_new": "something_new", "revoked by the authorization server": "Revoked by the authorization server.", "app changed.": "App changed.", "hid\u202eden": `hid\u202eden`, "a \u202eb": `A \u202eb.`, "": "",
 	} {
 		if got := ops.Because(in); got != want {
 			t.Errorf("%q: %q", in, got)

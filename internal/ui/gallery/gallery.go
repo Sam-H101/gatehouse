@@ -61,7 +61,7 @@ var Menu = []ui.Entry{
 	{Area: ui.AreaAccess, Text: "Bindings", Path: ui.BindingsPath, Icon: "binding", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "Projects", Path: ui.ProjectsPath, Icon: "project", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "API tokens", Path: ui.TokensPath, Icon: "token", Needs: []core.Action{core.AdminTokens}},
-	{Area: ui.AreaAccess, Text: "Clients", Path: ui.ClientsPath, Icon: "client", Needs: []core.Action{core.AdminClients}},
+	{Area: ui.AreaAccess, Text: "Connected apps", Path: ui.ClientsPath, Icon: "client", Needs: []core.Action{core.AdminClients}},
 	{Area: ui.AreaOversight, Text: "Simulator", Path: ui.SimulatorPath, Icon: "simulator", Needs: []core.Action{core.AdminRead}},
 	{Area: ui.AreaOversight, Text: "Permission matrix", Path: ui.MatrixPath, Icon: "matrix", Needs: []core.Action{core.AdminRead}},
 	{Area: ui.AreaOversight, Text: "Audit log", Path: ui.AuditPath, Icon: "audit", Needs: []core.Action{core.AuditRead}},
@@ -289,7 +289,7 @@ func (a *App) list(w http.ResponseWriter, r *http.Request, _ *core.Principal) er
 		page.Items = append(page.Items, x)
 	}
 	return a.ui.Show(w, r, ui.View{
-		Title: "Agents", Lead: "Assistants and scripts act as one of these.", Actions: ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true),
+		Title: "Agents", Lead: "Connected apps act as one of these.", Actions: ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true),
 		Body: agentList(q, f, page, ui.Pages(r, page.Next)),
 	})
 }

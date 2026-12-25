@@ -31,7 +31,7 @@ func (s *Screens) tokens(w http.ResponseWriter, r *http.Request, p *core.Princip
 	}
 	view := func(page admin.Page[admin.Token], wrong string) ui.View {
 		return ui.View{
-			Title: "API tokens", Lead: "With an API token, a program works without a sign-in. People make those that act for them on their own account page.", Actions: tokensActions(),
+			Title: "API tokens", Lead: "With an API token, an app works without a sign-in. People make those that act for them on their own account page.", Actions: tokensActions(),
 			Body: tokenList(ui.Listing(r), f, page, ui.Pages(r, page.Next), wrong),
 		}
 	}

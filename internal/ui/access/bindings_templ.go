@@ -34,7 +34,7 @@ func bindingsActions() templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if ui.May(ctx, core.AdminAccess) {
-			templ_7745c5c3_Err = ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.ActionLink("Assign a role", ui.NewPath("binding"), "plus", true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -628,7 +628,7 @@ func bindingEdit(in bindingForm) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.DecidingForm(bindingFacts(in), ui.NewPath("binding"), "Give the role", ui.BindingsPath).Render(templ.WithChildren(ctx, templ_7745c5c3_Var27), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.DecidingForm(bindingFacts(in), ui.NewPath("binding"), "Assign the role", ui.BindingsPath).Render(templ.WithChildren(ctx, templ_7745c5c3_Var27), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -651,7 +651,7 @@ func bindingEdit(in bindingForm) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.Form(ui.NewPath("binding"), "Give the role", ui.BindingsPath).Render(templ.WithChildren(ctx, templ_7745c5c3_Var28), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Form(ui.NewPath("binding"), "Assign the role", ui.BindingsPath).Render(templ.WithChildren(ctx, templ_7745c5c3_Var28), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

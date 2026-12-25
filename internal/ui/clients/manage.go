@@ -12,7 +12,7 @@ import (
 	"example.com/gatehouse/internal/ui"
 )
 
-var toClients = ui.Link{Text: "Clients", Path: ui.ClientsPath}
+var toClients = ui.Link{Text: "Connected apps", Path: ui.ClientsPath}
 
 // ---- Lists ----
 
@@ -30,7 +30,7 @@ func (s *Screens) list(w http.ResponseWriter, r *http.Request, p *core.Principal
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Clients", Lead: "Programs that connect to Gatehouse, and the agent that each of them acts as.",
+		Title: "Connected apps", Lead: "The apps that connect to Gatehouse, and the agent that each of them acts as.",
 		Actions: listActions(), Body: s.clientList(tabs, q, page, ui.Pages(r, page.Next)),
 	})
 }
@@ -46,7 +46,7 @@ func (s *Screens) requests(w http.ResponseWriter, r *http.Request, p *core.Princ
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Clients", Lead: "Programs that somebody tried to connect, and that nobody has approved yet.",
+		Title: "Connected apps", Lead: "Apps that somebody tried to connect, and that nobody has approved yet.",
 		Actions: listActions(), Body: s.requestList(tabs, q, page, ui.Pages(r, page.Next)),
 	})
 }
@@ -58,7 +58,7 @@ func (s *Screens) tabs(r *http.Request, p *core.Principal) ([]ui.Tab, error) {
 	}
 	here := r.URL.Path
 	return []ui.Tab{
-		{Text: "All clients", Path: ui.ClientsPath, Current: here == ui.ClientsPath},
+		{Text: "All apps", Path: ui.ClientsPath, Current: here == ui.ClientsPath},
 		{Text: "Waiting for approval", Path: ui.ClientRequestsPath, Current: here == ui.ClientRequestsPath, Count: len(wait.Items), More: wait.Next != ""},
 	}, nil
 }
@@ -101,15 +101,15 @@ type approval struct {
 func (s *Screens) approvalView(r *http.Request, p *core.Principal, id identity, in entry) (ui.View, error) {
 	in.ClientID = id.ID
 	a := approval{identity: id, form: form{
-		entry: in, kind: id.kind(), action: ui.ApproveClientPath(id.ID), submit: "Approve client", cancel: ui.ClientRequestsPath,
+		entry: in, kind: id.kind(), action: ui.ApproveClientPath(id.ID), submit: "Approve app", cancel: ui.ClientRequestsPath,
 	}}
 	var err error
 	if a.request, err = s.request(r.Context(), p, id.ID); err != nil {
 		return ui.View{}, err
 	}
-	title := "Approve a client"
+	title := "Approve an app"
 	if !id.approvable() {
-		title = "This client cannot be approved"
+		title = "This app cannot be approved"
 	}
 	return ui.View{
 		Title: title, Crumbs: []ui.Link{toClients, {Text: "Waiting for approval", Path: ui.ClientRequestsPath}}, In: ui.ClientsPath, Body: approvalPage(a),
@@ -121,7 +121,7 @@ func (s *Screens) wanted(r *http.Request) (identity, error) {
 		ClientID string `form:"client_id,raw"`
 	}
 	if err := ui.DecodeQuery(r, &q); err != nil || q.ClientID == "" {
-		return identity{}, core.Missing("client request")
+		return identity{}, core.Missing("app request")
 	}
 	return identify(q.ClientID), nil
 }
@@ -134,7 +134,7 @@ func (s *Screens) newApproval(w http.ResponseWriter, r *http.Request, p *core.Pr
 	if c, err := s.known(r.Context(), p, id.ID); err != nil {
 		return err
 	} else if c != nil {
-		return s.ui.Done(w, r, ui.ClientPath(c.ID), "Somebody has already decided about this client.")
+		return s.ui.Done(w, r, ui.ClientPath(c.ID), "Somebody has already decided about this app.")
 	}
 	in := entry{Name: id.Host, Scopes: []string{core.ScopeMCP}, Stays: true}
 	if id.Self != nil {
@@ -153,11 +153,11 @@ func (s *Screens) approve(w http.ResponseWriter, r *http.Request, p *core.Princi
 		return err
 	}
 	if !id.approvable() {
-		return core.Errorf(core.Invalid, "this ID cannot be approved: make a new client, and enter its ID in the program")
+		return core.Errorf(core.Invalid, "this ID cannot be approved: add the app, and enter the new ID in its settings")
 	}
 	in, e, err := s.read(r, p, id.kind(), nil)
 	if in.ClientID != id.ID && (err == nil || core.Is(err, core.Invalid)) { // the page has shown the one in the address
-		return core.Errorf(core.Invalid, "the form is about another client than the page; open the page again")
+		return core.Errorf(core.Invalid, "the form is about another app than the page; open the page again")
 	}
 	var c *admin.CreatedClient
 	if err == nil {
@@ -165,7 +165,7 @@ func (s *Screens) approve(w http.ResponseWriter, r *http.Request, p *core.Princi
 	}
 	if core.Is(err, core.Conflict) {
 		if c, unknown := s.known(r.Context(), p, id.ID); unknown == nil && c != nil {
-			return s.ui.Done(w, r, ui.ClientPath(c.ID), "Somebody else has just decided about this client.")
+			return s.ui.Done(w, r, ui.ClientPath(c.ID), "Somebody else has just decided about this app.")
 		}
 	}
 	if err != nil {
@@ -175,14 +175,14 @@ func (s *Screens) approve(w http.ResponseWriter, r *http.Request, p *core.Princi
 		}
 		return s.ui.Retry(w, r, explain(err, "client_id"), v)
 	}
-	return s.ui.Done(w, r, ui.ClientPath(c.ID), "The client "+c.Name+" can connect now. Whoever tried it has to start again.")
+	return s.ui.Done(w, r, ui.ClientPath(c.ID), "The app "+c.Name+" can connect now. Whoever tried it has to start again.")
 }
 
 func dismissal(id identity) ui.Confirmation {
 	return ui.Confirmation{
 		Action: dismissPath, Fields: []ui.Hidden{{Name: "client_id", Value: id.ID}}, Mild: true, Cancel: ui.ClientRequestsPath,
 		Title: "Take " + id.name() + " off the list?", Button: "Dismiss", About: id.name(),
-		Effects: []string{"The program still cannot connect.", "It comes back to this list when somebody tries it again."},
+		Effects: []string{"The app still cannot connect.", "It comes back to this list when somebody tries it again."},
 	}
 }
 
@@ -194,7 +194,7 @@ func (s *Screens) askDismiss(r *http.Request, p *core.Principal) (*question, err
 		return nil, err
 	}
 	if in.ClientID == "" {
-		return nil, core.Missing("client request")
+		return nil, core.Missing("app request")
 	}
 	id := identify(in.ClientID)
 	return &question{
@@ -208,9 +208,9 @@ func (s *Screens) askDismiss(r *http.Request, p *core.Principal) (*question, err
 // ---- New clients ----
 
 func (s *Screens) newView(k kind, in entry) ui.View {
-	f := form{entry: in, kind: k, issuers: s.Issuers, action: newPath(k), submit: "Add client", cancel: ui.ClientsPath}
+	f := form{entry: in, kind: k, issuers: s.Issuers, action: newPath(k), submit: "Add app", cancel: ui.ClientsPath}
 	return ui.View{
-		Title: "Add a client", Lead: "Which of these fits the program?", Crumbs: []ui.Link{toClients}, In: ui.ClientsPath, Body: s.newPage(f),
+		Title: "Add an app", Lead: "Which of these fits the app?", Crumbs: []ui.Link{toClients}, In: ui.ClientsPath, Body: s.newPage(f),
 	}
 }
 
@@ -231,7 +231,7 @@ func (s *Screens) create(k kind) ui.Handler {
 	return func(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 		in, e, err := s.read(r, p, k, nil)
 		if err == nil && k.here() && in.ClientID != "" { // the form has no such field
-			err = ui.Faults{{Text: "Gatehouse makes the ID of this client."}}
+			err = ui.Faults{{Text: "Gatehouse makes the ID of this app."}}
 		}
 		var c *admin.CreatedClient
 		if err == nil {
@@ -241,9 +241,9 @@ func (s *Screens) create(k kind) ui.Handler {
 			return s.ui.Retry(w, r, explain(err), s.newView(k, in))
 		}
 		if c.Secret != "" {
-			return s.showSecret(w, r, c, "The client was added")
+			return s.showSecret(w, r, c, "The app was added")
 		}
-		return s.ui.Done(w, r, ui.ClientPath(c.ID), "The client "+c.Name+" was added.")
+		return s.ui.Done(w, r, ui.ClientPath(c.ID), "The app "+c.Name+" was added.")
 	}
 }
 
@@ -294,7 +294,7 @@ func (s *Screens) edit(w http.ResponseWriter, r *http.Request, p *core.Principal
 	return s.ui.Show(w, r, s.editView(c, entryOf(c), nil))
 }
 
-var changedMeanwhile = ui.Faults{{Text: "Somebody else has changed this client since you opened the form. What you see here is what you entered. Look at the client in another tab, and save again if yours should count."}}
+var changedMeanwhile = ui.Faults{{Text: "Somebody else has changed this app since you opened the form. What you see here is what you entered. Look at the app in another tab, and save again if yours should count."}}
 
 func (s *Screens) update(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	c, err := s.one(r, p)
@@ -319,18 +319,18 @@ func (s *Screens) update(w http.ResponseWriter, r *http.Request, p *core.Princip
 		made, err := s.Clients.NewClientSecret(r.Context(), p, c.ID)
 		if err != nil {
 			why := core.Public(err)
-			return s.ui.Stop(w, r, ui.ClientPath(c.ID), core.Errorf(why.Kind, "the client was changed, but it has no secret yet and cannot connect: %s", why.Message).Because(err))
+			return s.ui.Stop(w, r, ui.ClientPath(c.ID), core.Errorf(why.Kind, "the app was changed, but it has no secret yet and cannot connect: %s", why.Message).Because(err))
 		}
-		return s.showSecret(w, r, made, "The client has a secret now")
+		return s.showSecret(w, r, made, "The app has a secret now")
 	}
-	return s.ui.Done(w, r, ui.ClientPath(after.ID), "The client "+after.Name+" was changed.")
+	return s.ui.Done(w, r, ui.ClientPath(after.ID), "The app "+after.Name+" was changed.")
 }
 
 // ---- Questions about one client ----
 
 func blocking(c *admin.Client) ui.Confirmation {
 	q := ui.Confirmation{
-		Action: ui.ClientPath(c.ID) + "/block", Title: "Block " + c.Name + "?", Button: "Block client", Cancel: ui.ClientPath(c.ID), Mild: true,
+		Action: ui.ClientPath(c.ID) + "/block", Title: "Block " + c.Name + "?", Button: "Block app", Cancel: ui.ClientPath(c.ID), Mild: true,
 		Effects: []string{"Nobody can use it until somebody unblocks it."},
 	}
 	q.Effects = append(ending(c), q.Effects...)
@@ -352,7 +352,7 @@ func ending(c *admin.Client) []string {
 
 func unblocking(c *admin.Client) ui.Confirmation {
 	return ui.Confirmation{
-		Action: ui.ClientPath(c.ID) + "/unblock", Title: "Unblock " + c.Name + "?", Button: "Unblock client", Cancel: ui.ClientPath(c.ID), Mild: true,
+		Action: ui.ClientPath(c.ID) + "/unblock", Title: "Unblock " + c.Name + "?", Button: "Unblock app", Cancel: ui.ClientPath(c.ID), Mild: true,
 		Effects: []string{"People can use it again, as the agent " + c.Agent.Name + "."},
 	}
 }
@@ -360,19 +360,19 @@ func unblocking(c *admin.Client) ui.Confirmation {
 func renewing(c *admin.Client) ui.Confirmation {
 	return ui.Confirmation{
 		Action: ui.ClientPath(c.ID) + "/secret", Title: "Make a new secret for " + c.Name + "?", Button: "Make a new secret", Cancel: ui.ClientPath(c.ID),
-		Effects: append([]string{"The old secret stops working at once. The program cannot connect until somebody has entered the new one."}, ending(c)...),
+		Effects: append([]string{"The old secret stops working at once. The app cannot connect until somebody has entered the new one."}, ending(c)...),
 	}
 }
 
 func deleting(c *admin.Client) ui.Confirmation {
 	q := ui.Confirmation{
-		Action: ui.ClientPath(c.ID) + "/delete", Title: "Delete " + c.Name + "?", Button: "Delete client", Cancel: ui.ClientPath(c.ID), Effects: ending(c),
+		Action: ui.ClientPath(c.ID) + "/delete", Title: "Delete " + c.Name + "?", Button: "Delete app", Cancel: ui.ClientPath(c.ID), Effects: ending(c),
 	}
 	switch k := kindOf(c); {
 	case k == published || k == itself:
 		q.Effects = append(q.Effects, "What people allowed it is forgotten.", "Whoever tries it again finds that it waits for an approval. To keep it out, block it instead.")
 	case k.here():
-		q.Effects = append(q.Effects, "What people allowed it is forgotten.", "Its ID never comes back: a new client gets another one.")
+		q.Effects = append(q.Effects, "What people allowed it is forgotten.", "Its ID never comes back: a new app gets another one.")
 	}
 	q.Effects = append(q.Effects, "The audit log keeps its events.")
 	return q
@@ -403,27 +403,27 @@ func (s *Screens) switched(r *http.Request, p *core.Principal, page string, ask 
 		e := keep(c)
 		e.Approved = on
 		_, err := s.Clients.UpdateClient(ctx, p, c.ID, e)
-		return "The client " + c.Name + message, err
+		return "The app " + c.Name + message, err
 	}
 	return q, nil
 }
 
 func (s *Screens) askBlock(r *http.Request, p *core.Principal) (*question, error) {
-	return s.switched(r, p, "Block a client", blocking, false, " is blocked.")
+	return s.switched(r, p, "Block an app", blocking, false, " is blocked.")
 }
 
 func (s *Screens) askUnblock(r *http.Request, p *core.Principal) (*question, error) {
-	return s.switched(r, p, "Unblock a client", unblocking, true, " can connect again.")
+	return s.switched(r, p, "Unblock an app", unblocking, true, " can connect again.")
 }
 
 func (s *Screens) askDelete(r *http.Request, p *core.Principal) (*question, error) {
-	c, q, err := s.about(r, p, "Delete a client", deleting)
+	c, q, err := s.about(r, p, "Delete an app", deleting)
 	if err != nil {
 		return nil, err
 	}
 	q.then = ui.ClientsPath
 	q.do = func(ctx context.Context) (string, error) {
-		return "The client " + c.Name + " was deleted.", s.Clients.DeleteClient(ctx, p, c.ID)
+		return "The app " + c.Name + " was deleted.", s.Clients.DeleteClient(ctx, p, c.ID)
 	}
 	return q, nil
 }
@@ -434,7 +434,7 @@ func (s *Screens) askSecret(r *http.Request, p *core.Principal) (*question, erro
 		return nil, err
 	}
 	if !hasSecret(c.AuthMethod) || c.Issuer != "" {
-		return nil, core.Errorf(core.Invalid, "this client does not use a secret; edit it to change how it proves who it is")
+		return nil, core.Errorf(core.Invalid, "this app does not use a secret; edit it to change how it proves who it is")
 	}
 	q.answer = func(w http.ResponseWriter, r *http.Request) error {
 		made, err := s.Clients.NewClientSecret(r.Context(), p, c.ID)

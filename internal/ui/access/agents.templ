@@ -62,7 +62,7 @@ templ agentEdit(action, submit, cancel string, in agentForm, fresh bool) {
 		if !fresh {
 			@ui.HiddenField("revision", strconv.Itoa(in.Revision))
 		}
-		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "People see it when an assistant asks them for something.", Value: in.Name, Required: true, Max: 200})
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "People see it when an app asks them for something.", Value: in.Name, Required: true, Max: 200})
 		if fresh {
 			@ui.InputField(ui.Field{
 				Name: "slug", Label: "Short name", Hint: "Small letters, digits and hyphens, such as support-helper. It is in addresses and in the audit log, and it never changes.",
@@ -79,7 +79,7 @@ templ agentEdit(action, submit, cancel string, in agentForm, fresh bool) {
 
 templ agentActions(x agentPage) {
 	if ui.May(ctx, core.AdminAccess) {
-		@ui.ActionLink("Give a role", giveTo(authz.AgentSubject, x.Slug), "plus", true)
+		@ui.ActionLink("Assign a role", giveTo(authz.AgentSubject, x.Slug), "plus", true)
 		@ui.ActionLink("Edit", ui.AgentPath(x.Slug)+"/edit", "edit", false)
 		if x.Active {
 			@ui.ConfirmButton(disableAgent(x.AgentDetail))
@@ -125,15 +125,15 @@ templ agentBody(x agentPage) {
 			<p><a href={ ui.With(ui.SimulatorPath, chosen("agent", x.ID, x.Name)) }>Try what it may do in the simulator</a></p>
 		}
 	}
-	@ui.Section("Clients", "Programs that connect as this agent.") {
+	@ui.Section("Connected apps", "They act as this agent.") {
 		if len(x.Clients) == 0 && x.Headless {
 			<p class="none">None.</p>
 		} else if len(x.Clients) == 0 {
-			<p>None yet. An assistant with a sign-in in the browser is linked to an agent when somebody approves it here.</p>
+			<p>None yet. An app with a sign-in in the browser is linked to an agent when somebody approves it here.</p>
 			<div class="buttons">
-				@ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false)
+				@ui.ActionLink("How to connect an app", ui.ConnectPath, "", false)
 				if ui.May(ctx, core.AdminClients) {
-					@ui.ActionLink("Add client", ui.NewPath("client"), "plus", false)
+					@ui.ActionLink("Add app", ui.NewPath("client"), "plus", false)
 				}
 			</div>
 		} else {
@@ -145,7 +145,7 @@ templ agentBody(x agentPage) {
 			if len(x.Tokens) == 0 {
 				<p class="none">No tokens that work.</p>
 				if !x.Headless && x.Active {
-					<p>For a program that cannot open a browser, people make a token that acts for them.</p>
+					<p>For an app that cannot open a browser, people make a token that acts for them.</p>
 					<p><a class="button quiet" href={ ui.With(ui.MyNewTokenPath, url.Values{"agent": {x.ID.String()}}) }>New token for yourself</a></p>
 				}
 			} else {

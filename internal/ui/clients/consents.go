@@ -34,7 +34,7 @@ func consentName(c *admin.Consent) (name, from string) {
 		name = i.Host
 	}
 	if name == "" {
-		name = "A program without a name"
+		name = "An app without a name"
 	}
 	return ui.Visible(shorten(name, 80)), "Not registered here any more"
 }
@@ -45,7 +45,7 @@ func (s *Screens) myConsents(w http.ResponseWriter, r *http.Request, p *core.Pri
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "My assistants", Lead: "Programs that you have allowed to act for you.", Actions: consentsActions(),
+		Title: "My connected apps", Lead: "Apps that you have allowed to act for you.", Actions: consentsActions(),
 		Body: consentList(allowed{list: list, path: ui.ConsentsPath, own: true, endpoint: s.Endpoint}),
 	})
 }
@@ -75,7 +75,7 @@ func (s *Screens) consentsOf(w http.ResponseWriter, r *http.Request, p *core.Pri
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Assistants of " + name, Lead: "Programs that " + name + " has allowed to act for them.", Crumbs: crumbs, In: ui.PeoplePath,
+		Title: "Connected apps of " + name, Lead: "Apps that " + name + " has allowed to act for them.", Crumbs: crumbs, In: ui.PeoplePath,
 		Body: consentList(allowed{list: list, path: ui.PersonConsentsPath(id), person: name, endpoint: s.Endpoint}),
 	})
 }
@@ -89,7 +89,7 @@ func withdrawal(a allowed, c *admin.Consent) ui.Confirmation {
 	}
 	if !a.own {
 		q.Title = "Withdraw what " + a.person + " allowed " + name + "?"
-		q.Effects = []string{"It is signed out at once and cannot act for " + a.person + " any more.", "They can allow it again. To keep it out for everybody, block the client."}
+		q.Effects = []string{"It is signed out at once and cannot act for " + a.person + " any more.", "They can allow it again. To keep it out for everybody, block the app."}
 	}
 	return q
 }
@@ -116,7 +116,7 @@ func (s *Screens) withdraw(r *http.Request, a allowed, take func(ctx context.Con
 			},
 		}, nil
 	}
-	return nil, core.Missing("assistant in this list")
+	return nil, core.Missing("app in this list")
 }
 
 func (s *Screens) askWithdrawMine(r *http.Request, p *core.Principal) (*question, error) {
@@ -128,7 +128,7 @@ func (s *Screens) askWithdrawMine(r *http.Request, p *core.Principal) (*question
 		return s.Clients.WithdrawMyConsent(ctx, p, clientID, resource)
 	})
 	if err == nil {
-		q.crumbs = []ui.Link{{Text: "My assistants", Path: ui.ConsentsPath}}
+		q.crumbs = []ui.Link{{Text: "My connected apps", Path: ui.ConsentsPath}}
 	}
 	return q, err
 }
@@ -147,7 +147,7 @@ func (s *Screens) askWithdraw(r *http.Request, p *core.Principal) (*question, er
 		return s.Clients.WithdrawConsent(ctx, p, id, clientID, resource)
 	})
 	if err == nil {
-		q.crumbs = append(crumbs, ui.Link{Text: "Assistants", Path: path})
+		q.crumbs = append(crumbs, ui.Link{Text: "Connected apps", Path: path})
 	}
 	return q, err
 }

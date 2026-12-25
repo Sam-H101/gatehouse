@@ -180,7 +180,7 @@ func (s *store) CreateClient(_ context.Context, _ *core.Principal, e admin.Clien
 		c.ClientID = "client-0123456789abcdefghijklmnop"
 	}
 	if slices.ContainsFunc(s.clients, func(o *admin.Client) bool { return o.ClientID == c.ClientID && o.Issuer == c.Issuer }) {
-		return nil, core.Errorf(core.Conflict, "this client exists already")
+		return nil, core.Errorf(core.Conflict, "this client ID is in use already")
 	}
 	if err := s.apply(c, e); err != nil {
 		return nil, err
@@ -265,7 +265,7 @@ func (s *store) DismissClientRequest(_ context.Context, _ *core.Principal, id st
 	}
 	n := len(s.requests)
 	if s.requests = slices.DeleteFunc(s.requests, func(r admin.ClientRequest) bool { return r.ClientID == id }); len(s.requests) == n {
-		return core.Missing("client request")
+		return core.Missing("app request")
 	}
 	return nil
 }

@@ -7,10 +7,10 @@ import (
 
 // kindText explains a tab of the page for a new client. People know what the program shows them, not how it is called.
 var kindText = map[kind]string{
-	published: "The ID is an address that the maker of the program publishes. Most assistants work like this. You seldom have to enter it: when somebody tries the program, it waits for you in the list of clients.",
-	given:     "Gatehouse makes an ID, and you enter it in the settings of the program. This is for programs whose settings have a field for a client ID.",
-	service:   "Gatehouse makes an ID and a secret for a program that works on its own, such as a nightly job. No person has to allow it.",
-	foreign:   "Another authorization server signs the program in. Here you only say what it may do.",
+	published: "The ID is an address that the maker of the app publishes. Most apps work like this. You seldom have to enter it: when somebody tries the app, it waits for you in the list of apps.",
+	given:     "Gatehouse makes an ID, and you enter it in the settings of the app. This is for apps whose settings have a field for a client ID.",
+	service:   "Gatehouse makes an ID and a secret for an app that works on its own, such as a nightly job. No person has to allow it.",
+	foreign:   "Another authorization server signs the app in. Here you only say what it may do.",
 }
 
 func newTabs(now kind, others bool) []ui.Tab {
@@ -37,7 +37,7 @@ func nameHint(k kind) string {
 	if k == service || k == foreign {
 		return "How you find it in lists and in the audit log."
 	}
-	return "People read it when they are asked to allow the client."
+	return "People read it when they are asked to allow the app."
 }
 
 func scopesHint(k kind) string {
@@ -49,7 +49,7 @@ func scopesHint(k kind) string {
 
 func agentHint(f form) string {
 	if f.now != nil && f.kind != foreign {
-		return "It can do at most what this agent may do. With another agent, everybody has to allow the client again."
+		return "It can do at most what this agent may do. With another agent, everybody has to allow the app again."
 	}
 	return "It can do at most what this agent may do. Search by name."
 }

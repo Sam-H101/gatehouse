@@ -202,7 +202,7 @@ func TestRefusals(t *testing.T) {
 func TestPartsThatNotEverybodySees(t *testing.T) {
 	w := small()
 	v := newApp(t, w).visitor(t)
-	v.get(ui.PersonPath(bob)).has("API tokens Made by", "Assistants Programs")
+	v.get(ui.PersonPath(bob)).has("API tokens Made by", "Connected apps Apps")
 	w.failing("read tokens", core.Errorf(core.Forbidden, "no"))
 	w.failing("read consents", core.Errorf(core.MissingScope, "no"))
 	a := v.get(ui.PersonPath(bob))
@@ -221,11 +221,11 @@ func TestButtonsFollowTheRights(t *testing.T) {
 	a := newApp(t, w)
 	v := a.visitor(t)
 	pages := map[string][]string{
-		ui.PeoplePath: nil, ui.PersonPath(bob): {"Give a role", "/disable", "/end-sessions", "Take away"}, ui.GroupsPath: {"New group"},
-		ui.GroupPath(w.groups[1].ID): {"Give a role", "Edit", "Delete group", "Add to the group", "/remove/"}, ui.AgentsPath: {"New agent"},
-		ui.AgentPath("nightly"): {"Give a role", "/edit", "/disable", "Delete agent", "New API token", "Take away", "Revoke"}, ui.ProjectsPath: {"New project"},
-		ui.ProjectPath("web-shop"): {"Give a role here", "/edit", "Delete project"}, ui.RolesPath: {"New role"},
-		ui.RolePath(w.named("file-reader").ID): {"Give it to somebody", "/edit", "Make a copy", "/delete", "Take away"}, ui.BindingsPath: {"Give a role", "Take away"},
+		ui.PeoplePath: nil, ui.PersonPath(bob): {"Assign a role", "/disable", "/end-sessions", "Remove"}, ui.GroupsPath: {"New group"},
+		ui.GroupPath(w.groups[1].ID): {"Assign a role", "Edit", "Delete group", "Add to the group", "/remove/"}, ui.AgentsPath: {"New agent"},
+		ui.AgentPath("nightly"): {"Assign a role", "/edit", "/disable", "Delete agent", "New API token", "Remove", "Revoke"}, ui.ProjectsPath: {"New project"},
+		ui.ProjectPath("web-shop"): {"Assign a role here", "/edit", "Delete project"}, ui.RolesPath: {"New role"},
+		ui.RolePath(w.named("file-reader").ID): {"Give it to somebody", "/edit", "Make a copy", "/delete", "Remove"}, ui.BindingsPath: {"Assign a role", "Remove"},
 		ui.TokensPath: {"New token", "Revoke"},
 	}
 	for path, buttons := range pages {
@@ -540,7 +540,7 @@ func TestLinksCannotLie(t *testing.T) {
 	for _, to := range []string{"https://evil.example/", "//evil.example/", `/\evil.example`, "javascript:alert(1)", ""} {
 		path := ui.With(ui.BindingsPath+"/"+b.ID.String()+"/remove", url.Values{"to": {to}})
 		a := v.get(path)
-		a.has("Take the role file-reader from Release notes?")
+		a.has("Remove the role file-reader from Release notes?")
 		if strings.Contains(a.body, `href="`+to) && to != "" {
 			t.Errorf("%q is in the page", to)
 		}
@@ -580,12 +580,12 @@ func TestWithoutScriptsEverythingIsAskedTwice(t *testing.T) {
 		title string
 		form  []string
 	}{
-		ui.NewPath("binding"):                                         {"Give a role", slices.Concat([]string{"who", "user:" + bob.String(), "who_text", "Bob Example", "who_for", "Bob Example", "where", "everywhere"}, picked("role", w.roles[0].ID, "administrator"))},
+		ui.NewPath("binding"):                                         {"Assign a role", slices.Concat([]string{"who", "user:" + bob.String(), "who_text", "Bob Example", "who_for", "Bob Example", "where", "everywhere"}, picked("role", w.roles[0].ID, "administrator"))},
 		ui.PersonPath(bob) + "/disable":                               {"Disable Bob Example?", nil},
 		ui.PersonPath(carol) + "/enable":                              {"Enable Carol Example again?", nil},
 		ui.PersonPath(bob) + "/end-sessions":                          {"Sign Bob Example out everywhere?", nil},
 		ui.AgentPath(nightly.Slug) + "/disable":                       {"Disable", nil},
-		ui.BindingsPath + "/" + w.bindings[1].ID.String() + "/remove": {"Take the role", nil},
+		ui.BindingsPath + "/" + w.bindings[1].ID.String() + "/remove": {"Remove the role", nil},
 		ui.TokensPath + "/" + w.tokens[0].ID.String() + "/revoke":     {"Revoke", nil},
 	} {
 		w.calls = nil

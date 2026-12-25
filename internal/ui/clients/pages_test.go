@@ -160,6 +160,6 @@ func TestScreensOfTheAuthorizationServer(t *testing.T) {
 	shoot(a.blocked("blocked-refused", bob(oauthas.Blocked{Why: oauthas.Refused, Client: "Desk Assistant", ClientID: published, ClientHost: "assistant.example"})), http.StatusForbidden)
 	shoot(a.blocked("blocked-agent", bob(oauthas.Blocked{Why: oauthas.AgentDisabled, Client: "Desk Assistant", ClientID: published, ClientHost: "assistant.example"})), http.StatusForbidden)
 	shoot(a.show("error", func(p oauthas.Pages, w http.ResponseWriter, r *http.Request) {
-		p.ShowError(w, r, http.StatusForbidden, "This page has expired or was already used. Start again from the assistant.")
+		p.ShowError(w, r, http.StatusForbidden, "This page has expired or was already used. Start again from the app.")
 	}), http.StatusForbidden)
 }

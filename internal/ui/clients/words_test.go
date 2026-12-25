@@ -69,7 +69,7 @@ func TestIdentify(t *testing.T) {
 		"a\u202eb":                               {"", false, `“a\u202eb”`},
 		strings.Repeat("x", 100):                 {"", false, "“" + strings.Repeat("x", 59) + "…”"},
 		selfID(t, "Notes"):                       {"", true, "“Notes”"},
-		selfID(t, ""):                            {"", true, "a program without a name"},
+		selfID(t, ""):                            {"", true, "an app without a name"},
 		selfID(t, "Notes <b>"):                   {"", true, "“Notes <b>”"},
 		"https://a.example/" + "\u0000":          {"", false, `“https://a.example/\u0000”`},
 		"https://a.example/%zz":                  {"", false, "“https://a.example/%zz”"},
@@ -93,7 +93,7 @@ func TestConsentName(t *testing.T) {
 		"gone":                    {admin.Consent{ClientID: "https://a.example/c.json", Client: "https://a.example/c.json"}, "a.example", "Not registered here any more"},
 		"gone, added here":        {admin.Consent{ClientID: "client-a", Client: "client-a"}, "client-a", "Not registered here any more"},
 		"gone, registered itself": {admin.Consent{ClientID: selfID(t, "Notes"), Client: selfID(t, "Notes")}, "Notes", "Not registered here any more"},
-		"gone, without a name":    {admin.Consent{ClientID: selfID(t, ""), Client: selfID(t, "")}, "A program without a name", "Not registered here any more"},
+		"gone, without a name":    {admin.Consent{ClientID: selfID(t, ""), Client: selfID(t, "")}, "An app without a name", "Not registered here any more"},
 		"hostile":                 {admin.Consent{ClientID: "client-a", Client: "a\u202eb"}, `a\u202eb`, ""},
 	} {
 		if got, from := consentName(&x.c); got != x.want || from != x.from {
@@ -113,7 +113,7 @@ func TestExplain(t *testing.T) {
 		want     error
 	}{
 		"faults stay as they are":         {faults, nil, faults},
-		"another kind":                    {core.Errorf(core.Conflict, "this client exists already"), nil, core.Errorf(core.Conflict, "this client exists already")},
+		"another kind":                    {core.Errorf(core.Conflict, "this client ID is in use already"), nil, core.Errorf(core.Conflict, "this client ID is in use already")},
 		"without a field":                 {core.Errorf(core.Invalid, "no"), nil, core.Errorf(core.Invalid, "no")},
 		"nothing":                         {nil, nil, nil},
 		"a sentence about the field":      {invalid("name", "must not be empty"), nil, ui.Faults{{Field: "name", Text: "The name must not be empty."}}},

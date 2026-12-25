@@ -63,7 +63,7 @@ func dashboardPage(d *admin.Dashboard, next *steps) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if ui.May(ctx, core.AdminClients, core.AdminRead) {
-				templ_7745c5c3_Err = ui.Figure("New clients", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Figure("New apps", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -108,13 +108,13 @@ func dashboardPage(d *admin.Dashboard, next *steps) templ.Component {
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = ui.ActionLink("Connect an assistant", ui.ConnectPath, "", true).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.ActionLink("Connect an app", ui.ConnectPath, "", true).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = ui.Empty("No calls in the last 24 hours", "The calls of assistants appear here. If nobody has connected one yet, begin with your own.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Empty("No calls in the last 24 hours", "The calls of apps appear here. If nobody has connected one yet, begin with your own.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -353,7 +353,7 @@ func nextSteps(x *steps) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<p>An assistant acts as an agent, and never has more rights than that agent. Make one for each kind of work.</p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<p>An app acts as an agent, and never has more rights than that agent. Make one for each kind of work.</p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -398,7 +398,7 @@ func nextSteps(x *steps) templ.Component {
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", x.Agent).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = ui.ActionLink("Assign a role", ui.NewPath("binding"), "plus", x.Agent).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -409,7 +409,7 @@ func nextSteps(x *steps) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.GuideStep(x.Roles, "Give a role to the agent and to yourself").Render(templ.WithChildren(ctx, templ_7745c5c3_Var16), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.GuideStep(x.Roles, "Assign a role to the agent and to yourself").Render(templ.WithChildren(ctx, templ_7745c5c3_Var16), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -425,7 +425,7 @@ func nextSteps(x *steps) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p>Give your own assistant the address of Gatehouse, and ask it who you are here.</p>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p>Give your own app the address of Gatehouse, and ask it who you are here.</p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -445,7 +445,7 @@ func nextSteps(x *steps) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.GuideStep(x.Connected, "Connect an assistant").Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.GuideStep(x.Connected, "Connect an app").Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -457,7 +457,7 @@ func nextSteps(x *steps) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("Next steps", "No assistant has made a call in the last 24 hours. This is what it takes.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var13), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("Next steps", "No app has made a call in the last 24 hours. This is what it takes.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var13), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

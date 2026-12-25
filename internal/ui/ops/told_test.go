@@ -32,9 +32,9 @@ func TestTheLogSaysWho(t *testing.T) {
 		return `{"asked":{"approved":` + now + `},"names":{` + client + `},"outcome":{"before":{` + before + `}}}`
 	}
 	cases := []struct{ action, resource, detail, row, title, facts, link string }{
-		{"policy.binding.create", "bindings", names(role, person), "Role given administrator to Bob Example, everywhere", "Role given: administrator to Bob Example, everywhere", "Role administrator Given to Bob Example Where Everywhere", ui.RolePath(id(601))},
-		{"policy.binding.delete", "bindings", names(role, `"kind":"group","subject":`+ref(301, "", "Support"), project), "Role taken away administrator from the group Support, in the project Handbook", "", "Taken from Support In the project Handbook", ui.GroupPath(id(301))},
-		{"policy.binding.create", "bindings", names(role, `"kind":"agent","subject":`+ref(21, "helper", "Helper"), `"until":"2026-06-01T10:00:00Z"`), "Role given administrator to the agent Helper, everywhere", "", "Given to Helper Where Everywhere Until 1 Jun 2026, 10:00:00", ui.AgentPath("helper")},
+		{"policy.binding.create", "bindings", names(role, person), "Role assigned administrator to Bob Example, everywhere", "Role assigned: administrator to Bob Example, everywhere", "Role administrator Given to Bob Example Where Everywhere", ui.RolePath(id(601))},
+		{"policy.binding.delete", "bindings", names(role, `"kind":"group","subject":`+ref(301, "", "Support"), project), "Role removed administrator from the group Support, in the project Handbook", "", "Taken from Support In the project Handbook", ui.GroupPath(id(301))},
+		{"policy.binding.create", "bindings", names(role, `"kind":"agent","subject":`+ref(21, "helper", "Helper"), `"until":"2026-06-01T10:00:00Z"`), "Role assigned administrator to the agent Helper, everywhere", "", "Given to Helper Where Everywhere Until 1 Jun 2026, 10:00:00", ui.AgentPath("helper")},
 		{"iam.membership.create", "groups/" + id(301).String(), names(person, group), "Person put into a group Bob Example into Support", "", "About the person Bob Example Group Support", ui.PersonPath(bob)},
 		{"iam.membership.delete", "groups/" + id(301).String(), names(person, group), "Person taken out of a group Bob Example out of Support", "", "Group Support", ui.GroupPath(id(301))},
 		{"iam.user.disable", "users/" + bob.String(), names(person), "Person disabled Bob Example", "", "About the person Bob Example", ui.PersonPath(bob)},
@@ -44,19 +44,19 @@ func TestTheLogSaysWho(t *testing.T) {
 		{"iam.agent.update", "agents/helper", agent("true", "true"), "Agent changed Helper", "", "", ""},
 		{"iam.token.revoke", "tokens", names(`"token":`+ref(51, "", "Laptop"), person), "API token revoked Laptop of Bob Example", "", "API token Laptop Acted for Bob Example", ui.PersonPath(bob)},
 		{"iam.token.create", "tokens", names(`"token":`+ref(51, "", "Nightly"), `"agent":`+ref(22, "robot", "Robot")), "New API token Nightly of the agent Robot", "", "About the agent Robot", ui.AgentPath("robot")},
-		{"oauth.client.create", "clients", names(client), "New client Desk Assistant", "New client: Desk Assistant", "Client Desk Assistant", ui.ClientPath(id(501))},
-		{"oauth.client.update", "clients", approved(`"approved":true`, "false"), "Client blocked Desk Assistant", "", "", ""},
-		{"oauth.client.update", "clients", approved(`"approved":false`, "true"), "Client approved Desk Assistant", "", "", ""},
-		{"oauth.client.update", "clients", approved(`"scopes":["mcp"]`, "true"), "Client changed Desk Assistant", "", "", ""},
+		{"oauth.client.create", "clients", names(client), "New app Desk Assistant", "New app: Desk Assistant", "App Desk Assistant", ui.ClientPath(id(501))},
+		{"oauth.client.update", "clients", approved(`"approved":true`, "false"), "App blocked Desk Assistant", "", "", ""},
+		{"oauth.client.update", "clients", approved(`"approved":false`, "true"), "App approved Desk Assistant", "", "", ""},
+		{"oauth.client.update", "clients", approved(`"scopes":["mcp"]`, "true"), "App changed Desk Assistant", "", "", ""},
 		{"oauth.consent.withdraw", "clients", names(client, person), "Consent withdrawn Desk Assistant, for Bob Example", "", "", ""},
 		// The authorization server.
-		{"oauth.consent.give", "clients", `{"client_id":"https://app.example.com/client.json","client_name":"Desk Assistant"}`, "Client allowed by a person Desk Assistant", "", "Client Desk Assistant", ""},
-		{"oauth.client.blocked", "clients", `{"client_id":"https://app.example.com/client.json"}`, "Unknown client refused https://app.example.com/client.json", "", "", ""},
-		{"oauth.client_request.dismiss", "clients", `{"asked":{"client_id":"some-id"}}`, "Request of a client dismissed some-id", "", "", ""},
+		{"oauth.consent.give", "clients", `{"client_id":"https://app.example.com/client.json","client_name":"Desk Assistant"}`, "App allowed by a person Desk Assistant", "", "App Desk Assistant", ""},
+		{"oauth.client.blocked", "clients", `{"client_id":"https://app.example.com/client.json"}`, "Unknown app refused https://app.example.com/client.json", "", "", ""},
+		{"oauth.client_request.dismiss", "clients", `{"asked":{"client_id":"some-id"}}`, "Request of an app dismissed some-id", "", "", ""},
 		// What says less, and what is not what it should be.
-		{"policy.binding.create", "bindings", `{"asked":{"role":"x"}}`, "Role given bindings", "Role given", "", ""},
-		{"policy.binding.create", "bindings", `{"names":["x"],"asked":"y","outcome":7,"client_id":[]}`, "Role given bindings", "", "", ""},
-		{"policy.binding.create", "bindings", names(`"role":{"name":"<b>\u202eevil"}`, `"kind":"user","subject":{"name":"Bob"}`), `Role given <b>\u202eevil to Bob, everywhere`, "", "", ""},
+		{"policy.binding.create", "bindings", `{"asked":{"role":"x"}}`, "Role assigned bindings", "Role assigned", "", ""},
+		{"policy.binding.create", "bindings", `{"names":["x"],"asked":"y","outcome":7,"client_id":[]}`, "Role assigned bindings", "", "", ""},
+		{"policy.binding.create", "bindings", names(`"role":{"name":"<b>\u202eevil"}`, `"kind":"user","subject":{"name":"Bob"}`), `Role assigned <b>\u202eevil to Bob, everywhere`, "", "", ""},
 	}
 	_, v := start(t, func(w *world) {
 		w.events = nil

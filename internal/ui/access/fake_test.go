@@ -60,7 +60,7 @@ type world struct {
 
 func newWorld() *world {
 	w := &world{consents: map[uuid.UUID][]admin.Consent{}, events: map[uuid.UUID]*admin.AuditEvent{}, fail: map[string]error{}, next: 1000}
-	w.role("administrator", "Everything, including people, roles and settings.", authz.Grant{Action: "*", Resource: "**"}).BuiltIn = true
+	w.role("administrator", "Everything, including people, roles, apps and keys.", authz.Grant{Action: "*", Resource: "**"}).BuiltIn = true
 	w.role("member", "Signs in and manages their own tokens.", authz.Grant{Action: "account:manage", Resource: "account"}).BuiltIn = true
 	return w
 }

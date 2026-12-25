@@ -40,7 +40,7 @@ templ accountPage(o *own) {
 
 // rights are the roles of somebody and what follows from them.
 templ rights(o *own) {
-	@ui.Section("What your assistants can use", "An assistant acts as an agent, and can use a tool only if the roles of the agent allow that as well.") {
+	@ui.Section("What your apps can use", "An app acts as an agent, and can use a tool only if the roles of the agent allow that as well.") {
 		if len(o.Me.Tools) == 0 {
 			<p>None of your roles gives you a tool. Ask an administrator for the role that you need, and tell them your e-mail address and what you want to do.</p>
 		} else {
@@ -56,7 +56,7 @@ templ rights(o *own) {
 	}
 	@ui.Section("My roles", "") {
 		if len(o.Bindings) == 0 {
-			<p>You have no role yet. An administrator gives roles, to you or to a group that you are in.</p>
+			<p>You have no role yet. An administrator assigns roles, to you or to a group that you are in.</p>
 		} else {
 			@ui.Table("My roles", ui.Columns("Role", "Where", "Given to", "Until")) {
 				for _, b := range o.Bindings {
@@ -118,21 +118,21 @@ templ welcomePage(v welcome) {
 					</p>
 				}
 			}
-			@ui.GuideStep(v.Connected, "Connect your assistant") {
+			@ui.GuideStep(v.Connected, "Connect your app") {
 				<p>
 					if v.OAuth {
-						Give your assistant the address of Gatehouse. It opens this site, and you decide what it may do.
+						Give your app the address of Gatehouse. It opens this site, and you decide what it may do.
 					} else {
-						Make an API token, and give it to your assistant together with the address of Gatehouse.
+						Make an API token, and give it to your app together with the address of Gatehouse.
 					}
 					<a href={ ui.ConnectPath }>See how</a>
 				</p>
 				<p>
-					@ui.Copyable(v.Endpoint, "the address for assistants")
+					@ui.Copyable(v.Endpoint, "the address for apps")
 				</p>
 			}
 			@ui.GuideStep(false, "Ask it to do something") {
-				<p>Begin with the question who you are in Gatehouse. When a call needs your decision, the assistant shows you a link to a page here.</p>
+				<p>Begin with the question who you are in Gatehouse. When a call needs your decision, the app shows you a link to a page here.</p>
 			}
 		}
 	}
@@ -146,7 +146,7 @@ func waitingWords(n int, more bool) string {
 	case more:
 		return "More than " + count(int64(n-1), "call waits", "calls wait") + " for your decision"
 	case n == 1:
-		return "A call of an assistant waits for your decision"
+		return "A call of an app waits for your decision"
 	}
 	return count(int64(n), "call waits", "calls wait") + " for your decision"
 }
@@ -168,9 +168,9 @@ templ tokensPage(page admin.Page[admin.Token], ended bool, pages ui.Paging) {
 					@ui.ActionLink("Create the first token", ui.MyNewTokenPath, "plus", true)
 				}
 			} else {
-				@ui.Empty("No tokens that work", "An assistant that opens a browser for the sign-in does not need one. Make a token for a program that cannot do that.") {
+				@ui.Empty("No tokens that work", "An app that opens a browser for the sign-in does not need one. Make a token for an app that cannot do that.") {
 					@ui.ActionLink("Create a token", ui.MyNewTokenPath, "plus", true)
-					@ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false)
+					@ui.ActionLink("How to connect an app", ui.ConnectPath, "", false)
 				}
 			}
 		} else {
@@ -242,7 +242,7 @@ templ tokenRow(t *admin.Token) {
 			@ui.ActionCell() {
 				@ui.ConfirmButton(ui.Confirmation{
 					Action: ui.MyTokensPath + "/" + t.ID.String() + "/revoke", Title: "Revoke the token " + ui.Visible(t.Name) + "?", Button: "Revoke", About: ui.Visible(t.Name),
-					Effects: []string{"Every program that uses it is refused at once.", "This cannot be undone. You can create a new token at any time."},
+					Effects: []string{"Every app that uses it is refused at once.", "This cannot be undone. You can create a new token at any time."},
 				})
 			}
 		}
@@ -277,9 +277,9 @@ func useless(agents []admin.MyAgent) bool {
 templ uselessNotice() {
 	@ui.Notice(ui.Warn, "A token would be of no use yet") {
 		<p>
-			No assistant can do anything for you at the moment: a tool needs a role of yours and a role of the agent that the assistant acts as.
+			No app can do anything for you at the moment: a tool needs a role of yours and a role of the agent that the app acts as.
 			if ui.May(ctx, core.AdminAccess) {
-				<a href={ ui.NewPath("binding") }>Give the role</a> that is missing.
+				<a href={ ui.NewPath("binding") }>Assign the role</a> that is missing.
 			} else {
 				Ask an administrator which of the two is missing.
 			}
@@ -290,12 +290,12 @@ templ uselessNotice() {
 templ newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives []ui.Option) {
 	if len(agents) == 0 {
 		if ui.May(ctx, core.AdminAccess) {
-			@ui.Empty("There is no agent yet", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Create one first, and give it a role.") {
+			@ui.Empty("There is no agent yet", "An app with a token acts as an agent, and the roles of the agent limit what it can do. Create one first, and give it a role.") {
 				@ui.ActionLink("Create an agent", ui.NewPath("agent"), "plus", true)
 				@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
 			}
 		} else {
-			@ui.Empty("There is no agent to make a token for", "A program with a token acts as an agent, and the roles of the agent limit what it can do. Ask an administrator to create one.") {
+			@ui.Empty("There is no agent to make a token for", "An app with a token acts as an agent, and the roles of the agent limit what it can do. Ask an administrator to create one.") {
 				@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
 			}
 		}
@@ -305,13 +305,13 @@ templ newTokenPage(f *tokenForm, agents []admin.MyAgent, scopes []string, lives 
 		}
 		@ui.Form(ui.MyNewTokenPath, "Create token", ui.MyTokensPath) {
 			@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "So that you recognise it later: where it is used, such as “build server”.", Value: f.Name, Required: true, Max: 100})
-			@ui.SelectField(ui.Field{Name: "agent", Label: "Acts as", Hint: "The agent whose rights the program gets, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents))
+			@ui.SelectField(ui.Field{Name: "agent", Label: "Acts as", Hint: "The agent whose rights the app gets, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents))
 			@ui.ChecksField(ui.Field{Name: "scopes", Label: "It may", Hint: "Choose only what it needs. Your roles can allow less than this.", Required: true}, ui.ScopeOptions(scopes, f.Scopes))
 			@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: f.Life, Required: true}, lives)
 			@ui.Opened() {
 				@ui.TimeField(ui.Field{Name: "expires_at", Label: "It ends on"}, f.Expires)
 			}
-			@ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24. Leave it empty if the program can be anywhere.", Code: true}, f.Networks)
+			@ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24. Leave it empty if the app can be anywhere.", Code: true}, f.Networks)
 		}
 	}
 }
@@ -372,12 +372,12 @@ templ createdPage(t *admin.CreatedToken, list []guide) {
 			@ui.At(t.ExpiresAt, "")
 		}
 	}
-	@ui.Section("Configuration of your program", tokenAdvice) {
+	@ui.Section("Configuration of your app", tokenAdvice) {
 		@programs(list)
 	}
 }
 
-const tokenAdvice = "Put the token into the environment variable " + tokenVariable + ", or into the secret store of the program. It is not part of these texts, so you can share them."
+const tokenAdvice = "Put the token into the environment variable " + tokenVariable + ", or into the secret store of the app. It is not part of these texts, so you can share them."
 
 // programs are the texts for one kind of connection. They stand where that kind is explained, because the other kind needs others.
 templ programs(list []guide) {
@@ -394,40 +394,40 @@ templ programs(list []guide) {
 templ connectPage(endpoint string, oauth bool, agents []admin.MyAgent) {
 	@ui.Tabs("My account", accountTabs(ui.ConnectPath))
 	@ui.Facts() {
-		@ui.Fact("Address of Gatehouse for assistants") {
-			@ui.Copyable(endpoint, "the address for assistants")
+		@ui.Fact("Address of Gatehouse for apps") {
+			@ui.Copyable(endpoint, "the address for apps")
 		}
 		@ui.Fact("Kind of connection") {
 			Streamable HTTP
 		}
 	}
 	if oauth {
-		@ui.Section("With a sign-in in the browser", "The better way for an assistant on your own computer or phone.") {
+		@ui.Section("With a sign-in in the browser", "The better way for an app on your own computer or phone.") {
 			@ui.Guide() {
-				@ui.GuideStep(false, "Add the address to your assistant") {
-					<p>It needs nothing but the address above. Look for “MCP server”, “connector” or “integration” in its settings, or open your program here:</p>
+				@ui.GuideStep(false, "Add the address to your app") {
+					<p>It needs nothing but the address above. Look for “MCP server”, “connector” or “integration” in its settings, or open your app here:</p>
 					@programs(signInGuides(endpoint))
 				}
 				@ui.GuideStep(false, "Decide what it may do") {
-					<p>The assistant opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href={ ui.ConsentsPath }>My assistants</a>.</p>
+					<p>The app opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href={ ui.ConsentsPath }>My connected apps</a>.</p>
 				}
-				@ui.GuideStep(false, "If the page says that the program is not known") {
-					<p>An administrator has to approve each kind of program once. They already see that you tried, so tell them that you want to use it.</p>
+				@ui.GuideStep(false, "If the page says that the app is not known") {
+					<p>An administrator has to approve each kind of app once. They already see that you tried, so tell them that you want to use it.</p>
 				}
-				@ui.GuideStep(false, "If the program asks for a client ID") {
+				@ui.GuideStep(false, "If the app asks for a client ID") {
 					<p>
 						if ui.May(ctx, core.AdminClients) {
-							Most programs do not. For one that does, make the ID under <a href={ ui.ClientsPath }>Clients</a>: choose “Add client”, then “Needs an ID”.
+							Most apps do not. For one that does, make the ID under <a href={ ui.ClientsPath }>Connected apps</a>: choose “Add app”, then “Needs an ID”.
 						} else {
-							Most programs do not. For one that does, ask an administrator: they add it under “Clients” as a program that “Needs an ID”, and send you the ID to enter.
+							Most apps do not. For one that does, ask an administrator: they add it under “Connected apps” as an app that “Needs an ID”, and send you the ID to enter.
 						}
-						If the program shows a redirect address, it belongs into that form.
+						If the app shows a redirect address, it belongs into that form.
 					</p>
 				}
 			}
 		}
 	}
-	@ui.Section("With an API token", "For programs that cannot open a browser, such as a script or a build server.") {
+	@ui.Section("With an API token", "For apps that cannot open a browser, such as a script or a build server.") {
 		if useless(agents) {
 			@uselessNotice()
 		}
@@ -439,7 +439,7 @@ templ connectPage(endpoint string, oauth bool, agents []admin.MyAgent) {
 		@programs(guides(endpoint))
 	}
 	@ui.Section("Check that it works", "") {
-		<p>Ask the assistant who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href={ ui.AccountPath }>what your assistants can use</a>.</p>
+		<p>Ask your app who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href={ ui.AccountPath }>what your apps can use</a>.</p>
 	}
 }
 
@@ -449,7 +449,7 @@ templ sessionsPage(list []admin.Session) {
 		<div class="buttons">
 			@ui.ConfirmButton(ui.Confirmation{
 				Action: ui.MySessionsPath + "/others/end", Title: "Sign out everywhere else?", Button: "Sign out everywhere else", Mild: true,
-				Effects: []string{"You stay signed in in this browser.", "Assistants and API tokens go on working. Revoke those on their own pages."},
+				Effects: []string{"You stay signed in in this browser.", "Apps and API tokens go on working. Revoke those on their own pages."},
 			})
 		</div>
 	}

@@ -9,7 +9,7 @@ import (
 
 templ bindingsActions() {
 	if ui.May(ctx, core.AdminAccess) {
-		@ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", true)
+		@ui.ActionLink("Assign a role", ui.NewPath("binding"), "plus", true)
 	}
 }
 
@@ -133,11 +133,11 @@ templ ends(b admin.Binding) {
 // bindingEdit is the form for giving a role. A link can fill it in, and then one click is enough.
 templ bindingEdit(in bindingForm) {
 	if in.Who.ID != "" && in.Role.ID != "" {
-		@ui.DecidingForm(bindingFacts(in), ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
+		@ui.DecidingForm(bindingFacts(in), ui.NewPath("binding"), "Assign the role", ui.BindingsPath) {
 			@bindingFields(in)
 		}
 	} else {
-		@ui.Form(ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
+		@ui.Form(ui.NewPath("binding"), "Assign the role", ui.BindingsPath) {
 			@bindingFields(in)
 		}
 	}

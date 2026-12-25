@@ -27,12 +27,12 @@ templ clientActions(c *admin.Client) {
 templ (s *Screens) clientPage(c *admin.Client) {
 	{{ k := kindOf(c) }}
 	if !c.Approved {
-		@ui.Notice(ui.Bad, "This client is blocked") {
+		@ui.Notice(ui.Bad, "This app is blocked") {
 			<p>Nobody can use it. People who try are told that an administrator has blocked it.</p>
 		}
 	}
 	if c.Issuer != "" && !slices.Contains(s.Issuers, c.Issuer) {
-		@ui.Notice(ui.Warn, "This client cannot connect") {
+		@ui.Notice(ui.Warn, "This app cannot connect") {
 			<p>The configuration does not name <code>{ c.Issuer }</code> under <code>auth.external</code> any more.</p>
 		}
 	}
@@ -40,13 +40,13 @@ templ (s *Screens) clientPage(c *admin.Client) {
 		@s.switchedOff()
 	}
 	if s.idle(c.Agent.ID) {
-		@ui.Notice(ui.Warn, "This client can do nothing at the moment") {
-			<p>It acts as the agent <a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ ui.Visible(c.Agent.Name) }</bdi></a>, and no role gives this agent a tool. People can connect the client, and then it finds no tools. Give the agent a role.</p>
+		@ui.Notice(ui.Warn, "This app can do nothing at the moment") {
+			<p>It acts as the agent <a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ ui.Visible(c.Agent.Name) }</bdi></a>, and no role gives this agent a tool. People can connect the app, and then it finds no tools. Give the agent a role.</p>
 		}
 	}
 	if hasSecret(c.AuthMethod) && c.Issuer == "" && !c.HasSecret {
-		@ui.Notice(ui.Warn, "This client has no secret yet") {
-			<p>It proves who it is with a secret, and until somebody makes one here and enters it in the program, it cannot connect.</p>
+		@ui.Notice(ui.Warn, "This app has no secret yet") {
+			<p>It proves who it is with a secret, and until somebody makes one here and enters it in the app, it cannot connect.</p>
 		}
 	}
 	@ui.Facts() {
@@ -83,11 +83,11 @@ templ (s *Screens) clientPage(c *admin.Client) {
 				case published:
 					@ui.Fact("Described at") {
 						<strong><bdi>{ host(c.ClientID) }</bdi></strong>
-						<p class="note">Whoever controls this address decides what the client is.</p>
+						<p class="note">Whoever controls this address decides what the app is.</p>
 					}
 				case itself:
 					@ui.Fact("Registration") {
-						The program registered itself, and an administrator approved it.
+						The app registered itself, and an administrator approved it.
 					}
 				case foreign:
 					@ui.Fact("Signs in at") {
@@ -181,7 +181,7 @@ templ (s *Screens) newPage(f form) {
 	if f.kind != foreign {
 		@s.switchedOff()
 	}
-	@ui.Tabs("Kind of client", newTabs(f.kind, len(s.Issuers) > 0))
+	@ui.Tabs("Kind of app", newTabs(f.kind, len(s.Issuers) > 0))
 	<p>{ kindText[f.kind] }</p>
 	@fields(f)
 }
@@ -195,7 +195,7 @@ templ editPage(f form) {
 						<li>{ x }</li>
 					}
 				</ul>
-				<p>Whoever uses the client has to sign in again. Nothing has been changed yet.</p>
+				<p>Whoever uses the app has to sign in again. Nothing has been changed yet.</p>
 			}
 		</div>
 	}
@@ -226,11 +226,11 @@ templ fields(f form) {
 			} else {
 				@ui.HiddenField("issuer", f.Issuer)
 			}
-			@ui.InputField(ui.Field{Name: "client_id", Label: "Client ID", Hint: "The ID that the client has there.", Value: f.ClientID, Required: true, Max: 2048, Code: true})
+			@ui.InputField(ui.Field{Name: "client_id", Label: "Client ID", Hint: "The ID that the app has there.", Value: f.ClientID, Required: true, Max: 2048, Code: true})
 		} else if f.kind == published && f.cancel == ui.ClientsPath {
 			@ui.InputField(ui.Field{
 				Name: "client_id", Label: "Client ID", Value: f.ClientID, Required: true, Max: 2048, Code: true, Type: "url",
-				Hint: "An address that begins with https://. The maker of the program publishes it.",
+				Hint: "An address that begins with https://. The maker of the app publishes it.",
 			})
 		} else if !f.kind.here() {
 			@ui.HiddenField("client_id", f.ClientID)
@@ -248,7 +248,7 @@ templ fields(f form) {
 			@ui.CheckboxField(ui.Field{Name: "stays", Label: "It may stay connected", Hint: "Otherwise it asks people again each time its access ends."}, f.Stays)
 		}
 		if f.kind.here() {
-			@ui.Group("How it connects", "The instructions of the program say what it needs.") {
+			@ui.Group("How it connects", "The instructions of the app say what it needs.") {
 				if f.kind == given {
 					@ui.ManyField(ui.Field{
 						Name: "addresses", Label: "Redirect addresses", Required: true, Code: true, Hint: "Where a person goes after they have allowed it, such as https://app.example.com/callback.",
@@ -266,14 +266,14 @@ templ fields(f form) {
 
 templ approvalPage(a approval) {
 	if !a.approvable() {
-		<p>Programs like this one use an ID that is made here. Add the program as a client, and enter the new ID in its settings.</p>
+		<p>Apps like this one use an ID that is made here. Add the app, and enter the new ID in its settings.</p>
 	} else if a.Self != nil {
-		@ui.Notice(ui.Warn, "Nobody has checked who made this program") {
+		@ui.Notice(ui.Warn, "Nobody has checked who made this app") {
 			<p>It registered itself, and it can call itself anything. Ask the person who tried it where it comes from.</p>
 		}
 	} else {
 		@ui.Notice(ui.Plain, "Make sure that you know "+a.Host) {
-			<p>Whoever controls this address decides what the client is.</p>
+			<p>Whoever controls this address decides what the app is.</p>
 		}
 	}
 	@ui.Facts() {
@@ -315,7 +315,7 @@ templ approvalPage(a approval) {
 	} else {
 		<div class="buttons">
 			if ui.May(ctx, core.AdminClients) {
-				@ui.ActionLink("Add client", newPath(given), "plus", true)
+				@ui.ActionLink("Add app", newPath(given), "plus", true)
 				if a.request != nil {
 					@ui.ConfirmButton(dismissal(a.identity))
 				}

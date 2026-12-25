@@ -60,7 +60,7 @@ func queueList(p *core.Principal, v *callQueue) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(v.Items) > 0 {
-				columns, list := ui.Columns("Tool", "State", "Assistant", "Works for", "Asked", "Decide until"), toDecide
+				columns, list := ui.Columns("Tool", "State", "App", "Works for", "Asked", "Decide until"), toDecide
 				if v.All {
 					columns, list = columns[:5], everyCall
 				}
@@ -103,7 +103,7 @@ func queueList(p *core.Principal, v *callQueue) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = ui.Empty("Nothing waits for you", "When an assistant needs your decision, it shows you a link, and the call is listed here until then.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("Nothing waits for you", "When an app needs your decision, it shows you a link, and the call is listed here until then.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -167,7 +167,7 @@ func queueList(p *core.Principal, v *callQueue) templ.Component {
 						}
 						return nil
 					})
-					templ_7745c5c3_Err = ui.Table("Your calls that wait for somebody else", ui.Columns("Tool", "Assistant", "Asked", "Possible until")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.Table("Your calls that wait for somebody else", ui.Columns("Tool", "App", "Asked", "Possible until")).Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -396,7 +396,7 @@ func callRow(p *core.Principal, x *admin.Waiting, list int) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Cell("Assistant").Render(templ.WithChildren(ctx, templ_7745c5c3_Var13), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Cell("App").Render(templ.WithChildren(ctx, templ_7745c5c3_Var13), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -588,7 +588,7 @@ func callPage(c *call, comment string) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Fact("Assistant").Render(templ.WithChildren(ctx, templ_7745c5c3_Var24), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Fact("App").Render(templ.WithChildren(ctx, templ_7745c5c3_Var24), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1130,7 +1130,7 @@ func callPage(c *call, comment string) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "If you deny the call, the assistant is told what you write here. It is kept with the decision.", Value: comment, Rows: 2, Max: 2000}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "If you deny the call, the app is told what you write here. It is kept with the decision.", Value: comment, Rows: 2, Max: 2000}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

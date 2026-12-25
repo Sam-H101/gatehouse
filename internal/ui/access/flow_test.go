@@ -83,7 +83,7 @@ func TestMakeARole(t *testing.T) {
 	tab.Click("Only in one project")
 	tab.Fill("Project", "web")
 	tab.In("[role=listbox]").Click("Web shop")
-	tab.Follow("Give the role")
+	tab.Follow("Assign the role")
 	tab.See("Engineering now has the role docs-writer in the project Web shop.")
 }
 
@@ -309,9 +309,9 @@ func TestNoRoleByAClickThatWasMeantForAnotherPage(t *testing.T) {
 	before := len(w.bindings)
 	tab := open(t, newApp(t, w))
 	path := ui.NewPath("binding") + "?role=" + w.named("administrator").ID.String() + "&who=user:" + bob.String()
-	tab.Lure(path, "Give the role")
+	tab.Lure(path, "Assign the role")
 	tab.See("Another website has sent you here", "Bob Example", "administrator", "Everywhere")
-	tab.Miss("Give the role")
+	tab.Miss("Assign the role")
 	tab.Screens("access-binding-from-elsewhere")
 	tab.Walk()
 	tab.Lure(ui.PersonPath(bob)+"/end-sessions", "Sign out everywhere")
@@ -320,7 +320,7 @@ func TestNoRoleByAClickThatWasMeantForAnotherPage(t *testing.T) {
 		t.Fatalf("a click that was meant for another page has changed something: %q", c)
 	}
 	tab.Open(path)
-	tab.Follow("Give the role")
+	tab.Follow("Assign the role")
 	tab.See("Bob Example now has the role administrator.")
 }
 

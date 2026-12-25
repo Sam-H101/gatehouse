@@ -76,7 +76,7 @@ var Menu = []ui.Entry{
 	{Area: ui.AreaAccess, Text: "Groups", Path: ui.GroupsPath, Icon: "group", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "Agents", Path: ui.AgentsPath, Icon: "agent", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "Roles", Path: ui.RolesPath, Icon: "role", Needs: ui.SeeAccess},
-	{Area: ui.AreaAccess, Text: "Who has which role", Path: ui.BindingsPath, Icon: "binding", Needs: ui.SeeAccess},
+	{Area: ui.AreaAccess, Text: "Role assignments", Path: ui.BindingsPath, Icon: "binding", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "Projects", Path: ui.ProjectsPath, Icon: "project", Needs: ui.SeeAccess},
 	{Area: ui.AreaAccess, Text: "API tokens", Path: ui.TokensPath, Icon: "token", Needs: []core.Action{core.AdminTokens, core.AdminRead}},
 	{Area: ui.AreaOversight, Text: "Simulator", Path: ui.SimulatorPath, Icon: "simulator", Needs: []core.Action{core.AdminRead}},
