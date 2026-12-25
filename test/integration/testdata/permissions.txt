@@ -1,0 +1,20 @@
+caller                           whoami                           ledger_look                      ledger_add x                     ledger_add note/x
+nothing                          unknown                          unknown                          unknown                          unknown
+member                           unknown                          unknown                          unknown                          unknown
+auditor                          unknown                          unknown                          unknown                          unknown
+connect                          allowed, shown                   unknown                          unknown                          unknown
+administrator                    allowed, shown                   allowed, shown                   allowed, shown                   allowed, shown
+administrator-elsewhere          unknown                          unknown                          unknown                          unknown
+administrator-files-only         scope missing                    scope missing                    scope missing                    scope missing
+writer                           unknown                          allowed, shown                   allowed, shown                   allowed, shown
+writer-of-notes                  unknown                          not with these arguments, shown  not with these arguments, shown  allowed, shown
+careful                          allowed, shown                   allowed, shown                   unknown                          unknown
+careful-and-administrator        allowed, shown                   allowed, shown                   unknown                          unknown
+asking                           unknown                          asks, shown                      asks, shown                      asks, shown
+far-away                         not with these arguments, shown  not with these arguments, shown  not with these arguments, shown  not with these arguments, shown
+broken-and-connect               unknown                          unknown                          unknown                          unknown
+nothing-for-alice                unknown                          unknown                          unknown                          unknown
+connect-for-alice                allowed, shown                   unknown                          unknown                          unknown
+administrator-for-alice          allowed, shown                   allowed, shown                   allowed, shown                   allowed, shown
+administrator-for-bob            unknown                          unknown                          unknown                          unknown
+administrator-for-gone           no sign-in                       no sign-in                       no sign-in                       no sign-in

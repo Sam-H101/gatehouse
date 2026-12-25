@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const lockID = 0x6761746568 // any constant; it names "the migrations of this program"
@@ -104,4 +105,39 @@ func Up(ctx context.Context, conn *pgx.Conn, fsys fs.FS, owner string) (applied 
 		applied++
 	}
 	return applied, nil
+}
+
+// ErrBehind says that a database does not have every migration of this binary.
+var ErrBehind = errors.New("the database has an older schema than this version needs")
+
+// Check compares the applied migrations with the files and changes nothing. A database that is newer than this binary is fine, as
+// for Up. The error contains ErrBehind when migrations are missing.
+func Check(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, fsys fs.FS,
+) error {
+	files, err := load(fsys)
+	if err != nil {
+		return err
+	}
+	rows, _ := db.Query(ctx, "SELECT version, sha256 FROM migrations.applied")
+	done := map[int]string{}
+	var v int
+	var sum string
+	if _, err := pgx.ForEachRow(rows, []any{&v, &sum}, func() error { done[v] = sum; return nil }); err != nil {
+		// Neither the table nor the right to read it is there before the first migrations have run.
+		if e, ok := errors.AsType[*pgconn.PgError](err); ok && (e.Code == "42P01" || e.Code == "3F000" || e.Code == "42501") {
+			return fmt.Errorf("%w: %s", ErrBehind, e.Message)
+		}
+		return err
+	}
+	for _, f := range files {
+		switch s, ok := done[f.version]; {
+		case !ok:
+			return fmt.Errorf("%w: %s is missing", ErrBehind, f.name)
+		case s != f.sum:
+			return fmt.Errorf("migration %s was changed after it was applied", f.name)
+		}
+	}
+	return nil
 }

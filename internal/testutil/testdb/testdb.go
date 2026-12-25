@@ -3,14 +3,13 @@ package testdb
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
-
-	"crypto/rand"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +26,7 @@ type DB struct {
 var (
 	once     sync.Once
 	template string
+	owner    *pgx.Conn // stays open until the process ends, which is how others see that it lives; the variable keeps it from the collector
 	setupErr error
 )
 
@@ -46,7 +46,7 @@ func New(t testing.TB) *DB {
 	if setupErr != nil {
 		t.Fatalf("test database template: %v", setupErr)
 	}
-	name := "t_" + strings.ToLower(rand.Text())
+	name := template + "_" + strings.ToLower(rand.Text())
 	run(t, admin, fmt.Sprintf(`CREATE DATABASE %q TEMPLATE %q`, name, template))
 	grant(t, admin, name)
 	db := &DB{
@@ -67,14 +67,20 @@ func New(t testing.TB) *DB {
 
 // makeTemplate migrates one database per test process. The tests copy it, which takes a few milliseconds.
 func makeTemplate(ctx context.Context, admin string) (string, error) {
-	conn, err := pgx.Connect(ctx, admin)
+	cfg, err := pgx.ParseConfig(admin)
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close(ctx)
-	name := "tpl_" + strings.ToLower(rand.Text())
+	name := "test_" + strings.ToLower(rand.Text())
+	cfg.RuntimeParams["application_name"] = name
+	if owner, err = pgx.ConnectConfig(ctx, cfg); err != nil {
+		return "", err
+	}
+	if err := sweep(ctx, owner); err != nil {
+		return "", err
+	}
 	for _, q := range append([]string{fmt.Sprintf(`CREATE DATABASE %q`, name)}, grants(name)...) {
-		if _, err := conn.Exec(ctx, q); err != nil {
+		if _, err := owner.Exec(ctx, q); err != nil {
 			return "", err
 		}
 	}
@@ -82,6 +88,31 @@ func makeTemplate(ctx context.Context, admin string) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// sweep drops what processes that have ended left behind: always their template, because nothing runs after the last test, and
+// more if they were killed. A server that collects some hundred databases runs out of shared memory, and then any test can fail.
+func sweep(ctx context.Context, conn *pgx.Conn) error {
+	var first bool // one process at a time is enough, and the others need not wait for it
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtext('testdb sweep'))`).Scan(&first); err != nil || !first {
+		return err
+	}
+	rows, err := conn.Query(ctx, `SELECT d.datname FROM pg_database d WHERE d.datname ~ '^test_[a-z0-9]{26}(_|$)'
+		AND NOT EXISTS (SELECT FROM pg_stat_activity a WHERE a.application_name = left(d.datname, 31))`)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, err := conn.Exec(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS %q WITH (FORCE)`, name)); err != nil {
+			return err
+		}
+	}
+	_, err = conn.Exec(ctx, `SELECT pg_advisory_unlock(hashtext('testdb sweep'))`)
+	return err
 }
 
 func grants(name string) []string {

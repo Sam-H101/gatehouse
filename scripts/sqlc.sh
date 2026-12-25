@@ -38,4 +38,8 @@ trap 'rm -f "$config"' EXIT
 Y
   done
 } >"$config"
-GO_IMAGE=gatehouse-tools:local scripts/go.sh sqlc generate -f "$config"
+if command -v sqlc >/dev/null; then # already inside the tools image
+  sqlc generate -f "$config"
+else
+  GO_IMAGE=gatehouse-tools:local bash scripts/go.sh sqlc generate -f "$config"
+fi

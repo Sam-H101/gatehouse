@@ -13,4 +13,5 @@ linters:
     rules:
       - {path: '(_test\.go|^internal/testutil/|^test/)', linters: [bodyclose, errcheck, forbidigo, gosec, noctx, contextcheck]}
       - {path: '^cmd/', linters: [forbidigo]}
+      - {path: '^internal/ui/', linters: [contextcheck]} # a templ component gets its context when it is rendered
 formatters: {enable: [gofumpt, goimports], settings: {goimports: {local-prefixes: [example.com/gatehouse]}}}

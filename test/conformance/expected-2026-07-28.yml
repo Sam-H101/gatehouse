@@ -1,0 +1,9 @@
+# Scenarios that Gatehouse fails on purpose. Everything else has to pass, and an entry that starts to pass is an error too.
+#
+# Not listed, because the suite itself does not count them for this revision:
+#   tasks-*                               An extension that Gatehouse does not offer.
+#   http-custom-header-server-validation  It needs a tool that asks clients to repeat an argument in a header. Gatehouse
+#                                         removes such annotations: headers end up in the logs of proxies.
+server:
+  # An optional feature. Gatehouse does not declare it and answers "method not found".
+  - completion-complete

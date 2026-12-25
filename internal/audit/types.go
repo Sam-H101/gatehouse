@@ -2,6 +2,7 @@
 //
 // Every process start opens its own hash chains, so replicas never wait for each other. Events are numbered in memory by one
 // goroutine per chain and stored in batches. One replica at a time signs the heads of all chains every few seconds.
+// A chain never crosses midnight UTC, so that each day can be verified, exported and dropped alone.
 package audit
 
 import (
@@ -34,7 +35,11 @@ type Event struct {
 	BytesIn       int
 	BytesOut      int
 	Duration      time.Duration
-	Detail        json.RawMessage // arguments as the tool's AuditArgs says, the OAuth grant, the tool version
+	Detail        json.RawMessage // arguments as the tool's AuditArgs says, the OAuth grant, the tool version; 64 KiB at most, more is left out
+
+	// Concludes marks the end of something whose Started event the log has accepted, or may have accepted (ErrUnconfirmed). The log also
+	// takes it while it refuses new events: otherwise a start would stay without an end, as if the replica had died. It is not stored.
+	Concludes bool `json:"-"`
 }
 
 type Decision string
@@ -55,10 +60,11 @@ const (
 
 // Recorder stores events.
 type Recorder interface {
-	// Log queues an event. It fails when the buffer is full, and then the call must fail as well: events are never dropped
-	// silently.
+	// Log queues an event. It fails when the buffer is full or the database has not confirmed events for a while, and then the call must
+	// fail as well: events are never dropped silently.
 	Log(ctx context.Context, e Event) error
-	// LogSync returns after the event was committed. For calls that change something, before they run.
+	// LogSync returns after the event was committed. For calls that change something, before they run. After ErrUnconfirmed the event may
+	// still be stored, so the call that does not run now needs an end in the log as well.
 	LogSync(ctx context.Context, e Event) error
 }
 

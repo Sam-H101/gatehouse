@@ -1,0 +1,31 @@
+# Settings of the gateway in the local stack. What is not named here keeps its default: see internal/config/config.go.
+# Settings that depend on the published port are in compose.yaml.
+roles: [gateway]
+http:
+  tls_cert: /certs/server/tls.crt
+  tls_key: /certs/server/tls.key
+database:
+  url: file:/run/secrets/database-url
+valkey:
+  addresses: [valkey:6379]
+  username: gatehouse
+  password: file:/run/secrets/valkey-password
+secrets:
+  master_keys: file:/run/secrets/master-keys
+auth:
+  issuers:
+    - name: Example sign-in
+      issuer: http://idp.localhost:5556
+      client_id: gatehouse
+      client_secret: file:/run/secrets/oidc-client-secret
+      # The provider has an address from Docker's pools, and those differ from host to host.
+      allow_networks: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] # neutral:allow private ranges that Docker picks from
+  # Everybody in this group is an administrator. In the local stack that is Alice.
+  administrators: ["http://idp.localhost:5556 group:gatehouse-admins"]
+internal:
+  cert_dir: /certs/gateway
+  executor_addr: executor:7443
+  datanode_addr: datanode:7443
+telemetry: # traces are sent only when GATEHOUSE_OTLP is set, see compose.yaml
+  otlp_plain: true
+  sample_ratio: 1

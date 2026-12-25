@@ -1,0 +1,6 @@
+{
+  "name": "gatehouse-conformance-runner",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@modelcontextprotocol/conformance": "0.2.0" }
+}

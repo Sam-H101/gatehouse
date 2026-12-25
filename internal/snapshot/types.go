@@ -27,7 +27,7 @@ type Snapshot struct {
 	Users    map[uuid.UUID]User
 	Agents   map[uuid.UUID]Agent
 	Projects map[uuid.UUID]Project
-	Clients  map[string]Client // by OAuth client_id
+	Clients  map[ClientKey]Client
 	Settings map[string][]byte // ops.settings, JSON values
 	BuiltAt  time.Time
 }
@@ -50,12 +50,20 @@ type Project struct {
 	Slug string
 	Name string
 }
-type Client struct {
+
+// ClientKey names an OAuth client. Each authorization server chooses its own client ids, so an id alone names nobody: without
+// the issuer, every server that is accepted could act as a client that was registered for another one.
+type ClientKey struct {
+	Issuer   string // empty: the built-in authorization server
 	ClientID string
+}
+
+type Client struct {
+	ClientKey
 	Name     string
 	Agent    uuid.UUID
 	Approved bool
-	Scopes   []string
+	Scopes   []string // the most that a token of this client can carry; empty: nothing, and not "everything"
 }
 
 // Token is a live API token.

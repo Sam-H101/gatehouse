@@ -1,0 +1,16 @@
+# Scenarios that Gatehouse fails on purpose. Everything else has to pass, and an entry that starts to pass is an error too.
+server:
+  # Optional features. Gatehouse does not declare them and answers "method not found".
+  - completion-complete
+  - logging-set-level
+  - tools-call-with-logging
+  - resources-subscribe
+  - resources-unsubscribe
+  # In this revision a server sends these questions over a session, and Gatehouse has none. Clients of this revision get a
+  # link to the confirmation page instead. On 2026-07-28 the same features pass.
+  - tools-call-sampling
+  - tools-call-elicitation
+  - elicitation-sep1034-defaults
+  - elicitation-sep1330-enums
+  # Only a warning, "no session id", which counts as a failure here.
+  - server-sse-multiple-streams

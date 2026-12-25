@@ -1,0 +1,33 @@
+# Fuzzes much longer than CI does. An input that breaks something is attached to the run: put it into the repository together with the
+# fix, and `go test` runs it from then on.
+name: Long fuzz
+on:
+  schedule: [{cron: "41 1 * * *"}]
+  workflow_dispatch:
+    inputs:
+      time: {description: "Time for each fuzz test, for example 30m", default: 10m, type: string}
+
+permissions: {contents: read}
+
+concurrency: {group: fuzz}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: {part: [1/4, 2/4, 3/4, 4/4]}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: make fuzz FUZZTIME="$FUZZTIME" PART=${{ matrix.part }}
+        env: {FUZZTIME: "${{ inputs.time || '10m' }}"} # through the environment, so that what somebody types is never run
+      - name: Give the artifact a name without a slash
+        if: failure()
+        id: name
+        run: echo "part=${PART%/*}" >>"$GITHUB_OUTPUT"
+        env: {PART: "${{ matrix.part }}"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: {name: "crashers-${{ steps.name.outputs.part }}", path: "**/testdata/fuzz/**", if-no-files-found: ignore, retention-days: 30}

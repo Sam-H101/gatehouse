@@ -1,6 +1,8 @@
 CREATE SCHEMA audit;
 
--- One row per gateway process start and lane. genesis = SHA-256(domain || boot_id || lane).
+-- One row per hash chain. A process opens one for each of its lanes at its start, on every new UTC day, and when a chain
+-- cannot be continued. So the rows of a chain lie in one partition, and each day can be verified without the others.
+-- boot_id is random and new for each chain. genesis = SHA-256(domain || boot_id || lane).
 CREATE TABLE audit.writers (
   writer_id  bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   replica    text        NOT NULL CHECK (length(replica) <= 253),
@@ -42,7 +44,10 @@ CREATE TABLE audit.events (
 ) PARTITION BY RANGE (logged_at);
 -- No DEFAULT partition: it blocks DETACH ... CONCURRENTLY and makes ATTACH scan it.
 
-CREATE INDEX events_time   ON audit.events USING brin (logged_at) WITH (pages_per_range = 32);
+-- The events of one batch share logged_at, so this index is small (duplicates are stored once). Without it the newest page of
+-- the log would sort a whole day.
+CREATE INDEX events_time   ON audit.events (logged_at);
+CREATE INDEX events_id     ON audit.events (event_id);
 CREATE INDEX events_person ON audit.events (person_id, logged_at DESC);
 CREATE INDEX events_agent  ON audit.events (agent_id, logged_at DESC);
 CREATE INDEX events_denied ON audit.events (logged_at DESC) WHERE decision <> 'allow';
@@ -58,7 +63,8 @@ CREATE TABLE audit.checkpoints (
   signature     bytea       NOT NULL,
   db_time       timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX checkpoints_no ON audit.checkpoints (checkpoint_no);
+CREATE INDEX checkpoints_no   ON audit.checkpoints (checkpoint_no);
+CREATE INDEX checkpoints_time ON audit.checkpoints (db_time);
 
 -- Signed manifests of closed days. Several rows per day are possible, for the same reason. The retention job picks the one
 -- with a valid signature and no findings; SQL cannot check an Ed25519 signature.
@@ -89,6 +95,23 @@ CREATE TABLE audit.settings (
   min_retention   interval NOT NULL DEFAULT '30 days' CHECK (min_retention >= '1 day')
 );
 INSERT INTO audit.settings DEFAULT VALUES;
+
+-- Where events are also sent. The log itself is the outbox: a cursor per chain says what the receiver has. One replica at a
+-- time sends; it holds the lease and renews it.
+CREATE TABLE audit.streams (
+  name         text        PRIMARY KEY CHECK (length(name) <= 300),
+  since        timestamptz NOT NULL DEFAULT clock_timestamp(),  -- older events are not sent
+  holder       uuid        NOT NULL,
+  leased_until timestamptz NOT NULL
+);
+CREATE TABLE audit.cursors (
+  stream    text        NOT NULL REFERENCES audit.streams,
+  writer_id bigint      NOT NULL,                 -- 0: the checkpoints, by their id
+  seq       bigint      NOT NULL,
+  finished  boolean     NOT NULL DEFAULT false,   -- the chain is old and will not grow any more
+  moved_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (stream, writer_id)
+);
 
 -- Creates today's partition and the next ones. ATTACH takes SHARE UPDATE EXCLUSIVE on the parent, so inserts go on.
 -- CREATE TABLE ... PARTITION OF would take ACCESS EXCLUSIVE.
@@ -144,6 +167,9 @@ BEGIN
     RAISE EXCEPTION 'day % is not sealed and exported', d;
   END IF;
   INSERT INTO audit.dropped (day, dropped_by) VALUES (d, session_user);
+  -- Its checkpoints are in the export, and the signed seal says which numbers they had. db_time cannot be set by the
+  -- application role, so it cannot move a checkpoint to an older day.
+  DELETE FROM audit.checkpoints WHERE db_time >= d::timestamptz AND db_time < (d + 1)::timestamptz;
   EXECUTE format('ALTER TABLE audit.events DETACH PARTITION audit.%I', part);
   EXECUTE format('DROP TABLE audit.%I', part);
 END $$;
@@ -159,6 +185,7 @@ GRANT INSERT (logged_at, writer_id, seq, event_id, occurred_at, request_id, trac
   duration_us, detail, hash_version, hash) ON audit.events TO gatehouse_app;      -- every column but db_time
 GRANT INSERT (checkpoint_no, body, key_id, signature) ON audit.checkpoints TO gatehouse_app;
 GRANT INSERT (day, body, key_id, signature) ON audit.seals TO gatehouse_app;
+GRANT INSERT, UPDATE ON audit.streams, audit.cursors TO gatehouse_app;
 GRANT INSERT (day, seal_no, location, sha256) ON audit.exports TO gatehouse_retention;
 GRANT EXECUTE ON FUNCTION audit.ensure_partitions(date, int) TO gatehouse_app;
 GRANT EXECUTE ON FUNCTION audit.close_day(date), audit.drop_day(date) TO gatehouse_retention;

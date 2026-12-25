@@ -1,0 +1,7 @@
+# Takes traces from the gateways and hands them to Tempo. Metrics do not go through here: Prometheus reads them itself.
+receivers: {otlp: {protocols: {grpc: {endpoint: 0.0.0.0:4317}}}}
+processors: {memory_limiter: {check_interval: 1s, limit_mib: 256}}
+exporters: {otlp_grpc: {endpoint: tempo:4317, tls: {insecure: true}, sending_queue: {batch: {flush_timeout: 200ms, min_size: 512}}}}
+service:
+  telemetry: {metrics: {level: none}}
+  pipelines: {traces: {receivers: [otlp], processors: [memory_limiter], exporters: [otlp_grpc]}}

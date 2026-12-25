@@ -1,0 +1,28 @@
+public     /
+proof      /mcp
+public     GET /.well-known/oauth-protected-resource
+public     GET /.well-known/oauth-protected-resource/mcp
+visitor    GET /auth/callback
+visitor    GET /auth/login
+person     GET /confirm/{id}
+public     GET /static/{file}
+visitor    GET /{$}
+public     OPTIONS /.well-known/oauth-protected-resource
+public     OPTIONS /.well-known/oauth-protected-resource/mcp
+proof      POST /auth/backchannel
+visitor    POST /auth/logout
+person     POST /confirm/{id}
+connected  mcp initialize
+connected  mcp notifications/cancelled
+connected  mcp notifications/initialized
+connected  mcp notifications/roots/list_changed
+connected  mcp ping
+decided    mcp prompts/get
+filtered   mcp prompts/list
+filtered   mcp resources/list
+decided    mcp resources/read
+filtered   mcp resources/templates/list
+connected  mcp server/discover
+filtered   mcp subscriptions/listen
+decided    mcp tools/call
+filtered   mcp tools/list

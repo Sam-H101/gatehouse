@@ -21,8 +21,8 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 
 `internal/invoke` is the only way to run a tool. MCP, REST and stored code all use it.
 
-1. **HTTP layer** (`httpx`, `mcpserver`): known `Host`, allowed `Origin`, bearer token, then body size, body time, strict JSON,
-   protocol version. The token is checked before the body is read.
+1. **HTTP layer** (`httpx`, `mcpserver`): known `Host`, allowed `Origin`, bearer token, limits on requests, then body size, body time,
+   strict JSON, protocol version, form of the parameters. The token and the limits are checked before the body is read.
 2. **Resolve**: the tool is looked up in the snapshot's catalogue.
 3. **Validate**: arguments against the input schema. Defaults are filled in and `Target` puts paths into their one accepted spelling.
 4. **Authorize**: person, agent, constraints, scopes, and for stored code its declared capabilities.
@@ -31,7 +31,8 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 7. **Audit**: a changing call writes a `started` event and waits until it is committed. If that fails, the call does not run.
 8. **Run** with a deadline.
 9. **Filter**: size limit, secret scan, output schema.
-10. **Audit** the result, then metrics and trace.
+10. **Audit** the result, then metrics and trace. A result that cannot be recorded is replaced by an error. If something may have changed,
+    that error does not say "unavailable", because clients repeat such calls by themselves.
 
 ## Rules that hold everywhere
 
@@ -61,10 +62,10 @@ Session-level features (LISTEN, session locks) use a direct connection, never th
 advisory lock.
 
 **Audit log.** Whoever owns the database can remove the end of the log together with its newest checkpoints, and nothing inside the
-database shows it. So every signed checkpoint also leaves the database (the log output, and the event stream when one is configured), and
-`gatehouse audit verify` accepts such a checkpoint as its anchor. Text from callers is cleaned (NUL bytes, invalid UTF-8, length) before it
-reaches the writer, because one bad value would fail the whole batch. SQL cannot check a signature, so the retention job itself verifies the
-seal, the findings for the day and the checksum of the export before it drops anything.
+database shows it. So every signed checkpoint that covers new events also leaves the database (the log output at the level `info`, and the
+event stream when one is configured), and `gatehouse audit verify` accepts such a checkpoint as its anchor. Text from callers is cleaned (NUL
+bytes, invalid UTF-8, length) before it reaches the writer, because one bad value would fail the whole batch. SQL cannot check a signature,
+so the retention job itself verifies the seal, the findings for the day and the checksum of the export before it drops anything.
 
 **Internal gRPC.** Every server has the recovery interceptor (the library does not recover from a panic, and one bad run would end all
 others), and so does every goroutine that a handler starts. `MaxConnectionAge` is one to two minutes, with a grace time above the longest
@@ -74,6 +75,9 @@ call: clients look for new replicas only when a connection ends.
 
 **Outgoing requests** of the gateway use the guarded client of `httpx`. It checks the address at the moment of connecting, refuses private,
 loopback, link-local and other special ranges unless the object names them, and never follows a redirect to another origin.
+
+**Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
+caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it.
 
 **Goroutines** that a package starts end when the context given to its `Run` ends, recover from panics where the work comes from outside,
 and are waited for at shutdown. Queues are bounded.
@@ -104,25 +108,85 @@ Imports go downwards only.
 | Package | Holds | May import |
 |---|---|---|
 | `core` | Principal, actions, scopes, errors | – |
-| `config`, `secrets`, `telemetry`, `schema` | Settings; sealing; logs, metrics, traces; JSON Schema validation | `core` |
-| `store` | Schema, migrations, pool | `core` |
-| `authz`, `audit`, `ratelimit`, `catalog`, `httpx` | One concern each | the above |
+| `pgaddr` | Reads the address of a database without ever showing it | – |
+| `config`, `secrets`, `telemetry`, `schema` | Settings; sealing; logs, metrics, traces; JSON Schema validation | `core`, `pgaddr` |
+| `store` | Schema, migrations, pool | `core`, `pgaddr` |
+| `authz`, `ratelimit`, `catalog`, `httpx` | One concern each | the above |
 | `keys` | Keys that Gatehouse makes and rotates | `store`, `secrets` |
+| `audit` | The log, its checkpoints, seals, verification, retention and the event stream | `store`, `keys` |
 | `snapshot` | The immutable view and the credential feed | `authz`, `catalog`, `store` |
 | `approvals` | Calls that wait for a person | `store` |
 | `invoke` | The path of a call | all of the above |
-| `authn` | OIDC sign-in, sessions, bearer tokens | `snapshot`, `keys`, `httpx`, `store` |
+| `authn` | OIDC sign-in, sessions, bearer tokens | `snapshot`, `audit`, `keys`, `ratelimit`, `httpx`, `store` |
 | `oauthas` | The built-in authorization server; the only importer of `authelia.com/...` | `authn`, `snapshot`, `keys` |
-| `mcpserver` | Everything that knows MCP; the only importer of the MCP SDK besides `oauthas` tests | `invoke`, `authn`, `snapshot` |
+| `mcpserver` | Everything that knows MCP; besides tests the only importer of the MCP SDK | `invoke`, `approvals`, `audit`, `authn`, `keys`, `ratelimit`, `snapshot`, `telemetry` |
 | `rpc`, `tlsid` | Generated gRPC code; certificates and peer roles | `core` |
 | `datanode`, `executor`, `sandbox` | The other two roles | `rpc`, `schema`, `httpx` |
-| `tools/...` | Built-in tools and connectors as catalogue entries | `catalog`, `rpc`, `store` |
+| `tools/...` | Built-in tools and connectors as catalogue entries | `catalog`, `schema`, `rpc`, `store` |
 | `codestore` | Collections, versions, review, search | `store`, `catalog`, `keys` |
 | `admin` | The service layer that the REST API and the UI share; every method checks a permission and writes an audit event | all of the above |
-| `api`, `ui` | REST and web UI over `admin` | `admin`, `authn` |
-| `app` | Puts a process together | everything |
+| `api`, `ui` | REST and web UI over `admin`. The page for confirmations asks `approvals` itself, because it needs no right to administer | `admin`, `approvals`, `audit`, `authn`, `httpx`, `snapshot` |
+| `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
+| `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
+
+## Life of a process
+
+`app.New` opens the ports and connects the parts, and `App.Run` serves until its context ends.
+
+**Start.** The admin listener answers first, so an orchestrator sees a process that lives and is not ready. The database may take a minute
+to appear. A schema that is older than the program ends the start with a clear message: `gatehouse migrate` changes it, and the server never
+does.
+
+**Ready** (`/readyz`) means for a gateway: started, not stopping, and the policy was checked within `database.max_stale`. For an executor or a datanode
+it means that its own certificate is valid. Trouble that all replicas share or that stops only some calls (Valkey, a sign-in provider, a peer,
+the gateway's internal certificate) shows in the metrics. It must not take every replica out of the load balancer at once.
+
+**Work in the background** belongs to one group. A part that panics or returns early stops the whole process in the ordinary order, because a
+gateway without, for example, its audit keeper must not look healthy. The orchestrator starts a new one.
+
+**Scheduled jobs** run in every replica and take a transaction-level advisory lock for each turn, so one replica does the work and any other
+takes over. Each turn has a deadline and removes a limited number of rows:
+
+| Job | Does |
+|---|---|
+| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth rows and replicas that are gone |
+| Audit | Makes partitions, signs checkpoints, and seals the days that the retention command below has closed |
+| Keys | Rotates the keys that Gatehouse makes |
+| Heartbeat | Every replica reports itself every 5 s. After 15 s of silence the others share the limits without it |
+| Retention of the audit log | **No replica does this one.** The operator has to run `gatehouse audit retention` once a day |
+
+The clean-up jobs of a replica run one after the other: each holds one connection to the database and needs a second one, and two of them at
+once could use up a small pool.
+
+`gatehouse audit retention` needs `database.retention_url`, a login that no gateway has, and `audit.export_dir`. It closes the days that are
+over, waits until a gateway has sealed them, writes them to files, and drops those that are older than `audit.retention`. Without it, no day is
+ever closed, sealed or dropped, and the database keeps growing. The metric `gatehouse_audit_unsealed_days` shows that: above 2, the command
+does not run.
+
+**Stop**, in this order:
+
+1. `/readyz` says no, and `shutdown_delay` gives load balancers time to notice. New requests are still served.
+2. Listen streams end, no new ones are accepted, and running calls get the rest of `shutdown_grace`. Calls that still run then are cancelled
+   and have 5 s to end.
+3. Everything that does not need the rest ends at the same time: the background work, which takes the replica off the list, the audit writer,
+   which stores what it still holds for 10 s at most, the limiter, the snapshot and the traces.
+4. The connections to the other roles and to the database close, for 2 s at most, and last the admin listener.
+
+Steps 3 and 4 do not wait for each other's failures: a database that hangs without an error holds each of them up. The process has ended 20
+seconds after `shutdown_grace`, whatever happens, and a line in the log says how many audit events could not be stored. So the orchestrator
+has to wait 20 seconds longer than `shutdown_grace` before it kills the process.
 
 ## HTTP routes
+
+`internal/app` adds every route with a word that says who may use it, and one without a word stops the start. `test/integration` compares all
+routes and MCP methods with a list that somebody approved, and calls each without a sign-in.
+
+| Word | Means |
+|---|---|
+| public | The same for everybody |
+| visitor | Works without a session and does more with one |
+| proof | The request carries its own proof, a bearer token or a provider's signature, and a session counts for nothing |
+| person | Needs a session. The handler then decides about this person |
 
 | Path | Who | Notes |
 |---|---|---|
@@ -134,6 +198,7 @@ Imports go downwards only.
 | `/api/v1/...` | Session or bearer token | Described in `api/openapi.yaml` |
 | `/confirm/{id}` | Session | The page where a person confirms a call |
 | `/...` | Session | Web UI; `/static/` is open |
+| Everything else | Anyone | Answers 404 |
 | Admin listener: `/healthz`, `/readyz`, `/metrics`, `/debug/pprof/` | Cluster only | Never exposed |
 
 ## Security headers

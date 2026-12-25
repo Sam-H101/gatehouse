@@ -1,0 +1,5 @@
+# Added by scripts/stack-check.sh: the database is in memory, so that every check starts with an empty one.
+volumes:
+  postgres-data:
+    driver: local
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=70,gid=70,mode=0700,size=1g"}

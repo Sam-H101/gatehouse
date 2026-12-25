@@ -1,0 +1,41 @@
+# Tools for `make lint-files` and `make scan`, pinned by digest. They are in a Compose file so that the dependency updates find them.
+#   docker compose -f scripts/compose.yaml run --rm shellcheck scripts/go.sh
+name: gatehouse-checks
+
+x-tool: &tool
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  network_mode: none
+  working_dir: /src
+  volumes: ["..:/src:ro"]
+  tmpfs: [/tmp]
+  environment: {HOME: /tmp}
+
+services:
+  shellcheck:
+    <<: *tool
+    image: koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
+  hadolint:
+    <<: *tool
+    image: hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
+    entrypoint: [/bin/hadolint]
+  actionlint:
+    <<: *tool
+    image: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+  syft:
+    <<: *tool
+    image: anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+    environment: {HOME: /tmp, SYFT_CHECK_FOR_APP_UPDATE: "false"}
+    tmpfs: ["/tmp:size=2g"]
+  # The only one with a network: it loads the list of known vulnerabilities, which is kept in a volume. It gets no source code.
+  grype:
+    <<: *tool
+    image: anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+    network_mode: bridge
+    working_dir: /dist
+    volumes: ["../dist:/dist:ro", "grype-db:/db"]
+    environment: {HOME: /tmp, TMPDIR: /db, GRYPE_DB_CACHE_DIR: /db, GRYPE_CHECK_FOR_APP_UPDATE: "false"}
+
+volumes:
+  grype-db:

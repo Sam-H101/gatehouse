@@ -1,0 +1,6 @@
+# Only the gateways are read. Prometheus would have to join the executor's network, and stored code would then have something to
+# talk to. In production a network policy opens one direction only, which Compose cannot do.
+global: {scrape_interval: 5s, scrape_timeout: 3s}
+scrape_configs:
+  - job_name: gatehouse-gateway
+    dns_sd_configs: [{names: [gateways], type: A, port: 9090, refresh_interval: 5s}]

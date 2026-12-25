@@ -1,0 +1,2 @@
+user default off
+user gatehouse on #PASSWORD_SHA256 ~{gh}:* resetchannels -@all +hello +auth +ping +client|setinfo +client|setname +client|id +client|capa +evalsha +eval +time +get +set +zadd +zrem +zcard +zremrangebyscore +pexpire

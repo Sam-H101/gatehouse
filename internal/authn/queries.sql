@@ -1,0 +1,134 @@
+-- name: StartSignIn :exec
+INSERT INTO iam.sign_ins (id_hash, issuer, state, nonce, verifier, return_path, expires_at)
+VALUES (@id_hash, @issuer, @state, @nonce, @verifier, @return_path, @expires_at);
+
+-- name: TakeSignIn :one
+-- Deleting the row is what makes a callback work only once, on all replicas.
+DELETE FROM iam.sign_ins WHERE id_hash = @id_hash
+RETURNING issuer, nonce, verifier, return_path, expires_at;
+
+-- name: LockPerson :exec
+-- Two first sign-ins of one person at the same moment must not create two users.
+SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('authn.person', @issuer::text, @subject::text)::text, 0));
+
+-- name: FindPerson :one
+SELECT u.id, u.display_name, u.email, u.status
+FROM iam.identities i JOIN iam.users u ON u.id = i.user_id
+WHERE i.issuer = @issuer AND i.subject = @subject;
+
+-- name: FindIdentity :one
+SELECT user_id FROM iam.identities WHERE issuer = @issuer AND subject = @subject;
+
+-- name: CreateUser :one
+INSERT INTO iam.users (display_name, email) VALUES (@display_name, sqlc.narg(email)) RETURNING id;
+
+-- name: CreateIdentity :exec
+INSERT INTO iam.identities (issuer, subject, user_id) VALUES (@issuer, @subject, @user_id);
+
+-- name: UpdateUser :exec
+UPDATE iam.users SET display_name = @display_name, email = sqlc.narg(email) WHERE id = @id;
+
+-- name: BuiltInRole :one
+SELECT id FROM policy.roles WHERE name = @name AND built_in AND project_id IS NULL;
+
+-- name: BindRole :execrows
+-- Everywhere and without an end. A binding that somebody gave an end is made permanent again; one that is already right is
+-- not touched, so there is no new policy version. One that the configuration makes stands beside one that was made by hand.
+INSERT INTO policy.bindings (role_id, user_id, group_id, configured)
+VALUES (@role_id, sqlc.narg(user_id), sqlc.narg(group_id), @configured)
+ON CONFLICT (role_id, project_id, user_id, group_id, agent_id, configured) DO UPDATE SET expires_at = NULL
+WHERE bindings.expires_at IS NOT NULL;
+
+-- name: UnbindUnlisted :many
+-- Bindings that an earlier configuration made and that this one does not name: subjects and groups are the whole list, each with its issuer.
+DELETE FROM policy.bindings b
+WHERE b.configured
+  AND NOT EXISTS (
+    SELECT 1 FROM iam.identities i
+    JOIN (SELECT unnest(@subject_issuers::text[]) AS issuer, unnest(@subjects::text[]) AS subject) l
+      ON l.issuer = i.issuer AND l.subject = i.subject
+    WHERE i.user_id = b.user_id)
+  AND NOT EXISTS (
+    SELECT 1 FROM iam.groups g
+    JOIN (SELECT unnest(@group_issuers::text[]) AS issuer, unnest(@claim_values::text[]) AS claim_value) l
+      ON l.issuer = g.issuer AND l.claim_value = g.claim_value
+    WHERE g.id = b.group_id)
+RETURNING (SELECT r.name FROM policy.roles r WHERE r.id = b.role_id)::text AS role, b.user_id, b.group_id;
+
+-- name: GroupsByClaim :many
+SELECT id, claim_value::text AS claim_value FROM iam.groups
+WHERE issuer = @issuer::text AND claim_value = ANY(@claims::text[]);
+
+-- name: CreateGroup :one
+-- No row: the name is taken, or another sign-in made the group a moment ago.
+INSERT INTO iam.groups (name, issuer, claim_value) VALUES (@name, @issuer::text, @claim_value::text)
+ON CONFLICT DO NOTHING RETURNING id;
+
+-- name: LeaveGroups :execrows
+-- Only groups of this provider: the others are edited by hand.
+DELETE FROM iam.memberships m USING iam.groups g
+WHERE g.id = m.group_id AND g.issuer = @issuer::text AND m.user_id = @user_id AND NOT (g.id = ANY(@keep::uuid[]));
+
+-- name: JoinGroups :execrows
+INSERT INTO iam.memberships (group_id, user_id) SELECT unnest(@groups::uuid[]), @user_id::uuid ON CONFLICT DO NOTHING;
+
+-- name: CreateSession :exec
+INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, sealed_id_token, created_at, seen_at, expires_at,
+                          source_ip, user_agent)
+VALUES (@id_hash, @id, @user_id, @issuer, @subject, sqlc.narg(provider_sid), sqlc.narg(sealed_id_token), @created_at, @created_at,
+        @expires_at, sqlc.narg(source_ip), sqlc.narg(user_agent));
+
+-- name: FindSession :one
+SELECT s.id, s.user_id, u.display_name, s.issuer, s.seen_at, s.expires_at
+FROM iam.sessions s JOIN iam.users u ON u.id = s.user_id
+WHERE s.id_hash = @id_hash AND s.expires_at > @now AND s.seen_at > @idle_since AND u.status = 'active';
+
+-- name: TouchSession :exec
+UPDATE iam.sessions SET seen_at = @now WHERE id_hash = @id_hash AND seen_at < @now;
+
+-- name: TakeSession :one
+DELETE FROM iam.sessions WHERE id_hash = @id_hash RETURNING id, user_id, issuer, sealed_id_token;
+
+-- name: ListSessions :many
+SELECT id, issuer, created_at, seen_at, expires_at, source_ip, user_agent FROM iam.sessions
+WHERE user_id = @user_id AND expires_at > @now AND seen_at > @idle_since
+ORDER BY seen_at DESC, id LIMIT 200;
+
+-- name: EndSession :execrows
+DELETE FROM iam.sessions WHERE user_id = @user_id AND id = @id;
+
+-- name: EndSessions :execrows
+DELETE FROM iam.sessions WHERE user_id = @user_id AND id <> @except;
+
+-- name: EndProviderSessions :many
+-- A sid names one session. Sessions of the same person for which the provider never told us a sid end as well, because one of
+-- them may be the one that is meant.
+DELETE FROM iam.sessions
+WHERE issuer = @issuer AND (provider_sid = sqlc.narg(sid)::text
+  OR (subject = sqlc.narg(subject)::text AND (sqlc.narg(sid)::text IS NULL OR provider_sid IS NULL)))
+RETURNING id, user_id;
+
+-- name: UseLogoutToken :execrows
+INSERT INTO iam.logout_tokens (issuer, jti, expires_at) VALUES (@issuer, @jti, @expires_at) ON CONFLICT DO NOTHING;
+
+-- name: TryCleanUp :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('authn.clean_up', 0));
+
+-- name: CleanSessions :execrows
+DELETE FROM iam.sessions WHERE expires_at <= @now OR seen_at <= @idle_since;
+
+-- name: CleanSignIns :execrows
+DELETE FROM iam.sign_ins WHERE expires_at <= @now;
+
+-- name: CleanLogoutTokens :execrows
+DELETE FROM iam.logout_tokens WHERE expires_at <= @now;
+
+-- name: SaveTokenUse :exec
+-- Joined with the tokens, because one that was deleted in the meantime must not lose the others. An empty address is unknown.
+INSERT INTO iam.api_token_use (token_id, used_at, source_ip)
+SELECT t.id, n.used_at, nullif(n.source_ip, '')::inet
+FROM (SELECT unnest(@ids::uuid[]) AS id, unnest(@used_at::timestamptz[]) AS used_at, unnest(@source_ips::text[]) AS source_ip) n
+JOIN iam.api_tokens t ON t.id = n.id
+ORDER BY t.id
+ON CONFLICT (token_id) DO UPDATE SET used_at = excluded.used_at, source_ip = excluded.source_ip
+WHERE api_token_use.used_at < excluded.used_at;

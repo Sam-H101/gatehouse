@@ -23,8 +23,9 @@ type Request struct {
 	// IdempotencyKey makes a changing call run once, however often it is sent.
 	IdempotencyKey string
 	Progress       func(done, total float64, message string)
-	// Within is set when a stored tool calls: its own call. Its declared capabilities limit this one, and it holds a slot
-	// already, so this call takes none.
+	// Within is set when a tool calls another one, for example from stored code: the *catalog.Call that its handler received,
+	// and only while that handler runs. What its stored tool declared limits this call too, and so does every call above it.
+	// It counts against no general limit, because the call from outside already does; limits of the grant still apply.
 	Within *catalog.Call
 }
 

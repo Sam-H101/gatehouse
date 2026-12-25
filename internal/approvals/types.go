@@ -16,6 +16,7 @@ type Request struct {
 	Mode    core.ConfirmMode
 	Project uuid.UUID
 	Tool    string
+	Version string          // of a stored tool: a decision about one version does not cover the next one
 	Args    json.RawMessage // canonical encoding of the normalised arguments
 }
 

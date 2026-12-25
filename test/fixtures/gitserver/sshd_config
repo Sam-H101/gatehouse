@@ -1,0 +1,14 @@
+# sshd runs as the user git, who is also the only one who may sign in.
+Port 2222
+HostKey /state/ssh_host_ed25519_key
+AuthorizedKeysFile /state/authorized_keys
+AllowUsers git
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+DisableForwarding yes
+PermitTTY no
+AcceptEnv GIT_PROTOCOL
+MaxStartups 50
+PidFile none
+LogLevel ERROR

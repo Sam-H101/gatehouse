@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"example.com/gatehouse/internal/pgaddr"
 	"example.com/gatehouse/internal/store/migrate"
 )
 
@@ -29,19 +30,32 @@ func Migrations() fs.FS {
 
 // Migrate brings the database to the newest schema. url must sign in as gatehouse_migrate.
 func Migrate(ctx context.Context, url string) (applied int, err error) {
-	conn, err := pgx.Connect(ctx, url)
+	cfg, err := pgaddr.Parse(url)
+	if err != nil {
+		return 0, fmt.Errorf("the database address %w", err)
+	}
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		return 0, fmt.Errorf("connect: %w", err)
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	return migrate.Up(ctx, conn, Migrations(), "gatehouse_owner")
+}
+
+// ErrBehind says that `gatehouse migrate` has to run before this version can use the database.
+var ErrBehind = migrate.ErrBehind
+
+// Check reports whether the database has the schema that this version needs. It changes nothing and works for the application
+// role.
+func Check(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate.Check(ctx, pool, Migrations())
 }
 
 // Open makes a connection pool for the application role.
 func Open(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(url)
+	cfg, err := pgaddr.Parse(url)
 	if err != nil {
-		return nil, fmt.Errorf("database address: %w", err)
+		return nil, fmt.Errorf("the database address %w", err)
 	}
 	cfg.MaxConns = maxConns
 	cfg.MaxConnLifetime = 30 * time.Minute

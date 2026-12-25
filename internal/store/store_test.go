@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +147,80 @@ func TestApplicationRoleIsLimited(t *testing.T) {
 		if _, err := db.Pool.Exec(t.Context(), q); err == nil {
 			t.Errorf("allowed: %s", q)
 		}
+	}
+}
+
+// The gateway asks at its start, signed in as the application role.
+func TestCheck(t *testing.T) {
+	db := testdb.New(t)
+	if err := store.Check(t.Context(), db.Pool); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := pgx.Connect(t.Context(), db.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background())
+	change := func(q string) {
+		t.Helper()
+		if _, err := admin.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("INSERT INTO migrations.applied (version, name, sha256) VALUES (9999, 'later', 'x')")
+	if err := store.Check(t.Context(), db.Pool); err != nil {
+		t.Errorf("a newer schema was refused: %v", err)
+	}
+	change("UPDATE migrations.applied SET sha256 = 'x' WHERE version = 1")
+	if err := store.Check(t.Context(), db.Pool); err == nil || errors.Is(err, store.ErrBehind) {
+		t.Errorf("a changed migration: %v", err)
+	}
+	for _, q := range []string{
+		"DELETE FROM migrations.applied WHERE version = 1", "REVOKE SELECT ON migrations.applied FROM gatehouse_app",
+		"DROP TABLE migrations.applied", "DROP SCHEMA migrations",
+	} {
+		change(q)
+		if err := store.Check(t.Context(), db.Pool); !errors.Is(err, store.ErrBehind) {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+}
+
+// 0009 on a database in use: it marks what the configuration made, and nothing that a person did.
+func TestOriginOfOlderBindings(t *testing.T) {
+	db := testdb.New(t)
+	seed(t, db)
+	admin, err := pgx.Connect(t.Context(), db.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background())
+	run := func(q string) {
+		t.Helper()
+		if _, err := admin.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`ALTER TABLE oauth.clients DROP COLUMN issuer, ADD CONSTRAINT clients_client_id_key UNIQUE (client_id);
+		ALTER TABLE policy.bindings DROP COLUMN configured, ADD CONSTRAINT bindings_role_id_project_id_user_id_group_id_agent_id_key
+			UNIQUE NULLS NOT DISTINCT (role_id, project_id, user_id, group_id, agent_id)`)
+	const role = "INSERT INTO policy.bindings (role_id, user_id, group_id, agent_id, created_by) SELECT id, $1, $2, $3, $4 FROM policy.roles WHERE built_in AND name = $5"
+	exec(t, db, role, user, nil, nil, nil, "administrator")
+	exec(t, db, role, nil, group, nil, user, "administrator") // by a person
+	exec(t, db, role, nil, nil, agent, nil, "administrator")
+	exec(t, db, role, user, nil, nil, nil, "member")
+	exec(t, db, "INSERT INTO oauth.clients (client_id, kind, name, agent_id) VALUES ('c', 'registered', 'C', $1)", agent)
+	text, err := fs.ReadFile(store.Migrations(), "0009_origin.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(string(text))
+	var marked, clients string
+	if err := admin.QueryRow(t.Context(), `SELECT (SELECT string_agg(r.name || ' ' || coalesce(b.user_id::text, 'nobody'), ',') FROM policy.bindings b
+		JOIN policy.roles r ON r.id = b.role_id WHERE b.configured), (SELECT string_agg(client_id || '=' || issuer, ',') FROM oauth.clients)`).Scan(&marked, &clients); err != nil {
+		t.Fatal(err)
+	}
+	if marked != "administrator "+user || clients != "c=" {
+		t.Errorf("marked: %s; clients: %s", marked, clients)
 	}
 }

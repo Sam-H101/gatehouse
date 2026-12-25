@@ -66,13 +66,16 @@ type Subject struct {
 	ID       uuid.UUID
 	Name     string
 	Disabled bool // a disabled user or agent is allowed nothing
+	Headless bool // agents only: may act without a person
 }
 type Member struct{ Group, User uuid.UUID }
+
 type Role struct {
 	ID     uuid.UUID
 	Name   string
 	Grants []byte // JSON, as stored
 }
+
 type Binding struct {
 	ID        uuid.UUID
 	Role      uuid.UUID
@@ -93,7 +96,9 @@ const (
 type Tool struct {
 	Name    string    // MCP name; its resource is "tool/" + Name
 	Project uuid.UUID // core.NoProject for built-in tools, whose project depends on the arguments
-	Scopes  []string
+	// Global: a built-in tool that is about no object, such as whoami. Only bindings that apply everywhere count for it.
+	Global bool
+	Scopes []string
 }
 
 // Query is one question.
@@ -103,7 +108,7 @@ type Query struct {
 	Project  uuid.UUID      // of the object; core.NoProject for things of the whole installation
 	Args     map[string]any // for Where: decoded, with schema defaults applied and paths in their one accepted spelling
 	Scopes   []string       // what the target needs from the token
-	Now      time.Time
+	Now      time.Time      // zero: the current time
 }
 
 // Decision answers a Query.

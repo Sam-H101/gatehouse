@@ -1,0 +1,302 @@
+# A complete local stack for development and evaluation:
+#
+#   docker compose -f deploy/compose/compose.yaml up -d --build --wait
+#
+# Then open https://gatehouse.localhost:8443 and sign in as alice@example.com with the password "password". See
+# docs/getting-started.md. Production runs on Kubernetes; nothing here is meant to be reachable from another machine.
+#
+# Profiles: "tools" adds the executor, the datanode, a Git host and a sample API. "ha" adds a second gateway. "telemetry" adds
+# dashboards and traces; start it with GATEHOUSE_OTLP=collector:4317, so that the gateway sends its traces.
+#
+# Needs Docker Engine 28 and Compose 2.24, or newer.
+name: gatehouse
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+# Only "certs" builds this image. Compose builds side by side, and several services that write the same image get in each other's way.
+x-gatehouse: &gatehouse
+  image: gatehouse:${GATEHOUSE_VERSION:-dev}
+  pull_policy: never
+
+# The images have no curl and no shell, so the program checks itself.
+x-healthcheck: &healthcheck
+  test: [CMD, /usr/local/bin/gatehouse, healthcheck]
+  interval: 10s
+  timeout: 3s
+  retries: 3
+  start_period: 30s
+  start_interval: 500ms
+
+services:
+  # Runs once and makes the passwords and keys in ./secrets, a folder that git ignores. Later runs keep what is there.
+  setup:
+    <<: *hardened
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    entrypoint: [bash, /setup.sh]
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER] # the folder belongs to whoever cloned the repository
+    network_mode: none
+    restart: "no"
+    volumes:
+      - ./setup.sh:/setup.sh:ro
+      - ./valkey/users.acl:/users.acl:ro
+      - ${GATEHOUSE_SECRETS:-./secrets}:/secrets
+      - postgres-data:/var/lib/postgresql:ro
+
+  # Runs once and makes two unrelated sets of certificates: one per role for the traffic between the roles, and one for the public
+  # address. The keys of both certificate authorities are thrown away. Later runs renew what is about to end.
+  certs:
+    <<: *hardened
+    image: gatehouse:${GATEHOUSE_VERSION:-dev}
+    build: &build
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      target: gatehouse
+      args: {VERSION: "${GATEHOUSE_VERSION:-dev}", COMMIT: "${GATEHOUSE_COMMIT:-unknown}"}
+    command: [certs, --dir, /certs, --roles, "gateway,executor,datanode", --server, gatehouse.localhost]
+    network_mode: none
+    restart: "no"
+    volumes: ["gateway-tls:/certs/gateway", "executor-tls:/certs/executor", "datanode-tls:/certs/datanode", "server-tls:/certs/server"]
+
+  postgres:
+    <<: *hardened
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    user: "70:70"
+    environment: {POSTGRES_USER: admin, POSTGRES_PASSWORD_FILE: /run/secrets/admin-password, POSTGRES_DB: gatehouse}
+    shm_size: 128mb
+    stop_grace_period: 30s
+    networks: [data]
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70,mode=0775"]
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ${GATEHOUSE_SECRETS:-./secrets}/postgres:/run/secrets:ro
+      - ../db/roles.sql:/roles.sql:ro
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck: # over TCP: while the first start runs its scripts, the server listens on the socket only
+      {test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, gatehouse_app, -d, gatehouse], interval: 10s, timeout: 3s, retries: 3, start_period: 60s, start_interval: 500ms}
+    depends_on: {setup: {condition: service_completed_successfully}}
+
+  # Runs once and brings the database to the schema of this version.
+  migrate:
+    <<: [*hardened, *gatehouse]
+    command: [migrate]
+    restart: "no"
+    environment: {GATEHOUSE_DATABASE_MIGRATE_URL: "file:/run/secrets/database-url"}
+    networks: [data]
+    volumes: ["${GATEHOUSE_SECRETS:-./secrets}/migrate:/run/secrets:ro"]
+    depends_on: {postgres: {condition: service_healthy}}
+
+  # Counters only, so nothing is written to a disk. "noeviction": a counter that is thrown away would reset somebody's limit.
+  valkey:
+    <<: *hardened
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+    user: "999:1000"
+    command: [valkey-server, --aclfile, /run/secrets/users.acl, --save, "", --appendonly, "no", --maxmemory, 256mb, --maxmemory-policy, noeviction]
+    networks: [data]
+    tmpfs: [/data]
+    volumes: ["${GATEHOUSE_SECRETS:-./secrets}/valkey:/run/secrets:ro"]
+    healthcheck:
+      # The whole answer is compared. After a failed sign-in valkey-cli goes on as the user "default", and a PONG for that one would
+      # mean that the server is open to everybody.
+      test: [CMD-SHELL, '[ "$$(VALKEYCLI_AUTH=$$(cat /run/secrets/password) valkey-cli --user gatehouse ping 2>&1)" = PONG ]']
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 500ms
+    depends_on: {setup: {condition: service_completed_successfully}}
+
+  gateway: &gateway
+    <<: [*hardened, *gatehouse]
+    command: [serve, --config, /etc/gatehouse/gatehouse.yaml]
+    environment:
+      # The same port inside and outside, so that the public address also works from other containers.
+      GATEHOUSE_PUBLIC_URL: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}
+      GATEHOUSE_HTTP_LISTEN: ":${GATEHOUSE_PORT:-8443}"
+      GATEHOUSE_TELEMETRY_OTLP: ${GATEHOUSE_OTLP:-}
+      SSL_CERT_DIR: /trust/mock-api # besides the usual authorities, which come from a file
+    ports: ["127.0.0.1:${GATEHOUSE_PORT:-8443}:${GATEHOUSE_PORT:-8443}"]
+    networks:
+      edge: {aliases: [gatehouse.localhost]}
+      data: {}
+      executor: {}
+      datanode: {}
+      apis: {}
+      telemetry: {aliases: [gateways]}
+    volumes:
+      - ./gatehouse.yaml:/etc/gatehouse/gatehouse.yaml:ro
+      - ${GATEHOUSE_SECRETS:-./secrets}/gateway:/run/secrets:ro
+      - gateway-tls:/certs/gateway:ro
+      - server-tls:/certs/server:ro
+      - mock-api-tls:/trust/mock-api:ro
+    healthcheck: # the address that it asks can stand in the file, so it needs the file as well
+      <<: *healthcheck
+      test: [CMD, /usr/local/bin/gatehouse, healthcheck, --config, /etc/gatehouse/gatehouse.yaml]
+    stop_grace_period: 2m # shutdown_grace and 20 seconds for the audit log
+    depends_on: &gateway-needs
+      certs: {condition: service_completed_successfully}
+      migrate: {condition: service_completed_successfully}
+      valkey: {condition: service_healthy}
+      idp: {condition: service_healthy}
+      mock-api: {condition: service_healthy, required: false} # its certificate has to exist before the gateway reads it
+
+  # A second replica, to see what happens when one stops. It is the same installation, so its public address is the same too.
+  gateway-2:
+    <<: *gateway
+    profiles: [ha]
+    ports: ["127.0.0.1:${GATEHOUSE_PORT_2:-8444}:${GATEHOUSE_PORT:-8443}"]
+
+  # Runs stored code. It has no secrets, and its only network leads to the gateway: see "executor" below.
+  executor:
+    <<: [*hardened, *gatehouse]
+    profiles: [tools]
+    init: true
+    environment: {GATEHOUSE_ROLES: executor, GATEHOUSE_INTERNAL_CERT_DIR: /certs/executor}
+    networks: [executor]
+    volumes: ["executor-tls:/certs/executor:ro"]
+    # 256 MiB and 80 MiB for each of the 25 slots. At its limit the kernel would end all runs, not only the greedy one.
+    mem_limit: 2304m
+    memswap_limit: 2304m
+    pids_limit: 1000
+    healthcheck: *healthcheck
+    stop_grace_period: 2m
+    depends_on: {certs: {condition: service_completed_successfully}}
+
+  # Workspaces and Git mirrors. It refuses to serve repositories when the kernel has no Landlock.
+  datanode:
+    <<: *hardened
+    image: gatehouse-datanode:${GATEHOUSE_VERSION:-dev}
+    build: {<<: *build, target: datanode}
+    profiles: [tools]
+    init: true # git leaves processes behind when it is stopped
+    environment: {GATEHOUSE_ROLES: datanode, GATEHOUSE_INTERNAL_CERT_DIR: /certs/datanode, SSL_CERT_DIR: /trust/git}
+    networks: [datanode, repositories]
+    tmpfs: [/tmp]
+    volumes: ["datanode-tls:/certs/datanode:ro", "datanode-data:/var/lib/gatehouse", "git-state:/trust/git:ro"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 1000
+    healthcheck: *healthcheck
+    stop_grace_period: 2m
+    depends_on:
+      certs: {condition: service_completed_successfully}
+      git: {condition: service_healthy, required: false} # its certificate has to exist before the datanode reads it
+
+  # An OIDC provider with three people. Its address has to be the same for the browser and for the gateway, port included.
+  idp:
+    <<: *hardened
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: [dex, serve, /etc/dex/dex.yaml]
+    environment: {GATEHOUSE_PORT: "${GATEHOUSE_PORT:-8443}"}
+    ports: ["127.0.0.1:5556:5556"]
+    networks: {edge: {aliases: [idp.localhost]}}
+    tmpfs: ["/tmp:uid=1001,gid=1001"]
+    volumes: ["./dex.yaml:/etc/dex/dex.yaml:ro", "${GATEHOUSE_SECRETS:-./secrets}/idp:/run/secrets:ro"]
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5556/healthz"], interval: 10s, timeout: 3s, retries: 3, start_period: 10s, start_interval: 500ms}
+    depends_on: {setup: {condition: service_completed_successfully}}
+
+  # A Git host with sample repositories: https://git:8443/public/handbook.git and others, see test/fixtures/gitserver.
+  git:
+    <<: *hardened
+    image: gatehouse-fixture-git:dev
+    build: {context: ../.., dockerfile: test/fixtures/gitserver/Dockerfile}
+    profiles: [tools]
+    init: true
+    networks: [repositories]
+    volumes: ["git-state:/state", "${GATEHOUSE_SECRETS:-./secrets}/git:/run/secrets:ro"]
+    healthcheck: {test: [CMD, gitserver, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 15s, start_interval: 500ms}
+    depends_on: {setup: {condition: service_completed_successfully}}
+
+  # A small ticket system at https://mock-api:8443, described by /openapi.yaml, see test/fixtures/mockapi.
+  mock-api:
+    <<: *hardened
+    image: gatehouse-fixture-api:dev
+    build: {context: ../.., dockerfile: test/fixtures/mockapi/Dockerfile}
+    profiles: [tools]
+    networks: [apis]
+    volumes: ["mock-api-tls:/state", "${GATEHOUSE_SECRETS:-./secrets}/mock-api:/run/secrets:ro"]
+    healthcheck: {test: [CMD, /usr/local/bin/mockapi, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 10s, start_interval: 500ms}
+    depends_on: {setup: {condition: service_completed_successfully}}
+
+  # The collector and Tempo have neither a shell nor a check of their own, so Compose can only tell whether they run.
+  collector:
+    <<: *hardened
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
+    command: [--config, /etc/collector.yaml]
+    depends_on: [tempo]
+    profiles: [telemetry]
+    networks: [telemetry]
+    volumes: ["./telemetry/collector.yaml:/etc/collector.yaml:ro"]
+    mem_limit: 384m
+
+  tempo:
+    <<: *hardened
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
+    command: [-config.file=/etc/tempo.yaml]
+    profiles: [telemetry]
+    networks: [telemetry]
+    tmpfs: ["/var/tempo:uid=10001,gid=10001,size=512m"]
+    volumes: ["./telemetry/tempo.yaml:/etc/tempo.yaml:ro"]
+
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command: [--config.file=/etc/prometheus/prometheus.yaml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d]
+    profiles: [telemetry]
+    networks: [telemetry]
+    volumes: ["./telemetry/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro", "prometheus-data:/prometheus"]
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"], interval: 10s, timeout: 3s, retries: 3, start_period: 30s, start_interval: 500ms}
+
+  # http://localhost:3000. Everybody may look; changing something needs the user admin and secrets/grafana/admin-password.
+  grafana:
+    <<: *hardened
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    profiles: [telemetry]
+    user: "472:0"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/admin-password
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/gatehouse.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    networks: [telemetry, edge]
+    tmpfs: ["/tmp:uid=472,gid=0", "/var/lib/grafana:uid=472,gid=0,size=256m"]
+    volumes:
+      - ./telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./telemetry/grafana/dashboards:/etc/grafana/dashboards:ro
+      - ${GATEHOUSE_SECRETS:-./secrets}/grafana:/run/secrets:ro
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"], interval: 10s, timeout: 3s, retries: 6, start_period: 60s, start_interval: 1s}
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      prometheus: {condition: service_healthy}
+
+networks:
+  edge: {} # the only network with published ports, and the gateway's way out
+  data: {internal: true}
+  # "internal" alone still lets a container reach the programs that listen on the host. An isolated bridge has no address on the
+  # host, so the executor reaches the gateway and nothing else.
+  executor: {internal: true, driver_opts: {com.docker.network.bridge.gateway_mode_ipv4: isolated}}
+  datanode: {internal: true}
+  repositories: {} # not internal, because the datanode mirrors from Git hosts elsewhere too; which ones, it enforces itself
+  apis: {internal: true}
+  telemetry: {internal: true}
+
+volumes:
+  postgres-data:
+  datanode-data:
+  gateway-tls:
+  executor-tls:
+  datanode-tls:
+  server-tls:
+  git-state:
+  mock-api-tls:
+  prometheus-data:

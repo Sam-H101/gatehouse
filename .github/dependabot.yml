@@ -1,0 +1,28 @@
+# New versions wait for seven days, because a release that was taken over is usually noticed within that time. Security updates do not
+# wait. Two references are not found here and are changed by hand: the images in scripts/go.sh and in the Makefile.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups: {go: {patterns: ["*"], update-types: [minor, patch]}}
+  - package-ecosystem: docker
+    directories: [/deploy/docker, /test/fixtures/gitserver, /test/fixtures/mockapi, /test/conformance/runner, /tools]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups: {images: {patterns: ["*"]}}
+  - package-ecosystem: docker-compose
+    directories: [/deploy/compose, /scripts, /test/services]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups: {services: {patterns: ["*"]}}
+  - package-ecosystem: npm
+    directory: /test/conformance/runner
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups: {actions: {patterns: ["*"]}}

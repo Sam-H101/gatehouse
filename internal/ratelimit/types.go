@@ -9,6 +9,9 @@ type Rate struct {
 	Key       string
 	PerMinute int
 	Burst     int
+	// Stranger marks a key that anybody can bring into being without signing in, such as a source address. In memory these keys have a
+	// table of their own, so that a flood of them does not take the room of callers who are known.
+	Stranger bool
 }
 
 // Slot allows Max calls at the same time. A slot whose replica died comes back after a few seconds.
@@ -25,7 +28,7 @@ type Quota struct {
 
 // Limiter decides all limits of a call together: either every one admits it, or nothing is taken.
 type Limiter interface {
-	// Admit returns a *core.Error of kind Limited, with RetryAfter, when a limit is reached. release must be called exactly
-	// once when the call ends.
+	// Admit returns a *core.Error of kind Limited, with RetryAfter, when a limit is reached. release must be called when the
+	// call ends; calling it again, or after shutdown, does nothing.
 	Admit(ctx context.Context, rates []Rate, slots []Slot, quotas []Quota) (release func(), err error)
 }

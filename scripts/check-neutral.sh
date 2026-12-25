@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 patterns=(
-  '(^|[^A-Za-z])[A-Za-z]:\\[A-Za-z]'                 # drive letter paths
+  '(^|[^A-Za-z%])[A-Za-z]:\\[A-Za-z]'                # drive letter paths; "%s:\n" is a format, not a path
   '/mnt/[a-z]/'                                      # host drives mounted into Linux
   '/(home|Users)/[a-z][a-z0-9_.-]+'                  # home directories
   '\b[Ww][Ss][Ll]2?\b'
