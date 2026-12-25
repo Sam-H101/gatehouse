@@ -1,0 +1,424 @@
+package ops
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/ui"
+	"net/netip"
+)
+
+templ accountPage(o *own) {
+	@ui.Tabs("My account", accountTabs(ui.AccountPath))
+	@ui.Facts() {
+		@ui.Fact("Name") {
+			<bdi>{ ui.Visible(o.User.Name) }</bdi>
+		}
+		if o.User.Email != "" {
+			@ui.Fact("E-mail address") {
+				<bdi>{ ui.Visible(o.User.Email) }</bdi>
+			}
+		}
+		@ui.Fact("Groups") {
+			if len(o.Groups) == 0 {
+				<span class="none">None</span>
+			}
+			for i, g := range o.Groups {
+				if i > 0 {
+					,
+				}
+				<bdi>{ ui.Visible(g.Name) }</bdi>
+			}
+		}
+		@ui.Fact("Known here since") {
+			@ui.At(o.User.CreatedAt, "")
+		}
+	}
+	@rights(o)
+}
+
+// rights are the roles of somebody and what follows from them.
+templ rights(o *own) {
+	@ui.Section("What your assistants can use", "An assistant can use a tool only if its own roles allow that as well.") {
+		if len(o.Me.Tools) == 0 {
+			<p>None of your roles gives you a tool. Ask an administrator for the role that you need, and tell them your e-mail address and what you want to do.</p>
+		} else {
+			@ui.Table("Tools", ui.Columns("Tool", "What it does", "Effect")) {
+				for _, t := range o.Tools {
+					@toolRow(t)
+				}
+			}
+			if more := len(o.Me.Tools) - len(o.Tools); more > 0 {
+				<p><a href={ ui.ToolsPath }>See all { count(int64(len(o.Me.Tools)), "tool", "tools") }</a></p>
+			}
+		}
+	}
+	@ui.Section("My roles", "") {
+		if len(o.Bindings) == 0 {
+			<p>You have no role yet. An administrator gives roles, to you or to a group that you are in.</p>
+		} else {
+			@ui.Table("My roles", ui.Columns("Role", "Where", "Given to", "Until")) {
+				for _, b := range o.Bindings {
+					<tr>
+						@ui.MainCell() {
+							<bdi>{ ui.Visible(b.Role.Name) }</bdi>
+							if text := roleWords[b.Role.Name]; text != "" {
+								<span class="note">{ text }</span>
+							}
+						}
+						@ui.Cell("Where") {
+							if b.Project == nil {
+								Everywhere
+							} else {
+								Project <bdi>{ ui.Visible(b.Project.Name) }</bdi>
+							}
+						}
+						@ui.Cell("Given to") {
+							if b.Kind == authz.GroupSubject {
+								Group <bdi>{ ui.Visible(b.Subject.Name) }</bdi>
+							} else {
+								You
+							}
+						}
+						@ui.Cell("Until") {
+							@ui.At(b.ExpiresAt, "No end")
+						}
+					</tr>
+				}
+			}
+		}
+	}
+	if list := duties(o.May); len(list) > 0 {
+		@ui.Section("What you can do here yourself", "") {
+			<ul class="effects">
+				for _, d := range list {
+					<li>
+						if d.Path != "" {
+							<a href={ d.Path }>{ d.Text }</a>
+						} else {
+							{ d.Text }
+						}
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ welcomePage(v welcome) {
+	if v.Waiting > 0 {
+		@ui.Notice(ui.Wait, waitingWords(v.Waiting, v.More)) {
+			<p><a href={ ui.ApprovalsPath }>Look at what it wants to do</a></p>
+		}
+	}
+	@ui.Section("Next steps", "") {
+		@ui.Guide() {
+			@ui.GuideStep(len(v.Me.Tools) > 0, "Get the rights that you need") {
+				if len(v.Me.Tools) > 0 {
+					<p>Your roles give you { count(int64(len(v.Me.Tools)), "tool", "tools") }. If one is missing, ask an administrator.</p>
+				} else {
+					<p>None of your roles gives you a tool yet. Ask an administrator for a role, and send them this:</p>
+					<p>
+						@ui.Copyable(whoToAdd(v.Me), "who you are")
+					</p>
+				}
+			}
+			@ui.GuideStep(v.Connected, "Connect your assistant") {
+				<p>
+					if v.OAuth {
+						Give your assistant the address of Gatehouse. It opens this site, and you decide what it may do.
+					} else {
+						Make an API token, and give it to your assistant together with the address of Gatehouse.
+					}
+					<a href={ ui.ConnectPath }>See how</a>
+				</p>
+				<p>
+					@ui.Copyable(v.Endpoint, "the address for assistants")
+				</p>
+			}
+			@ui.GuideStep(false, "Ask it to do something") {
+				<p>Begin with the question who you are in Gatehouse. When a call needs your decision, the assistant shows you a link to a page here.</p>
+			}
+		}
+	}
+	if hasRights(v.own) {
+		@rights(v.own)
+	}
+}
+
+func waitingWords(n int, more bool) string {
+	switch {
+	case more:
+		return "More than " + count(int64(n-1), "call waits", "calls wait") + " for your decision"
+	case n == 1:
+		return "A call of an assistant waits for your decision"
+	}
+	return count(int64(n), "call waits", "calls wait") + " for your decision"
+}
+
+// whoToAdd is what an administrator needs to find somebody.
+func whoToAdd(me *admin.Me) string {
+	if me.User.Email != "" {
+		return me.User.Email
+	}
+	return me.User.Name + " (" + me.User.ID.String() + ")"
+}
+
+templ tokensPage(page admin.Page[admin.Token], ended bool, pages ui.Paging) {
+	@ui.Tabs("My account", accountTabs(ui.MyTokensPath))
+	@ui.List("tokens", "API tokens") {
+		if len(page.Items) == 0 {
+			if ended {
+				@ui.Empty("No tokens", "You have never made an API token.") {
+					@ui.ActionLink("Create the first token", newTokenPath, "plus", true)
+				}
+			} else {
+				@ui.Empty("No tokens that work", "An assistant that opens a browser for the sign-in does not need one. Make a token for a program that cannot do that.") {
+					@ui.ActionLink("Create a token", newTokenPath, "plus", true)
+					@ui.ActionLink("How to connect an assistant", ui.ConnectPath, "", false)
+				}
+			}
+		} else {
+			@ui.Table("API tokens", ui.Columns("Name", "State", "Assistant", "May", "Last used", "-Actions")) {
+				for _, t := range page.Items {
+					@tokenRow(&t)
+				}
+			}
+			@ui.Pager(pages)
+		}
+		<p>
+			if ended {
+				<a href={ ui.MyTokensPath }>Show only the tokens that work</a>
+			} else {
+				<a href={ ui.MyTokensPath + "?ended=true" }>Show tokens that have ended as well</a>
+			}
+		</p>
+	}
+}
+
+templ tokenRow(t *admin.Token) {
+	{{ tone, state := tokenState(t, ui.Clock(ctx)) }}
+	<tr>
+		@ui.MainCell() {
+			<bdi>{ ui.Visible(t.Name) }</bdi>
+			<span class="note">ends in <code>{ ui.Visible(t.Hint) }</code></span>
+		}
+		@ui.Cell("State") {
+			@ui.Badge(tone, state)
+			<span class="note">
+				if t.RevokedAt.IsZero() {
+					{ "until " }
+					@ui.At(t.ExpiresAt, "")
+				} else {
+					@ui.At(t.RevokedAt, "")
+				}
+			</span>
+		}
+		@ui.Cell("Assistant") {
+			<bdi>{ ui.Visible(t.Agent.Name) }</bdi>
+		}
+		@ui.Cell("May") {
+			for i, x := range t.Scopes {
+				if i > 0 {
+					,
+				}
+				{ ui.ScopeOf(x).Short }
+			}
+			if len(t.Networks) > 0 {
+				<span class="note">only from { networksText(t.Networks) }</span>
+			}
+		}
+		@ui.Cell("Last used") {
+			@ui.Ago(t.UsedAt, "Never")
+			if t.UsedFrom.IsValid() {
+				<span class="note">from { t.UsedFrom.String() }</span>
+			}
+		}
+		if tone == ui.Off {
+			<td></td>
+		} else {
+			@ui.ActionCell() {
+				@ui.ConfirmButton(ui.Confirmation{
+					Action: ui.MyTokensPath + "/" + t.ID.String() + "/revoke", Title: "Revoke the token " + ui.Visible(t.Name) + "?", Button: "Revoke", About: ui.Visible(t.Name),
+					Effects: []string{"Every program that uses it is refused at once.", "This cannot be undone. You can create a new token at any time."},
+				})
+			}
+		}
+	</tr>
+}
+
+func networksText(networks []netip.Prefix) string {
+	const most = 3
+	text := ""
+	for i, n := range networks[:min(len(networks), most)] {
+		if i > 0 {
+			text += ", "
+		}
+		text += n.String()
+	}
+	if more := len(networks) - most; more > 0 {
+		text += " and " + count(int64(more), "other network", "other networks")
+	}
+	return text
+}
+
+templ newTokenPage(f *tokenForm, agents []admin.Ref, scopes []string) {
+	if len(agents) == 0 {
+		@ui.Empty("There is no assistant to make a token for", "A token belongs to an assistant that is known here as an agent. Ask an administrator to create one.") {
+			@ui.ActionLink("Back to my tokens", ui.MyTokensPath, "", false)
+		}
+	} else {
+		@ui.Form(newTokenPath, "Create token", ui.MyTokensPath) {
+			@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "So that you recognise it later: where it is used, such as “build server”.", Value: f.Name, Required: true, Max: 100})
+			@ui.SelectField(ui.Field{Name: "agent", Label: "Assistant", Hint: "Whoever uses the token has the rights of this assistant, as far as you have them too.", Value: chosen(f, agents), Required: true}, agentOptions(agents))
+			@ui.ChecksField(ui.Field{Name: "scopes", Label: "It may", Hint: "Choose only what it needs. Your roles can allow less than this.", Required: true}, ui.ScopeOptions(scopes, f.Scopes))
+			@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: f.Life, Required: true}, f.lives())
+			@ui.Opened() {
+				@ui.TimeField(ui.Field{Name: "expires_at", Label: "It ends on"}, f.Expires)
+			}
+			@ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24. Leave it empty if the program can be anywhere.", Code: true}, f.Networks)
+		}
+	}
+}
+
+func agentOptions(agents []admin.Ref) []ui.Option {
+	var out []ui.Option
+	if len(agents) > 1 {
+		out = append(out, ui.Option{Text: "Choose an assistant"})
+	}
+	for _, a := range agents {
+		text := ui.Visible(a.Name)
+		if a.Slug != "" && a.Slug != a.Name {
+			text += " (" + ui.Visible(a.Slug) + ")"
+		}
+		out = append(out, ui.Option{Value: a.ID.String(), Text: text})
+	}
+	return out
+}
+
+// chosen is the assistant that the form begins with. When there is only one, nobody has to choose.
+func chosen(f *tokenForm, agents []admin.Ref) string {
+	if len(agents) == 1 {
+		return agents[0].ID.String()
+	}
+	for _, a := range agents {
+		if a.ID == f.Agent {
+			return a.ID.String()
+		}
+	}
+	return ""
+}
+
+templ createdPage(t *admin.CreatedToken, list []guide) {
+	@ui.Secret("API token “"+ui.Visible(t.Name)+"”", t.Text, ui.MyTokensPath)
+	@ui.Facts() {
+		@ui.Fact("Assistant") {
+			<bdi>{ ui.Visible(t.Agent.Name) }</bdi>
+		}
+		@ui.Fact("Works until") {
+			@ui.At(t.ExpiresAt, "")
+		}
+	}
+	@guidesSection(list)
+}
+
+templ guidesSection(list []guide) {
+	@ui.Section("Configuration of your program", "Put the token into the environment variable "+tokenVariable+", or into the secret store of the program. It is not part of these texts, so you can share them.") {
+		for _, g := range list {
+			@ui.Fold(g.Client, false) {
+				<p>
+					@inWords(g.How)
+				</p>
+				@ui.Code(g.Place, g.Text)
+			}
+		}
+	}
+}
+
+templ connectPage(endpoint string, oauth bool, list []guide) {
+	@ui.Tabs("My account", accountTabs(ui.ConnectPath))
+	@ui.Facts() {
+		@ui.Fact("Address of Gatehouse for assistants") {
+			@ui.Copyable(endpoint, "the address for assistants")
+		}
+		@ui.Fact("Kind of connection") {
+			Streamable HTTP
+		}
+	}
+	if oauth {
+		@ui.Section("With a sign-in in the browser", "The better way for an assistant on your own computer or phone.") {
+			@ui.Guide() {
+				@ui.GuideStep(false, "Add the address to your assistant") {
+					<p>Look for “MCP server”, “connector” or “integration” in its settings. It needs nothing but the address above.</p>
+				}
+				@ui.GuideStep(false, "Decide what it may do") {
+					<p>The assistant opens a page of Gatehouse. Sign in, read what it asks for, and agree or refuse. You can take that back at any time under <a href={ ui.ConsentsPath }>My assistants</a>.</p>
+				}
+				@ui.GuideStep(false, "If the page says that the program is not known") {
+					<p>An administrator has to approve each kind of program once. They already see that you tried, so tell them that you want to use it.</p>
+				}
+			}
+		}
+	}
+	@ui.Section("With an API token", "For programs that cannot open a browser, such as a script or a build server.") {
+		<p>Create a token first. You see its text only once.</p>
+		<div class="buttons">
+			@ui.ActionLink("New token", newTokenPath, "plus", !oauth)
+		</div>
+	}
+	@guidesSection(list)
+	@ui.Section("Check that it works", "") {
+		<p>Ask the assistant who you are in Gatehouse. It then uses the tool <code>whoami</code>, which says for whom it acts and what it may do. If it finds no tools, look at <a href={ ui.AccountPath }>what your assistants can use</a>.</p>
+	}
+}
+
+templ sessionsPage(list []admin.Session) {
+	@ui.Tabs("My account", accountTabs(ui.MySessionsPath))
+	if len(list) > 1 {
+		<div class="buttons">
+			@ui.ConfirmButton(ui.Confirmation{
+				Action: ui.MySessionsPath + "/others/end", Title: "Sign out everywhere else?", Button: "Sign out everywhere else", Mild: true,
+				Effects: []string{"You stay signed in in this browser.", "Assistants and API tokens go on working. Revoke those on their own pages."},
+			})
+		</div>
+	}
+	@ui.List("sessions", "Browser sessions") {
+		@ui.Table("Browser sessions", ui.Columns("Browser", "Address", "Last used", "Signed in", "Ends", "-Actions")) {
+			for _, x := range list {
+				<tr>
+					@ui.MainCell() {
+						{ browserOf(x.UserAgent) }
+						if x.Current {
+							<span class="note">This browser</span>
+						}
+					}
+					@ui.Cell("Address") {
+						if x.SourceIP.IsValid() {
+							{ x.SourceIP.String() }
+						} else {
+							<span class="none">Not known</span>
+						}
+					}
+					@ui.Cell("Last used") {
+						@ui.Ago(x.SeenAt, "")
+					}
+					@ui.Cell("Signed in") {
+						@ui.At(x.CreatedAt, "")
+					}
+					@ui.Cell("Ends") {
+						@ui.At(x.ExpiresAt, "")
+					}
+					if x.Current {
+						<td></td>
+					} else {
+						@ui.ActionCell() {
+							@ui.ConfirmButton(ui.Confirmation{
+								Action: ui.MySessionsPath + "/" + x.ID.String() + "/end", Title: "Sign out of " + browserOf(x.UserAgent) + "?", Button: "Sign out", About: "of " + browserOf(x.UserAgent), Mild: true,
+								Effects: []string{"Whoever uses Gatehouse there has to sign in again."},
+							})
+						}
+					}
+				</tr>
+			}
+		}
+	}
+}

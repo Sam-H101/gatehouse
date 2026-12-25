@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-25 with the results of phase 0. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-25 with the results of phases 0 to 3. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -8,8 +8,8 @@ Written 2026-12-24, revised 2026-12-25 with the results of phase 0. "Gatehouse" 
 |---|---|---|---|
 | 0. Foundations and spikes | Repository, pinned versions, and answers to the open technical questions | S | Done: prototypes answer the questions, and a second review attacked them. See [What is proven and what is open](#what-is-proven-and-what-is-open). |
 | 1. Audited MCP core | OIDC sign-in, API tokens, the permission engine, the audit log, an MCP endpoint with one tool, the Compose stack and CI | L | Done, as far as one machine can show it: every "Done when" item has a passing test, listed under [phase 1](#1-audited-mcp-core). The CI workflows have not run on a server yet. |
-| 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Not started |
-| 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Not started |
+| 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Built. The service layer and the REST API are finished, the screens are being joined to the program. See [phase 2](#2-web-ui-and-admin-api). |
+| 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Built, and three official MCP libraries went through it. It is being joined to the program. See [phase 3](#3-authorization-server). |
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Not started |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Not started |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Not started |
@@ -363,7 +363,8 @@ grants:
   once. The person approves it on a Gatehouse page while signed in, so a client cannot answer for them. The repeated call
   waits up to 25 seconds for the decision. A client that cannot open the page gets a tool error with the link, and the
   same call works after the approval.
-- **Approval by someone else** uses the same record and a queue in the UI. Whoever called cannot approve.
+- **Approval by someone else** uses the same record and a queue in the UI. Whoever called cannot approve, and the REST API
+  cannot decide: only a person in a browser can.
 - Policy changes are audited. The UI has a simulator ("what can this agent do when it acts for this person?") and
   warns about risky profiles, such as an agent that can read private data, read untrusted content and send data out.
 
@@ -489,8 +490,8 @@ identity of the caller who started the tool.
 | Tokens | API tokens: create (shown once), expiry, last use, revoke |
 | Approvals | Calls waiting for a decision |
 | Audit | Filter, inspect, export, follow live |
-| Settings | OIDC providers, limits, retention |
-| My account | My tokens and consents, and how to connect a client |
+| System | State of the replicas, settings (read only: they come from the configuration), signing keys, a check of the audit log |
+| My account | My tokens, sessions and consents, and how to connect a client |
 
 Pages are rendered on the server and updated with htmx. All assets are embedded and served by the binary: no CDN. The
 content security policy allows no inline script or style, and pages cannot be framed. htmx runs with evaluation, script
@@ -575,8 +576,8 @@ toolchain is needed on the host.
 
 The stack serves HTTPS, because the OAuth library publishes no metadata for a plain HTTP address.
 
-Optional profiles add telemetry (collector, metrics, dashboards, traces), the load generator and the browser tests.
-`make up`, `make test`, `make e2e` and `make load` are the entry points.
+Optional profiles add telemetry (collector, metrics, dashboards, traces) and a second gateway. `make up`, `make test`, `make screens`,
+`make stack-check` and `make clients-check` are the entry points. The load generator comes in phase 6.
 
 ### Production: Kubernetes
 
@@ -641,7 +642,7 @@ internal/             the packages, listed in docs/architecture.md; among them
                       the other two roles
   tools/  codestore/  files, repositories, connectors; stored code
   admin/  api/  ui/   one service layer, with REST and the web UI on top of it
-api/openapi.yaml      the admin REST API
+api/openapi.json      the admin REST API, written from the same table as its routes
 deploy/               database roles, Compose files, the Helm chart
 docs/                 architecture, threat model, operator, administrator and tool-author guides
 test/                 services for integration tests, browser, security and load tests
@@ -704,9 +705,42 @@ Not shown yet:
 - The screens for access, tokens, audit, settings and my account, and the dashboard.
 - The policy simulator and "why was this denied?".
 - Content security policy, cross-site protection and accessibility checks.
+- The queue of calls that wait for an approval. It was planned for phase 4 and came earlier, because the page for a single
+  confirmation existed already.
+- A sign-in that is fresh, before changes that give something away.
 
 **Done when:** an administrator can go from an empty installation to an agent with a working token using only the UI,
 and the browser tests cover that path.
+
+**Result, 2026-12-25.** The parts pass on one machine, the tests with the race detector. The program does not serve them yet: the first
+and the last row were run in a build that joined them provisionally, and have to be repeated.
+
+| Item | Shown by |
+|---|---|
+| From an empty installation to an agent with a working token, a call, a refusal and its reason, only in the browser | `deploy.TestGettingStarted`, which follows [getting-started.md](docs/getting-started.md) step by step |
+| Nobody gives away more than they have | `admin/access.TestNobodyGivesMoreThanTheyHave`, `admin/access.TestGivingThroughGroupsInProjects`, `admin/access.TestRightsAreReadAgain` |
+| The last administrator stays, and an installation that locked itself out can be repaired | `admin/access.TestLastAdministratorStays`, `admin/access.TestAdministratorsRemoveEachOther`, `admin/access.TestRestore` |
+| Every change is in the audit log before it happens | `admin.TestChange`, `admin.TestAuditLogDownBefore`, `admin.TestCommitWithoutAnswer` |
+| The simulator and "why was this denied?" | `admin/access.TestSimulate`, `admin/access.TestWhyDenied`, `admin/access.TestWarnings` |
+| Every route of the REST API names its permission, is in the OpenAPI document and refuses what it does not know | `api.TestEveryRouteNamesItsPermission`, `api.TestDocumentIsUpToDate`, `api.TestEveryBodyIsStrict`; `api.TestExamplesOfTheGuide` runs the examples of [api.md](docs/api.md) |
+| A stolen or open session cannot give itself lasting rights | `authn.TestRequireFresh`, `authn.TestSignInAgain`, `ui.TestRetryShowsTheFormAgain` |
+| Pages without inline script, with a token in every form | `ui.TestPagesNeedNothingInline`, `ui.TestEveryFormHasItsToken`, `ui.TestComponentsEscape` |
+| Keyboard, contrast, names of controls, narrow screens, no script | `browser.TestScreens`, `browser.TestColours`, `browser.TestWithoutScripts`, with pictures in `dist/screens` |
+| The installation from outside | `scripts/stack-check.sh`: the sign-in, the REST API with a token, the metadata, the OpenAPI document, and that a revoked token stops |
+
+What turned out differently from the plan:
+
+- **Settings are shown, not changed, in the UI.** They come from the configuration at the start, so that what runs is what the
+  operator has reviewed.
+- **Nobody can make a token in the name of somebody else**, not even an administrator.
+- **Tokens reach the administration only with a scope of its own**, `admin`, which no OAuth client can get.
+- The editor for stored code (Ace) comes with phase 5. The confirmation page and the queue need no right to administer.
+
+Not shown yet:
+
+- Any browser other than Chromium, and a screen reader.
+- The pages with thousands of people, agents and roles. Every list has pages, and the queries were checked for their indexes
+  (`admin/access.TestListsUseIndexes`), but nobody has measured the whole.
 
 ### 3. Authorization server
 
@@ -717,12 +751,44 @@ and the browser tests cover that path.
 **Done when:** the OAuth test suite passes, and at least two different MCP clients connect through the full flow with
 no manual token handling.
 
+**Result, 2026-12-25.** The parts pass on one machine, the tests with the race detector. The program does not serve them yet:
+`scripts/clients-check.sh` passed with a build that joined them provisionally, and has to be repeated.
+
+| Item | Shown by |
+|---|---|
+| Different MCP clients through the full flow | `scripts/clients-check.sh`: the official libraries for Go, TypeScript (2.x and 1.x) and Python connect, list tools, call `whoami` and stay connected after the access token has ended. [test/clients](test/clients/README.md) says what each of them sends |
+| Nobody uses a client that no administrator approved | `oauthas.TestUnapprovedClient`, `oauthas.TestClientRequestsAreBounded`, and the refused client in `scripts/clients-check.sh` |
+| Codes and refresh tokens work once, also in a race | `oauthas.TestCodeReplayRevokes`, `oauthas.TestRefreshReuseRevokesFamily`, `oauthas.TestRaces`, `oauthas.TestReplayThenHangUp` |
+| Withdrawing anything ends what depends on it | `oauthas.TestApprovalWithdrawn`, `oauthas.TestPersonDisabled`, `oauthas.TestAgentLinkChanged`, `oauthas.TestConsentWithdrawn`, `admin/clients.TestTakingAwayEndsGrants` |
+| Refusals never become a redirect to a stranger | `oauthas.TestAuthorizeRefusals`, `oauthas.TestLoopbackPorts`, `oauthas.TestRedirectBeforeSignIn` |
+| Agents without a person | `oauthas.TestOfficialClientOfAnAgent`, `oauthas.TestAgentWithKey`, `oauthas.TestAssertionAlgorithms`, `oauthas.TestAgentWithSecret` |
+| Descriptions of clients come from public addresses only and are not asked for too often | `oauthas.TestDocumentsComeFromPublicAddresses`, `oauthas.TestDocumentIsShared`, `oauthas.TestNoStoreDocument` |
+| The consent page says who asks, and leaves nothing out | `oauthas.TestConsentPage`, `oauthas.TestChangesWhileThePageIsOpen`, `ui/clients.TestScreensOfTheAuthorizationServer` |
+| Keys rotate, and nothing readable is in the database | `oauthas.TestKeyRotation`, `oauthas.TestNoCredentialsInDatabase` |
+
+What turned out differently from the plan:
+
+- **A client that may not stay connected** (`offline_access`) gets no refresh token, and its person is asked again when the access
+  token ends.
+- **A program on the person's own computer is asked about every time**, because nothing proves which program listens there. A
+  consent that was given before is shown, and nothing that is new in it is hidden.
+- **Descriptions are kept for a few minutes even when their server forbids it.** Otherwise the outage of one web site would stop
+  everybody who uses that client.
+
+Not shown yet:
+
+- Real programs. The three libraries are what many of them are built on, but the programs add their own behaviour.
+- One more scope (step-up) in the whole program, because its only tool needs none. The first tools of phase 4 change that:
+  `STEP_UP_TOOL=<name> make clients-check`.
+- Registration by the client itself, client secrets and keys with a client that somebody else wrote.
+- The flow of a client in a real browser. `scripts/clients-check.sh` uses a program that follows the rules of browsers for forms,
+  cookies and redirects.
+
 ### 4. Built-in tools
 
 - The datanode role and its RPC. Workspaces and the file tools. Mirrors, the relay, the fence and the repository tools.
 - Connectors: OpenAPI import in the executor, secrets, the SSRF guard, idempotency keys.
 - The screens for repositories, workspaces and connectors, and the tool console.
-- The approval queue.
 
 **Done when:** the path, SSRF and `git` attack corpora pass, the secret-leak test passes, and each tool family has a
 guide with an example.
@@ -759,7 +825,7 @@ Enterprise-managed authorization. Collections synchronised from Git. Sender-cons
 | Risk | Effect | What to do |
 |---|---|---|
 | The specification and the SDK change quickly. The SDK removes compatibility flags within two minor versions. | Rework | Keep MCP details inside `internal/mcpserver`. Pin the SDK. Run the protocol tests on every upgrade. |
-| Clients other than the SDK's own were not tried. Some may speak only 2025-03-26, or not support questions with a link. | They cannot connect, or show a tool error with a link | Test the common ones in phases 1 and 3. |
+| Only the official libraries for Go, TypeScript and Python were tried, not the programs that people use. Some may speak only 2025-03-26, or not support questions with a link. TypeScript 1.x cannot ask for one more scope while it holds a refresh token. | They cannot connect, show a tool error with a link, or have to be connected again for a new scope | `make clients-check` for the libraries. Try the common programs with a server that they can reach, and keep the table in [connecting-clients.md](docs/connecting-clients.md) true. |
 | The OAuth library is before version 1.0, has one main author and changes often. It brings its own fork of `go-jose`, for which scanners report nothing. | A flaw, or a stop in maintenance, hits the most critical part | Pinned exactly, imported by one package, and tested through HTTP, so that the tests also fit a replacement. `go-jose`'s advisories checked by hand. Fallbacks: vendor it, or write the four endpoints. Outside review. External mode stays available. |
 | The database is needed for every call, through the staleness limit. | A failover of more than 5 seconds stops all calls | A setting, clear 503 answers, a runbook |
 | The sandbox depends on seccomp, Landlock and the kernel below them. | A kernel flaw lets a script out into a pod without secrets or network | Two layers, a read-only pod without network, current nodes |
@@ -799,12 +865,14 @@ written from those, and every attack becomes a test of the product.
 
 **Open**
 
-1. How clients other than the SDK's own behave: their revision, questions with a link, the full OAuth flow, reopening a
-   listen stream.
+1. How the programs that people use behave: their revision, questions with a link, the full OAuth flow, reopening a listen
+   stream. The official libraries for Go, TypeScript and Python complete the flow, see phase 3. Nobody has tried a client with
+   registration by itself, with a secret or with a key of its own from another maker.
 2. The capacity targets as a whole. Network distance, a synchronous standby and a real failover were only simulated.
 3. Access tokens of a real external authorization server. Phase 1 tests them from end to end, but only with a test provider.
 4. Daily quotas, the certificate hook job and replacing the internal certificate authority with cert-manager: designed, not tried.
 5. Ingress products other than the two that were tested, and load balancers of cloud providers.
 6. The sandbox on arm64 and under gVisor or Kata. Repositories that use SHA-256.
-7. The UI in Firefox and Safari and with a screen reader. The policy and the editor were tested in Chromium.
+7. The UI in Firefox and Safari and with a screen reader. The browser tests use Chromium and rules for accessibility that a
+   program can check.
 8. The outside security review. An internal attack is not one.

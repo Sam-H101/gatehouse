@@ -1,0 +1,129 @@
+package access
+
+import (
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ groupsActions() {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("New group", ui.NewPath("group"), "plus", true)
+	}
+}
+
+templ groupList(q admin.Listing, page admin.Page[admin.Group], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "groups", Path: ui.GroupsPath, Search: q.Search, Label: "Search groups"})
+	@ui.List("groups", "Groups") {
+		if len(page.Items) == 0 && q.Search == "" {
+			@ui.Empty("No groups yet", "Groups of your sign-in provider appear when one of their members signs in. You can also make groups of your own.") {
+				@groupsActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No group fits", "Search for a part of the name.")
+		} else {
+			@ui.Table("Groups", ui.Columns("Name", "Members come from", "#Members")) {
+				for _, g := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.GroupPath(g.ID) }><bdi>{ ui.Visible(g.Name) }</bdi></a>
+							if g.Description != "" {
+								<span class="note">{ shorten(g.Description, 120) }</span>
+							}
+						}
+						@ui.Cell("Members come from") {
+							@groupSource(&g)
+						}
+						@ui.NumberCell("Members") {
+							{ ui.Number(g.Members) }
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ groupSource(g *admin.Group) {
+	if g.Issuer == "" {
+		Chosen here
+	} else {
+		<bdi>{ ui.Visible(host(g.Issuer)) }</bdi>
+	}
+}
+
+templ groupEdit(action, submit, cancel string, in groupForm, fresh bool) {
+	@ui.Form(action, submit, cancel) {
+		if !fresh {
+			@ui.HiddenField("revision", strconv.Itoa(in.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: in.Name, Required: true, Max: 200})
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Hint: "Who belongs to it, and why.", Value: in.Description, Rows: 3, Max: 1000})
+	}
+}
+
+templ groupActions(g *admin.GroupDetail) {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give a role", giveTo(authz.GroupSubject, g.ID.String()), "plus", true)
+		if g.Issuer == "" {
+			@ui.ActionLink("Edit", ui.GroupPath(g.ID)+"/edit", "edit", false)
+		}
+		@ui.ConfirmButton(deleteGroup(g))
+	}
+}
+
+templ groupBody(g *admin.GroupDetail, add ui.Picked) {
+	if g.Issuer != "" {
+		@ui.Notice(ui.Plain, "This group belongs to "+host(g.Issuer)) {
+			<p>That sign-in provider decides who is in it. Each time somebody signs in, their membership is brought up to date.</p>
+		}
+	}
+	@ui.Section("Roles", "What everybody in this group may do.") {
+		if len(g.Bindings) == 0 {
+			@ui.Empty("No roles", "Being in this group changes nothing yet.")
+		} else {
+			@bindingTable("Roles of "+ui.Visible(g.Name), g.Bindings, showRole, nil)
+		}
+	}
+	@ui.Section("Members", "") {
+		if g.Issuer == "" && ui.May(ctx, core.AdminAccess) {
+			@ui.Form(ui.GroupPath(g.ID)+"/add", "Add to the group", "") {
+				@ui.PickField(ui.Field{Name: "person", Label: "Add a person", Hint: "Name or e-mail address", Required: true}, add, ui.PickPath("people"))
+			}
+		}
+		if len(g.Users) == 0 {
+			<p class="none">Nobody is in this group.</p>
+		} else {
+			@ui.Table("Members of "+ui.Visible(g.Name), memberColumns(g)) {
+				for _, u := range g.Users {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.PersonPath(u.ID) }><bdi>{ ui.Visible(u.Name) }</bdi></a>
+						}
+						if g.Issuer == "" {
+							@ui.ActionCell() {
+								if ui.May(ctx, core.AdminAccess) {
+									@ui.ConfirmButton(removeMember(g, u))
+								}
+							}
+						}
+					</tr>
+				}
+			}
+			if g.Members > len(g.Users) {
+				<p class="note">These are the first { ui.Number(len(g.Users)) } of { ui.Number(g.Members) }. The page of a person shows all of their groups.</p>
+			}
+		}
+	}
+}
+
+func memberColumns(g *admin.GroupDetail) []ui.Column {
+	if g.Issuer != "" {
+		return ui.Columns("Name")
+	}
+	return ui.Columns("Name", "-Actions")
+}

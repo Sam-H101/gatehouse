@@ -107,7 +107,7 @@ func TestFloodOfUnknownCookies(t *testing.T) {
 	h := g.sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	var wg sync.WaitGroup
 	var busy atomic.Int64
-	flood := int(pool.Config().MaxConns) + 30
+	flood, seen := int(pool.Config().MaxConns)+30, 0
 	for i := range flood {
 		wg.Go(func() {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -125,14 +125,18 @@ func TestFloodOfUnknownCookies(t *testing.T) {
 		}
 	}
 	for range 20 {
-		if n := int(pool.Stat().AcquiredConns()); n > most+1 {
-			t.Fatalf("strangers use %d of %d connections", n-1, pool.Config().MaxConns)
-		}
+		// Counted by what they wait for, because sign-in has work of its own on this pool.
+		var n int
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		if _, err := pool.Exec(ctx, `SELECT 1`); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE relation = 'iam.sessions'::regclass AND NOT granted
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n); err != nil {
 			t.Errorf("another query during the flood: %v", err)
 		}
 		cancel()
+		if n > most {
+			t.Fatalf("strangers use %d of %d connections", n, pool.Config().MaxConns)
+		}
+		seen = max(seen, n)
 		time.Sleep(5 * time.Millisecond)
 	}
 	for deadline := time.Now().Add(5 * time.Second); int(busy.Load()) < flood-most; time.Sleep(time.Millisecond) {
@@ -144,6 +148,9 @@ func TestFloodOfUnknownCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 	wg.Wait()
+	if seen == 0 {
+		t.Error("no look-up was seen, so nothing was measured")
+	}
 	if n := strings.Count(log.String(), "session look-ups refused"); n != 1 {
 		t.Errorf("%d lines in the log: %s", n, log.String())
 	}

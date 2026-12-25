@@ -171,6 +171,36 @@ func (h *Holder) Subscribe(f func()) (cancel func()) {
 	}
 }
 
+// CatchUp waits until this replica has everything that was committed before the call, for somebody who has just changed something and goes on
+// with the next request. Nothing depends on it: the loop finds every change by itself.
+func (h *Holder) CatchUp(ctx context.Context) error {
+	want, err := h.check(ctx)
+	if err != nil {
+		return err
+	}
+	news := make(chan struct{}, 1)
+	defer h.Subscribe(func() {
+		select {
+		case news <- struct{}{}:
+		default:
+		}
+	})()
+	for {
+		if s := h.cur.Load(); s != nil && (s.mark == want || s.mark.version >= want.version && s.mark.feed >= want.feed) {
+			return nil
+		}
+		select {
+		case h.wake <- struct{}{}: // the notice can be late, or there is nobody who listens
+		default:
+		}
+		select {
+		case <-news:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (h *Holder) publish() {
 	h.mu.Lock()
 	subs := h.subs // never modified in place

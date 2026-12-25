@@ -37,6 +37,11 @@ type Verifier struct {
 // Day verifies one day: every hash, every number, every head that a checkpoint signed, and the seal if there is one. It
 // reads the whole day, so give it a context with a generous deadline.
 func (v *Verifier) Day(ctx context.Context, day time.Time) (*Report, error) {
+	return v.Watch(ctx, day, func(int64) {})
+}
+
+// Watch is Day, and tells progress now and then how many events it has checked. progress must return at once.
+func (v *Verifier) Watch(ctx context.Context, day time.Time, progress func(events int64)) (*Report, error) {
 	day = startOf(day)
 	q := db.New(v.DB)
 	days, err := listDays(ctx, q)
@@ -54,7 +59,7 @@ func (v *Verifier) Day(ctx context.Context, day time.Time) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := readDay(ctx, v.DB, day, t)
+	d, err := readDay(ctx, v.DB, day, t, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -139,14 +144,20 @@ type dayState struct {
 	signed      findings // between checkpoints and events
 }
 
-func readDay(ctx context.Context, conn db.DBTX, day time.Time, t trust) (*dayState, error) {
+const progressEvery = 10_000 // events, a small part of a second
+
+func readDay(ctx context.Context, conn db.DBTX, day time.Time, t trust, progress func(events int64)) (*dayState, error) {
 	q := db.New(conn)
 	starts, err := chainStarts(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	w := &eventWalk{starts: starts}
-	if err := eachEvent(ctx, conn, day, w.add); err != nil {
+	if err := eachEvent(ctx, conn, day, func(s *scanner) {
+		if w.add(s); w.rows%progressEvery == 0 {
+			progress(w.rows)
+		}
+	}); err != nil {
 		return nil, err
 	}
 	w.end()

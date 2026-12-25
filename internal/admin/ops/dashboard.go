@@ -1,0 +1,126 @@
+package ops
+
+import (
+	"context"
+	"time"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/admin/ops/db"
+	"example.com/gatehouse/internal/approvals"
+	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/core"
+)
+
+const (
+	overviewLife  = 15 * time.Second
+	overviewLimit = 15 * time.Second
+	denialsLimit  = 3 * time.Second
+	topTools      = 10
+	lastDenials   = 10
+	countMost     = 1000 // waiting calls and requests; more is as good as this
+)
+
+// overview is the part of the dashboard that is the same for everybody.
+type overview struct {
+	hours    []db.HoursRow
+	now      time.Time // of the database
+	tools    []admin.ToolUse
+	replicas []admin.Replica
+	notices  []admin.Notice
+	asOf     time.Time
+}
+
+// Dashboard needs admin:read for the resource "maintenance". What it has beyond that, the policy decides part by part: denied calls need
+// audit:read and are those that the caller could find in the log, calls that wait need admin:approvals, and requests of clients need
+// admin:clients or admin:read for "clients". A part without the permission is empty.
+//
+// The figures come from the hourly sums that Run keeps, and one replica makes the shared part once in 15 seconds, however many look at it.
+func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dashboard, error) {
+	if err := s.guard.May(p, core.AdminRead, maintenance, core.NoProject); err != nil {
+		return nil, err
+	}
+	o, err := s.overview.get(ctx, overviewLife, overviewLimit, s.look)
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	d := &admin.Dashboard{
+		Hours: hoursOf(o.hours, o.now), Tools: o.tools, Denials: []admin.AuditEvent{}, Replicas: o.replicas, Notices: append([]admin.Notice{}, o.notices...), AsOf: o.asOf,
+	}
+	if err := s.denials(ctx, p, d); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		s.log().WarnContext(ctx, "the denied calls are missing on a dashboard", "error", err)
+		d.Notices = append(d.Notices, admin.Notice{Level: "warning", Code: "denials_unread", Text: "The latest denied calls could not be read. The other figures are right."})
+	}
+	ctx, cancel := context.WithTimeout(ctx, askLimit)
+	defer cancel()
+	if approvals.MayDecide(p) == nil {
+		if r, _, err := s.approves(p); err == nil {
+			if d.Waiting, err = s.o.Approvals.CountToApprove(ctx, p, r, countMost); err != nil {
+				return nil, unavailable(err)
+			}
+		}
+	}
+	if s.guard.Can(p, core.AdminClients, clients, core.NoProject) || s.guard.Can(p, core.AdminRead, clients, core.NoProject) {
+		n, err := s.q.CountRequests(ctx, countMost)
+		if err != nil {
+			return nil, unavailable(err)
+		}
+		d.Requests = int(n)
+	}
+	return d, nil
+}
+
+// denials adds the latest calls that were denied. Showing them is reading the log, and is recorded as such.
+func (s *Service) denials(ctx context.Context, p *core.Principal, d *admin.Dashboard) error {
+	f := audit.Filter{From: s.now().Add(-24 * time.Hour), Decision: audit.Deny}
+	r, snap, err := s.reader(p, &f)
+	if err != nil {
+		if without(err) {
+			return nil
+		}
+		return err
+	}
+	if err := s.note(ctx, p, f, false); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, denialsLimit)
+	defer cancel()
+	page, err := r.List(ctx, f, "", lastDenials)
+	if err != nil {
+		return err
+	}
+	d.Denials = withNames(snap, page.Events)
+	return nil
+}
+
+// look makes the shared part. When the state of the log cannot be found out, that is a notice and not the end of the dashboard.
+func (s *Service) look(ctx context.Context) (o *overview, err error) {
+	o = &overview{}
+	if o.now, err = s.q.Now(ctx); err != nil {
+		return nil, err
+	}
+	since := o.now.UTC().Truncate(time.Hour).Add(-23 * time.Hour)
+	if o.hours, err = s.q.Hours(ctx, since); err != nil {
+		return nil, err
+	}
+	top, err := s.q.TopTools(ctx, db.TopToolsParams{Since: since, Most: topTools})
+	if err != nil {
+		return nil, err
+	}
+	o.tools = toolsOf(top)
+	if o.asOf, err = s.q.AsOf(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.Replicas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o.replicas = []admin.Replica{}
+	for _, r := range rows {
+		o.replicas = append(o.replicas, admin.Replica{Name: r.Name, Version: r.Version, StartedAt: r.StartedAt, SeenAt: r.SeenAt})
+	}
+	o.notices = s.notices(ctx, o)
+	return o, nil
+}

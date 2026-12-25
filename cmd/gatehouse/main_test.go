@@ -73,6 +73,9 @@ func TestUsage(t *testing.T) {
 		{"token create --agent a --networks 192.0.2.1/24", 2, "not a range"},
 		{"token create --agent a --user-role connect", 2, "--user-role needs --user"},
 		{"token create --agent a", 1, "database.url is required"},
+		{"admin restore", 2, "--person is missing"},
+		{"admin restore --person a@example.com", 1, "database.url is required"},
+		{"secrets rewrap", 1, "secrets.master_keys is required"},
 		{"config check", 1, "public_url is required"},
 	} {
 		code, out, errs := run(t, []string{"PATH=/bin", "GATEHOUSE_HTTP_ADMIN_LISTEN=127.0.0.1:1"}, strings.Fields(c.args)...)
@@ -384,5 +387,80 @@ func TestReadKeys(t *testing.T) {
 		if _, err := readKeys(file); err == nil || !strings.Contains(err.Error(), c.err) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The way back into an installation that nobody can administer. It ends well only when the person can really do everything.
+func TestAdminRestore(t *testing.T) {
+	d := testdb.New(t)
+	file := writeConfig(t, d.App)
+	restore := func(args ...string) (int, string, string) {
+		t.Helper()
+		return run(t, nil, append([]string{"admin", "restore", "--config", file}, args...)...)
+	}
+	if code, out, errs := restore("--person", "ada@example.com"); code != 1 || out != "" || !strings.Contains(errs, "their first sign-in") {
+		t.Errorf("somebody whom nobody knows: %d %s%s", code, out, errs)
+	}
+	for _, q := range []string{
+		`INSERT INTO iam.users (id, display_name, email, status) VALUES (gen_random_uuid(), 'Ada', 'ada@example.com', 'disabled')`,
+		`INSERT INTO policy.roles (name, grants) VALUES ('no-changes', '[{"effect":"deny","action":"admin:access","resource":"**"}]')`,
+		`INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, u.id FROM policy.roles r, iam.users u WHERE r.name = 'no-changes'`,
+	} {
+		if _, err := d.Pool.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		says []string
+	}{
+		{[]string{"--person", "ada@example.com"}, 1, []string{
+			"Ada was disabled, and can sign in again.", "is an administrator now.", "Still in the way: the role no-changes (person) refuses something.", "--unblock",
+		}},
+		{[]string{"--person", "ada@example.com", "--unblock"}, 0, []string{"was an administrator already.", "Taken away: the role no-changes (person)"}},
+		{[]string{"--person", "ada@example.com"}, 0, []string{"was an administrator already."}},
+	} {
+		code, out, errs := restore(c.args...)
+		for _, part := range c.says {
+			if !strings.Contains(out+errs, part) {
+				t.Errorf("admin restore %v does not say %q", c.args, part)
+			}
+		}
+		if code != c.code {
+			t.Errorf("admin restore %v: %d\n%s%s", c.args, code, out, errs)
+		}
+	}
+	var events string
+	if err := d.Pool.QueryRow(t.Context(), `SELECT string_agg(status, ' ' ORDER BY occurred_at, logged_at, seq) FROM audit.events WHERE action = 'policy.restore'`).Scan(&events); err != nil ||
+		events != "started failed started ok started ok started ok" {
+		t.Errorf("audit log: %q, %v", events, err)
+	}
+}
+
+// After a change of the master key nothing is left behind, and a value that does not open keeps the command from saying that all is well.
+func TestSecretsRewrap(t *testing.T) {
+	d := testdb.New(t)
+	file := writeConfig(t, d.App)
+	if code, _, errs := run(t, nil, "audit", "keys", "--config", file); code != 0 { // makes the keys of the installation
+		t.Fatal(errs)
+	}
+	older, newer := "test:"+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), "next:"+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32))
+	rewrap := func(keys ...string) (int, string, string) {
+		t.Helper()
+		return run(t, []string{"GATEHOUSE_SECRETS_MASTER_KEYS=" + strings.Join(keys, ",")}, "secrets", "rewrap", "--config", file)
+	}
+	if code, out, errs := rewrap(newer); code != 1 || !strings.Contains(errs, "still need an older key") {
+		t.Errorf("without the key that sealed them: %d\n%s%s", code, out, errs)
+	}
+	code, out, errs := rewrap(newer, older)
+	if code != 0 || !regexp.MustCompile(`(?m)^ops\.keys +[1-9]\d* sealed again, 0 do not open, 0 left$`).MatchString(out) || !strings.Contains(errs, "Nothing needs an older key") {
+		t.Errorf("with both: %d\n%s%s", code, out, errs)
+	}
+	if code, out, errs = rewrap(newer); code != 0 || !regexp.MustCompile(`(?m)^ops\.keys +0 sealed again`).MatchString(out) {
+		t.Errorf("without the old one: %d\n%s%s", code, out, errs)
+	}
+	if code, _, errs = run(t, []string{"GATEHOUSE_SECRETS_MASTER_KEYS=" + newer}, "audit", "keys", "--config", file); code != 0 {
+		t.Errorf("the keys do not open with the new master key: %s", errs)
 	}
 }

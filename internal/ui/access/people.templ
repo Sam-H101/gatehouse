@@ -1,0 +1,157 @@
+package access
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ peopleList(q admin.Listing, page admin.Page[admin.User], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "people", Path: ui.PeoplePath, Search: q.Search, Label: "Search people", Hint: "Name or e-mail address"})
+	@ui.List("people", "People") {
+		if len(page.Items) == 0 && q.Search == "" {
+			@ui.Empty("Nobody has signed in yet", "People appear here after they sign in for the first time.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("Nobody fits", "Search for a part of the name or of the e-mail address. Whoever has never signed in is not in this list.")
+		} else {
+			@ui.Table("People", ui.Columns("Name", "E-mail", "State", "Last sign-in")) {
+				for _, u := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.PersonPath(u.ID) }><bdi>{ ui.Visible(u.Name) }</bdi></a>
+						}
+						@ui.Cell("E-mail") {
+							if u.Email == "" {
+								<span class="none">None</span>
+							} else {
+								<bdi>{ ui.Visible(u.Email) }</bdi>
+							}
+						}
+						@ui.Cell("State") {
+							@ui.ActiveBadge(u.Active)
+						}
+						@ui.Cell("Last sign-in") {
+							@ui.Ago(u.LastSignIn, longAgo)
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+// The time comes from the sessions, and those are deleted some time after they end.
+const longAgo = "Not for a while"
+
+templ personActions(x personPage) {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give a role", giveTo(authz.UserSubject, x.ID.String()), "plus", true)
+		if x.Sessions > 0 {
+			@ui.ConfirmButton(endSessions(&x.User))
+		}
+		if x.Active {
+			@ui.ConfirmButton(disablePerson(&x.User))
+		} else {
+			@ui.ConfirmButton(enablePerson(&x.User))
+		}
+	}
+}
+
+templ personBody(x personPage) {
+	if !x.Active {
+		@ui.Notice(ui.Off, "This person is disabled") {
+			<p>They cannot sign in, and nothing can act for them.</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@ui.ActiveBadge(x.Active)
+			if x.Self {
+				{ " " }
+				<span class="note">This is you.</span>
+			}
+		}
+		@ui.Fact("Known since") {
+			@ui.At(x.CreatedAt, "")
+		}
+		@ui.Fact("Last sign-in") {
+			@ui.Ago(x.LastSignIn, longAgo)
+		}
+		@ui.Fact("Signed in with") {
+			if x.Sessions == 0 {
+				<span class="none">No browser at the moment</span>
+			} else {
+				{ count(x.Sessions, "browser") }
+			}
+		}
+		for _, id := range x.Identities {
+			@ui.Fact("Known to " + host(id.Issuer) + " as") {
+				@ui.Copyable(id.Subject, "the id of this person")
+			}
+		}
+	}
+	@ui.Section("Roles", "What this person may do, directly and through groups.") {
+		if len(x.Bindings) == 0 {
+			@ui.Empty("No roles", "Without a role, a person can sign in and do nothing.")
+		} else {
+			@bindingTable("Roles of "+ui.Visible(x.Name), x.Bindings, showRole, &x.User)
+		}
+	}
+	@ui.Section("Groups", "") {
+		if len(x.Groups) == 0 {
+			<p class="none">In no group.</p>
+		} else {
+			@links(x.Groups, func(r admin.Ref) string { return ui.GroupPath(r.ID) })
+		}
+	}
+	if x.SeesTokens {
+		@ui.Section("API tokens", "Made by this person for an agent. Such a token can do what both of them may.") {
+			if len(x.Tokens) == 0 {
+				<p class="none">No tokens that work.</p>
+			} else {
+				@tokenTable("API tokens of "+ui.Visible(x.Name), x.Tokens, hideUser)
+				if x.UserDetail.Tokens > len(x.Tokens) {
+					<p><a href={ tokensOf("user", x.ID, x.Name) }>All { ui.Number(x.UserDetail.Tokens) } tokens</a></p>
+				}
+			}
+		}
+	}
+	if x.SeesConsents {
+		@ui.Section("Assistants", "Programs that this person has allowed to act for them.") {
+			if len(x.Consents) == 0 {
+				<p class="none">None.</p>
+			} else {
+				@ui.Table("Assistants of "+ui.Visible(x.Name), ui.Columns("Assistant", "Acts as", "It may", "Last used")) {
+					for _, c := range x.Consents[:min(len(x.Consents), fewOf)] {
+						<tr>
+							@ui.MainCell() {
+								<bdi>{ ui.Visible(c.Client) }</bdi>
+							}
+							@ui.Cell("Acts as") {
+								<a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ ui.Visible(c.Agent.Name) }</bdi></a>
+							}
+							@ui.Cell("It may") {
+								{ scopeNames(c.Scopes) }
+							}
+							@ui.Cell("Last used") {
+								@ui.Ago(c.UsedAt, "Never")
+							}
+						</tr>
+					}
+				}
+				<p><a href={ ui.PersonConsentsPath(x.ID) }>See or withdraw what they allowed</a></p>
+			}
+		}
+	}
+}
+
+// links is a short list of things with a page of their own.
+templ links(refs []admin.Ref, path func(admin.Ref) string) {
+	<ul class="refs">
+		for _, r := range refs {
+			<li><a href={ path(r) }><bdi>{ ui.Visible(r.Name) }</bdi></a></li>
+		}
+	</ul>
+}

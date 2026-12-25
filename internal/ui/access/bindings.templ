@@ -1,0 +1,144 @@
+package access
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ bindingsActions() {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give a role", ui.NewPath("binding"), "plus", true)
+	}
+}
+
+templ bindingList(q admin.Listing, f bindingFilter, page admin.Page[admin.Binding], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "bindings", Path: ui.BindingsPath, Search: q.Search, Label: "Search", Hint: "Part of the name of a person, a group, an agent or a role", Active: f.active()}) {
+		@ui.PickField(ui.Field{Name: "role", Label: "Role"}, f.Role, ui.PickPath("roles"))
+		@ui.PickField(ui.Field{Name: "who", Label: "Person, group or agent"}, f.Who, ui.PickPath("subjects"))
+		@ui.PickField(ui.Field{Name: "project", Label: "Project"}, f.Project, ui.PickPath("projects"))
+	}
+	@ui.List("bindings", bindingsTitle) {
+		if len(page.Items) == 0 && q.Search == "" && !f.active() {
+			@ui.Empty("Nobody has a role yet", "Without a role, nobody can do anything. Give one to a person, a group or an agent.") {
+				@bindingsActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("Nothing fits", "Nobody has a role that fits what you are looking for. Roles that people have through a group are on the page of the person.")
+		} else {
+			@bindingTable(bindingsTitle, page.Items, showBoth, nil)
+			@ui.Pager(pages)
+		}
+	}
+}
+
+// showing says what a table of bindings leaves out, because the page is about it.
+type showing int
+
+const (
+	showBoth showing = iota
+	showRole
+	showWho
+)
+
+func bindingColumns(show showing, person *admin.User) []ui.Column {
+	switch {
+	case person != nil:
+		return ui.Columns("Role", "Where", "From", "Until", "-Actions")
+	case show == showRole:
+		return ui.Columns("Role", "Where", "Until", "-Actions")
+	case show == showWho:
+		return ui.Columns("Who", "Where", "Until", "-Actions")
+	}
+	return ui.Columns("Who", "Role", "Where", "Until", "-Actions")
+}
+
+func pageOfTable(show showing, b *admin.Binding, person *admin.User) string {
+	switch {
+	case person != nil:
+		return ui.PersonPath(person.ID)
+	case show == showRole:
+		return subjectPath(b.Kind, b.Subject)
+	case show == showWho:
+		return ui.RolePath(b.Role.ID)
+	}
+	return ui.BindingsPath
+}
+
+// bindingTable lists who has which role. person is whose page it is on, when some of them come through a group.
+templ bindingTable(caption string, list []admin.Binding, show showing, person *admin.User) {
+	@ui.Table(caption, bindingColumns(show, person)) {
+		for _, b := range list {
+			<tr>
+				@ui.MainCell() {
+					if show == showRole {
+						<a href={ ui.RolePath(b.Role.ID) }><bdi>{ ui.Visible(b.Role.Name) }</bdi></a>
+					} else {
+						<a href={ subjectPath(b.Kind, b.Subject) }><bdi>{ ui.Visible(b.Subject.Name) }</bdi></a>
+						<span class="note">{ kindName(b.Kind) }</span>
+					}
+				}
+				if show == showBoth {
+					@ui.Cell("Role") {
+						<a href={ ui.RolePath(b.Role.ID) }><bdi>{ ui.Visible(b.Role.Name) }</bdi></a>
+					}
+				}
+				@ui.Cell("Where") {
+					if b.Project == nil {
+						Everywhere
+					} else {
+						<a href={ ui.ProjectPath(b.Project.Slug) }><bdi>{ ui.Visible(b.Project.Name) }</bdi></a>
+					}
+				}
+				if person != nil {
+					@ui.Cell("From") {
+						if b.Kind == authz.GroupSubject {
+							Group <a href={ ui.GroupPath(b.Subject.ID) }><bdi>{ ui.Visible(b.Subject.Name) }</bdi></a>
+						} else {
+							Given directly
+						}
+					}
+				}
+				@ui.Cell("Until") {
+					if b.Configured {
+						<span class="note">Set in the configuration</span>
+					} else {
+						@ends(b)
+					}
+				}
+				@ui.ActionCell() {
+					if !b.Configured && (person == nil || b.Kind == authz.UserSubject) && ui.May(ctx, core.AdminAccess) {
+						@ui.ConfirmButton(takeAway(&b, pageOfTable(show, &b, person)))
+					}
+				}
+			</tr>
+		}
+	}
+}
+
+templ ends(b admin.Binding) {
+	if ended(ctx, b.ExpiresAt) {
+		@ui.Badge(ui.Off, "Ended")
+		<span class="note">
+			@ui.At(b.ExpiresAt, "")
+		</span>
+	} else {
+		@ui.At(b.ExpiresAt, "No end")
+	}
+}
+
+templ bindingEdit(in bindingForm) {
+	@ui.Form(ui.NewPath("binding"), "Give the role", ui.BindingsPath) {
+		@ui.PickField(ui.Field{Name: "who", Label: "Who gets it", Hint: "A person, a group or an agent", Required: true}, in.Who, ui.PickPath("subjects"))
+		@ui.PickField(ui.Field{Name: "role", Label: "Role", Required: true}, in.Role, ui.PickPath("roles"))
+		@ui.RadioField(ui.Field{Name: "where", Label: "It counts", Value: in.Where, Required: true}, []ui.Option{
+			{Value: everywhere, Text: "Everywhere"},
+			{Value: inProject, Text: "Only in one project", Hint: "For the workspaces, repositories, connectors and stored code of that project.", Opens: true},
+		})
+		@ui.Opened() {
+			@ui.PickField(ui.Field{Name: "project", Label: "Project"}, in.Project, ui.PickPath("projects"))
+		}
+		@ui.TimeField(ui.Field{Name: "until", Label: "Until", Hint: "Leave it empty for a role without an end. If they have the role there already, this changes its end."}, in.Until)
+	}
+}

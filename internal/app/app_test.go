@@ -27,6 +27,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/app/db"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/config"
@@ -430,6 +431,11 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 	wait(t, "the gauge", func() bool { return testutil.ToFloat64(ps[0].up) == 1 })
 	enough()
 	<-seen
+	// The dashboard of administrators says the same, and nothing about a peer that nobody has asked yet.
+	at := func(p *peer) time.Time { _, _, since := p.state(); return since }
+	if got := (&gateway{peers: ps}).peerStates(); len(got) != 1 || got[0] != (adminops.Peer{Role: ps[0].role, Up: true, Since: at(ps[0])}) || time.Since(got[0].Since) > time.Minute {
+		t.Errorf("%+v", got)
+	}
 
 	stop()
 	wait(t, "not ready", func() bool { code, _ := get(t, admin+"/readyz"); return code == 503 })

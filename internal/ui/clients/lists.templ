@@ -1,0 +1,212 @@
+package clients
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ listActions() {
+	if ui.May(ctx, core.AdminClients) {
+		@ui.ActionLink("Add client", newPath(published), "plus", true)
+	}
+}
+
+// switchedOff stands above everything about clients that only the built-in sign-in could let in.
+templ (s *Screens) switchedOff() {
+	if !s.BuiltIn {
+		@ui.Notice(ui.Warn, "Gatehouse does not sign in clients at the moment") {
+			<p>
+				if len(s.Issuers) > 0 {
+					Only clients of other authorization servers can connect.
+				} else {
+					Programs can connect with API tokens only.
+				}
+				To change this, set <code>oauth.enabled</code> in the configuration.
+			</p>
+		}
+	}
+}
+
+templ (s *Screens) clientList(tabs []ui.Tab, q admin.Listing, page admin.Page[admin.Client], pages ui.Paging) {
+	@s.switchedOff()
+	@ui.Tabs("Clients", tabs)
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@ui.Filter(ui.FilterBar{List: "clients", Path: ui.ClientsPath, Search: q.Search, Label: "Search clients", Hint: "Name, ID or agent"})
+	}
+	@ui.List("clients", "Clients") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No client fits", "Search for a part of its name, of its ID or of the name of its agent.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No clients yet", "Add the program that people want to use, or let somebody try it: then it waits here for an approval.")
+		} else {
+			@ui.Table("Clients", ui.Columns("Client", "State", "Acts as", "#Sign-ins")) {
+				for _, c := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.ClientPath(c.ID) }><bdi>{ c.Name }</bdi></a>
+							<span class="note"><bdi>{ origin(&c) }</bdi></span>
+						}
+						@ui.Cell("State") {
+							@state(&c)
+						}
+						@ui.Cell("Acts as") {
+							<a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ c.Agent.Name }</bdi></a>
+						}
+						@ui.NumberCell("Sign-ins") {
+							if c.Issuer == "" {
+								{ ui.Number(c.Live) }
+							} else {
+								<span class="none">Not known</span>
+							}
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ state(c *admin.Client) {
+	if c.Approved {
+		@ui.Badge(ui.Good, "Approved")
+	} else {
+		@ui.Badge(ui.Bad, "Blocked")
+	}
+}
+
+templ (s *Screens) requestList(tabs []ui.Tab, q admin.Listing, page admin.Page[admin.ClientRequest], pages ui.Paging) {
+	@s.switchedOff()
+	@ui.Tabs("Clients", tabs)
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@ui.Filter(ui.FilterBar{List: "requests", Path: ui.ClientRequestsPath, Search: q.Search, Label: "Search requests", Hint: "A part of the ID"})
+	}
+	@ui.List("requests", "Clients that wait for approval") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No request fits", "Search for a part of the ID, such as the host of its address.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("Nothing waits", "When somebody tries to connect a program that is not approved, it appears here.")
+		} else {
+			@ui.Table("Clients that wait for approval", ui.Columns("Client", "Tried by", "Last try", "-Actions")) {
+				for _, x := range page.Items {
+					@requestRow(x, identify(x.ClientID))
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ requestRow(x admin.ClientRequest, id identity) {
+	<tr>
+		@ui.MainCell() {
+			if id.Host != "" {
+				<bdi>{ id.Host }</bdi>
+				<span class="note"><code>{ ui.Visible(shorten(id.ID, 90)) }</code></span>
+			} else if id.Self != nil {
+				if id.Self.Name == "" {
+					A program without a name
+				} else {
+					<bdi>{ id.name() }</bdi>
+				}
+				<span class="note">Registered itself. Nobody has checked the name.</span>
+			} else {
+				<code>{ ui.Visible(shorten(id.ID, 200)) }</code>
+				<span class="note">This ID was not made here and cannot be approved.</span>
+			}
+		}
+		@ui.Cell("Tried by") {
+			@triedBy(x.RequestedBy)
+		}
+		@ui.Cell("Last try") {
+			@ui.Ago(x.LastSeen, "")
+			<span class="note">{ count(x.Attempts, "try", "tries") }</span>
+		}
+		@ui.ActionCell() {
+			if ui.May(ctx, core.AdminClients) {
+				<span class="buttons">
+					if id.approvable() {
+						@ui.ActionLink("Review", ui.ApproveClientPath(id.ID), "", false)
+					}
+					@ui.ConfirmButton(dismissal(id))
+				</span>
+			}
+		}
+	</tr>
+}
+
+templ triedBy(who *admin.Ref) {
+	if who == nil || who.Name == "" {
+		<span class="none">Somebody who is gone</span>
+	} else {
+		<a href={ ui.PersonPath(who.ID) }><bdi>{ ui.Visible(who.Name) }</bdi></a>
+	}
+}
+
+templ consentList(a allowed) {
+	@ui.List("consents", "Assistants") {
+		if len(a.list) == 0 && a.own {
+			@ui.Empty("You have not allowed any assistant", "When you connect one, it asks you, and appears here afterwards.")
+		} else if len(a.list) == 0 {
+			@ui.Empty("No assistants", "This person has not allowed any program to act for them.")
+		} else {
+			@ui.Table("Assistants", ui.Columns("Assistant", "State", "May", "Through", "-Actions")) {
+				for i := range a.list {
+					@consentRow(a, &a.list[i])
+				}
+			}
+		}
+	}
+}
+
+templ consentRow(a allowed, c *admin.Consent) {
+	{{ name, from := consentName(c) }}
+	<tr>
+		@ui.MainCell() {
+			<bdi>{ name }</bdi>
+			if from != "" {
+				<span class="note"><bdi>{ from }</bdi></span>
+			}
+			<span class="note">
+				{ "Allowed " }
+				@ui.Ago(c.GrantedAt, "")
+			</span>
+			if c.Resource != a.endpoint {
+				<span class="note">For <code>{ ui.Visible(shorten(c.Resource, 200)) }</code></span>
+			}
+		}
+		@ui.Cell("State") {
+			if c.Live > 0 {
+				@ui.Badge(ui.Good, "Connected")
+			} else {
+				@ui.Badge(ui.Off, "Not connected")
+			}
+			if c.UsedAt.IsZero() {
+				<span class="note">Never used</span>
+			} else {
+				<span class="note">
+					{ "Used " }
+					@ui.Ago(c.UsedAt, "")
+				</span>
+			}
+		}
+		@ui.Cell("May") {
+			{ scopeNames(c.Scopes) }
+		}
+		@ui.Cell("Through") {
+			if c.Agent.Name == "" {
+				<span class="none">No agent</span>
+			} else if a.own {
+				<bdi>{ c.Agent.Name }</bdi>
+			} else {
+				<a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ c.Agent.Name }</bdi></a>
+			}
+		}
+		@ui.ActionCell() {
+			if a.own || ui.May(ctx, core.AdminClients) {
+				@ui.ConfirmButton(withdrawal(a, c))
+			}
+		}
+	</tr>
+}

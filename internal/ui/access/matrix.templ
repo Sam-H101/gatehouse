@@ -1,0 +1,56 @@
+package access
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ matrixBody(q admin.Listing, f matrixFilter, m *admin.Matrix, pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{
+		List: "matrix", Path: ui.MatrixPath, Search: q.Search, Label: "Search by name", Active: f.Kind != string(authz.AgentSubject) || f.Tools != "",
+	}) {
+		@ui.SelectField(ui.Field{Name: "kind", Label: "Show", Value: f.Kind}, []ui.Option{
+			{Value: string(authz.AgentSubject), Text: "Agents"}, {Value: string(authz.UserSubject), Text: "People"}, {Value: string(authz.GroupSubject), Text: "Groups"},
+		})
+		@ui.InputField(ui.Field{Name: "tools", Label: "Name of the tool", Value: f.Tools, Max: 200, Code: true})
+	}
+	@ui.List("matrix", "Permission matrix") {
+		if len(m.Tools) == 0 && f.Tools == "" {
+			@ui.Empty("There are no tools yet", "Tools come with workspaces, repositories and connectors.")
+		} else if len(m.Tools) == 0 {
+			@ui.Empty("No tool fits", "Enter a part of the name of a tool, such as files.")
+		} else if len(m.Rows) == 0 {
+			@ui.Empty("Nobody fits", "Search for a part of the name.")
+		} else {
+			<ul class="legend">
+				for _, c := range []admin.MatrixCell{admin.CellYes, admin.CellConditional, admin.CellConfirm, admin.CellNo} {
+					<li>
+						{{ tone, text := cellOf(c) }}
+						@ui.Badge(tone, text)
+					</li>
+				}
+			</ul>
+			@ui.WideTable("Who may use which tool", matrixColumns(f.Kind, m.Tools)) {
+				for _, row := range m.Rows {
+					<tr>
+						@ui.MainCell() {
+							<a href={ matrixPath(&row) } title={ ui.Visible(row.Subject.Name) }><bdi>{ ui.Visible(row.Subject.Name) }</bdi></a>
+						}
+						for i, c := range row.Cells {
+							<td>
+								{{ tone, text := cellOf(c) }}
+								@ui.Sign(tone, m.Tools[i]+": "+text)
+							</td>
+						}
+					</tr>
+				}
+			}
+			if m.More > 0 {
+				<p class="note">These are the first { ui.Number(len(m.Tools)) } tools of { ui.Number(len(m.Tools) + m.More) }. Enter a part of a name above to see the others.</p>
+			}
+			<p class="note">The <a href={ ui.SimulatorPath }>simulator</a> says why somebody may use a tool or not, and with which arguments.</p>
+			@ui.Pager(pages)
+		}
+	}
+}

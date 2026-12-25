@@ -1,0 +1,160 @@
+package access
+
+import (
+	"net/url"
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ agentsActions() {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true)
+	}
+}
+
+func acts(a *admin.Agent) string {
+	if a.Headless {
+		return "For people and on its own"
+	}
+	return "For people"
+}
+
+templ agentList(q admin.Listing, page admin.Page[admin.Agent], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "agents", Path: ui.AgentsPath, Search: q.Search, Label: "Search agents", Hint: "Name or short name"})
+	@ui.List("agents", "Agents") {
+		if len(page.Items) == 0 && q.Search == "" {
+			@ui.Empty("No agents yet", "Make one for each kind of work, such as one that answers support questions, and give each only the roles that it needs.") {
+				@agentsActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No agent fits", "Search for a part of the name or of the short name.")
+		} else {
+			@ui.Table("Agents", ui.Columns("Name", "Works", "State", "Created")) {
+				for _, a := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.AgentPath(a.Slug) }><bdi>{ ui.Visible(a.Name) }</bdi></a>
+							<span class="note"><code>{ a.Slug }</code></span>
+						}
+						@ui.Cell("Works") {
+							{ acts(&a) }
+						}
+						@ui.Cell("State") {
+							@ui.ActiveBadge(a.Active)
+						}
+						@ui.Cell("Created") {
+							@ui.Ago(a.CreatedAt, "")
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ agentEdit(action, submit, cancel string, in agentForm, fresh bool) {
+	@ui.Form(action, submit, cancel) {
+		if !fresh {
+			@ui.HiddenField("revision", strconv.Itoa(in.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "People see it when an assistant asks them for something.", Value: in.Name, Required: true, Max: 200})
+		if fresh {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Hint: "Small letters, digits and hyphens, such as support-helper. It is in addresses and in the audit log, and it never changes.",
+				Value: in.Slug, Required: true, Max: 63, Code: true,
+			})
+		}
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Hint: "What it is for, and who looks after it.", Value: in.Description, Rows: 3, Max: 1000})
+		@ui.RadioField(ui.Field{Name: "acts", Label: "It works", Value: in.Acts, Required: true}, []ui.Option{
+			{Value: actsForPeople, Text: "Only for a person", Hint: "Each call is made for somebody who has signed in. It can do what both the person and the agent may do."},
+			{Value: actsAlone, Text: "Also on its own", Hint: "For scripts and scheduled jobs. Its own roles are then the only limit, so keep them small. It can have an API token without a person."},
+		})
+		@ui.CheckboxField(ui.Field{
+			Name: "discovery", Label: "Let it search for tools", Hint: "Good when it may use many tools: it gets a search instead of the whole list, which leaves an assistant more room to work.",
+		}, in.Discovery)
+	}
+}
+
+templ agentActions(x agentPage) {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give a role", giveTo(authz.AgentSubject, x.Slug), "plus", true)
+		@ui.ActionLink("Edit", ui.AgentPath(x.Slug)+"/edit", "edit", false)
+		if x.Active {
+			@ui.ConfirmButton(disableAgent(x.AgentDetail))
+		} else {
+			@ui.ConfirmButton(enableAgent(x.AgentDetail))
+		}
+		@ui.ConfirmButton(deleteAgent(x.AgentDetail))
+	}
+}
+
+templ agentBody(x agentPage) {
+	if !x.Active {
+		@ui.Notice(ui.Off, "This agent is disabled") {
+			<p>Every call that it makes is refused.</p>
+		}
+	}
+	for _, w := range x.Warnings {
+		@ui.Notice(ui.Warn, warningTitle(w.Code)) {
+			<p>{ w.Text }</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@ui.ActiveBadge(x.Active)
+		}
+		@ui.Fact("Short name") {
+			@ui.Copyable(x.Slug, "the short name")
+		}
+		@ui.Fact("Works") {
+			{ acts(&x.Agent) }
+		}
+		@ui.Fact("Gets") {
+			if x.Discovery {
+				A search for tools
+			} else {
+				The list of all tools that it may use
+			}
+		}
+		@ui.Fact("Created") {
+			@ui.At(x.CreatedAt, "")
+		}
+	}
+	@ui.Section("Roles", "The most that this agent can do, whoever it works for.") {
+		if len(x.Bindings) == 0 {
+			@ui.Empty("No roles", "Without a role, an agent can do nothing, whatever the person may do.")
+		} else {
+			@bindingTable("Roles of "+ui.Visible(x.Name), x.Bindings, showRole, nil)
+		}
+		if ui.May(ctx, core.AdminRead) {
+			<p><a href={ ui.With(ui.SimulatorPath, chosen("agent", x.ID, x.Name)) }>Try what it may do in the simulator</a></p>
+		}
+	}
+	@ui.Section("Clients", "Programs that connect as this agent.") {
+		if len(x.Clients) == 0 {
+			<p class="none">None.</p>
+		} else {
+			@links(x.Clients, func(r admin.Ref) string { return ui.ClientPath(r.ID) })
+		}
+	}
+	if x.SeesTokens {
+		@ui.Section("API tokens", "Those of the agent on its own, and those that people made for it.") {
+			if len(x.Tokens) == 0 {
+				<p class="none">No tokens that work.</p>
+			} else {
+				@tokenTable("API tokens of "+ui.Visible(x.Name), x.Tokens, hideAgent)
+				if x.AgentDetail.Tokens > len(x.Tokens) {
+					<p><a href={ tokensOf("agent", x.ID, x.Name) }>All { ui.Number(x.AgentDetail.Tokens) } tokens</a></p>
+				}
+			}
+			if x.Headless && x.Active && ui.May(ctx, core.AdminTokens) {
+				<p><a class="button quiet" href={ ui.With(ui.NewPath("token"), url.Values{"agent": {x.Slug}}) }>New API token</a></p>
+			}
+		}
+	}
+}

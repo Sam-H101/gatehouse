@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"example.com/gatehouse/internal/config"
@@ -83,14 +84,15 @@ func (r *Resource) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 }
 
 // Challenge is the WWW-Authenticate header for a refused request. code is empty when no token came at all, "invalid_token"
-// with 401 or "insufficient_scope" with 403. scopes are all that the request needs, so that a client asks once.
+// with 401 or "insufficient_scope" with 403. scopes are all that the request needs, so that a client asks once. The scope admin is left
+// out: no client can get it, and an assistant that read it here would ask for it.
 func (r *Resource) Challenge(code string, scopes ...string) string {
 	var b strings.Builder
 	b.WriteString("Bearer ")
 	if code != "" {
 		b.WriteString("error=" + quoted(code) + ", ")
 	}
-	if len(scopes) > 0 {
+	if scopes = slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == core.ScopeAdmin }); len(scopes) > 0 {
 		b.WriteString("scope=" + quoted(strings.Join(scopes, " ")) + ", ")
 	}
 	b.WriteString("resource_metadata=" + quoted(r.metadata))

@@ -24,8 +24,9 @@ import (
 
 // Limits of one role. They keep a decision fast whatever people store.
 const (
-	MaxGrants      = 200
-	MaxGrantsBytes = 256 << 10
+	MaxGrants = 200
+	// MaxGrantsBytes also leaves room for a whole role in one event of the audit log, which holds 64 KiB: every change of a role is there in full.
+	MaxGrantsBytes = 48 << 10
 
 	maxWhere    = 16  // arguments in one grant
 	maxPatterns = 200 // for one argument
@@ -392,6 +393,15 @@ func (c *grant) compileDemands(g *Grant) error {
 	if c.deny && (g.Confirm != core.ConfirmNone || g.Limits != nil) {
 		return invalid("effect", "a deny cannot have limits or a confirmation: it always refuses")
 	}
+	// Only the path of a tool call can ask a person or count. Anywhere else such a grant would promise what nobody keeps.
+	if c.actions != actionBits[core.ToolCall] {
+		if g.Confirm != core.ConfirmNone {
+			return invalid("confirm", "only tool:call can demand a confirmation, not %s", g.Action)
+		}
+		if g.Limits != nil {
+			return invalid("limits", "only tool:call can have limits, not %s", g.Action)
+		}
+	}
 	if g.Limits == nil {
 		return nil
 	}
@@ -487,11 +497,15 @@ func zone(name string) (*time.Location, error) {
 
 func (w *window) contains(t time.Time) bool {
 	t = t.In(w.zone)
-	m, day := t.Hour()*60+t.Minute(), int(t.Weekday())
+	return w.open(int(t.Weekday()), t.Hour()*60+t.Minute())
+}
+
+// open says it for a day of the week and a minute of that day.
+func (w *window) open(day, minute int) bool {
 	if w.from < w.to {
-		return m >= w.from && m < w.to && w.days[day]
+		return minute >= w.from && minute < w.to && w.days[day]
 	}
-	return m >= w.from && w.days[day] || m < w.to && w.days[(day+6)%7]
+	return minute >= w.from && w.days[day] || minute < w.to && w.days[(day+6)%7]
 }
 
 // ---- Conditions ----

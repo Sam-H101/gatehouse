@@ -1,0 +1,601 @@
+package access
+
+import (
+	"net/url"
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ rolesActions() {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("New role", ui.NewPath("role"), "plus", true)
+	}
+}
+
+templ roleList(q admin.Listing, page admin.Page[admin.Role], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "roles", Path: ui.RolesPath, Search: q.Search, Label: "Search roles", Hint: "Name"})
+	@ui.List("roles", "Roles") {
+		if len(page.Items) == 0 && q.Search == "" {
+			@ui.Empty("No roles", "Make one for each kind of work, and allow only what that work needs.") {
+				@rolesActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No role fits", "Search for a part of the name.")
+		} else {
+			@ui.Table("Roles", ui.Columns("Name", "Kind", "#Grants", "#Given to", "Changed")) {
+				for _, x := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.RolePath(x.ID) }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+							if x.Description != "" {
+								<span class="note">{ shorten(x.Description, 160) }</span>
+							}
+						}
+						@ui.Cell("Kind") {
+							if x.Broken != "" {
+								@ui.Badge(ui.Bad, "Cannot be read")
+							} else {
+								@roleKind(&x)
+							}
+						}
+						@ui.NumberCell("Grants") {
+							{ ui.Number(len(x.Grants)) }
+						}
+						@ui.NumberCell("Given to") {
+							{ ui.Number(x.Bindings) }
+						}
+						@ui.Cell("Changed") {
+							if x.BuiltIn {
+								<span class="none">Never</span>
+							} else {
+								@ui.Ago(x.UpdatedAt, "Never")
+							}
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ roleKind(x *admin.Role) {
+	if x.BuiltIn {
+		Built in
+	} else if x.Project != nil {
+		For the project <a href={ ui.ProjectPath(x.Project.Slug) }><bdi>{ ui.Visible(x.Project.Name) }</bdi></a>
+	} else {
+		For everywhere
+	}
+}
+
+templ roleActions(x *admin.Role) {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give it to somebody", ui.With(ui.NewPath("binding"), url.Values{"role": {x.ID.String()}}), "plus", true)
+		if !x.BuiltIn {
+			@ui.ActionLink("Edit", ui.RolePath(x.ID)+"/edit", "edit", false)
+		}
+		@ui.ActionLink("Make a copy", ui.With(ui.NewPath("role"), url.Values{"from": {x.ID.String()}}), "copy", false)
+		if !x.BuiltIn {
+			@ui.ActionLink("Delete", ui.RolePath(x.ID)+"/delete", "", false)
+		}
+	}
+}
+
+templ roleBody(x rolePage) {
+	if x.Broken != "" {
+		@ui.Notice(ui.Bad, "This role cannot be read") {
+			<p>Everybody who has it is refused everything until somebody repairs it.</p>
+			<p>{ sentence(x.Broken) }</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Can be given") {
+			@roleKind(x.Role)
+			if x.BuiltIn {
+				<span class="note">It is the same in every installation and cannot be changed. Make a copy to change it.</span>
+			}
+		}
+		if !x.BuiltIn {
+			@ui.Fact("Last changed") {
+				@ui.At(x.UpdatedAt, "Never")
+			}
+		}
+	}
+	@ui.Section("What it allows", whatItSays) {
+		@ui.Tabs("What the role allows", []ui.Tab{
+			{Text: "In words", Path: ui.RolePath(x.ID), Current: !x.AsText}, {Text: "JSON", Path: ui.RolePath(x.ID) + "?view=json", Current: x.AsText},
+		})
+		if x.AsText {
+			@ui.Code("Grants of "+x.Name, grantsText(x.Grants))
+		} else if len(x.Grants) == 0 {
+			<p class="none">This role allows nothing.</p>
+		} else {
+			@ui.Blocks("Grants") {
+				for i := range x.Grants {
+					@ui.Block("", ui.Plain, nil) {
+						@grantWords(&x.Grants[i], x.Tools, false)
+					}
+				}
+			}
+		}
+	}
+	@ui.Section("Who has it", x.Bearers.words()) {
+		if x.Bearers.Self {
+			<p>You have this role yourself.</p>
+		}
+		if len(x.Bearers.Bindings) > 0 {
+			@bindingTable("Who has the role "+x.Name, x.Bearers.Bindings, showWho, nil)
+			if x.Bearers.More {
+				<p><a href={ ui.With(ui.BindingsPath, chosen("role", x.ID, x.Name)) }>All who have it</a></p>
+			}
+		}
+	}
+}
+
+// grantWords says what a grant means. focus is for the one that somebody has just worked on.
+templ grantWords(g *authz.Grant, tools catalog, focus bool) {
+	{{ m := explain(g) }}
+	<div
+		class="meaning"
+		if focus {
+			tabindex="-1"
+			data-focus
+		}
+	>
+		<p>
+			if m.Deny {
+				@ui.Badge(ui.Bad, mayNot)
+			} else {
+				@ui.Badge(ui.Good, may)
+			}
+			{ " " }
+			@m.What
+		</p>
+		if len(m.Terms) > 0 {
+			<ul class="terms">
+				for _, t := range m.Terms {
+					<li>
+						@t.capital()
+					</li>
+				}
+			</ul>
+		}
+		@fitWords(g, tools)
+	</div>
+}
+
+templ fitWords(g *authz.Grant, tools catalog) {
+	{{ f, ok := tools.fits(g) }}
+	if ok && len(f.Tools) == 0 {
+		<p class="note warn">
+			@ui.Icon("warn")
+			{ "No tool has such a name at the moment." }
+		</p>
+	} else if ok {
+		if !f.All && g.Resource != "tool/"+f.Tools[0] {
+			<p class="note">
+				{ "Now " + count(len(f.Tools), "tool") + ": " }
+				@names(f.Tools)
+			</p>
+		}
+		if len(f.Without) > 0 {
+			<p class="note warn">
+				@ui.Icon("warn")
+				@f.gap(g.Effect == forbids)
+			</p>
+		}
+	}
+	if !aboutTools(g.Action) && g.Action != "*" && len(g.Where) > 0 && g.Effect != forbids {
+		<p class="note warn">
+			@ui.Icon("warn")
+			{ "Only calls of tools have arguments, so this never allows anything." }
+		</p>
+	}
+}
+
+// ---- The editor ----
+
+templ roleEditor(e *editor) {
+	@ui.DraftForm(e.action(), e.enter()) {
+		@ui.HiddenField("base", pack(e.Began))
+		if e.Notice != "" {
+			@ui.Notice(ui.Plain, e.Notice)
+		}
+		if len(e.Lost) > 0 {
+			@ui.Notice(ui.Warn, "A part of this role could not be read and is not in the form") {
+				<p>It is gone when you save. Add again what is still needed:</p>
+				<ul>
+					for i := range e.Lost {
+						<li><code>{ textOf(&e.Lost[i]) }</code></li>
+					}
+				</ul>
+			}
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "Small letters, digits and hyphens, such as support-reader.", Value: e.Name, Required: true, Max: 63, Code: true})
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Hint: "Who needs it, and for what.", Value: e.Description, Rows: 2, Max: 1000})
+		if e.Stored == nil {
+			@ui.PickField(ui.Field{Name: "project", Label: "Only for the project", Hint: "Leave it empty for a role that can be given everywhere. This cannot be changed later."}, e.Project, ui.PickPath("projects"))
+		}
+		if e.View == asText {
+			@textEditor(e)
+		} else {
+			@fieldEditor(e)
+		}
+		<div class="buttons">
+			@ui.StepButton(e.last())
+			if e.Stored == nil {
+				<a class="button quiet" href={ ui.RolesPath }>Cancel</a>
+			} else {
+				<a class="button quiet" href={ ui.RolePath(e.Stored.ID) }>Cancel</a>
+			}
+		</div>
+	}
+}
+
+templ fieldEditor(e *editor) {
+	@ui.HiddenField("draft", pack(e.Grants))
+	if e.At >= 0 {
+		@ui.HiddenField("open", strconv.Itoa(e.At))
+	}
+	@ui.Section("What it allows", whatItSays) {
+		if len(e.Grants) == 0 && e.At < 0 {
+			<p class="none">Nothing yet. A role without a grant allows nothing.</p>
+		} else {
+			@ui.Blocks("Grants") {
+				for i := range e.Grants {
+					if i == e.At {
+						@grantFields(e, "Grant "+strconv.Itoa(i+1))
+					} else {
+						@ui.Block(grantID(i), grantTone(e, i), grantButtons(i)) {
+							@grantWords(&e.Grants[i], e.Tools, i == e.Focus)
+						}
+					}
+				}
+				if e.At == len(e.Grants) {
+					@grantFields(e, "New grant")
+				}
+			}
+		}
+		<div class="buttons">
+			if e.At != len(e.Grants) {
+				@ui.StepButton(ui.Step{Do: stepAdd, Text: "Add a grant", Icon: "plus"})
+			}
+			@ui.StepButton(ui.Step{Do: stepText, Text: "Edit as JSON"})
+		</div>
+	}
+}
+
+func grantTone(e *editor, i int) ui.Tone {
+	if i == e.Wrong {
+		return ui.Bad
+	}
+	return ui.Plain
+}
+
+templ grantButtons(i int) {
+	{{ n, about := strconv.Itoa(i), "grant " + strconv.Itoa(i+1) }}
+	@ui.StepButton(ui.Step{Do: stepEdit + "-" + n, Text: "Edit", About: about, Small: true})
+	@ui.StepButton(ui.Step{Do: stepCopy + "-" + n, Text: "Copy", About: about, Small: true})
+	@ui.StepButton(ui.Step{Do: stepRemove + "-" + n, Text: "Remove", About: about, Small: true})
+}
+
+const (
+	resourcesID = "grant-resources"
+	argumentsID = "grant-arguments"
+	zonesID     = "grant-zones"
+	checkID     = "check"
+)
+
+// grantFields are the fields of one grant. While somebody types, the server says beside them what the grant means.
+templ grantFields(e *editor, title string) {
+	{{ c := &e.card }}
+	@ui.OpenBlock(grantID(e.At)) {
+		<h3>{ title }</h3>
+		<div
+			hx-get={ checkGrantPath }
+			hx-trigger="input delay:300ms"
+			hx-include="this"
+			hx-target={ "#" + checkID }
+			hx-swap="innerHTML"
+			hx-select-oob={ "#" + resourcesID + ",#" + argumentsID }
+			hx-sync="this:replace"
+			data-all
+		>
+			@ui.Beside(checkPanel(checkOf(e))) {
+				@ui.RadioField(ui.Field{Name: "effect", Label: "This grant", Value: c.Effect, Required: true}, []ui.Option{
+					{Value: allows, Text: "Allows something"},
+					{Value: forbids, Text: "Forbids something", Hint: "Counts more than everything that allows it.", Closes: true},
+				})
+				@ui.SelectField(ui.Field{Name: "action", Label: "To do what", Value: c.Action, Required: true}, actions(c.Action))
+				@ui.InputField(ui.Field{
+					Name: "resource", Label: "With what", Hint: "A name, or a pattern: * stands for any part of a name. Suggestions appear while you type.", Value: c.Resource, Required: true, Max: 1024, Code: true, List: resourcesID,
+				})
+				if aboutTools(c.Action) || len(c.pairs()) == 0 {
+					@ui.Opened() {
+						@argumentFields(c)
+					}
+				} else {
+					@argumentFields(c)
+				}
+				@ui.Fold("Only from certain networks", len(c.Networks) > 0) {
+					@ui.ManyField(ui.Field{Name: "networks", Label: "Networks", Hint: "Such as 192.0.2.0/24, or one address.", Code: true}, c.Networks)
+				}
+				@ui.Fold("Only at certain hours", c.From+c.To+c.Zone != "" || len(c.Days) > 0) {
+					@ui.Together() {
+						@ui.InputField(ui.Field{Name: "from", Label: "From", Value: c.From, Hint: "Such as 08:00", Max: 5})
+						@ui.InputField(ui.Field{Name: "to", Label: "To", Value: c.To, Hint: "Such as 18:00", Max: 5})
+						@ui.InputField(ui.Field{Name: "zone", Label: "Time zone", Value: c.Zone, Hint: "Empty: UTC", Max: 64, List: zonesID})
+					}
+					@ui.Together() {
+						@ui.ChecksField(ui.Field{Name: "days", Label: "Days", Hint: "None: every day."}, dayOptions(c.Days))
+					}
+				}
+				@ui.Opened() {
+					@ui.Closed() {
+						@ui.Fold("Ask a person before each call", c.Confirm != "") {
+							@ui.RadioField(ui.Field{Name: "confirm", Label: "Before each call", Value: c.Confirm}, []ui.Option{
+								{Value: string(core.ConfirmNone), Text: "Ask nobody"},
+								{Value: string(core.ConfirmUser), Text: "Ask the person whom the assistant works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
+								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the assistant works for."},
+							})
+						}
+						@ui.Fold("Limit how often", c.PerMinute+c.PerDay+c.Concurrent != "") {
+							@ui.Together() {
+								@ui.InputField(ui.Field{Name: "per_minute", Label: "Calls a minute", Value: c.PerMinute, Max: 12})
+								@ui.InputField(ui.Field{Name: "per_day", Label: "Calls a day", Value: c.PerDay, Max: 12})
+								@ui.InputField(ui.Field{Name: "concurrent", Label: "At the same time", Value: c.Concurrent, Max: 12})
+							}
+							<p class="hint">Counted for each pair of a person and an agent. Empty: no limit.</p>
+						}
+					}
+				}
+			}
+		</div>
+		@ui.Suggestions(resourcesID, e.Tools.resources(c.Action))
+		@ui.Suggestions(argumentsID, e.Tools.arguments(&authz.Grant{Action: c.Action, Resource: c.resource()}))
+		@ui.Suggestions(zonesID, zones)
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: stepClose, Text: "Done"})
+			@ui.StepButton(ui.Step{Do: stepCancel, Text: "Cancel", About: title})
+			if e.At < len(e.Grants) {
+				@ui.StepButton(ui.Step{Do: stepRemove + "-" + strconv.Itoa(e.At), Text: "Remove", About: title})
+			}
+		</div>
+	}
+}
+
+templ argumentFields(c *card) {
+	@ui.Fold("Only with certain arguments", len(c.pairs()) > 0) {
+		@ui.PairsField(
+			ui.Field{Name: "arg", Label: "Arguments", Hint: "Each argument has to fit one of its patterns: * stands for any part of a name, and ** for any number of folders. Enter an argument twice to give it two patterns."},
+			ui.Field{Name: "arg", Label: "Argument", List: argumentsID, Code: true}, ui.Field{Name: "pattern", Label: "Has to fit", Code: true}, c.pairs(),
+		)
+	}
+}
+
+func checkOf(e *editor) checked {
+	x := checked{Card: &e.card, Tools: e.Tools}
+	if g, err := e.grant(); err == nil {
+		x.Grant = &g
+	} else if !e.blank() {
+		x.Error = sentences(err)
+	}
+	return x
+}
+
+templ checkPanel(x checked) {
+	<h4>In plain words</h4>
+	<div id={ checkID } aria-live="polite" data-long="This grant is too long to be checked while you type. It is checked when you go on.">
+		@checkWords(x)
+	</div>
+}
+
+templ checkWords(x checked) {
+	if x.Grant != nil {
+		@grantWords(x.Grant, x.Tools, false)
+	} else if x.Error != "" {
+		<p class="note">{ x.Error }</p>
+	} else {
+		<p class="note">Fill in the fields, and this says what the grant means.</p>
+	}
+	if list := examples(x.Card.Action); len(list) > 0 {
+		<dl class="examples">
+			for _, x := range list {
+				<div>
+					<dt><code>{ x.Pattern }</code></dt>
+					<dd>{ x.Text }</dd>
+				</div>
+			}
+		</dl>
+	}
+}
+
+// checkAnswer goes into the panel, and the suggestions for the fields into their own places.
+templ checkAnswer(x checked) {
+	@checkWords(x)
+	@ui.Suggestions(resourcesID, x.Tools.resources(x.Card.Action))
+	@ui.Suggestions(argumentsID, x.Tools.arguments(&authz.Grant{Action: x.Card.Action, Resource: x.Card.resource()}))
+}
+
+templ textEditor(e *editor) {
+	@ui.HiddenField("view", asText)
+	@ui.Section("What it allows", "The same grants as text, for whoever likes to copy and paste.") {
+		<div hx-get={ checkJSONPath } hx-trigger="input delay:400ms" hx-include="this" hx-target={ "#" + checkID } hx-swap="innerHTML" hx-sync="this:replace">
+			@ui.TextArea(ui.Field{Name: "json", Label: "Grants as JSON", Value: e.JSON, Rows: min(30, max(12, countLines(e.JSON)+1)), Required: true, Code: true})
+		</div>
+		<h3>In plain words</h3>
+		<div id={ checkID } aria-live="polite" data-long="This text is too long to be checked while you type. It is checked when you go on.">
+			{{ grants, message := parsed(e.JSON) }}
+			@textAnswer(grants, message, e.Tools)
+		</div>
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: stepFields, Text: "Back to the fields"})
+		</div>
+	}
+}
+
+templ textAnswer(grants []authz.Grant, message string, tools catalog) {
+	if message != "" {
+		<p class="fault">
+			@ui.Icon("bad")
+			{ message }
+		</p>
+	} else if len(grants) == 0 {
+		<p class="none">This allows nothing.</p>
+	} else {
+		@ui.Blocks("Grants in plain words") {
+			for i := range grants[:min(len(grants), mostInWords)] {
+				@ui.Block("", ui.Plain, nil) {
+					@grantWords(&grants[i], tools, false)
+				}
+			}
+		}
+		if more := len(grants) - mostInWords; more > 0 {
+			<p class="note">and { ui.Number(more) } more</p>
+		}
+	}
+}
+
+const mostInWords = 50
+
+// ---- Before saving ----
+
+templ draftFields(e *editor) {
+	@ui.HiddenField("base", pack(e.Began))
+	@ui.HiddenField("draft", pack(e.Grants))
+	@ui.HiddenField("name", e.Name)
+	@ui.HiddenField("description", e.Description)
+}
+
+templ roleReview(e *editor, c change, b bearers, lost int) {
+	@ui.DraftForm(e.action(), stepReview) {
+		@draftFields(e)
+		if lost > 0 {
+			@ui.Notice(ui.Warn, "You both changed the same grant") {
+				<p>
+					{ count(lost, "grant") } that you removed or changed had been removed or changed by somebody else as well. Both new versions may be in the role now.
+					Look through all grants before you save.
+				</p>
+			}
+		}
+		if c.none() {
+			@ui.Empty("Nothing has changed", "The role is as it was before.")
+		} else {
+			@changes(c, e.Tools)
+			@ui.Section("Who is affected", b.words()) {
+				if b.Self {
+					@ui.Notice(ui.Warn, "You have this role yourself") {
+						<p>Make sure that you do not lock yourself out.</p>
+					}
+				}
+				if len(b.Bindings) > 0 {
+					@affected(b)
+				}
+			}
+		}
+		<div class="buttons">
+			if !c.none() {
+				@ui.StepButton(ui.Step{Do: stepSave, Text: "Save role", Main: true})
+			}
+			@ui.StepButton(ui.Step{Do: stepBack, Text: "Back to the editor"})
+			<a class="button quiet" href={ ui.RolePath(e.Stored.ID) }>Discard</a>
+		</div>
+	}
+}
+
+// affected lists who has the role, without the buttons of bindingTable: a form is around it.
+templ affected(b bearers) {
+	{{ shown := b.Bindings[:min(len(b.Bindings), fewOf)] }}
+	<ul class="refs">
+		for _, x := range shown {
+			<li>
+				<a href={ subjectPath(x.Kind, x.Subject) }><bdi>{ ui.Visible(x.Subject.Name) }</bdi></a>
+				<span class="note">{ kindName(x.Kind) + placeOf(&x) }</span>
+			</li>
+		}
+		if more := len(b.Bindings) - len(shown); more > 0 || b.More {
+			<li class="note">
+				if b.More {
+					and more than { ui.Number(more) } others
+				} else {
+					and { ui.Number(more) } more
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ changes(c change, tools catalog) {
+	@ui.Blocks("Changes") {
+		if c.Name != [2]string{} {
+			@ui.Block("", ui.Plain, nil) {
+				<p>The name <code>{ c.Name[0] }</code> becomes <code>{ c.Name[1] }</code>.</p>
+			}
+		}
+		if c.Description != [2]string{} {
+			@ui.Block("", ui.Plain, nil) {
+				if c.Description[1] == "" {
+					<p>The description is removed: <bdi>{ ui.Visible(c.Description[0]) }</bdi></p>
+				} else {
+					<p>The new description: <bdi>{ ui.Visible(c.Description[1]) }</bdi></p>
+				}
+			}
+		}
+		for i := range c.Removed {
+			@ui.Block("", ui.Bad, nil) {
+				<p class="title">Removed</p>
+				@grantWords(&c.Removed[i], tools, false)
+			}
+		}
+		for i := range c.Added {
+			@ui.Block("", ui.Good, nil) {
+				<p class="title">Added</p>
+				@grantWords(&c.Added[i], tools, false)
+			}
+		}
+	}
+	if c.Kept > 0 {
+		<p class="note">{ count(c.Kept, "grant") } { stays(c.Kept) } as before.</p>
+	}
+}
+
+func stays(n int) string {
+	if n == 1 {
+		return "stays"
+	}
+	return "stay"
+}
+
+templ roleConflict(e *editor, theirs, mine change) {
+	@ui.DraftForm(e.action(), stepReview) {
+		@draftFields(e)
+		@ui.Section("What they changed", "") {
+			if theirs.none() {
+				<p class="none">They saved the role without a change.</p>
+			} else {
+				@changes(theirs, e.Tools)
+			}
+		}
+		@ui.Section("What you changed", "") {
+			if mine.none() {
+				<p class="none">Nothing.</p>
+			} else {
+				@changes(mine, e.Tools)
+			}
+		}
+		@ui.Section("How do you want to go on?", "You see the result before it is saved.") {
+			<div class="buttons">
+				if !mine.none() {
+					@ui.StepButton(ui.Step{Do: stepMerge, Text: "Add my changes to theirs", Main: true})
+					@ui.StepButton(ui.Step{Do: stepMine, Text: "Replace theirs with mine"})
+				}
+				<a class="button quiet" href={ ui.RolePath(e.Stored.ID) }>Discard my changes</a>
+			</div>
+		}
+	}
+}

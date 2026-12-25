@@ -1,0 +1,64 @@
+{
+  "authorization_endpoint": "https://gatehouse.example.com/oauth/authorize",
+  "authorization_response_iss_parameter_supported": true,
+  "client_id_metadata_document_supported": true,
+  "code_challenge_methods_supported": [
+    "S256"
+  ],
+  "grant_types_supported": [
+    "authorization_code",
+    "client_credentials",
+    "refresh_token"
+  ],
+  "issuer": "https://gatehouse.example.com",
+  "jwks_uri": "https://gatehouse.example.com/oauth/jwks.json",
+  "protected_resources": [
+    "https://gatehouse.example.com/mcp"
+  ],
+  "refresh_token_expiration_types_supported": [
+    "authorization",
+    "token_timeout"
+  ],
+  "response_modes_supported": [
+    "query"
+  ],
+  "response_types_supported": [
+    "code"
+  ],
+  "revocation_endpoint": "https://gatehouse.example.com/oauth/revoke",
+  "revocation_endpoint_auth_methods_supported": [
+    "none",
+    "private_key_jwt",
+    "client_secret_basic",
+    "client_secret_post"
+  ],
+  "revocation_endpoint_auth_signing_alg_values_supported": [
+    "ES256",
+    "EdDSA",
+    "RS256",
+    "PS256"
+  ],
+  "scopes_supported": [
+    "api:call",
+    "code:read",
+    "code:run",
+    "files:read",
+    "files:write",
+    "mcp",
+    "offline_access",
+    "repo:read"
+  ],
+  "token_endpoint": "https://gatehouse.example.com/oauth/token",
+  "token_endpoint_auth_methods_supported": [
+    "none",
+    "private_key_jwt",
+    "client_secret_basic",
+    "client_secret_post"
+  ],
+  "token_endpoint_auth_signing_alg_values_supported": [
+    "ES256",
+    "EdDSA",
+    "RS256",
+    "PS256"
+  ]
+}

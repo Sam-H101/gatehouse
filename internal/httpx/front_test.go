@@ -222,6 +222,12 @@ func TestWriteError(t *testing.T) {
 			map[string]string{"WWW-Authenticate": `Bearer error="insufficient_scope", scope="files:read mcp"`},
 			func(p Problem) bool { return len(p.Scopes) == 2 },
 		},
+		{
+			&core.Error{Kind: core.MissingScope, Message: "scope", Scopes: []string{core.ScopeAdmin}}, 403,
+			map[string]string{"WWW-Authenticate": `Bearer error="insufficient_scope"`}, // no client can get it, so none is told to ask for it
+			func(p Problem) bool { return len(p.Scopes) == 1 },
+		},
+		{core.Errorf(core.NeedsSignIn, "sign in again"), 403, nil, func(p Problem) bool { return p.SignIn == "/auth/login?again=1&return=%2F" && p.Kind == "needs_sign_in" }},
 		{core.Missing("workspace"), 404, nil, nil},
 		{core.Errorf(core.Conflict, "changed"), 409, nil, nil},
 		{&core.Error{Kind: core.NeedsDecision, Message: "confirm", Decision: pending}, 403, nil, func(p Problem) bool { return p.Decision != nil && p.Decision.URL == pending.URL }},

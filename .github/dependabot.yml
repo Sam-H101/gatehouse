@@ -1,5 +1,6 @@
 # New versions wait for seven days, because a release that was taken over is usually noticed within that time. Security updates do not
-# wait. Two references are not found here and are changed by hand: the images in scripts/go.sh and in the Makefile.
+# wait. Some references are not found here and are changed by hand: the images in the Makefile, in scripts/go.sh and in
+# scripts/stack-check.sh.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -8,17 +9,29 @@ updates:
     cooldown: {default-days: 7}
     groups: {go: {patterns: ["*"], update-types: [minor, patch]}}
   - package-ecosystem: docker
-    directories: [/deploy/docker, /test/fixtures/gitserver, /test/fixtures/mockapi, /test/conformance/runner, /tools]
+    directories:
+      - /deploy/docker
+      - /test/clients/documents
+      - /test/clients/python
+      - /test/clients/typescript
+      - /test/conformance/runner
+      - /test/fixtures/gitserver
+      - /test/fixtures/mockapi
+      - /tools
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups: {images: {patterns: ["*"]}}
   - package-ecosystem: docker-compose
-    directories: [/deploy/compose, /scripts, /test/services]
+    directories: [/deploy/compose, /scripts, /test/clients, /test/services]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups: {services: {patterns: ["*"]}}
   - package-ecosystem: npm
-    directory: /test/conformance/runner
+    directories: [/test/clients/typescript, /test/conformance/runner]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+  - package-ecosystem: pip
+    directory: /test/clients/python
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
   - package-ecosystem: github-actions

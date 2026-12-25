@@ -177,7 +177,7 @@ func (v *Verifier) apiToken(text string, source netip.Addr, now time.Time) (*cor
 		return nil, err
 	}
 	p.Credential, p.CredentialID, p.ExpiresAt = core.APIToken, t.ID, t.ExpiresAt
-	p.Scopes = common(t.Scopes, t.Scopes)
+	p.Scopes = common(t.Scopes, core.TokenScopes) // the only credential that can carry admin
 	v.use.note(t.ID, now, source)
 	return p, nil
 }

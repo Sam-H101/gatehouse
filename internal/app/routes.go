@@ -21,6 +21,9 @@ const (
 	Proof Access = "proof"
 	// Person needs a session. The handler then decides whether this person may see or do what they ask for.
 	Person Access = "person"
+	// Caller needs a session or an API token with the scope admin, and the handler finds out which (authn.Sessions.SessionOrToken) before anything
+	// else. The service layer then decides what the caller may do.
+	Caller Access = "caller"
 )
 
 // Route is an address of the public listener.
@@ -33,17 +36,19 @@ type Route struct {
 type table struct {
 	mux      *http.ServeMux
 	sessions *authn.Sessions
-	routes   []Route
-	errs     []error
+	// settle and limit stand between the session and everything behind it: see gateway.settled and authn.LimitRequests.
+	settle, limit func(http.Handler) http.Handler
+	routes        []Route
+	errs          []error
 }
 
 func (t *table) add(pattern string, a Access, h http.Handler) {
 	switch a {
-	case Public, Proof:
+	case Public, Proof, Caller:
 	case Visitor:
-		h = t.sessions.Middleware(h)
+		h = t.sessions.Middleware(t.settle(t.limit(h)))
 	case Person:
-		h = t.sessions.Middleware(t.sessions.Require(h))
+		h = t.sessions.Middleware(t.settle(t.limit(t.sessions.Require(h))))
 	default:
 		t.errs = append(t.errs, fmt.Errorf("the route %q does not say who may use it", pattern))
 		return

@@ -1,0 +1,281 @@
+package gallery
+
+import (
+	"slices"
+	"time"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ dashboard(c ui.Chart) {
+	@ui.Notice(ui.Warn, "The audit log has 3 days that are not sealed") {
+		<p>The command <code>gatehouse audit retention</code> has to run once a day. <a href={ ui.SystemPath }>See the system page</a></p>
+	}
+	@ui.Figures() {
+		@ui.Figure("Waiting for you", ui.Number(4), ui.ApprovalsPath, "calls")
+		@ui.Figure("Clients to approve", ui.Number(1), ui.ClientRequestsPath, "")
+		@ui.Figure("Calls", ui.Number(12408), "", "in 24 hours")
+		@ui.Figure("Denied", ui.Number(311), "", "2.5 %")
+	}
+	@ui.BarChart(c)
+	@ui.Section("Most used tools", "") {
+		@ui.Table("Most used tools", ui.Columns("Tool", "#Calls", "#Failed", "#95 % within")) {
+			for i, name := range []string{"files_read", "repo_search", "api_tickets_list", "whoami"} {
+				<tr>
+					@ui.MainCell() {
+						<a href={ ui.ToolPath(name) }><code>{ name }</code></a>
+					}
+					@ui.NumberCell("Calls") {
+						{ ui.Number(6400 - i*1900) }
+						@ui.Share(int64(6400-i*1900), 6400)
+					}
+					@ui.NumberCell("Failed") {
+						{ ui.Number(i * 3) }
+					}
+					@ui.NumberCell("95 % within") {
+						{ ui.Number(40 + i*85) } ms
+					}
+				</tr>
+			}
+		}
+	}
+}
+
+templ agentList(q admin.Listing, f agentFilter, page admin.Page[agent], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{
+		List: "agents", Path: ui.AgentsPath, Search: q.Search, Label: "Search agents", Hint: "Name or slug",
+		Active: f.State != "" || f.Person.ID != "" || !f.Since.IsZero(),
+	}) {
+		@ui.SelectField(ui.Field{Name: "state", Label: "State", Value: f.State}, []ui.Option{{Text: "All"}, {Value: "active", Text: "Active"}, {Value: "disabled", Text: "Disabled"}})
+		@ui.PickField(ui.Field{Name: "person", Label: "Person"}, f.Person, ui.PickPath("people"))
+		@ui.TimeField(ui.Field{Name: "since", Label: "Created after"}, f.Since)
+	}
+	@ui.List("agents", "Agents") {
+		if len(page.Items) == 0 {
+			@ui.Empty("No agent fits", "Search for something else, or clear the filters.")
+		} else {
+			@ui.Table("Agents", ui.Columns("Name", "State", "Person", "Created", "Last used", "#Calls", "-Actions")) {
+				for _, a := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.AgentPath(a.Slug) }><bdi>{ a.Name }</bdi></a>
+							<span class="note">{ a.Slug }</span>
+						}
+						@ui.Cell("State") {
+							@ui.ActiveBadge(a.Active)
+						}
+						@ui.Cell("Person") {
+							<bdi>{ nameOf(a.Owner) }</bdi>
+						}
+						@ui.Cell("Created") {
+							@ui.At(a.Created, "")
+						}
+						@ui.Cell("Last used") {
+							@ui.Ago(a.Used, "Never")
+						}
+						@ui.NumberCell("Calls") {
+							{ ui.Number(a.Calls) }
+						}
+						@ui.ActionCell() {
+							@ui.ConfirmButton(ui.Confirmation{
+								Action: ui.AgentPath(a.Slug) + "/switch", Title: "Change the state of " + a.Name + "?", Button: map[bool]string{true: "Disable", false: "Enable"}[a.Active], Mild: true, About: a.Name,
+								Effects: []string{"Running calls end. It can be changed back at any time."},
+							})
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ agentActions(a agent) {
+	@ui.ActionLink("Edit", ui.NewPath("agent"), "edit", false)
+	if a.Active {
+		@ui.PostButton("Disable", ui.AgentPath(a.Slug)+"/switch")
+	} else {
+		@ui.PostButton("Enable", ui.AgentPath(a.Slug)+"/switch")
+	}
+	@ui.ConfirmButton(deleteQuestion(a))
+}
+
+templ agentPage(a agent) {
+	@ui.Tabs("Agent", []ui.Tab{{Text: "Overview", Path: ui.AgentPath(a.Slug), Current: true}, {Text: "Roles", Path: ui.BindingsPath, Count: 2}, {Text: "Tokens", Path: ui.TokensPath, Count: 3}})
+	if a.Headless {
+		@ui.Notice(ui.Warn, "This agent can change things without a person") {
+			<p>It acts on its own, and its roles allow <code>files_write</code>.</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Slug") {
+			@ui.Copyable(a.Slug, "the slug")
+		}
+		@ui.Fact("State") {
+			@ui.ActiveBadge(a.Active)
+		}
+		@ui.Fact("Created") {
+			@ui.At(a.Created, "")
+		}
+		@ui.Fact("Last used") {
+			@ui.Ago(a.Used, "Never")
+		}
+		@ui.Fact("Networks") {
+			if len(a.Networks) == 0 {
+				<span class="none">From anywhere</span>
+			}
+			for _, n := range a.Networks {
+				<div><code>{ n }</code></div>
+			}
+		}
+	}
+	@ui.Section("Configuration of the client", "Put this into the settings of the assistant.") {
+		@ui.JSON("JSON", sample)
+	}
+}
+
+templ agentEdit(in agentForm) {
+	@ui.Form(ui.NewPath("agent"), "Create agent", ui.AgentsPath) {
+		@ui.InputField(ui.Field{Name: "slug", Label: "Slug", Hint: "Small letters, digits and hyphens. It never changes.", Value: in.Slug, Required: true, Max: 64, Code: true})
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: in.Name, Required: true, Max: 100})
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: in.Description, Rows: 3})
+		@ui.PickField(ui.Field{Name: "owner", Label: "Person", Hint: "Name or e-mail address", Required: true}, in.Owner, ui.PickPath("people"))
+		@ui.RadioField(ui.Field{Name: "kind", Label: "Who uses it", Value: in.Kind, Required: true}, []ui.Option{
+			{Value: "team", Text: "A team", Hint: "Everybody who has the role for it."}, {Value: "one", Text: "One person"},
+		})
+		@ui.CheckboxField(ui.Field{Name: "headless", Label: "May act without a person", Hint: "Its own roles are then the only limit."}, in.Headless)
+		@ui.Group("Limits", "They hold for every token of this agent.") {
+			@ui.ChecksField(ui.Field{Name: "scopes", Label: "Scopes", Required: true}, scopes(in.Scopes))
+			@ui.ManyField(ui.Field{Name: "networks", Label: "Networks", Hint: "Such as 192.0.2.0/24. Empty: from anywhere.", Code: true}, texts(in))
+			@ui.TimeField(ui.Field{Name: "expires", Label: "Expires"}, in.Expires)
+			@ui.TextArea(ui.Field{Name: "grants", Label: "Grants", Hint: "A list in JSON.", Value: in.Grants, Rows: 6, Code: true})
+		}
+	}
+}
+
+func scopes(chosen []string) (out []ui.Option) {
+	for _, s := range core.Scopes[:4] {
+		out = append(out, ui.Option{Value: s, Text: s, Chosen: slices.Contains(chosen, s)})
+	}
+	return out
+}
+
+func texts(in agentForm) (out []string) {
+	for _, n := range in.Networks {
+		out = append(out, n.String())
+	}
+	return out
+}
+
+templ tokenForm() {
+	@ui.Form(ui.TokensPath, "Create token", "") {
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "Says later what the token is for.", Required: true})
+	}
+}
+
+templ emptyPage() {
+	@ui.Filter(ui.FilterBar{List: "people", Path: ui.PeoplePath, Label: "Search people"})
+	@ui.List("people", "People") {
+		@ui.Empty("Nobody has signed in yet", "People appear here after their first sign-in. They have no rights until they get a role.") {
+			@ui.ActionLink("See the roles", ui.RolesPath, "", true)
+		}
+	}
+}
+
+templ matrix(tools []string) {
+	<ul class="legend">
+		<li>
+			@ui.Badge(ui.Good, "Allowed")
+		</li>
+		<li>
+			@ui.Badge(ui.Warn, "With conditions")
+		</li>
+		<li>
+			@ui.Badge(ui.Wait, "Asks a person")
+		</li>
+		<li>
+			@ui.Badge(ui.Off, "Not allowed")
+		</li>
+	</ul>
+	@ui.WideTable("Permission matrix", ui.Columns(append([]string{"Agent"}, tools...)...)) {
+		for i := range 30 {
+			<tr>
+				@ui.MainCell() {
+					<a href={ ui.AgentPath("agent-001") }>Agent { ui.Number(i + 1) }</a>
+				}
+				for j, t := range tools {
+					<td>
+						switch (i*3 + j*j) % 5 {
+							case 0, 1:
+								@ui.Sign(ui.Good, t+": allowed")
+							case 2:
+								@ui.Sign(ui.Warn, t+": with conditions")
+							case 3:
+								@ui.Sign(ui.Wait, t+": asks a person")
+							default:
+								@ui.Sign(ui.Off, t+": not allowed")
+						}
+					</td>
+				}
+			</tr>
+		}
+	}
+}
+
+templ parts(now time.Time) {
+	@ui.Section("Buttons", "One primary action on a page at most.") {
+		<div class="buttons">
+			@ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true)
+			@ui.ActionLink("Export", ui.AuditPath, "download", false)
+			@ui.PostButton("Enable", "/agents/agent-001/switch", ui.Hidden{Name: "from", Value: "parts"})
+			@ui.ConfirmButton(ui.Confirmation{Action: "/agents/agent-002/delete", Title: "Delete this agent?", Button: "Delete agent", Effects: []string{"It is gone."}})
+		</div>
+	}
+	@ui.Section("States", "") {
+		<div class="buttons">
+			for _, t := range []ui.Tone{ui.Plain, ui.Good, ui.Wait, ui.Warn, ui.Bad, ui.Off} {
+				@ui.Badge(t, "State "+string(t))
+			}
+		</div>
+	}
+	@ui.Section("Notices", "") {
+		for _, t := range []ui.Tone{ui.Plain, ui.Good, ui.Wait, ui.Warn, ui.Bad} {
+			@ui.Notice(t, "A notice of the kind "+string(t)) {
+				<p>With a sentence that explains it, and <a href="/">a link</a>.</p>
+			}
+		}
+	}
+	@ui.Section("Times", "In the zone of the reader.") {
+		@ui.Facts() {
+			@ui.Fact("To the minute") {
+				@ui.At(now, "")
+			}
+			@ui.Fact("To the second") {
+				@ui.Exact(now, "")
+			}
+			for _, d := range []time.Duration{-20 * time.Second, -time.Minute, -90 * time.Minute, -72 * time.Hour, -100 * 24 * time.Hour, 5*time.Hour + time.Minute} {
+				@ui.Fact("From now: " + d.String()) {
+					@ui.Ago(now.Add(d), "")
+				}
+			}
+			@ui.Fact("Zero") {
+				@ui.Ago(time.Time{}, "Never")
+			}
+		}
+	}
+	@ui.Section("Text to copy", "") {
+		<p>
+			@ui.Copyable("https://gatehouse.example.com/mcp", "the address")
+		</p>
+		@ui.Code("Command", "gatehouse token create --agent helper \\\n  --scopes mcp,files:read")
+	}
+	@ui.Section("Icons", "") {
+		<div class="buttons">
+			for _, e := range Menu {
+				@ui.ActionLink(e.Text, "/parts", e.Icon, false)
+			}
+		</div>
+	}
+}

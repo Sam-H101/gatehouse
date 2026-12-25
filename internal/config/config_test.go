@@ -56,8 +56,9 @@ func TestValidConfigurationPasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Config){
-		"development":       func(c *Config) { c.PublicURL = "http://gatehouse.localhost:8080" },
-		"plain localhost":   func(c *Config) { c.PublicURL = "http://localhost:8080" },
+		"development":       func(c *Config) { c.PublicURL, c.OAuth.Enabled = "http://gatehouse.localhost:8080", false },
+		"plain localhost":   func(c *Config) { c.PublicURL, c.OAuth.Enabled = "http://localhost:8080", false },
+		"no gateway":        func(c *Config) { c.PublicURL, c.Roles = "http://localhost:8080", []string{RoleExecutor} },
 		"address with port": func(c *Config) { c.PublicURL = "https://gatehouse.example.com:8443" },
 		"IPv6":              func(c *Config) { c.PublicURL = "https://[2001:db8::1]:8443" },
 		"issuer with path":  func(c *Config) { c.Auth.Issuers[0].URL = "https://login.example.com/realms/x/" },
@@ -112,6 +113,8 @@ func TestEveryRule(t *testing.T) {
 		{"public_url", func(c *Config) { c.PublicURL = "http://localhost.example.com" }},
 		{"public_url", func(c *Config) { c.PublicURL = "http://notlocalhost" }},
 		{"public_url", func(c *Config) { c.PublicURL = "http://127.0.0.1:8080" }},
+		{"public_url", func(c *Config) { c.PublicURL = "http://localhost:8080" }},
+		{"public_url", func(c *Config) { c.PublicURL, c.Roles = "http://gatehouse.localhost", []string{RoleGateway} }},
 		{"public_url", func(c *Config) { c.PublicURL = "https://gatehouse.example.com/" }},
 		{"public_url", func(c *Config) { c.PublicURL = "https://gatehouse.example.com/gatehouse" }},
 		{"public_url", func(c *Config) { c.PublicURL = "https://gatehouse.example.com?x" }},
@@ -217,6 +220,7 @@ func TestEveryRule(t *testing.T) {
 		{"mcp.path", func(c *Config) { c.MCP.Path = "/{mcp}" }},
 		{"mcp.path", func(c *Config) { c.MCP.Path = "/oauth" }},
 		{"mcp.path", func(c *Config) { c.MCP.Path = "/api/mcp" }},
+		{"mcp.path", func(c *Config) { c.MCP.Path = "/tools" }},
 		{"mcp.path", func(c *Config) { c.MCP.Path = "/.well-known/x" }},
 		{"limits.concurrent", func(c *Config) { c.Limits.ConcurrentTotal = c.Limits.Concurrent - 1 }},
 		{"audit.flush_size", func(c *Config) { c.Audit.FlushSize, c.Audit.Buffer = 500, 499 }},

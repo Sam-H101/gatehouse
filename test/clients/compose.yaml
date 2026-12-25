@@ -1,0 +1,75 @@
+# Added to the local stack by scripts/clients-check.sh: the clients, the site where they describe themselves, and a gateway that finds them.
+# Paths begin at deploy/compose, where the first file of the stack is.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# A client and the person who uses it share a container, because the answer goes to a loopback address.
+x-client: &client
+  <<: *hardened
+  profiles: [clients]
+  networks: [edge]
+  tmpfs: [/tmp]
+  volumes: ["${CLIENTS_CHECK:?}/bin:/programs:ro", "${CLIENTS_CHECK:?}/ca.crt:/ca.crt:ro"]
+
+x-environment: &environment
+  MCP_URL: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}/mcp
+  BROWSER: /programs/browser
+  BROWSER_PERSON: alice@example.com
+  BROWSER_PASSWORD: password
+  REFRESH: ${REFRESH:-}
+  STEP_UP_TOOL: ${STEP_UP_TOOL:-}
+  SSL_CERT_FILE: /ca.crt
+  NODE_EXTRA_CA_CERTS: /ca.crt
+
+services:
+  gateway:
+    environment:
+      GATEHOUSE_OAUTH_ACCESS_TOKEN: 1m # the shortest that is allowed: the clients wait until it has ended
+      GATEHOUSE_EGRESS_PROXY: http://documents:3128
+      SSL_CERT_DIR: /trust/mock-api:/trust/documents
+    ports: !reset [] # everything happens inside of the network, so this stack is in nobody's way
+    volumes: ["documents-state:/trust/documents:ro"]
+    depends_on: {documents: {condition: service_healthy}} # its certificate has to exist before the gateway reads it
+
+  idp:
+    ports: !reset []
+
+  # Without the alias clients.example.com: with one, the gateway would find a private address and refuse it. This way it asks the proxy.
+  documents:
+    <<: *hardened
+    image: gatehouse-clients-documents:${GATEHOUSE_VERSION:-dev}
+    build: {context: ../.., dockerfile: test/clients/documents/Dockerfile}
+    command: [-forward, "idp.localhost:5556"]
+    networks: [edge]
+    volumes: ["documents-state:/state"]
+    healthcheck: {test: [CMD, /usr/local/bin/documents, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 10s, start_interval: 500ms}
+
+  go:
+    <<: *client
+    image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+    command: [/programs/golang]
+    environment: {<<: *environment, CLIENT_ID: "https://clients.example.com/go.json"}
+
+  typescript:
+    <<: *client
+    image: gatehouse-clients-typescript:${GATEHOUSE_VERSION:-dev}
+    build: ../../test/clients/typescript
+    environment: {<<: *environment, CLIENT_ID: "https://clients.example.com/typescript.json"}
+
+  # The same image with the older package. It gets no tool for the step-up, see README.md.
+  typescript-v1:
+    <<: *client
+    image: gatehouse-clients-typescript:${GATEHOUSE_VERSION:-dev}
+    pull_policy: never
+    environment: {<<: *environment, CLIENT_ID: "https://clients.example.com/typescript-v1.json", SDK: "1", STEP_UP_TOOL: ""}
+
+  python:
+    <<: *client
+    image: gatehouse-clients-python:${GATEHOUSE_VERSION:-dev}
+    build: ../../test/clients/python
+    environment: {<<: *environment, CLIENT_ID: "https://clients.example.com/python.json"}
+
+volumes:
+  documents-state:

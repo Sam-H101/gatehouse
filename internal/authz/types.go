@@ -159,6 +159,9 @@ type Authorizer interface {
 	VisibleTools(p *core.Principal, now time.Time) []string
 	// Explain gives every grant that was looked at, for the simulator and for "why was this denied?".
 	Explain(p *core.Principal, q *Query) Explanation
+	// Covers returns nil when the caller may do everything that grants would allow somebody in project (core.NoProject: everywhere), so that
+	// nobody gives away more than they have. When in doubt it refuses. The error is a *core.Error that names the first grant in the way.
+	Covers(p *core.Principal, grants []Grant, project uuid.UUID, now time.Time) error
 	Version() int64
 }
 

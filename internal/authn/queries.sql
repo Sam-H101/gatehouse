@@ -1,11 +1,11 @@
 -- name: StartSignIn :exec
-INSERT INTO iam.sign_ins (id_hash, issuer, state, nonce, verifier, return_path, expires_at)
-VALUES (@id_hash, @issuer, @state, @nonce, @verifier, @return_path, @expires_at);
+INSERT INTO iam.sign_ins (id_hash, issuer, state, nonce, verifier, return_path, expires_at, again_for)
+VALUES (@id_hash, @issuer, @state, @nonce, @verifier, @return_path, @expires_at, sqlc.narg(again_for));
 
 -- name: TakeSignIn :one
 -- Deleting the row is what makes a callback work only once, on all replicas.
 DELETE FROM iam.sign_ins WHERE id_hash = @id_hash
-RETURNING issuer, nonce, verifier, return_path, expires_at;
+RETURNING issuer, state, nonce, verifier, return_path, expires_at, again_for;
 
 -- name: LockPerson :exec
 -- Two first sign-ins of one person at the same moment must not create two users.
@@ -73,13 +73,14 @@ WHERE g.id = m.group_id AND g.issuer = @issuer::text AND m.user_id = @user_id AN
 INSERT INTO iam.memberships (group_id, user_id) SELECT unnest(@groups::uuid[]), @user_id::uuid ON CONFLICT DO NOTHING;
 
 -- name: CreateSession :exec
-INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, sealed_id_token, created_at, seen_at, expires_at,
+-- signed_in_at is when the person proved who they are to the provider. That can be before now, because of single sign-on.
+INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, sealed_id_token, signed_in_at, created_at, seen_at, expires_at,
                           source_ip, user_agent)
-VALUES (@id_hash, @id, @user_id, @issuer, @subject, sqlc.narg(provider_sid), sqlc.narg(sealed_id_token), @created_at, @created_at,
-        @expires_at, sqlc.narg(source_ip), sqlc.narg(user_agent));
+VALUES (@id_hash, @id, @user_id, @issuer, @subject, sqlc.narg(provider_sid), sqlc.narg(sealed_id_token), @signed_in_at, @now::timestamptz,
+        @now::timestamptz, @expires_at, sqlc.narg(source_ip), sqlc.narg(user_agent));
 
 -- name: FindSession :one
-SELECT s.id, s.user_id, u.display_name, s.issuer, s.seen_at, s.expires_at
+SELECT s.id, s.user_id, u.display_name, s.issuer, s.signed_in_at, s.seen_at, s.expires_at
 FROM iam.sessions s JOIN iam.users u ON u.id = s.user_id
 WHERE s.id_hash = @id_hash AND s.expires_at > @now AND s.seen_at > @idle_since AND u.status = 'active';
 

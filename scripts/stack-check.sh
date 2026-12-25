@@ -45,18 +45,23 @@ check "nobody else trusts that authority" refused visit gateway
 
 # An assistant: a token from the command line, and the official MCP library as the client. </dev/null, because exec reads what is left
 # of the standard input.
-GO_DOCKER_ARGS="-v $PWD/dist:/out -e CGO_ENABLED=0" bash scripts/go.sh go build -o /out/stack-check-client ./test/client
+mkdir -p dist/stack-check-programs
+GO_DOCKER_ARGS="-v $PWD/dist/stack-check-programs:/out -e CGO_ENABLED=0" bash scripts/go.sh go build -o /out/ ./test/client ./deploy/stackcheck
 gatehouse() { stack exec -T gateway /usr/local/bin/gatehouse "$@" --config /etc/gatehouse/gatehouse.yaml </dev/null; }
 GATEHOUSE_TOKEN=$(gatehouse token create --agent stack-check --create-agent --headless --role connect 2>/dev/null) || true
 export GATEHOUSE_TOKEN
 assistant() {
   docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -v "$PWD/dist:/dist:ro" "$image" \
-    /dist/stack-check-client -url "https://gatehouse.localhost:$GATEHOUSE_PORT/mcp" -ca /dist/stack-check-ca.crt -connect "$1:$GATEHOUSE_PORT"
+    /dist/stack-check-programs/client -url "https://gatehouse.localhost:$GATEHOUSE_PORT/mcp" -ca /dist/stack-check-ca.crt -connect "$1:$GATEHOUSE_PORT"
 }
 check "an assistant with a token calls whoami" assistant gateway
 check "and through the second gateway" assistant gateway-2
 changed() { GATEHOUSE_TOKEN=${GATEHOUSE_TOKEN%?????}AAAAA assistant gateway; }
 check "a changed token is refused" refused changed
+
+# What everybody may see, the sign-in, and the REST API with a token. It prints its own lines.
+if ! docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -e SSL_CERT_FILE=/dist/stack-check-ca.crt -v "$PWD/dist:/dist:ro" "$image" \
+  /dist/stack-check-programs/stackcheck -url "https://gatehouse.localhost:$GATEHOUSE_PORT"; then status=1; fi
 check "the audit log can be verified" gatehouse audit verify
 
 executor=$(stack ps -q executor)

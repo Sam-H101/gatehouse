@@ -27,7 +27,7 @@ func TestListFilters(t *testing.T) {
 	middle := time.Now()
 	log(func(e *Event) { e.Agent, e.Decision, e.Status, e.RequestID = helper, Deny, Refused, request })
 	log(func(e *Event) { e.Action, e.Status = "policy.role.update", Failed })
-	r := &Reader{f.Pool}
+	r := &Reader{DB: f.Pool}
 	for name, c := range map[string]struct {
 		f    Filter
 		want int
@@ -43,7 +43,7 @@ func TestListFilters(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, p, err)
 		}
 	}
-	for _, bad := range []Filter{{Tool: "a\x00"}, {Status: "\xff"}} {
+	for _, bad := range []Filter{{Tool: "a\x00"}, {Status: "\xff"}, {Action: strings.Repeat("x", 301)}} {
 		if _, err := r.List(t.Context(), bad, "", 0); !core.Is(err, core.Invalid) {
 			t.Errorf("%+v: %v", bad, err)
 		}
@@ -61,7 +61,7 @@ func TestPages(t *testing.T) {
 	now.set(now.now().Add(time.Second))
 	fill(t, w, 30)
 	shut(t, w)
-	r := &Reader{f.Pool}
+	r := &Reader{DB: f.Pool}
 	seen := map[uuid.UUID]bool{}
 	cursor, before := "", time.Now().Add(time.Hour)
 	for pages := 1; ; pages++ {
@@ -103,7 +103,7 @@ func TestGet(t *testing.T) {
 	if err := w.LogSync(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
-	r := &Reader{f.Pool}
+	r := &Reader{DB: f.Pool}
 	p, err := r.List(t.Context(), Filter{}, "", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestReaderTimeout(t *testing.T) {
 	f := setup(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := (&Reader{f.Pool}).List(ctx, Filter{}, "", 0)
+	_, err := (&Reader{DB: f.Pool}).List(ctx, Filter{}, "", 0)
 	if !errors.Is(err, context.Canceled) || core.Is(err, core.Timeout) {
 		t.Errorf("a caller who went away: %v", err)
 	}
@@ -133,9 +133,9 @@ func TestReaderTimeout(t *testing.T) {
 func TestListUsesIndexes(t *testing.T) {
 	f := setup(t)
 	w := f.writer(t, f.Pool, Options{})
-	alice, helper := uuid.New(), uuid.New()
+	alice, helper, project := uuid.New(), uuid.New(), uuid.New()
 	e := ev(1)
-	e.User, e.Agent, e.Decision = alice, helper, Deny
+	e.User, e.Agent, e.Decision, e.Project = alice, helper, Deny, project
 	if err := w.LogSync(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestListUsesIndexes(t *testing.T) {
 		SELECT $1::timestamptz + (i / 10) * interval '1 millisecond', 1, i + 1, gen_random_uuid(), now(), gen_random_uuid(), md5((i % 1000)::text)::uuid, md5((i % 100)::text)::uuid,
 		'tool:call', 'files_read', CASE WHEN i % 50 = 0 THEN 'deny' ELSE 'allow' END, 1, 'ok', 0, 0, 0, 1, sha256('x') FROM generate_series(1, 200000) i`, today())
 	exec(t, f.admin, `ANALYZE audit.events`)
-	r := &Reader{f.Pool}
+	r := &Reader{DB: f.Pool}
 	first, err := r.List(t.Context(), Filter{}, "", 50)
 	if err != nil {
 		t.Fatal(err)
@@ -153,12 +153,14 @@ func TestListUsesIndexes(t *testing.T) {
 	for name, c := range map[string]struct {
 		f      Filter
 		cursor string
+		scope  *Scope
 	}{
+		"project": {f: Filter{Project: project}}, "somebody who may see one project": {scope: &Scope{Projects: []uuid.UUID{project}}},
 		"newest": {}, "next page": {cursor: first.Next}, "person": {f: Filter{User: alice}}, "agent": {f: Filter{Agent: helper}}, "denied": {f: Filter{Decision: Deny}},
 		"since an hour": {f: Filter{From: today()}},
 	} {
 		x := &explain{DBTX: f.admin}
-		if _, err := (&Reader{x}).List(t.Context(), c.f, c.cursor, 50); err != nil {
+		if _, err := (&Reader{x, c.scope}).List(t.Context(), c.f, c.cursor, 50); err != nil {
 			t.Fatal(err)
 		}
 		if x.read > 2000 {
@@ -167,7 +169,7 @@ func TestListUsesIndexes(t *testing.T) {
 	}
 	for i := range 2 { // an id with a time in it, and one without
 		x := &explain{DBTX: f.admin}
-		if _, err := (&Reader{x}).Get(t.Context(), first.Events[i].ID); err != nil || x.read > 10 {
+		if _, err := (&Reader{DB: x}).Get(t.Context(), first.Events[i].ID); err != nil || x.read > 10 {
 			t.Errorf("Get read %d rows, %v\n%s", x.read, err, x.plan)
 		}
 	}

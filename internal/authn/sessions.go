@@ -85,8 +85,8 @@ func NewSessions(o SessionOptions) (*Sessions, error) {
 
 // Session describes one browser session to the person it belongs to.
 type Session struct {
-	ID        uuid.UUID
-	Issuer    string
+	ID     uuid.UUID
+	Issuer string
 	CreatedAt time.Time
 	SeenAt    time.Time // up to a minute old
 	ExpiresAt time.Time
@@ -158,7 +158,7 @@ func (s *Sessions) find(r *http.Request) (*core.Principal, string, error) {
 		}
 	}
 	return &core.Principal{
-		UserID: row.UserID, UserName: row.DisplayName, Credential: core.Session, CredentialID: row.ID,
+		UserID: row.UserID, UserName: row.DisplayName, Credential: core.Session, CredentialID: row.ID, SignedInAt: row.SignedInAt,
 		ExpiresAt: row.ExpiresAt, SourceIP: plainAddr(source),
 	}, row.Issuer, nil
 }
@@ -178,7 +178,7 @@ func (s *Sessions) Middleware(next http.Handler) http.Handler {
 		p, issuer, err := s.find(r)
 		switch {
 		case err == nil:
-			r = r.WithContext(context.WithValue(core.WithPrincipal(r.Context(), p), sessionIssuer{}, issuer))
+			r = r.WithContext(withSession(r.Context(), p, issuer))
 		case !core.Is(err, core.Unauthenticated):
 			switch {
 			case r.Context().Err() != nil: // the browser went away, which is no failure of ours

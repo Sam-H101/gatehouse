@@ -15,8 +15,8 @@ VERSION  ?= dev
 export GATEHOUSE_VERSION ?= $(VERSION)
 export GATEHOUSE_COMMIT  ?= $(shell git describe --always --dirty --exclude '*' 2>/dev/null || echo unknown)
 
-.PHONY: help up down tools generate check-generate fmt fmt-check vet lint lint-files neutral vuln env env-down test test-short fuzz \
-	conformance image scan stack-check ci
+.PHONY: help up down tools generate check-generate fmt fmt-check vet lint lint-files neutral vuln env env-down test test-short screens \
+	fuzz conformance image scan stack-check clients-check ci
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -54,6 +54,8 @@ lint-files: ## Check scripts, Dockerfiles, workflows and Compose files
 	$(CHECK) hadolint $$(git ls-files -co --exclude-standard '*Dockerfile')
 	$(CHECK) actionlint -color
 	$(STACK) --profile '*' config --quiet
+	CLIENTS_CHECK=/tmp docker compose -f deploy/compose/compose.yaml -f deploy/compose/check.yaml -f test/clients/compose.yaml \
+	  --profile '*' config --quiet
 	docker compose -f test/services/compose.yaml --profile '*' config --quiet
 	docker compose -f tools/compose.yaml --profile '*' config --quiet
 
@@ -76,6 +78,9 @@ test: env ## Run all tests with the race detector; PART=2/4 runs the second quar
 test-short: ## Run the tests that need no service
 	$(GO) go test -short $(PKG)
 
+screens: env ## Open every page in a browser and check it; the pictures go to dist/screens
+	GO_DOCKER_ARGS="-e CI=1" $(GO) go test -count=1 ./test/browser/...
+
 fuzz: env ## Run every fuzz test for FUZZTIME
 	$(GO) bash scripts/fuzz.sh $(FUZZTIME) $(PART)
 
@@ -91,12 +96,16 @@ scan: image ## Write the bill of materials to dist/ and look for known vulnerabi
 stack-check: ## Start the whole stack under a name of its own and check it
 	bash scripts/stack-check.sh $(GATEHOUSE_VERSION)
 
-# The parts that can run side by side do. Fuzzing and the stack come later, because both use the whole machine.
+clients-check: ## Let the official MCP clients sign in to a stack of their own through OAuth
+	bash scripts/clients-check.sh
+
+# The parts that can run side by side do. Fuzzing and the stacks come later, because each of them uses the whole machine.
 ci: ## Run everything that CI runs
 	$(MAKE) tools env
 	$(MAKE) -j$(JOBS) --keep-going --output-sync=target fmt-check vet lint lint-files neutral check-generate vuln conformance scan ci-test-1 ci-test-2
 	$(MAKE) fuzz
 	$(MAKE) stack-check
+	$(MAKE) clients-check
 
 ci-test-%:
 	$(MAKE) test PART=$*/2

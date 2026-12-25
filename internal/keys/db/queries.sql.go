@@ -8,6 +8,8 @@ package db
 import (
 	"context"
 	"time"
+
+	"uuid"
 )
 
 const add = `-- name: Add :exec
@@ -48,6 +50,65 @@ func (q *Queries) Clock(ctx context.Context) (time.Time, error) {
 	var column_1 time.Time
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const keysLeft = `-- name: KeysLeft :one
+SELECT count(*) FROM ops.keys WHERE length(sealed_key) > 0 AND substr(sealed_key, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) KeysLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, keysLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const keysToRewrap = `-- name: KeysToRewrap :many
+
+SELECT key_id, purpose, status, sealed_key FROM ops.keys
+WHERE key_id > $1 AND length(sealed_key) > 0 AND substr(sealed_key, 1, length($2::bytea)) <> $2::bytea
+ORDER BY key_id LIMIT $3
+`
+
+type KeysToRewrapParams struct {
+	After string
+	Head  []byte
+	Most  int32
+}
+
+type KeysToRewrapRow struct {
+	KeyID     string
+	Purpose   string
+	Status    string
+	SealedKey []byte
+}
+
+// What follows is for a new master key, in every table that holds a sealed value. A sealed value begins with the id of the master key that wraps it,
+// so the database can tell which ones are left: @head is how one under the newest key begins. A row that somebody else holds is passed over
+// and not waited for: these transactions lock many rows, and waiting could end in a deadlock.
+func (q *Queries) KeysToRewrap(ctx context.Context, arg KeysToRewrapParams) ([]KeysToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, keysToRewrap, arg.After, arg.Head, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KeysToRewrapRow{}
+	for rows.Next() {
+		var i KeysToRewrapRow
+		if err := rows.Scan(
+			&i.KeyID,
+			&i.Purpose,
+			&i.Status,
+			&i.SealedKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const list = `-- name: List :many
@@ -107,6 +168,120 @@ func (q *Queries) Reseal(ctx context.Context, arg ResealParams) error {
 	return err
 }
 
+const resealResult = `-- name: ResealResult :exec
+UPDATE tools.idempotency SET sealed_result = $1 WHERE principal = $2 AND tool = $3 AND key = $4
+`
+
+type ResealResultParams struct {
+	Sealed    []byte
+	Principal string
+	Tool      string
+	Key       string
+}
+
+func (q *Queries) ResealResult(ctx context.Context, arg ResealResultParams) error {
+	_, err := q.db.Exec(ctx, resealResult,
+		arg.Sealed,
+		arg.Principal,
+		arg.Tool,
+		arg.Key,
+	)
+	return err
+}
+
+const resealSecret = `-- name: ResealSecret :exec
+UPDATE tools.secrets SET sealed = $1 WHERE id = $2
+`
+
+type ResealSecretParams struct {
+	Sealed []byte
+	ID     uuid.UUID
+}
+
+func (q *Queries) ResealSecret(ctx context.Context, arg ResealSecretParams) error {
+	_, err := q.db.Exec(ctx, resealSecret, arg.Sealed, arg.ID)
+	return err
+}
+
+const resealSession = `-- name: ResealSession :exec
+UPDATE iam.sessions SET sealed_id_token = $1 WHERE id = $2
+`
+
+type ResealSessionParams struct {
+	Sealed []byte
+	ID     uuid.UUID
+}
+
+func (q *Queries) ResealSession(ctx context.Context, arg ResealSessionParams) error {
+	_, err := q.db.Exec(ctx, resealSession, arg.Sealed, arg.ID)
+	return err
+}
+
+const resultsLeft = `-- name: ResultsLeft :one
+SELECT count(*) FROM tools.idempotency WHERE substr(sealed_result, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) ResultsLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, resultsLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const resultsToRewrap = `-- name: ResultsToRewrap :many
+SELECT principal, tool, key, arguments_sha, sealed_result FROM tools.idempotency
+WHERE (principal, tool, key) > ($1::text, $2::text, $3::text) AND substr(sealed_result, 1, length($4::bytea)) <> $4::bytea
+ORDER BY principal, tool, key LIMIT $5 FOR UPDATE SKIP LOCKED
+`
+
+type ResultsToRewrapParams struct {
+	Principal string
+	Tool      string
+	Key       string
+	Head      []byte
+	Most      int32
+}
+
+type ResultsToRewrapRow struct {
+	Principal    string
+	Tool         string
+	Key          string
+	ArgumentsSha []byte
+	SealedResult []byte
+}
+
+func (q *Queries) ResultsToRewrap(ctx context.Context, arg ResultsToRewrapParams) ([]ResultsToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, resultsToRewrap,
+		arg.Principal,
+		arg.Tool,
+		arg.Key,
+		arg.Head,
+		arg.Most,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ResultsToRewrapRow{}
+	for rows.Next() {
+		var i ResultsToRewrapRow
+		if err := rows.Scan(
+			&i.Principal,
+			&i.Tool,
+			&i.Key,
+			&i.ArgumentsSha,
+			&i.SealedResult,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const retire = `-- name: Retire :exec
 UPDATE ops.keys SET status = 'retired', sealed_key = $1, changed_at = $2 WHERE key_id = $3
 `
@@ -120,6 +295,102 @@ type RetireParams struct {
 func (q *Queries) Retire(ctx context.Context, arg RetireParams) error {
 	_, err := q.db.Exec(ctx, retire, arg.SealedKey, arg.At, arg.KeyID)
 	return err
+}
+
+const secretsLeft = `-- name: SecretsLeft :one
+SELECT count(*) FROM tools.secrets WHERE substr(sealed, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) SecretsLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, secretsLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const secretsToRewrap = `-- name: SecretsToRewrap :many
+SELECT id, sealed FROM tools.secrets
+WHERE id > $1 AND substr(sealed, 1, length($2::bytea)) <> $2::bytea
+ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+`
+
+type SecretsToRewrapParams struct {
+	After uuid.UUID
+	Head  []byte
+	Most  int32
+}
+
+type SecretsToRewrapRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+}
+
+func (q *Queries) SecretsToRewrap(ctx context.Context, arg SecretsToRewrapParams) ([]SecretsToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, secretsToRewrap, arg.After, arg.Head, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecretsToRewrapRow{}
+	for rows.Next() {
+		var i SecretsToRewrapRow
+		if err := rows.Scan(&i.ID, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionsLeft = `-- name: SessionsLeft :one
+SELECT count(*) FROM iam.sessions WHERE substr(sealed_id_token, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) SessionsLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, sessionsLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const sessionsToRewrap = `-- name: SessionsToRewrap :many
+SELECT id, sealed_id_token FROM iam.sessions
+WHERE id > $1 AND substr(sealed_id_token, 1, length($2::bytea)) <> $2::bytea
+ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+`
+
+type SessionsToRewrapParams struct {
+	After uuid.UUID
+	Head  []byte
+	Most  int32
+}
+
+type SessionsToRewrapRow struct {
+	ID            uuid.UUID
+	SealedIDToken []byte
+}
+
+func (q *Queries) SessionsToRewrap(ctx context.Context, arg SessionsToRewrapParams) ([]SessionsToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, sessionsToRewrap, arg.After, arg.Head, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SessionsToRewrapRow{}
+	for rows.Next() {
+		var i SessionsToRewrapRow
+		if err := rows.Scan(&i.ID, &i.SealedIDToken); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setStatus = `-- name: SetStatus :exec

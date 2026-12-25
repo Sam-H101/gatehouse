@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/testutil/testdb"
 	"example.com/gatehouse/internal/tlsid"
@@ -72,8 +74,8 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1", datanode_addr: "127.0.0.1
 		want []string
 	}{
 		{"beside the requests", a.work, []string{
-			"audit checkpoints", "audit stream", "certificate of gateway", "connection to datanode", "connection to executor",
-			"list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
+			"audit checkpoints", "audit stream", "certificate of gateway", "checks of the audit log", "connection to datanode", "connection to executor",
+			"ended grants", "figures", "list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
 		}},
 		{"for the limits", a.gate.limiting, []string{"limits"}},
 		{"for the policy", a.gate.policy, []string{"policy"}},
@@ -85,6 +87,73 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1", datanode_addr: "127.0.0.1
 	}
 	if v := metric(t, a, `gatehouse_certificate_expires_timestamp_seconds{role="gateway"}`); v == "" || v == "0" {
 		t.Errorf("the end of the certificate is %q", v)
+	}
+}
+
+// Without the authorization server there is nothing of it: no address, no part that runs, and the notice about protected resources does not
+// lead clients to it.
+func TestWithoutAuthorizationServer(t *testing.T) {
+	d := testdb.New(t)
+	of := func(more string) (paths, parts []string, body string) {
+		a := launch(t, gatewayConfig(t, d.App, more), quiet)
+		for _, r := range a.Routes() {
+			if strings.Contains(r.Pattern, "/oauth/") || strings.Contains(r.Pattern, "oauth-authorization-server") {
+				paths = append(paths, r.Pattern)
+			}
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+a.Addr().String()+"/.well-known/oauth-protected-resource/mcp", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "gatehouse.example.com"
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths, a.work.running(), string(b)
+	}
+	paths, parts, body := of("")
+	if len(paths) < 5 || !slices.Contains(parts, "ended grants") || !strings.Contains(body, `"authorization_servers":["https://gatehouse.example.com"]`) {
+		t.Errorf("with it: %q, %q, %s", paths, parts, body)
+	}
+	paths, parts, body = of("oauth: {enabled: false}")
+	if len(paths) > 0 || slices.Contains(parts, "ended grants") || strings.Contains(body, "gatehouse.example.com\"]") {
+		t.Errorf("without it: %q, %q, %s", paths, parts, body)
+	}
+}
+
+// Somebody who has just signed in for the first time, perhaps at another replica, is not told that they have no rights.
+func TestFirstRequestWaitsForThePolicy(t *testing.T) {
+	d := testdb.New(t)
+	a := launch(t, gatewayConfig(t, d.App, ""), quiet)
+	id, knew := uuid.UUID{}, false
+	h := a.gate.settled(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		s, err := a.gate.holder.Get()
+		knew = err == nil && s.Users[id].ID == id
+	}))
+	ask := func(p *core.Principal) {
+		knew = false
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(core.WithPrincipal(t.Context(), p), http.MethodGet, "/", http.NoBody))
+	}
+	for i := range 20 {
+		id = uuid.NewV7()
+		if _, err := d.Pool.Exec(t.Context(), `INSERT INTO iam.users (id, display_name) VALUES ($1, $2)`, id, fmt.Sprint("Person ", i)); err != nil {
+			t.Fatal(err)
+		}
+		if ask(&core.Principal{UserID: id, Credential: core.Session}); !knew {
+			t.Fatalf("the policy did not know person %d", i)
+		}
+	}
+	// A credential of somebody who is not there any more does not wait for a change that never comes.
+	start := time.Now()
+	id = uuid.NewV7()
+	if ask(&core.Principal{UserID: id, Credential: core.Session}); knew || time.Since(start) > time.Second {
+		t.Errorf("somebody unknown: %v after %s", knew, time.Since(start))
 	}
 }
 
@@ -210,7 +279,7 @@ func TestNewKeysOfOtherReplicasArriveAtOnce(t *testing.T) {
 // Whoever sets something that this version does not use learns it from the log, and nobody else is bothered.
 func TestSettingsWithoutEffectAreLogged(t *testing.T) {
 	const says = "these settings have no effect in this version"
-	for extra, want := range map[string]bool{"": false, "oauth: {refresh_idle: 24h}": true} {
+	for extra, want := range map[string]bool{"": false, "executor: {slots: 3}": true} {
 		var logs buffer
 		c := gatewayConfig(t, "postgres://gatehouse_app@127.0.0.1:1/gatehouse", extra)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -218,7 +287,7 @@ func TestSettingsWithoutEffectAreLogged(t *testing.T) {
 		if _, err := New(ctx, Options{Config: c, Version: "1", Log: slog.New(slog.NewTextHandler(&logs, nil))}); err == nil {
 			t.Fatal("it started without a database")
 		}
-		if got := strings.Contains(logs.String(), says) && strings.Contains(logs.String(), "[oauth.refresh_idle]"); got != want || !want && strings.Contains(logs.String(), says) {
+		if got := strings.Contains(logs.String(), says) && strings.Contains(logs.String(), "[executor.slots]"); got != want || !want && strings.Contains(logs.String(), says) {
 			t.Errorf("%q: the log says\n%s", extra, logs.String())
 		}
 	}

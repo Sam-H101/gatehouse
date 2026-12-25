@@ -135,8 +135,15 @@ func (v *Verifier) ownToken(snap *snapshot.Snapshot, t *jwt.JSONWebToken, source
 		return nil, err
 	}
 	p.Credential, p.GrantID, p.ClientID, p.ExpiresAt = core.AccessToken, c.Grant, c.ClientID, c.Expiry.Time()
-	p.Scopes = common(strings.Fields(c.Scope), cl.Scopes)
+	p.Scopes = clientScopes(strings.Fields(c.Scope), cl)
 	return p, nil
+}
+
+// clientScopes is what a token gives a client: what it holds, cut by what the client may have now, and by what clients can have at all.
+// The last of these keeps the scope admin away from every client, whatever our own server signed and whatever somebody wrote into the row of
+// the client: a person's grants must not reach the administration through an assistant.
+func clientScopes(token []string, c snapshot.Client) []string {
+	return common(common(token, c.Scopes), core.Scopes)
 }
 
 type externalKeys struct {
@@ -328,7 +335,7 @@ func (v *Verifier) externalToken(ctx context.Context, snap *snapshot.Snapshot, e
 		return nil, err
 	}
 	p.Credential, p.ClientID, p.ExpiresAt = core.ExternalToken, id, c.Expiry.Time()
-	p.Scopes = common(e.scopes(claims), cl.Scopes)
+	p.Scopes = clientScopes(e.scopes(claims), cl)
 	return p, nil
 }
 
@@ -341,7 +348,7 @@ func first(claims map[string]any, names []string) any {
 	return nil
 }
 
-// scopes reads the scope claim, which is a text with spaces or a list, and translates it into our scopes.
+// scopes reads the scope claim, which is a text with spaces or a list, and translates what is in the scope map.
 func (e *externalServer) scopes(claims map[string]any) []string {
 	names := []string{"scope", "scp"}
 	if e.cfg.ScopeClaim != "" {
@@ -363,9 +370,7 @@ func (e *externalServer) scopes(claims map[string]any) []string {
 		if ours, ok := e.cfg.ScopeMap[s]; ok {
 			s = ours
 		}
-		if slices.Contains(core.Scopes, s) {
-			out = append(out, s)
-		}
+		out = append(out, s)
 	}
 	return out
 }

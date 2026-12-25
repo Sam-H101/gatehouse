@@ -283,6 +283,7 @@ type fakeOP struct {
 	metadata map[string]any // replaces what the discovery document says
 	info     func(http.ResponseWriter)
 	lastEnd  url.Values
+	lastAuth url.Values // the newest authorization request
 	now      func() time.Time
 	lastID   string
 }
@@ -326,7 +327,7 @@ func newFakeOP(t testing.TB) *fakeOP {
 		q := r.URL.Query()
 		code := rand.Text()
 		f.mu.Lock()
-		f.codes[code] = q
+		f.codes[code], f.lastAuth = q, q
 		f.mu.Unlock()
 		back := url.Values{"code": {code}, "state": {q.Get("state")}}
 		if f.issParam.Load() {

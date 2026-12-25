@@ -130,6 +130,8 @@ func (p *Pattern) Match(name string) bool { return ValidName(name) && p.match(na
 // match compares a name that is known to be valid. It does not allocate, and its work is bounded by the length of the name
 // times the number of segments: going back only to the last "**" is enough, because a later one can take over whatever an
 // earlier one could.
+//
+// The name can also be the text of another pattern, see includes. That is why a segment "**" of it, which no name has, only fits a "**".
 func (p *Pattern) match(name string) bool {
 	if p.segs == nil {
 		return name == p.raw
@@ -146,7 +148,7 @@ func (p *Pattern) match(name string) bool {
 			continue
 		}
 		seg, tail, has := strings.Cut(rest, "/")
-		if pi < len(p.segs) && p.segs[pi].match(seg) {
+		if pi < len(p.segs) && seg != "**" && p.segs[pi].match(seg) {
 			pi++
 			rest, more = tail, has
 			continue

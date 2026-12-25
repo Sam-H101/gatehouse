@@ -1,6 +1,8 @@
 # Getting started
 
-This page starts a complete Gatehouse on one machine, for a look around or for development. You need Docker and nothing else.
+This page starts a complete Gatehouse on one machine, for a look around or for development, and leads through it once: sign in, make an agent, give it
+a role, connect an assistant, find its call in the audit log, and see a call that is refused. You need Docker, a browser and about a quarter of an
+hour.
 
 **Never use this stack in production.** Its people share one public password, and its connections to the database and to the identity
 provider are not encrypted. It listens on the loopback address only, so other machines cannot reach it.
@@ -10,11 +12,9 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 | Part | State |
 |---|---|
 | The stack: gateway, certificates, database, limits, sign-in provider, sample Git host, sample API, telemetry | Works |
-| Sign-in as a person | Works. There is a start page, and the page on which a person confirms or refuses a call |
-| MCP endpoint with an API token | Works, with one tool: `whoami` |
-| Creating an API token | On the command line, see step 4 |
-| Web pages for access, tools, audit and settings | Planned |
-| Sign-in of an MCP client through the browser (OAuth) | Planned |
+| Web pages for people, agents, roles, clients, tokens, approvals, the audit log and the system | Work |
+| REST API for the same | Works, see [api.md](api.md) |
+| MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works, with one tool: `whoami` |
 | Repositories, workspaces, API connectors and stored code as tools | Planned. The executor and the datanode start and answer the gateway, and do nothing else yet: the settings `executor.*` and `datanode.*` have no effect |
 | Audit log | Works. Old events leave the database only when somebody runs `gatehouse audit retention` once a day, which this stack does not. See [architecture.md](architecture.md#life-of-a-process) |
 
@@ -70,35 +70,54 @@ The sign-in provider knows three people. The password of each is `password`.
 | Person | Groups | In Gatehouse |
 |---|---|---|
 | `alice@example.com` | `gatehouse-admins`, `engineering` | Administrator, because `deploy/compose/gatehouse.yaml` names the group |
-| `bob@example.com` | `support` | No rights until somebody grants some |
-| `carol@example.com` | none | No rights until somebody grants some |
+| `bob@example.com` | `support` | He has his own account, and no tool until somebody gives him a role |
+| `carol@example.com` | none | She has her own account, and no tool until somebody gives her a role |
 
-## 4. Connect an MCP client
+Press *Continue with Example sign-in* and sign in as `alice@example.com`. You see the *Dashboard*, which is empty, and the menu for administrators at
+the side. If the page says instead that you do not have the right to do this, reload it. Right after the very first sign-in it can take a moment until
+Gatehouse knows what a new person may do.
 
-First make an API token. This command makes an agent called `my-assistant`, which may act without a person, and gives it the role
-`connect`, the least that is of any use:
+## 4. Make an agent
+
+An assistant is an *agent* in Gatehouse. It has rights of its own, and when it works for you, it can do only what both of you may do.
+
+1. Open *Agents*, then *New agent*. Enter the name `My assistant` and the short name `my-assistant`.
+2. Under *It works*, leave *Only for a person*, and press *Create agent*.
+
+## 5. Give it a role
+
+The new agent can do nothing yet. On its page, press *Give a role*, choose the role `connect`, and leave the rest: it counts everywhere and has no
+end. Press *Give the role*. It allows the tool `whoami` and nothing else.
+
+You yourself need nothing more, because you are an administrator. Bob would need the role `connect` as well, or the assistant could do nothing for
+him: what counts is what both sides may do.
+
+The *Simulator* shows what you have done. Ask whether `My assistant` may use the tool `whoami` for Alice. The answer is yes, together with the two
+rules that allow it: one for Alice, and one for the agent.
+
+## 6. Connect an assistant
+
+There are two ways. The first works with every program and shows what happens. The second is the one for daily use.
+
+### With an API token
+
+1. Open *My account*, *API tokens*, and create a token. Give it a name and leave the rest as it is: it belongs to `My assistant`, may only connect,
+   and works for 90 days.
+2. **Copy the token now.** It begins with `ght_`, and nobody can show it to you again. Below it are ready configurations for some programs.
+
+Try it without an assistant first. This is what an assistant sends when it uses a tool:
 
 ```sh
-docker compose -f deploy/compose/compose.yaml exec gateway gatehouse token create --config /etc/gatehouse/gatehouse.yaml \
-  --agent my-assistant --create-agent --headless --role connect
+GATEHOUSE_TOKEN='<API token>'
+curl --cacert gatehouse-ca.crt https://gatehouse.localhost:8443/mcp \
+  -H "Authorization: Bearer $GATEHOUSE_TOKEN" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-11-25' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
 ```
 
-The line that begins with `ght_` is the token. It is printed once and lives 30 days unless `--expires` says otherwise. For an agent that acts
-for a person, name the person. They must have signed in once (step 3):
+The answer names Alice, `My assistant`, the kind of credential and when it ends.
 
-```sh
-docker compose -f deploy/compose/compose.yaml exec gateway gatehouse token create --config /etc/gatehouse/gatehouse.yaml \
-  --agent alices-assistant --create-agent --role connect --user alice@example.com
-```
-
-Such a token can do only what a role of the agent **and** a role of the person allow. `--role` is for the agent only. Alice needs nothing more,
-because she is an administrator. Bob and Carol have no role, so for them add `--user-role connect`, which gives the role to the person. The
-command warns you when a client with the new token would see no tool, and says what is missing.
-
-`gatehouse token create --help` lists the other options. The command writes into the database without asking who you are, so it is for a new
-installation and for emergencies.
-
-Then give the client these settings:
+Now give the same to your assistant. Most need the address, the header and nothing more:
 
 | Setting | Value |
 |---|---|
@@ -106,32 +125,59 @@ Then give the client these settings:
 | Transport | Streamable HTTP |
 | Header | `Authorization: Bearer <API token>` |
 
-A token belongs to one agent, and optionally to one person, and it always expires. The client can do what both the agent and the person may
-do, and never more. Gatehouse stores only a hash, so a token is shown once, when it is made.
+Start the assistant so that it trusts the certificate (step 2), and ask it: "Who am I in Gatehouse?"
 
-Many clients read a file like this one. The names differ, so look at the documentation of yours:
+Keep the token in an environment variable or in the secret store of the program. Do not write it into a file that others can read or that goes into a
+repository.
 
-```json
-{
-  "mcpServers": {
-    "gatehouse": {
-      "type": "http",
-      "url": "https://gatehouse.localhost:8443/mcp",
-      "headers": { "Authorization": "Bearer ${GATEHOUSE_TOKEN}" }
-    }
-  }
-}
-```
+### With a sign-in in the browser
 
-Keep the token in an environment variable, as here, or in the secret store of the client. Do not write it into a file that others can read
-or that goes into a repository.
+1. Add only the address to your assistant, without a header. It opens a page of Gatehouse in the browser.
+2. The page says that the assistant is not approved yet. Nothing is approved at the start. You are an administrator, so press *Review it now*. Later you
+   find such programs under *Clients*, *Waiting for approval*.
+3. Check the host that the program comes from. Enter a name that people will recognise, choose the agent `My assistant`, leave the rest, and press
+   *Approve client*.
+4. Start the connection again from the assistant. This time the page asks whether it may act for you. Press *Allow*.
 
-To try it, let the client call the tool `whoami`. The answer names the agent, the person, the kind of credential and its end.
+For this, the gateway has to reach the web site on which the maker of the program describes it, so your machine needs access to the internet. Which
+programs were tested, and what they need, is in [connecting-clients.md](connecting-clients.md). With one that cannot do this, use a token.
 
-A client in a container does not find `gatehouse.localhost` on the loopback address. Let it join the network `gatehouse_edge`, where the
+A program in a container does not find `gatehouse.localhost` on the loopback address. Let it join the network `gatehouse_edge`, where the
 same name and the same port lead to the gateway.
 
-## 5. Add more parts
+## 7. Find the call in the audit log
+
+Open *Audit log*. Near the top is the call of `whoami`, by Alice through `My assistant`, with the outcome *Done*. Open it: it has the time, the
+network address, how long the call took and the number of the request. Your own work of the last minutes is there as well: the new agent, its role and
+the token.
+
+## 8. See a refusal, and find out why
+
+1. Open *Who has which role*. In the line with `My assistant`, press *Take away*, and confirm it.
+2. Send the request of step 6 again. The answer is the error `unknown tool`. Gatehouse does not tell an assistant that something exists which it may
+   not use.
+3. Look at the newest call in the *Audit log*. For you it says more: *Denied*, because "None of the agent's roles allows it." *See which roles were
+   looked at* leads to the explanation. It uses the rules of now, so it also shows whether a change has helped.
+4. Give the role back, and send the request once more.
+
+This is the way to go whenever somebody says "my assistant cannot do this". Continue with [administration.md](administration.md): how to combine
+roles, when a person should confirm a call, and which agents are dangerous.
+
+### Without the web pages
+
+This command makes an agent, gives it the role `connect` and prints a token for it. It writes into the database without asking who you are, so it is
+for scripts that set up an installation, and for emergencies:
+
+```sh
+docker compose -f deploy/compose/compose.yaml exec gateway gatehouse token create --config /etc/gatehouse/gatehouse.yaml \
+  --agent nightly-report --create-agent --headless --role connect
+```
+
+`--headless` lets the agent act without a person. To make a token for somebody instead, leave it out and add `--user alice@example.com`. They must
+have signed in once, and need a role themselves: `--user-role connect` gives it. The token lives 30 days unless `--expires` says otherwise. `gatehouse
+token create --help` lists the other options.
+
+## 9. Add more parts
 
 Profiles add services. Name them before `up`, as many as you like:
 
@@ -202,8 +248,11 @@ rm -r deploy/compose/secrets/*/
 |---|---|
 | `port is already allocated`, `address already in use` | Another program uses the port. See "Change the ports" |
 | `The database volume exists, but the passwords … are gone` | The secrets folder was removed or the repository was cloned again. Restore the folder, or start over |
-| A client gets `401 Unauthorized` | The token is incomplete, expired or revoked. Make a new one |
-| A client sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. When you make a token, `--role` gives a role to the agent and `--user-role` to the person |
+| An assistant gets `401 Unauthorized` | The token is incomplete, has ended or was revoked. Make a new one |
+| An assistant sees no tools | The agent, or the person it acts for, has no role that allows one, and both need one. Ask the *Simulator* |
+| An assistant cannot sign in with the browser | See [connecting-clients.md](connecting-clients.md#when-it-does-not-work) |
+| Gatehouse asks for a new sign-in before a change | The last one is more than 15 minutes ago. See [administration.md](administration.md#fresh-sign-in) |
+| Nobody can administer Gatehouse any more | See [administration.md](administration.md#locked-out) |
 | `all predefined address pools have been fully subnetted` | Docker has no room for more networks. The stack needs seven. `docker network prune` removes those that no container uses |
 | The network `executor` cannot be created | Docker Engine is older than 28. This network is cut off from the host, which older versions cannot do |
 | The browser warns about the certificate | See step 2. After the certificate was renewed, import the new authority |

@@ -1,172 +1,52 @@
 package ui
 
-import (
-	"time"
+import "example.com/gatehouse/internal/authn"
 
-	"example.com/gatehouse/internal/approvals"
-	"example.com/gatehouse/internal/authn"
-	"example.com/gatehouse/internal/core"
-	"example.com/gatehouse/internal/httpx"
-)
-
-// frame is what every page has.
-type frame struct {
-	Title  string
-	Person string // empty: nobody is signed in
-	Token  string // for the form that signs out
+templ signInBody(choices []authn.Choice) {
+	<p>Gatehouse gives assistants controlled access to files, repositories, internal APIs and stored tools.</p>
+	@providers(choices)
 }
 
-templ layout(f frame) {
-	<!DOCTYPE html>
-	<html lang="en">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<meta name="color-scheme" content="light dark"/>
-			<title>{ f.Title } - Gatehouse</title>
-			<link rel="stylesheet" href={ templ.SafeURL(asset("app.css")) }/>
-			<link rel="icon" type="image/svg+xml" href={ templ.SafeURL(asset("icon.svg")) }/>
-		</head>
-		<body>
-			<header>
-				<a class="brand" href="/">Gatehouse</a>
-				if f.Person != "" {
-					<form method="post" action="/auth/logout">
-						@formToken(f.Token)
-						<span>Signed in as <bdi>{ f.Person }</bdi></span>
-						<button type="submit" class="quiet">Sign out</button>
-					</form>
+// providers are the ways to sign in. data-keep tells our script that a form waits in this tab until the person is back.
+templ providers(choices []authn.Choice) {
+	<ul class="providers" data-keep>
+		for _, c := range choices {
+			<li>
+				<a class="button" href={ c.URL }>Continue with { c.Name }</a>
+				if !c.Ready {
+					<p class="note">This provider has not answered yet, so the sign-in may fail.</p>
 				}
-			</header>
-			<main>
-				<h1>{ f.Title }</h1>
-				{ children... }
-			</main>
-		</body>
-	</html>
-}
-
-templ formToken(token string) {
-	<input type="hidden" name={ httpx.FormTokenField } value={ token }/>
-}
-
-templ signInPage(f frame, choices []authn.Choice) {
-	@layout(f) {
-		<p>Gatehouse gives assistants controlled access to files, repositories, internal APIs and stored tools.</p>
-		<ul class="choices">
-			for _, c := range choices {
-				<li>
-					<a class="button" href={ templ.SafeURL(c.URL) }>Continue with { c.Name }</a>
-					if !c.Ready {
-						<p class="note">This provider has not answered yet, so the sign-in may fail.</p>
-					}
-				</li>
-			}
-		</ul>
-	}
-}
-
-templ homePage(f frame, endpoint string) {
-	@layout(f) {
-		<p>You are signed in. An assistant can work for you after an administrator has given it, and you, the rights it needs.</p>
-		<dl>
-			<dt>Address for MCP clients</dt>
-			<dd><code>{ endpoint }</code></dd>
-			<dt>Sign-in of the client</dt>
-			<dd>An API token as bearer token. An administrator makes one with the command <code>gatehouse token create</code>.</dd>
-		</dl>
-		<p>When a call needs your decision, the assistant shows you a link to a page here.</p>
-	}
-}
-
-// waiting is everything that the page of a call shows.
-type waiting struct {
-	approvals.Record
-	Agent, Person, Project string // names, empty when there is none
-	ToolTitle, ToolText    string // from the catalogue, empty when the tool is gone
-	Shown                  string // the arguments, see visible
-	Own                    bool   // the call is for the person who looks at it
-	CanDecide              bool
-}
-
-templ confirmPage(f frame, c waiting) {
-	@layout(f) {
-		<p role="status" class={ "state", string(c.Status) }>{ c.state() }</p>
-		<dl>
-			<dt>Assistant</dt>
-			<dd><bdi>{ named(c.Agent) }</bdi></dd>
-			<dt>Works for</dt>
-			<dd>
-				if c.Own {
-					You
-				} else if c.Person == "" {
-					Nobody: it acts on its own
-				} else {
-					<bdi>{ c.Person }</bdi>
-				}
-			</dd>
-			<dt>Tool</dt>
-			<dd>
-				<code>{ c.Tool }</code>
-				if c.ToolTitle != "" {
-					- { c.ToolTitle }
-				}
-				if c.ToolText != "" {
-					<p class="note">{ c.ToolText }</p>
-				}
-			</dd>
-			if c.Project != "" {
-				<dt>Project</dt>
-				<dd><bdi>{ c.Project }</bdi></dd>
-			}
-			<dt>Asked at</dt>
-			<dd>@moment(c.CreatedAt)</dd>
-			if c.Status == approvals.Pending || c.Status == approvals.Approved {
-				<dt>Valid until</dt>
-				<dd>@moment(c.ExpiresAt)</dd>
-			}
-			if !c.DecidedAt.IsZero() {
-				<dt>Decided at</dt>
-				<dd>@moment(c.DecidedAt)</dd>
-			}
-			if c.Comment != "" {
-				<dt>Comment</dt>
-				<dd class="text"><bdi>{ c.Comment }</bdi></dd>
-			}
-		</dl>
-		<h2 id="arguments">Arguments</h2>
-		<p class="note">Exactly these are used when the call runs. Characters that cannot be seen are written as \u and their number.</p>
-		<pre tabindex="0" role="region" aria-labelledby="arguments" dir="ltr">{ c.Shown }</pre>
-		if c.CanDecide {
-			<form method="post" action={ templ.SafeURL("/confirm/" + c.ID.String()) }>
-				@formToken(f.Token)
-				<label for="comment">Comment (optional)</label>
-				<textarea id="comment" name="comment" rows="2" maxlength="2000"></textarea>
-				<div class="buttons">
-					<button type="submit" name="decision" value="approve">
-						if c.Mode == core.ConfirmUser {
-							Allow this call once
-						} else {
-							Approve this call once
-						}
-					</button>
-					<button type="submit" name="decision" value="deny" class="quiet">Deny</button>
-				</div>
-			</form>
+			</li>
 		}
-	}
+	</ul>
 }
 
-templ moment(t time.Time) {
-	<time datetime={ t.UTC().Format(time.RFC3339) }>{ t.UTC().Format("2 January 2006, 15:04:05 UTC") }</time>
+// signInAgain asks for a fresh sign-in, which changes that could hand over the installation need.
+templ signInAgain(message, address string) {
+	<p data-message>{ message }</p>
+	<p>For changes like this one, the last sign-in must not be long ago. Nothing has been changed yet.</p>
+	<p class="needs-script">You come back to the form afterwards. What you entered stays in this browser tab until then.</p>
+	<div class="buttons" data-keep>
+		<a class="button" href={ address } data-signin>Sign in again</a>
+		<a class="button quiet" href="/">Go to the start page</a>
+	</div>
 }
 
-templ errorPage(f frame, message, request string) {
-	@layout(f) {
-		<p>{ message }</p>
-		if request != "" {
-			<p class="note">Request <code>{ request }</code></p>
-		}
+templ errorBody(p problem) {
+	<p data-message>{ p.Message }</p>
+	if p.SignIn != "" {
+		<div class="buttons" data-keep>
+			<a class="button" href={ p.SignIn } data-signin>Sign in</a>
+		</div>
+	} else if p.Back != "" {
+		<div class="buttons" data-keep>
+			<a class="button" href={ p.Back }>Back to the form</a>
+			<a class="button quiet" href="/">Go to the start page</a>
+		</div>
+	} else {
 		<p><a href="/">Go to the start page</a></p>
+	}
+	if p.Request != "" {
+		<p class="note">Request <code>{ p.Request }</code></p>
 	}
 }

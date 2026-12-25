@@ -324,7 +324,7 @@ func sealDay(ctx context.Context, tx pgx.Tx, day time.Time, k Keys, t trust) (*s
 	if i := slices.IndexFunc(days, is(day)); i < 0 || !days[i].Closed {
 		return nil, errOpen // events could still be added behind the seal
 	}
-	d, err := readDay(ctx, tx, day, t)
+	d, err := readDay(ctx, tx, day, t, func(int64) {})
 	if err != nil {
 		return nil, err
 	}

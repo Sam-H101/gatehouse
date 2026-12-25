@@ -1,0 +1,171 @@
+package ops
+
+import (
+	"encoding/json"
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"strings"
+)
+
+templ toolsPage(q admin.Listing, page admin.Page[admin.Tool], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "tools", Path: ui.ToolsPath, Search: q.Search, Label: "Search tools", Hint: "Name or title"})
+	@ui.List("tools", "Tools") {
+		if len(page.Items) > 0 {
+			@ui.Table("Tools", ui.Columns("Tool", "What it does", "Effect")) {
+				for _, t := range page.Items {
+					@toolRow(t)
+				}
+			}
+			@ui.Pager(pages)
+		} else if q.Search != "" || q.After != "" {
+			@ui.Empty("No tool fits", "Search for a part of the name or the title.")
+		} else {
+			@ui.Empty("No tools yet", "None of your roles gives you a tool. Ask an administrator for the role that you need.") {
+				@ui.ActionLink("My roles", ui.AccountPath, "", false)
+			}
+		}
+	}
+}
+
+templ toolRow(t admin.Tool) {
+	{{ tone, text := effect(&t) }}
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.ToolPath(t.Name) }>
+				@ui.Identifier(t.Name)
+			</a>
+			if t.Project != nil {
+				<span class="note">Project <bdi>{ ui.Visible(t.Project.Name) }</bdi></span>
+			}
+		}
+		@ui.Cell("What it does") {
+			if t.Title != "" {
+				<bdi>{ ui.Visible(t.Title) }</bdi>
+				<span class="note">{ ui.Visible(first(t.Description, 140)) }</span>
+			} else {
+				{ ui.Visible(first(t.Description, 140)) }
+			}
+		}
+		@ui.Cell("Effect") {
+			@ui.Badge(tone, text)
+			if t.OpenWorld {
+				<span class="note">Reaches other systems</span>
+			}
+		}
+	</tr>
+}
+
+templ toolPage(t *admin.Tool, in, out shape) {
+	{{ tone, text := effect(t) }}
+	for _, line := range paragraphs(t.Description) {
+		<p><bdi>{ line }</bdi></p>
+	}
+	@ui.Facts() {
+		@ui.Fact("Name for assistants") {
+			@ui.Copyable(t.Name, "the name of the tool")
+		}
+		@ui.Fact("Effect") {
+			@ui.Badge(tone, text)
+			if t.OpenWorld {
+				<p class="note">It exchanges data with systems outside of Gatehouse, so what comes back can be written by strangers.</p>
+			}
+		}
+		@ui.Fact("Comes from") {
+			{ familyOf(t.Family) }
+		}
+		if t.Project != nil {
+			@ui.Fact("Project") {
+				<bdi>{ ui.Visible(t.Project.Name) }</bdi>
+			}
+		}
+		@ui.Fact("The token must allow") {
+			if len(t.Scopes) == 0 {
+				Nothing beyond the connection
+			}
+			for i, x := range t.Scopes {
+				if i > 0 {
+					,
+				}
+				{ ui.ScopeOf(x).Short }
+				(<code>{ ui.Visible(x) }</code>)
+			}
+		}
+		if ui.May(ctx, core.AdminRead) || ui.May(ctx, core.AuditRead) {
+			@ui.Fact("Look further") {
+				if ui.May(ctx, core.AdminRead) {
+					<p><a href={ whoMay(t.Name) }>Who may use it</a></p>
+				}
+				if ui.May(ctx, core.AuditRead) {
+					<p><a href={ eventsOf(t.Name) }>Its calls in the audit log</a></p>
+				}
+			}
+		}
+	}
+	@ui.Section("What it takes", "The assistant fills these in. A call with anything else is refused.") {
+		@shapeTable("Arguments", in, "It takes no arguments.")
+		@schemaDetails("JSON schema of the arguments", t.Input)
+	}
+	@ui.Section("What it returns", "") {
+		if len(t.Output) == 0 {
+			<p>Text without a fixed form.</p>
+		} else {
+			@shapeTable("Answer", out, "It returns nothing with a name.")
+			@schemaDetails("JSON schema of the answer", t.Output)
+		}
+	}
+}
+
+templ schemaDetails(label string, raw json.RawMessage) {
+	<details>
+		<summary>Show the { label }</summary>
+		@ui.JSON(label, raw)
+	</details>
+}
+
+templ shapeTable(caption string, x shape, none string) {
+	if len(x.Fields) == 0 && x.Whole {
+		<p>{ none }</p>
+	}
+	if len(x.Fields) > 0 {
+		@ui.List(strings.ToLower(caption), caption) {
+			@ui.Table(caption, ui.Columns("Name", "Kind", "Needed", "Meaning")) {
+				for _, f := range x.Fields {
+					<tr>
+						@ui.MainCell() {
+							@ui.Identifier(f.Path)
+						}
+						@ui.Cell("Kind") {
+							{ f.Type }
+						}
+						@ui.Cell("Needed") {
+							if f.Must {
+								Yes
+							} else {
+								<span class="none">No</span>
+							}
+						}
+						@ui.Cell("Meaning") {
+							for _, line := range paragraphs(f.Text) {
+								<bdi>{ line }</bdi>
+							}
+							for _, rule := range f.Rules {
+								<span class="note">{ capital(rule) }</span>
+							}
+						}
+					</tr>
+				}
+			}
+		}
+	}
+	if !x.Whole {
+		<p class="note">The schema has rules that this list does not show. The JSON below has all of them.</p>
+	}
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

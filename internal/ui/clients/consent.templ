@@ -1,0 +1,190 @@
+package clients
+
+import (
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/oauthas"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ consentPage(c consentView) {
+	<p><strong><bdi>{ ui.Visible(c.Client) }</bdi></strong> wants to use Gatehouse as you, <bdi>{ ui.Visible(c.Person) }</bdi>.</p>
+	if c.Local {
+		@ui.Notice(ui.Warn, "Allow this only if you have just started it yourself") {
+			if c.RedirectHost != "" {
+				<p>The answer goes to a program on this computer, and nothing proves which program that is.</p>
+			} else {
+				<p>The answer goes to an app on this device, and nothing proves which app that is.</p>
+			}
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Comes from") {
+			if c.ClientHost != "" {
+				<strong><bdi>{ ui.Visible(c.ClientHost) }</bdi></strong>
+			} else if identify(c.ClientID).Self != nil {
+				Not known: it registered itself, and an administrator approved it
+			} else {
+				An administrator here, who added it by hand
+			}
+		}
+		@ui.Fact("Sends you back to") {
+			if c.RedirectHost != "" {
+				<strong><bdi>{ ui.Visible(c.RedirectHost) }</bdi></strong>
+				if c.Local {
+					<span class="note">this computer</span>
+				} else if c.ClientHost != "" && c.ClientHost != c.RedirectHost {
+					<span class="note">not the address that it comes from</span>
+				}
+			} else {
+				<strong><bdi>{ ui.Visible(c.RedirectScheme) }:</bdi></strong>
+				<span class="note">the app that opens such addresses</span>
+			}
+		}
+	}
+	@ui.Section("What it wants", "") {
+		if c.Before && len(fresh(c.Scopes)) == 0 {
+			<p>You have allowed all of this before. Nothing is new.</p>
+		} else if c.Before {
+			<p>You have allowed this assistant before. It now wants more, and that is marked as new.</p>
+		}
+		<ul class="effects">
+			for _, x := range c.Scopes {
+				<li>
+					{ ui.ScopeOf(x.Name).Text }
+					if c.Before && x.New {
+						@ui.Badge(ui.Warn, "New")
+					}
+				</li>
+			}
+			<li>
+				if c.Stays > 0 {
+					Stay connected for up to { span(c.Stays) }, without asking you again
+				} else {
+					Do this for a short time only. Then it has to ask you again
+				}
+			</li>
+		</ul>
+	}
+	@ui.Section("What it can do at most", "") {
+		<p>
+			It acts for you through the agent <strong><bdi>{ ui.Visible(c.Agent) }</bdi></strong>, and can do only what both you and this agent may do.
+		</p>
+		if c.Known && len(c.Tools) == 0 {
+			<p>At the moment that is nothing: there is no tool that both of you may use.</p>
+		} else if c.Known {
+			@ui.Fold(toolCount(c), false) {
+				@toolNames("These can change something", c.Tools[:c.Changes])
+				@toolNames("These only read", c.Tools[c.Changes:])
+			}
+		}
+	}
+	@ui.AnswerForm(c.Action, oauthas.DecisionField, []ui.Hidden{{Name: oauthas.TransactionField, Value: c.Transaction}}, ui.Answer{Value: oauthas.Allow, Text: "Allow"}, ui.Answer{Value: oauthas.Deny, Text: "Refuse"})
+	@ui.Stopped("Your browser has stopped on the way back") {
+		<p>The assistant has your answer. Go back to it, and look whether it is connected. If it is not, start again from there.</p>
+	}
+	<p class="note">
+		{ "You can take this back at any time under “My assistants”. This page works until " }
+		@ui.At(c.Expires, "")
+	</p>
+}
+
+templ toolNames(heading string, list []tool) {
+	if len(list) > 0 {
+		<div>
+			<p><strong>{ heading }</strong></p>
+			<ul class="effects">
+				for _, t := range list[:min(len(list), mostTools)] {
+					<li><bdi>{ t.Title }</bdi></li>
+				}
+				if len(list) > mostTools {
+					<li>{ ui.Number(len(list)-mostTools) } more</li>
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ blockedPage(b oauthas.Blocked) {
+	{{ id := identify(b.ClientID) }}
+	switch b.Why {
+		case oauthas.Refused:
+			<p>An administrator has blocked <strong>@blockedName(b)</strong>. If you need it, ask them why.</p>
+		case oauthas.AgentDisabled:
+			<p><strong>@blockedName(b)</strong> works through an agent that an administrator has switched off. Ask them when it comes back.</p>
+		default:
+			<p>
+				<strong>@blockedName(b)</strong>
+				wants to use Gatehouse as you, <bdi>{ ui.Visible(b.Person) }</bdi>.
+				if id.approvable() {
+					An administrator has to approve it first.
+				}
+			</p>
+			if !id.approvable() {
+				@ui.Notice(ui.Warn, "The program uses an ID that is not known here") {
+					<p>Ask an administrator to add the program. You get another ID from them, to enter in its settings.</p>
+				}
+			} else if b.Noted {
+				@ui.Notice(ui.Wait, "Administrators can see your request now") {
+					<p>After somebody has approved it, start again from the assistant.</p>
+				}
+			} else {
+				@ui.Notice(ui.Warn, "Nobody has been told") {
+					<p>Send the ID below to an administrator. After somebody has approved it, start again from the assistant.</p>
+				}
+			}
+	}
+	@ui.Facts() {
+		if b.ClientHost != "" {
+			@ui.Fact("Comes from") {
+				<strong><bdi>{ ui.Visible(b.ClientHost) }</bdi></strong>
+			}
+		} else if id.Self != nil {
+			@ui.Fact("Comes from") {
+				Not known: it registered itself
+			}
+		}
+		if len(b.Redirects) > 0 {
+			@ui.Fact("Sends you back to") {
+				@addresses(b.Redirects, "on your own device")
+			}
+		}
+	}
+	@ui.Code("ID for the administrator", ui.Visible(b.ClientID))
+	<div class="buttons">
+		if b.Why == oauthas.NotApproved && id.approvable() && ui.May(ctx, core.AdminClients) {
+			@ui.ActionLink("Review it now", ui.ApproveClientPath(b.ClientID), "", true)
+		}
+		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+	</div>
+}
+
+// blockedName is the name from an administrator, or what is known without one. What a client calls itself is marked as such.
+templ blockedName(b oauthas.Blocked) {
+	if b.Client != "" && !b.SelfNamed {
+		<bdi>{ ui.Visible(b.Client) }</bdi>
+	} else if b.Client != "" {
+		A program that calls itself “<bdi>{ ui.Visible(b.Client) }</bdi>”
+	} else if b.ClientHost != "" {
+		<bdi>{ ui.Visible(b.ClientHost) }</bdi>
+	} else {
+		A program
+	}
+}
+
+templ tooOldPage(message, address string) {
+	<p>{ message } Nothing has been allowed yet. After you have signed in again, you get the question once more.</p>
+	<div class="buttons">
+		@ui.ActionLink("Sign in again", address, "", true)
+		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+	</div>
+}
+
+templ failurePage(message, request string) {
+	<p>{ message }</p>
+	<div class="buttons">
+		@ui.ActionLink("Go to the start page", ui.StartPath, "", false)
+	</div>
+	if request != "" {
+		<p class="note">Request <code>{ request }</code></p>
+	}
+}

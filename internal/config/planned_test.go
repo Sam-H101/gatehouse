@@ -129,7 +129,7 @@ func TestSettingsAreUsedOrMarked(t *testing.T) {
 
 // A gateway does nothing with these settings, only a command that somebody has to run. Whoever sets one of them must learn that.
 func TestSettingsOfCommandsNameTheCommand(t *testing.T) {
-	commands := []string{"../../cmd/gatehouse/audit.go", "../../cmd/gatehouse/token.go"}
+	commands := []string{"../../cmd/gatehouse/audit.go", "../../cmd/gatehouse/token.go", "../../cmd/gatehouse/repair.go"}
 	all := readUses(t, func(string) bool { return true })
 	serving := readUses(t, func(path string) bool { return !slices.Contains(commands, path) })
 	text := readComments(t)
@@ -143,7 +143,7 @@ func TestSettingsOfCommandsNameTheCommand(t *testing.T) {
 			t.Errorf("only a command uses %s, and its description does not name the command", name)
 		}
 	})
-	if found < 3 {
+	if found < 2 { // those of the archive
 		t.Errorf("only %d settings of commands were found", found)
 	}
 }
@@ -154,12 +154,12 @@ func TestWithoutEffect(t *testing.T) {
 	}
 	c, err := Load("", []string{
 		"GATEHOUSE_ROLES=datanode", "GATEHOUSE_INTERNAL_CERT_DIR=/run/certs", "GATEHOUSE_DATANODE_MOUNTS=a=/srv/a", "GATEHOUSE_EXECUTOR_SLOTS=3",
-		"GATEHOUSE_OAUTH_REFRESH_IDLE=24h", "GATEHOUSE_LOG_LEVEL=debug", "GATEHOUSE_DATANODE_GIT=/usr/bin/git",
+		"GATEHOUSE_OAUTH_REFRESH_IDLE=24h", "GATEHOUSE_EXECUTOR_TIMEOUT=20s", "GATEHOUSE_LOG_LEVEL=debug", "GATEHOUSE_DATANODE_GIT=/usr/bin/git",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := c.WithoutEffect(), []string{"oauth.refresh_idle", "executor.slots", "datanode.mounts"}; !slices.Equal(got, want) {
+	if got, want := c.WithoutEffect(), []string{"executor.slots", "executor.timeout", "datanode.mounts"}; !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}
 }

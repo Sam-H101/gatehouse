@@ -10,10 +10,12 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
@@ -111,6 +113,21 @@ func TestDex(t *testing.T) {
 	if p := b.get(u.String()); p.status != http.StatusBadRequest {
 		t.Errorf("replayed callback: %d", p.status)
 	}
+	// Signing in again, at a session that is too old for a change: the provider names the time, and nobody else gets in.
+	g.exec(`UPDATE iam.sessions SET signed_in_at = signed_in_at - interval '3 hours'`)
+	old := g.who(b)
+	again := func(name string) page {
+		return b.submit(b.get(link("/whoami")), url.Values{"login": {name + "@example.com"}, "password": {"password"}})
+	}
+	if p := again("bob"); p.status != http.StatusForbidden || !strings.Contains(p.body, msgOtherPerson) || g.who(b).CredentialID != old.CredentialID {
+		t.Errorf("signing in again as somebody else: %d %s", p.status, p.body)
+	}
+	if p := again("alice"); p.body != "alice" || g.who(b).CredentialID == old.CredentialID || g.clock.now().Sub(g.who(b).SignedInAt) > time.Minute {
+		t.Errorf("signing in again: %d %s, %+v", p.status, p.body, g.who(b))
+	}
+	if e, detail := g.lastStart(); e.Status != audit.OK || detail["auth_time"] == "missing" {
+		t.Errorf("audit: %+v %v", e, detail)
+	}
 	// This provider has no sign-out of its own, so ours is all there is.
 	if p := b.post("/auth/logout", b.form()); p.body != "home" || b.whoami() != "" {
 		t.Errorf("sign-out: %d %s", p.status, p.url)
@@ -153,6 +170,14 @@ func TestSecondProvider(t *testing.T) {
 	dora, again, erik := signIn("dora", "s1"), signIn("dora", "s2"), signIn("erik", "s3")
 	if got := g.groupsOf("dora"); got != "testers" {
 		t.Errorf("groups: %s", got)
+	}
+	// It says what it is told to, also that the person has not proved anything for a day.
+	b := g.browser()
+	for _, to := range []string{"/auth/login?return=/whoami", link("/whoami")} {
+		p := b.submit(b.get(to), url.Values{"username": {"fred"}, "claims": {`{"auth_time": ` + strconv.FormatInt(time.Now().Add(-24*time.Hour).Unix(), 10) + `}`}})
+		if age := g.clock.now().Sub(g.who(b).SignedInAt); age < 23*time.Hour || (p.status == http.StatusForbidden) != strings.Contains(to, "again") {
+			t.Errorf("%s: %d, %s old", to, p.status, age)
+		}
 	}
 
 	logoutToken := func(claims string) string {

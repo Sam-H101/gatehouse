@@ -680,6 +680,53 @@ func TestSubscribe(t *testing.T) {
 	}
 }
 
+// Whoever has just changed something and goes on finds their change, without waiting for the next look at the database.
+func TestCatchUp(t *testing.T) {
+	d := testdb.New(t)
+	seed(t, d.Pool)
+	o := options(t, d.Pool, "") // nobody listens, and the next look is an hour away
+	o.Poll, o.MaxStale = time.Hour, 2*time.Hour
+	h := start(t, newHolder(t, o))
+	for i := range 20 {
+		exec(t, d.Pool, `INSERT INTO policy.projects (slug, name) VALUES ($1, 'New')`, fmt.Sprintf("new-%d", i))
+		want := version(t, d.Pool)
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				if err := h.CatchUp(t.Context()); err != nil {
+					t.Error(err)
+				}
+				if got := get(t, h).Version; got < want {
+					t.Errorf("version %d after catching up with %d", got, want)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	before := h.loads.Load()
+	if err := h.CatchUp(t.Context()); err != nil || h.loads.Load() != before {
+		t.Errorf("without anything new: %v, %d loads", err, h.loads.Load()-before)
+	}
+
+	// Nobody waits for longer than they want to, not for a loop that does not run either.
+	still := newHolder(t, o)
+	refresh(t, still)
+	exec(t, d.Pool, `INSERT INTO policy.projects (slug, name) VALUES ('late', 'Late')`)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := still.CatchUp(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("without a loop: %v", err)
+	}
+	if n := len(still.subs); n != 0 {
+		t.Errorf("%d subscriptions are left", n)
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := h.CatchUp(gone); !errors.Is(err, context.Canceled) {
+		t.Errorf("a request that is over: %v", err)
+	}
+}
+
 func TestOptions(t *testing.T) {
 	db := testdb.New(t)
 	for name, change := range map[string]func(*Options){

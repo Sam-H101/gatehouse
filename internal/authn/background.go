@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"time"
 	"unicode"
+	"uuid"
 
 	"example.com/gatehouse/internal/ratelimit"
 )
@@ -75,6 +76,13 @@ func sourceKey(a netip.Addr) string { return ratelimit.AddrKey(a) }
 func plainAddr(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
 
 // addrOrNil is the address as the database wants it.
+func personOrNil(id uuid.UUID) *uuid.UUID {
+	if id == (uuid.UUID{}) {
+		return nil
+	}
+	return &id
+}
+
 func addrOrNil(a netip.Addr) *netip.Addr {
 	if !a.IsValid() {
 		return nil

@@ -1,0 +1,166 @@
+package ops
+
+import (
+	"context"
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"net/url"
+	"time"
+)
+
+templ dashboardPage(d *admin.Dashboard) {
+	{{ t := sum(d.Hours) }}
+	@notices(d.Notices)
+	@ui.Figures() {
+		if ui.May(ctx, core.AdminApprovals) {
+			@ui.Figure("Waiting for you", ui.Number(d.Waiting), ui.ApprovalsPath, nouns(d.Waiting, "call", "calls"))
+		}
+		if ui.May(ctx, core.AdminClients, core.AdminRead) {
+			@ui.Figure("New clients", ui.Number(d.Requests), ui.ClientRequestsPath, "to approve")
+		}
+		@ui.Figure("Calls", ui.Number(t.Calls), logLink(ctx, "action", "tool:call"), "")
+		@ui.Figure("Denied", ui.Number(t.Denied), logLink(ctx, "outcome", "denied"), t.share(t.Denied))
+		@ui.Figure("Failed", ui.Number(t.Failed), logLink(ctx, "outcome", "failed"), t.share(t.Failed))
+	}
+	if t.Calls == 0 {
+		@ui.Empty("No calls in the last 24 hours", "The calls of assistants appear here. If nobody has connected one yet, begin with your own.") {
+			@ui.ActionLink("Connect an assistant", ui.ConnectPath, "", true)
+			if ui.May(ctx, core.AdminAccess) {
+				@ui.ActionLink("Create an agent", ui.NewPath("agent"), "", false)
+			}
+		}
+	} else {
+		@ui.BarChart(chartOf(d.Hours))
+		@ui.Section("Most used tools", "") {
+			@ui.List("used", "Most used tools") {
+				@ui.Table("Most used tools", ui.Columns("Tool", "#Calls", "#Failed", "#95 % within")) {
+					for _, x := range d.Tools {
+						@usedRow(&x, mostCalls(d.Tools))
+					}
+				}
+			}
+		}
+	}
+	if ui.May(ctx, core.AuditRead) {
+		@ui.Section("Latest denied calls", "") {
+			if len(d.Denials) == 0 {
+				<p>Nothing was denied in the last 24 hours.</p>
+			} else {
+				@ui.List("denied", "Latest denied calls") {
+					@ui.Table("Latest denied calls", ui.Columns("Time", "Tool", "Who", "Why")) {
+						for i := range d.Denials {
+							@denialRow(&d.Denials[i])
+						}
+					}
+				}
+				<p><a href={ ui.AuditPath + "?outcome=denied" }>All that was denied</a></p>
+			}
+		}
+	}
+	@replicas(d.Replicas)
+	<p class="note">
+		{ "As of " }
+		@ui.Exact(d.AsOf, "")
+	</p>
+}
+
+templ usedRow(x *admin.ToolUse, most int64) {
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.ToolPath(x.Tool) }>
+				@ui.Identifier(x.Tool)
+			</a>
+		}
+		@ui.NumberCell("Calls") {
+			{ ui.Number(x.Calls) }
+			@ui.Share(x.Calls, most)
+		}
+		@ui.NumberCell("Failed") {
+			{ ui.Number(x.Failed) }
+		}
+		@ui.NumberCell("95 % within") {
+			if x.P95 > 0 {
+				{ lasted(x.P95) }
+			}
+		}
+	</tr>
+}
+
+templ denialRow(e *admin.AuditEvent) {
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.EventPath(e.ID) }>
+				@ui.Exact(e.OccurredAt, "")
+			</a>
+		}
+		@ui.Cell("Tool") {
+			@ui.Identifier(e.Tool)
+		}
+		@ui.Cell("Who") {
+			@who(e)
+		}
+		@ui.Cell("Why") {
+			{ because(e.Reason) }
+		}
+	</tr>
+}
+
+// logLink leads to the log of the last day, for whoever may read it.
+func logLink(ctx context.Context, name, value string) string {
+	if !ui.May(ctx, core.AuditRead) {
+		return ""
+	}
+	from := ui.Clock(ctx).UTC().Truncate(time.Hour).Add(-24 * time.Hour)
+	return ui.With(ui.AuditPath, url.Values{name: {value}, "from": {from.Format(time.RFC3339)}})
+}
+
+func nouns(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+templ notices(list []admin.Notice) {
+	for _, n := range list {
+		@ui.Notice(noticeTone(n), noticeTitle(n)) {
+			<p>
+				@inWords(n.Text)
+			</p>
+		}
+	}
+}
+
+templ replicas(list []admin.Replica) {
+	@ui.Section("Running processes", "") {
+		@ui.List("replicas", "Running processes") {
+			@ui.Table("Running processes", ui.Columns("Name", "State", "Version", "Started", "Last seen")) {
+				for _, x := range list {
+					{{ silent := ui.Clock(ctx).Sub(x.SeenAt) > lost }}
+					<tr>
+						@ui.MainCell() {
+							@ui.Identifier(x.Name)
+						}
+						@ui.Cell("State") {
+							if silent {
+								@ui.Badge(ui.Warn, "Silent")
+							} else {
+								@ui.Badge(ui.Good, "Runs")
+							}
+						}
+						@ui.Cell("Version") {
+							{ ui.Visible(x.Version) }
+						}
+						@ui.Cell("Started") {
+							@ui.At(x.StartedAt, "")
+						}
+						@ui.Cell("Last seen") {
+							@ui.Ago(x.SeenAt, "")
+						}
+					</tr>
+				}
+			}
+		}
+	}
+}

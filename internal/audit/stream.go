@@ -210,19 +210,41 @@ func (s *Streamer) checkpoints(ctx context.Context, b *batch, since time.Time) (
 	return len(rows) == most, nil
 }
 
-// events adds what the chains have beyond their cursors. The chain that has waited longest comes first, so a busy one
-// cannot keep the others waiting. Chains without a new event are left out by the query: a process that fails at its start again and again can
-// leave thousands of them, and those must not take the places of the others. They are only finished when they are old and there is time.
-func (s *Streamer) events(ctx context.Context, b *batch, since time.Time) (more bool, err error) {
-	rows, err := s.pool.Query(ctx, `SELECT w.writer_id, coalesce(c.seq, 0), w.old, w.started_at, n.logged_at IS NULL, min(n.logged_at) OVER ()
-		FROM (SELECT writer_id, started_at, started_at < clock_timestamp() - make_interval(secs => $3) AS old FROM audit.writers
+// waiting joins every chain w that can concern a stream with its cursor c and with the first event n that was not sent. The stream is $1, it
+// begins at $2, and a chain older than $3 seconds is old.
+const waiting = `(SELECT writer_id, started_at, started_at < clock_timestamp() - make_interval(secs => $3) AS old FROM audit.writers
 			WHERE started_at >= $2::timestamptz - interval '2 days') w
 		LEFT JOIN audit.cursors c ON c.stream = $1 AND c.writer_id = w.writer_id
 		LEFT JOIN LATERAL (SELECT e.logged_at FROM audit.events e WHERE e.writer_id = w.writer_id AND e.seq > coalesce(c.seq, 0)
 			AND e.logged_at >= w.started_at - interval '24 hours' AND e.logged_at < w.started_at + interval '48 hours'
 			AND (e.logged_at >= $2 OR w.started_at >= $2)
-			ORDER BY e.seq, e.logged_at LIMIT 1) n ON true
-		WHERE NOT coalesce(c.finished, false) AND (n.logged_at IS NOT NULL OR w.old)
+			ORDER BY e.seq, e.logged_at LIMIT 1) n ON true`
+
+// Behind is the age of the oldest event that the receiver does not have, whichever replica sends. It is zero before the first replica has
+// begun to send.
+func (s *Streamer) Behind(ctx context.Context) (time.Duration, error) {
+	since, err := s.q.StreamSince(ctx, s.name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var now time.Time
+	var oldest *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp(), min(n.logged_at) FROM `+waiting+` WHERE NOT coalesce(c.finished, false)`,
+		s.name, since, chainAge.Seconds()).Scan(&now, &oldest); err != nil || oldest == nil {
+		return 0, err
+	}
+	return max(0, now.Sub(*oldest)), nil
+}
+
+// events adds what the chains have beyond their cursors. The chain that has waited longest comes first, so a busy one
+// cannot keep the others waiting. Chains without a new event are left out by the query: a process that fails at its start again and again can
+// leave thousands of them, and those must not take the places of the others. They are only finished when they are old and there is time.
+func (s *Streamer) events(ctx context.Context, b *batch, since time.Time) (more bool, err error) {
+	rows, err := s.pool.Query(ctx, `SELECT w.writer_id, coalesce(c.seq, 0), w.old, w.started_at, n.logged_at IS NULL, min(n.logged_at) OVER ()
+		FROM `+waiting+` WHERE NOT coalesce(c.finished, false) AND (n.logged_at IS NOT NULL OR w.old)
 		ORDER BY n.logged_at IS NULL, c.moved_at NULLS FIRST, w.writer_id LIMIT 1000`, s.name, since, chainAge.Seconds())
 	if err != nil {
 		return false, err
@@ -335,27 +357,20 @@ func (s *Streamer) send(ctx context.Context, body []byte, lines int) error {
 }
 
 // move stores the cursors, but only while this replica holds the lease: otherwise another one has gone on from the old
-// ones, and events would be skipped.
+// ones, and events would be skipped. The database checks that, and that no cursor points behind what the log holds.
 func (s *Streamer) move(ctx context.Context, cursors []cursor) error {
 	if len(cursors) == 0 {
 		return nil
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := db.New(tx)
-		held, err := q.HoldsStream(ctx, db.HoldsStreamParams{Name: s.name, Holder: s.holder})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if !held {
-			return errors.New("the lease ended before the receiver answered")
-		}
-		for _, c := range cursors {
-			if err := q.MoveCursor(ctx, db.MoveCursorParams{Stream: s.name, WriterID: c.chain, Seq: c.seq, Finished: c.finished}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	p := db.MoveCursorsParams{Name: s.name, Holder: s.holder}
+	for _, c := range cursors {
+		p.Chains, p.Seqs, p.Ended = append(p.Chains, c.chain), append(p.Seqs, c.seq), append(p.Ended, c.finished)
+	}
+	moved, err := s.q.MoveCursors(ctx, p)
+	if err == nil && !moved {
+		err = errors.New("the lease ended before the receiver answered")
+	}
+	return err
 }
 
 var _ Keys = keys.Source(nil)

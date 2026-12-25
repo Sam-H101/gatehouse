@@ -1,0 +1,103 @@
+roles	`roles` that this process plays: gateway, executor, datanode, or all.
+public_url	`public_url` is the address that browsers and assistants use, without a path. https, or http on *.localhost for development, which works without oauth.enabled only: an authorization server without TLS is nothing that clients accept.
+shutdown_delay	`shutdown_delay` is how long the public listener still takes new requests after the process was asked to stop. The process reports itself as not ready at once, and load balancers need this time to notice.
+shutdown_grace	`shutdown_grace` is how long running calls may go on after the process was asked to stop, shutdown_delay included. It must be longer than shutdown_delay, mcp.confirm_wait and mcp.call_timeout together. The orchestrator must wait 20 seconds longer than this before it kills the process, so that the audit log is complete.
+log_level	`log_level` is the least important kind of line that is logged.
+http.listen	`listen` is the public listener.
+http.admin_listen	`admin_listen` serves health, metrics and profiling. It has no access control: never expose it.
+http.tls_cert	`tls_cert` is the file with the certificate of the public listener. Empty: plain HTTP behind an ingress that ends TLS.
+http.tls_key	`tls_key` is the file with its private key.
+http.allowed_hosts	`allowed_hosts` are further Host names besides that of public_url. An unknown Host is refused (DNS rebinding).
+http.allowed_origins	`allowed_origins` may call the MCP endpoint from a browser, besides our own origin. For example https://app.example.com.
+http.trusted_proxies	`trusted_proxies` are the address ranges of the only peers whose X-Forwarded-For counts.
+database.url	`url` signs in as gatehouse_app: postgres://gatehouse_app:password@db.example.com/gatehouse?sslmode=verify-full
+database.listen_url	`listen_url` reaches PostgreSQL directly when url goes through a transaction pooler, which cannot do LISTEN. Default: url.
+database.migrate_url	`migrate_url` signs in as gatehouse_migrate. Only `gatehouse migrate` needs it.
+database.retention_url	`retention_url` signs in as gatehouse_retention. Only `gatehouse audit retention` needs it.
+database.max_conns	`max_conns` is the size of the connection pool of one replica. All replicas together must stay below the limit of the server. At most a quarter looks up browser sessions, because anybody can ask for that.
+database.max_stale	`max_stale` is how long a replica goes on without having checked for policy changes. Longer survives a longer database failover; shorter makes a revocation certain sooner.
+database.poll	`poll` is how often a replica looks for changes without a notice. It must be shorter than max_stale.
+valkey.addresses	`addresses` as host:port. Empty: limits are kept in memory, for a single replica.
+valkey.username	`username` is the name to sign in with. Empty: the default user of the server.
+valkey.password	`password` belongs to username.
+valkey.tls	`tls` encrypts the connection.
+valkey.ca	`ca` is the file with the roots that the server's certificate is checked against. Empty: those of the operating system.
+secrets.master_keys	`master_keys` are "id:base64 of 32 bytes", newest first. The first seals, all of them open. A secret manager puts them into a mounted file: "file:/run/secrets/master-keys", one per line. To change the key, add the new one at the end and restart every replica, move it to the front and restart them again, and then run `gatehouse secrets rewrap` until nothing is left. Only then take the old one out. Backups from before still need it.
+auth.issuers	`issuers` are the OIDC providers for people. Only in the file.
+auth.administrators	`administrators` become administrators at sign-in: "issuer subject" or "issuer group:name". An entry that is taken away ends the role at the next start, for the person or the whole group. A role that was given by hand stays. Groups are read from the provider at sign-in only: somebody who leaves a group there keeps its rights here, also those of their API tokens, until the next sign-in. Disabling the person here and revoking the tokens work at once.
+auth.session_idle	`session_idle` ends a browser session that was not used for this long.
+auth.session_max	`session_max` ends every browser session after this time.
+auth.fresh_sign_in	`fresh_sign_in` is how long after proving to the provider who they are people can make changes in the browser that give something away: roles, tokens, clients, credentials. Later they sign in again and come back to the page. It protects from a session that somebody stole and from a browser that was left open: with either of them one can go on using what the person may use, and cannot turn it into a right that lasts. What only takes rights away is always possible. Tokens are not asked: their scopes and their expiry limit them. A provider with single sign-on lets people in without a password, and then the time counts at which they last gave one there (auth_time). See auth.issuers[].require_auth_time for providers that do not say it.
+auth.api_token_max	`api_token_max` is the longest life of an API token, as `gatehouse token create` makes them.
+auth.external	`external` are authorization servers whose access tokens are accepted. Only in the file.
+auth.issuers[].name	`name` is shown on the sign-in page.
+auth.issuers[].issuer	`issuer` must equal the provider's own name for itself, to the letter.
+auth.issuers[].client_id	`client_id` is the name under which Gatehouse is registered there.
+auth.issuers[].client_secret	`client_secret` goes with it. Empty for a public client.
+auth.issuers[].scopes	`scopes` to ask for. Default: openid profile email groups.
+auth.issuers[].groups_claim	`groups_claim` names the claim with the groups of the person. Default: groups. What the ID token leaves out, groups, name or address, is read from the provider's UserInfo endpoint. If the groups are missing and that endpoint does not answer, the sign-in fails, because a rule may take something away from a group.
+auth.issuers[].algorithms	`algorithms` of signatures that are accepted. Default: RS256 ES256 PS256 EdDSA.
+auth.issuers[].allow_networks	`allow_networks` are private address ranges in which the provider may live.
+auth.issuers[].require_auth_time	`require_auth_time` refuses every sign-in for which the provider does not say when the person proved who they are (auth_time). Gatehouse asks for it each time, and providers that follow OpenID Connect answer it. Without the answer, the time of the sign-in here counts for auth.fresh_sign_in. That still stops a stolen session, whose thief cannot sign in at the provider. It does not stop somebody at a browser that was left open while the provider lets that browser in without a password. The log warns about such a provider, and the audit log marks each sign-in. Set this as soon as your provider sends auth_time.
+auth.external[].issuer	`issuer` is the exact value of "iss" in its tokens. A client of this server must be registered here for this issuer, which links it to an agent. One that is registered for another server, or for the built-in one, does not count, even with the same id.
+auth.external[].audience	`audience` is the value that "aud" must hold. Default: the address of the MCP endpoint.
+auth.external[].jwks_url	`jwks_url` is where its keys are. Default: from its metadata.
+auth.external[].algorithms	`algorithms` of signatures that are accepted. Default: RS256 ES256 PS256 EdDSA.
+auth.external[].types	`types` are the accepted "typ" headers. Default: at+jwt. Some servers send JWT.
+auth.external[].user_issuer	`user_issuer` is the issuer of the identity that "sub" names. Default: issuer.
+auth.external[].client_claim	`client_claim` names the claim with the client. Default: client_id, then azp.
+auth.external[].scope_claim	`scope_claim` names the claim with the scopes. Default: scope, then scp.
+auth.external[].scope_map	`scope_map` translates their scopes into ours.
+auth.external[].allow_networks	`allow_networks` are private address ranges in which the server may live.
+oauth.enabled	`enabled` switches it on. It needs a public_url with https. Without it, clients need an API token or a token of auth.external, and the metadata of the MCP endpoint does not send them here.
+oauth.access_token	`access_token` is the life of an access token. It must be shorter than refresh_idle.
+oauth.refresh_idle	`refresh_idle` ends a grant that was not refreshed for this long.
+oauth.refresh_max	`refresh_max` ends every grant after this time. The person then has to consent again.
+oauth.key_rotation	`key_rotation` is the time between two changes of the signing key and of the other keys of the authorization server.
+oauth.dynamic_registration	`dynamic_registration` lets clients register themselves (RFC 7591), which is off because anybody can then add clients, without a name that can be checked, and because MCP has deprecated it. Clients with a metadata document and those that an administrator adds do not need it. A client that registered itself still waits for an approval like every other one.
+mcp.path	`path` of the endpoint below public_url.
+mcp.max_body	`max_body` is the size of the largest request, in bytes.
+mcp.max_depth	`max_depth` is how deep the JSON of a request may be nested.
+mcp.call_timeout	`call_timeout` ends a tool call that takes longer.
+mcp.confirm_wait	`confirm_wait` is how long one request waits for a person's decision.
+mcp.max_output	`max_output` is the size of the largest result of one tool call, in bytes.
+mcp.list_ttl	`list_ttl` is how long a client may keep the list of tools.
+mcp.streams_per_user	`streams_per_user` is how many open streams for change notices one person can have.
+limits.calls_per_minute	`calls_per_minute` counts tool calls of one pair of person and agent.
+limits.concurrent	`concurrent` counts the calls that one pair of person and agent has running.
+limits.concurrent_total	`concurrent_total` counts the running calls of everybody in one replica.
+limits.requests_per_minute	`requests_per_minute` counts requests to the web interface and the REST API, for each person or agent, and for each source address when nobody is signed in. A tenth of it, and at least 20, can come at once.
+limits.sign_ins_per_minute	`sign_ins_per_minute` counts sign-ins that start from one source address.
+limits.failures_per_minute	`failures_per_minute` counts bad credentials from one source address.
+limits.idempotency_ttl	`idempotency_ttl` is how long the result of a call with an idempotency key is kept.
+audit.lanes	`lanes` are hash chains per process. More of them help when commits are slow.
+audit.buffer	`buffer` is how many events can wait to be stored. When it is full, new calls fail. The results of calls that have begun have room of their own above it.
+audit.flush_every	`flush_every` is the longest time that an event waits for others to be stored together with.
+audit.flush_size	`flush_size` is the largest number of events in one batch.
+audit.checkpoint	`checkpoint` is the time between two signed summaries of all chains. What happened after the last one could vanish unnoticed. Each one that covers new events is also named in the log of the process, at the level info, and sent with audit.stream. Keep one of the two outside the database: without a copy there, its owner can remove the end of the audit log together with its checkpoints.
+audit.retention	`retention` is how old events must be before `gatehouse audit retention` drops them. No gateway does that by itself: run the command once a day, with database.retention_url and audit.export_dir. Without it no day is ever closed, sealed or dropped, and every event stays. The database has a lower limit of its own (audit.settings).
+audit.export_dir	`export_dir` is where `gatehouse audit retention` writes finished days before they leave the database.
+audit.stream	`stream` sends events and checkpoints somewhere else as well: empty, stdout or an https address.
+audit.stream_networks	`stream_networks` are private address ranges in which the receiver of the stream may live.
+internal.listen	`listen` is where executor and datanode accept calls.
+internal.cert_dir	`cert_dir` holds tls.crt, tls.key and ca.crt. They are read again when they change. A process that plays several roles needs a certificate for each: cert_dir then holds one directory for every role, as `gatehouse certs` makes them.
+internal.executor_addr	`executor_addr` is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available. This version only asks the executor whether it is healthy.
+internal.datanode_addr	`datanode_addr` is how the gateway reaches the datanode. Empty: workspaces and repositories are not available. This version only asks the datanode whether it is healthy.
+executor.slots	*No effect in this version.* `slots` is how many runs go on at once. One more is refused.
+executor.memory_bytes	*No effect in this version.* `memory_bytes` is the memory of one run.
+executor.steps	*No effect in this version.* `steps` is how many steps of computation one run may take.
+executor.timeout	*No effect in this version.* `timeout` ends a run that takes longer.
+executor.max_output	*No effect in this version.* `max_output` is the size of the largest result of one run, in bytes.
+executor.max_calls	*No effect in this version.* `max_calls` is how many calls of capabilities one run may make.
+executor.worker	*No effect in this version.* `worker` is the path of the gatehouse-worker program.
+datanode.data_dir	*No effect in this version.* `data_dir` is the volume for both. Only this process may use it.
+datanode.mounts	*No effect in this version.* `mounts` are existing shares that can become a workspace, as name: directory.
+datanode.git	*No effect in this version.* `git` is the path of the git program.
+datanode.worker	*No effect in this version.* `worker` is the path of the gatehouse-worker program.
+datanode.git_timeout	*No effect in this version.* `git_timeout` ends a git query that takes longer.
+datanode.syncs	*No effect in this version.* `syncs` is how many repositories are updated at once.
+datanode.queries	*No effect in this version.* `queries` is how many git queries run at once.
+egress.proxy	`proxy` is the address of an HTTP proxy that every outgoing request must use, without a password.
+telemetry.otlp	`otlp` is the host:port of a collector that speaks OTLP over gRPC. Empty: no traces.
+telemetry.otlp_plain	`otlp_plain` sends traces without TLS.
+telemetry.sample_ratio	`sample_ratio` is the share of the calls that are traced. All roles need the same value, or traces have holes.

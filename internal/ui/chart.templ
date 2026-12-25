@@ -1,0 +1,118 @@
+package ui
+
+import (
+	"strconv"
+	"time"
+)
+
+// BarChart draws a Chart. Pointing at a column says its numbers below, and the same numbers are in a table for everybody else.
+templ BarChart(c Chart) {
+	<figure class="chart" data-chart>
+		<figcaption>
+			<span class="title">{ c.Title }</span>
+			<ul class="legend">
+				for _, s := range c.Series {
+					<li><span class={ "key", string(s.Tone) } aria-hidden="true"></span>{ s.Name }</li>
+				}
+			</ul>
+		</figcaption>
+		<div class="plot">
+			<div class="scale" aria-hidden="true">
+				<span>{ Number(c.max()) }</span>
+				<span>{ Number(c.max() / 2) }</span>
+				<span>0</span>
+			</div>
+			<svg viewBox={ c.box() } preserveAspectRatio="none" role="img" aria-label={ c.Title + ": " + c.words(c.sums()) }>
+				<path d={ "M0 1H" + strconv.Itoa(len(c.Bars)*slot) + "M0 80H" + strconv.Itoa(len(c.Bars)*slot) }></path>
+				for i, b := range c.Bars {
+					<g class="column" data-at={ b.At.UTC().Format(time.RFC3339) } data-words={ c.words(b.Values) }>
+						<title>{ b.At.UTC().Format("15:04 UTC") }: { c.words(b.Values) }</title>
+						<rect class="reach" x={ strconv.Itoa(i * slot) } y="0" width={ strconv.Itoa(slot) } height={ strconv.Itoa(chartHeight) }></rect>
+						for _, r := range c.rects(i) {
+							<rect class={ string(r.Tone) } x={ r.X } y={ r.Y } width={ r.W } height={ r.H }></rect>
+						}
+					</g>
+				}
+				<path class="floor" d={ "M0 159.5H" + strconv.Itoa(len(c.Bars)*slot) }></path>
+			</svg>
+			<ol class="times" aria-hidden="true">
+				for i, b := range c.Bars {
+					<li>
+						if c.labelled(i) {
+							<time datetime={ b.At.UTC().Format(time.RFC3339) } data-time="hour">{ b.At.UTC().Format("15:04") }</time>
+						}
+					</li>
+				}
+			</ol>
+		</div>
+		<p class="readout" aria-hidden="true" data-readout>In total: { c.words(c.sums()) }</p>
+		<details>
+			<summary>Show as a table</summary>
+			<div class="wide" role="region" aria-label={ c.Title + ", as a table" } tabindex="0">
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">Time</th>
+							for _, s := range c.Series {
+								<th scope="col" class="number">{ s.Name }</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, b := range c.Bars {
+							<tr>
+								<th scope="row">
+									@At(b.At, "")
+								</th>
+								for _, v := range b.Values {
+									<td class="number">{ Number(v) }</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		</details>
+	</figure>
+}
+
+// Share draws how much a value is of the largest one, behind a figure in a table.
+//
+//	@ui.NumberCell("Calls") {
+//		{ ui.Number(t.Calls) }
+//		@ui.Share(t.Calls, most)
+//	}
+templ Share(value, most int64) {
+	<svg class="share" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+		<rect class="track" width="100" height="6"></rect>
+		<rect class="part" width={ share(value, most) } height="6"></rect>
+	</svg>
+}
+
+// Figures is a row of a few numbers that matter most. Its children are Figure.
+templ Figures() {
+	<dl class="figures">
+		{ children... }
+	</dl>
+}
+
+// Figure is one number with its name. With a path, the name leads to where the number comes from.
+//
+//	@ui.Figure("Waiting for you", ui.Number(d.Waiting), ui.ApprovalsPath, "calls")
+templ Figure(name, value, path, note string) {
+	<div>
+		<dt>
+			if path != "" {
+				<a href={ path }>{ name }</a>
+			} else {
+				{ name }
+			}
+		</dt>
+		<dd>
+			<strong>{ value }</strong>
+			if note != "" {
+				<span class="note">{ note }</span>
+			}
+		</dd>
+	</div>
+}

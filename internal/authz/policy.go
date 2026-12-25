@@ -41,6 +41,7 @@ type Policy struct {
 	users     map[uuid.UUID]*subject
 	agents    map[uuid.UUID]*subject
 	groups    []groupInfo
+	groupIdx  map[uuid.UUID]int
 	broken    []RoleError
 }
 
@@ -98,6 +99,7 @@ func Compile(src *Source) (*Policy, error) {
 		toolIdx: make(map[string]int, len(src.Tools)), inProj: map[int]bitset{}, needs: map[string]bitset{},
 		projects: map[uuid.UUID]int{},
 		users:    make(map[uuid.UUID]*subject, len(src.Users)), agents: make(map[uuid.UUID]*subject, len(src.Agents)),
+		groupIdx: make(map[uuid.UUID]int, len(src.Groups)),
 	}
 	if err := p.addTools(); err != nil {
 		return nil, err
@@ -106,12 +108,11 @@ func Compile(src *Source) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	groupIdx := make(map[uuid.UUID]int, len(src.Groups))
 	for i, g := range src.Groups {
-		if _, ok := groupIdx[g.ID]; ok {
+		if _, ok := p.groupIdx[g.ID]; ok {
 			return nil, fmt.Errorf("two groups have the id %s", g.ID)
 		}
-		groupIdx[g.ID] = i
+		p.groupIdx[g.ID] = i
 		p.groups = append(p.groups, groupInfo{name: g.Name})
 	}
 	for _, list := range []struct {
@@ -138,7 +139,7 @@ func Compile(src *Source) (*Policy, error) {
 		case AgentSubject:
 			s = p.agents[b.Subject]
 		case GroupSubject:
-			if gi, ok := groupIdx[b.Subject]; ok {
+			if gi, ok := p.groupIdx[b.Subject]; ok {
 				p.groups[gi].bounds = append(p.groups[gi].bounds, x)
 				continue
 			}
@@ -149,7 +150,7 @@ func Compile(src *Source) (*Policy, error) {
 		s.direct = append(s.direct, x)
 	}
 	for _, m := range src.Members {
-		gi, ok := groupIdx[m.Group]
+		gi, ok := p.groupIdx[m.Group]
 		u := p.users[m.User]
 		if !ok || u == nil {
 			return nil, fmt.Errorf("the membership of user %s in group %s names somebody who does not exist", m.User, m.Group)

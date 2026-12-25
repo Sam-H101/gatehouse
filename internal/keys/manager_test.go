@@ -464,12 +464,12 @@ func TestMasterKeyRotation(t *testing.T) {
 	}
 	both := ring(t, master("k2", 2), master("k1", 1))
 	o.Box = both
-	m = start(t, o)
-	if n, err := m.Rewrap(t.Context(), both); n != 6 || err != nil { // five active and one retired audit key
-		t.Fatalf("rewrapped %d, %v", n, err)
+	start(t, o)
+	if got, err := Rewrap(t.Context(), db.Pool, both, o.Log); err != nil || got[0] != (Rewrapped{Table: "ops.keys", Changed: 6}) { // five active and one retired audit key
+		t.Fatalf("%+v, %v", got, err)
 	}
-	if n, err := m.Rewrap(t.Context(), both); n != 0 || err != nil {
-		t.Fatalf("a second time: %d, %v", n, err)
+	if got, err := Rewrap(t.Context(), db.Pool, both, o.Log); err != nil || got[0].Changed != 0 {
+		t.Fatalf("a second time: %+v, %v", got, err)
 	}
 	o.Box = ring(t, master("k2", 2))
 	m = start(t, o)

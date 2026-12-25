@@ -1,0 +1,320 @@
+package clients
+
+import (
+	"slices"
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ clientActions(c *admin.Client) {
+	if ui.May(ctx, core.AdminClients) {
+		@ui.ActionLink("Edit", ui.ClientPath(c.ID)+"/edit", "edit", false)
+		if hasSecret(c.AuthMethod) && c.Issuer == "" {
+			@ui.ConfirmButton(renewing(c))
+		}
+		if c.Approved {
+			@ui.ConfirmButton(blocking(c))
+		} else {
+			@ui.ConfirmButton(unblocking(c))
+		}
+		@ui.ConfirmButton(deleting(c))
+	}
+}
+
+templ (s *Screens) clientPage(c *admin.Client) {
+	{{ k := kindOf(c) }}
+	if !c.Approved {
+		@ui.Notice(ui.Bad, "This client is blocked") {
+			<p>Nobody can use it. People who try are told that an administrator has blocked it.</p>
+		}
+	}
+	if c.Issuer != "" && !slices.Contains(s.Issuers, c.Issuer) {
+		@ui.Notice(ui.Warn, "This client cannot connect") {
+			<p>The configuration does not name <code>{ c.Issuer }</code> under <code>auth.external</code> any more.</p>
+		}
+	}
+	if c.Issuer == "" {
+		@s.switchedOff()
+	}
+	if hasSecret(c.AuthMethod) && c.Issuer == "" && !c.HasSecret {
+		@ui.Notice(ui.Warn, "This client has no secret yet") {
+			<p>It proves who it is with a secret, and until somebody makes one here and enters it in the program, it cannot connect.</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@state(c)
+		}
+		@ui.Fact("Acts as the agent") {
+			<a href={ ui.AgentPath(c.Agent.Slug) }><bdi>{ c.Agent.Name }</bdi></a>
+		}
+		@ui.Fact("May ask for") {
+			@scopeList(without(c.Scopes, core.ScopeOffline))
+		}
+		if c.Issuer == "" {
+			if k != service {
+				@ui.Fact("Stays connected") {
+					if stays(c) {
+						Yes
+					} else {
+						No: it asks people again each time its access ends
+					}
+				}
+			}
+			@ui.Fact("Sign-ins that work now") {
+				{ ui.Number(c.Live) }
+			}
+		}
+		@ui.Fact("Added") {
+			@ui.At(c.CreatedAt, "")
+		}
+	}
+	@ui.Section("Where it comes from", "") {
+		@ui.Facts() {
+			switch k {
+				case published:
+					@ui.Fact("Described at") {
+						<strong><bdi>{ host(c.ClientID) }</bdi></strong>
+						<p class="note">Whoever controls this address decides what the client is.</p>
+					}
+				case itself:
+					@ui.Fact("Registration") {
+						The program registered itself, and an administrator approved it.
+					}
+				case foreign:
+					@ui.Fact("Signs in at") {
+						<strong><bdi>{ host(c.Issuer) }</bdi></strong>
+						<p class="note"><code>{ c.Issuer }</code></p>
+					}
+				case service:
+					@ui.Fact("Registration") {
+						An administrator added it. It works on its own, without a person.
+					}
+				default:
+					@ui.Fact("Registration") {
+						An administrator added it.
+					}
+			}
+			if k != itself {
+				@ui.Fact("Client ID") {
+					@ui.Copyable(c.ClientID, "the client ID")
+				}
+			}
+			if k.here() {
+				@ui.Fact("Server address") {
+					@ui.Copyable(s.Endpoint, "the server address")
+				}
+			}
+			if k != foreign {
+				if len(c.RedirectURIs) > 0 {
+					@ui.Fact("Redirect addresses") {
+						@addresses(c.RedirectURIs, "on the person's own device")
+					}
+				}
+				if c.AuthMethod != "" {
+					@ui.Fact("Proves who it is") {
+						{ proof(c.AuthMethod) }
+					}
+				}
+				if c.JWKSURI != "" {
+					@ui.Fact("Address of its keys") {
+						<code>{ c.JWKSURI }</code>
+					}
+				}
+			}
+		}
+		if k == published && len(c.RedirectURIs) == 0 {
+			<p class="note">Gatehouse reads the rest from its description when somebody connects it for the first time.</p>
+		}
+		if k == itself {
+			@ui.Code("Client ID", c.ClientID)
+		}
+		if hasKeys(c.JWKS) {
+			@ui.JSON("Public keys", c.JWKS)
+		}
+	}
+}
+
+templ scopeList(names []string) {
+	<ul>
+		for _, n := range names {
+			<li>{ ui.ScopeOf(n).Text }</li>
+		}
+	</ul>
+}
+
+// addresses shows where answers go. An address of the person's own device is marked, because nothing proves who listens there.
+templ addresses(list []string, own string) {
+	<ul>
+		for _, a := range list {
+			<li>
+				<code>{ ui.Visible(a) }</code>
+				if local(a) {
+					<span class="note">{ own }</span>
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ secretPage(c *admin.CreatedClient, endpoint string) {
+	@ui.Facts() {
+		@ui.Fact("Server address") {
+			@ui.Copyable(endpoint, "the server address")
+		}
+		@ui.Fact("Client ID") {
+			@ui.Copyable(c.ClientID, "the client ID")
+		}
+	}
+	@ui.Secret("Client secret", c.Secret, ui.ClientPath(c.ID))
+}
+
+templ (s *Screens) newPage(f form) {
+	if f.kind != foreign {
+		@s.switchedOff()
+	}
+	@ui.Tabs("Kind of client", newTabs(f.kind, len(s.Issuers) > 0))
+	<p>{ kindText[f.kind] }</p>
+	@fields(f)
+}
+
+templ editPage(f form) {
+	if len(f.losses) > 0 {
+		<div role="alert" tabindex="-1" data-focus>
+			@ui.Notice(ui.Warn, "Saving this ends "+signIns(f.now.Live)) {
+				<ul>
+					for _, x := range f.losses {
+						<li>{ x }</li>
+					}
+				</ul>
+				<p>Whoever uses the client has to sign in again. Nothing has been changed yet.</p>
+			}
+		</div>
+	}
+	if !f.kind.here() {
+		<p class="note">
+			switch f.kind {
+				case published:
+					Its description decides about its redirect addresses and about how it proves who it is.
+				case itself:
+					Its ID stands for what it registered, so its redirect addresses cannot be changed. With others, it has another ID.
+				default:
+					Its own server decides about everything else.
+			}
+		</p>
+	}
+	@fields(f)
+}
+
+// fields is the form for every kind of client.
+templ fields(f form) {
+	@ui.Form(f.action, f.submit, f.cancel) {
+		if f.now != nil {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+			@ui.HiddenField("ends", f.Ends)
+		} else if f.kind == foreign {
+			if len(f.issuers) > 1 {
+				@ui.SelectField(ui.Field{Name: "issuer", Label: "Server that signs it in", Value: f.Issuer, Required: true}, issuerOptions(f.issuers))
+			} else {
+				@ui.HiddenField("issuer", f.Issuer)
+			}
+			@ui.InputField(ui.Field{Name: "client_id", Label: "Client ID", Hint: "The ID that the client has there.", Value: f.ClientID, Required: true, Max: 2048, Code: true})
+		} else if f.kind == published && f.cancel == ui.ClientsPath {
+			@ui.InputField(ui.Field{
+				Name: "client_id", Label: "Client ID", Value: f.ClientID, Required: true, Max: 2048, Code: true, Type: "url",
+				Hint: "An address that begins with https://. The maker of the program publishes it.",
+			})
+		} else if !f.kind.here() {
+			@ui.HiddenField("client_id", f.ClientID)
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 200, Hint: nameHint(f.kind)})
+		if f.kind == service {
+			@ui.PickField(ui.Field{
+				Name: "agent", Label: "Acts as the agent", Required: true, Hint: "It can do all that this agent may do. Only agents that may act without a person are offered.",
+			}, f.Agent, ui.PickPath(pickServices))
+		} else {
+			@ui.PickField(ui.Field{Name: "agent", Label: "Acts as the agent", Required: true, Hint: agentHint(f)}, f.Agent, ui.PickPath(pickAgents))
+		}
+		@ui.ChecksField(ui.Field{Name: "scopes", Label: "It may ask for", Required: true, Hint: scopesHint(f.kind)}, ui.ScopeOptions(core.Scopes, f.Scopes))
+		if f.kind != service && f.kind != foreign {
+			@ui.CheckboxField(ui.Field{Name: "stays", Label: "It may stay connected", Hint: "Otherwise it asks people again each time its access ends."}, f.Stays)
+		}
+		if f.kind.here() {
+			@ui.Group("How it connects", "The instructions of the program say what it needs.") {
+				if f.kind == given {
+					@ui.ManyField(ui.Field{
+						Name: "addresses", Label: "Redirect addresses", Required: true, Code: true, Hint: "Where a person goes after they have allowed it, such as https://app.example.com/callback.",
+					}, f.Addresses)
+				}
+				@ui.RadioField(ui.Field{Name: "proof", Label: "How does it prove who it is?", Value: f.Proof, Required: true}, proofsFor(f.kind))
+				@ui.Opened() {
+					@ui.TextArea(ui.Field{Name: "keys", Label: "Public keys", Hint: "A JSON Web Key Set, or leave this empty and enter the address below. Never enter a private key.", OneOf: true, Value: f.Keys, Rows: 6, Code: true})
+					@ui.InputField(ui.Field{Name: "keys_address", Label: "Or the address where its public keys are", OneOf: true, Value: f.KeysAddress, Max: 2048, Code: true, Type: "url"})
+				}
+			}
+		}
+	}
+}
+
+templ approvalPage(a approval) {
+	if !a.approvable() {
+		<p>Programs like this one use an ID that is made here. Add the program as a client, and enter the new ID in its settings.</p>
+	} else if a.Self != nil {
+		@ui.Notice(ui.Warn, "Nobody has checked who made this program") {
+			<p>It registered itself, and it can call itself anything. Ask the person who tried it where it comes from.</p>
+		}
+	} else {
+		@ui.Notice(ui.Plain, "Make sure that you know "+a.Host) {
+			<p>Whoever controls this address decides what the client is.</p>
+		}
+	}
+	@ui.Facts() {
+		if a.Host != "" {
+			@ui.Fact("Described at") {
+				<strong><bdi>{ a.Host }</bdi></strong>
+			}
+		}
+		if a.Self != nil {
+			@ui.Fact("Calls itself") {
+				if a.Self.Name == "" {
+					<span class="none">Nothing</span>
+				} else {
+					<bdi>{ ui.Visible(a.Self.Name) }</bdi>
+				}
+			}
+			@ui.Fact("Sends people back to") {
+				@addresses(a.Self.RedirectURIs, "on the person's own device")
+			}
+		} else {
+			@ui.Fact("Client ID") {
+				<code>{ ui.Visible(a.ID) }</code>
+			}
+		}
+		if a.request != nil {
+			@ui.Fact("Tried by") {
+				@triedBy(a.request.RequestedBy)
+			}
+			@ui.Fact("Tries") {
+				{ ui.Number(a.request.Attempts) + ", the last one " }
+				@ui.Ago(a.request.LastSeen, "")
+			}
+		}
+	}
+	if a.approvable() {
+		@ui.Section("Your decision", "Say as which agent it acts, and the most that it can get.") {
+			@fields(a.form)
+		}
+	} else {
+		<div class="buttons">
+			if ui.May(ctx, core.AdminClients) {
+				@ui.ActionLink("Add client", newPath(given), "plus", true)
+				if a.request != nil {
+					@ui.ConfirmButton(dismissal(a.identity))
+				}
+			}
+		</div>
+	}
+}

@@ -270,10 +270,10 @@ func parts(text string) func(yield func(string) bool) {
 
 // Setting is one setting as an administrator may see it.
 type Setting struct {
-	Name    string // database.max_conns
-	Value   string // "[secret]" for a secret that is set, empty for whatever is not set
-	Changed bool   // it differs from the default
-	Planned bool   // this version does nothing with it
+	Name    string `json:"name"`    // database.max_conns
+	Value   string `json:"value"`   // "[secret]" for a secret that is set, empty for whatever is not set
+	Changed bool   `json:"changed"` // it differs from the default
+	Planned bool   `json:"planned"` // this version does nothing with it
 }
 
 // Settings lists the whole configuration for display. Secrets are hidden, and it is all text, so it can go on a page.

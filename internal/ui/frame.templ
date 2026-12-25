@@ -1,0 +1,229 @@
+package ui
+
+import "example.com/gatehouse/internal/httpx"
+
+// htmxConfig switches off what could run or hide something: evaluation, script tags in answers, its own style element, other origins, and
+// copies of pages in the browser's storage. Going back loads the page again.
+const htmxConfig = `{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true,` +
+	`"historyCacheSize":0,"refreshOnHistoryMiss":true,"timeout":20000,"scrollBehavior":"auto"}`
+
+templ document(title, person string) {
+	<!DOCTYPE html>
+	<html
+		lang="en"
+		if person != "" {
+			data-person={ person }
+		}
+	>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="htmx-config" content={ htmxConfig }/>
+			<title>{ title } - Gatehouse</title>
+			<link rel="stylesheet" href={ asset("app.css") }/>
+			<link rel="icon" type="image/svg+xml" href={ asset("icon.svg") }/>
+			// Not deferred: it sets the chosen colours before anything is painted.
+			<script src={ asset("app.js") }></script>
+			<script src={ asset("htmx.min.js") } integrity={ htmxIntegrity } defer></script>
+		</head>
+		{ children... }
+	</html>
+}
+
+// bare is a page for somebody who is not signed in, or who may not be.
+templ bare(title string, body templ.Component) {
+	@alone(title, "", body)
+}
+
+// alone is a page without the navigation, see View.Bare. person is the id of who is signed in, or "".
+templ alone(title, person string, body templ.Component) {
+	@document(title, person) {
+		<body class="bare" hx-history="false">
+			<header>
+				<a class="brand" href="/">
+					@mark()
+					Gatehouse
+				</a>
+			</header>
+			<main id="content" tabindex="-1">
+				<h1>{ title }</h1>
+				@body
+			</main>
+		</body>
+	}
+}
+
+templ layout(f frame, v View) {
+	@document(title(f, v), f.PersonID) {
+		<body class="framed" hx-history="false">
+			<a class="skip" href="#content">Skip to the content</a>
+			<header>
+				<div class="bar">
+					<button type="button" class="icon-button" popovertarget="menu" aria-label="Menu">
+						@Icon("menu")
+					</button>
+					<a class="brand" href="/">
+						@mark()
+						Gatehouse
+					</a>
+				</div>
+				<div id="menu" class="side" popover>
+					<a class="brand" href="/">
+						@mark()
+						Gatehouse
+					</a>
+					<nav aria-label="Main">
+						for _, s := range f.Sections {
+							if s.Title != "" {
+								<h2>{ s.Title }</h2>
+							}
+							<ul>
+								for _, e := range s.Entries {
+									<li>
+										<a
+											href={ e.Path }
+											if e.Current != "" {
+												aria-current={ e.Current }
+											}
+										>
+											@Icon(e.Icon)
+											{ e.Text }
+										</a>
+									</li>
+								}
+							</ul>
+						}
+					</nav>
+					<div class="me">
+						<div class="theme needs-script" role="group" aria-label="Colours">
+							<button type="button" data-theme-choice="" aria-pressed="true" title="As the system">
+								@Icon("system")
+								<span class="sr">As the system</span>
+							</button>
+							<button type="button" data-theme-choice="light" aria-pressed="false" title="Light">
+								@Icon("sun")
+								<span class="sr">Light</span>
+							</button>
+							<button type="button" data-theme-choice="dark" aria-pressed="false" title="Dark">
+								@Icon("moon")
+								<span class="sr">Dark</span>
+							</button>
+						</div>
+						if f.Person != "" {
+							<form method="post" action="/auth/logout" data-forget>
+								@formToken(f.token)
+								<p>Signed in as <bdi>{ f.Person }</bdi></p>
+								<button type="submit" class="quiet">
+									@Icon("sign-out")
+									Sign out
+								</button>
+							</form>
+						}
+					</div>
+				</div>
+			</header>
+			<main id="content" tabindex="-1">
+				if len(v.Crumbs) > 0 {
+					@crumbs(v.Crumbs, v.Title)
+				}
+				<div class="head">
+					<div>
+						<h1>{ v.Title }</h1>
+						if v.Lead != "" {
+							<p class="lead">{ v.Lead }</p>
+						}
+					</div>
+					if v.Actions != nil {
+						<div class="actions">
+							@v.Actions
+						</div>
+					}
+				</div>
+				if len(f.faults) > 0 {
+					@faultList(f.faults)
+				}
+				if v.Body != nil {
+					@v.Body
+				}
+			</main>
+			@toasts(f.Flash)
+		</body>
+	}
+}
+
+func title(f frame, v View) string {
+	if len(f.faults) > 0 {
+		return "Error: " + v.Title // the first thing that a screen reader says
+	}
+	return v.Title
+}
+
+templ crumbs(above []Link, here string) {
+	<nav class="crumbs" aria-label="Breadcrumbs">
+		<ol>
+			for _, l := range above {
+				<li>
+					<a href={ l.Path }>{ l.Text }</a>
+					@Icon("next")
+				</li>
+			}
+			<li aria-current="page">{ here }</li>
+		</ol>
+	</nav>
+}
+
+// faultList says above a form what is wrong with it, with a link to each field.
+templ faultList(faults Faults) {
+	<div class="notice bad" role="alert" tabindex="-1" data-focus>
+		@Icon("bad")
+		<div>
+			<h2>
+				if len(faults) == 1 && faults[0].Field == "" {
+					This did not work
+				} else {
+					Check what you entered
+				}
+			</h2>
+			<ul>
+				for _, x := range faults {
+					<li>
+						if x.Field != "" {
+							<a href={ templ.SafeURL("#" + fieldID(x.Field)) }>{ x.Text }</a>
+						} else {
+							{ x.Text }
+						}
+					</li>
+				}
+			</ul>
+		</div>
+	</div>
+}
+
+// toasts holds messages. The result of an action is in it when the page arrives, and our script adds what goes wrong later.
+templ toasts(m *flash) {
+	<div class="toasts" role="region" aria-label="Messages">
+		<div role="status" id="said" class="sr"></div>
+		if m != nil {
+			<div class={ "toast", string(m.Tone) } data-toast>
+				@Icon(string(m.Tone))
+				<p>{ m.Text }</p>
+			</div>
+		}
+	</div>
+	<div class="busy" aria-hidden="true"></div>
+}
+
+// mark is the sign of the program: an arch with an open gate.
+templ mark() {
+	<svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 18V9a7 7 0 0 1 14 0v9h-4V9a3 3 0 0 0-6 0v9z"></path></svg>
+}
+
+templ formToken(token string) {
+	<input type="hidden" name={ httpx.FormTokenField } value={ token }/>
+}
+
+// Icon draws a symbol of static/icons.svg in the colour of the text. It says nothing to a screen reader, so a text has to be beside it.
+templ Icon(name string) {
+	<svg class="icon" aria-hidden="true"><use href={ asset("icons.svg") + "#" + name }></use></svg>
+}

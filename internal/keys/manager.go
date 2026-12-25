@@ -299,6 +299,11 @@ func (m *Manager) List() []Info {
 // With immediately the new key is used at once and all others of this purpose are destroyed. That is for a key that somebody
 // else may know. It ends what depends on them: access tokens (oauth_signing), codes and refresh tokens (oauth_hmac), or open
 // confirmations (state_seal). It cannot take back signatures: what audit and manifest keys signed stays valid.
+//
+// When an audit key has leaked, that is not enough by itself. There is no way to distrust its signatures, because every checkpoint names all
+// keys before it, and without them the honest part of the log could not be verified either. A forgery also needs write access to the
+// database, and it differs from the copies outside. So change the key immediately, and then run "gatehouse audit verify" with a checkpoint
+// from the log of a gateway or from the event stream that is older than the leak, and compare the later ones with those copies.
 func (m *Manager) Rotate(ctx context.Context, p Purpose, immediately bool) (id string, from time.Time, err error) {
 	if !slices.Contains(Purposes, p) {
 		return "", time.Time{}, core.Errorf(core.Invalid, "there are no keys for %q", p)
@@ -328,43 +333,6 @@ func (m *Manager) Rotate(ctx context.Context, p Purpose, immediately bool) (id s
 		return "", time.Time{}, err
 	}
 	return id, from, nil
-}
-
-// Rewrapper changes the master key of sealed values. *secrets.Keyring implements it.
-type Rewrapper interface {
-	Rewrap(ctx context.Context, label string, sealed []byte) (out []byte, changed bool, err error)
-}
-
-// Rewrap moves all keys to the newest master key and returns how many it changed. Afterwards the older master keys are no longer
-// needed for this table.
-func (m *Manager) Rewrap(ctx context.Context, r Rewrapper) (changed int, err error) {
-	err = m.update(ctx, true, func(ctx context.Context, q *db.Queries, _ time.Time, rows []db.OpsKey) error {
-		for _, row := range rows {
-			if len(row.SealedKey) == 0 {
-				continue
-			}
-			l := label(Purpose(row.Purpose), row.KeyID)
-			if Status(row.Status) == Retired {
-				l = retiredLabel(Purpose(row.Purpose), row.KeyID)
-			}
-			sealed, moved, err := r.Rewrap(ctx, l, row.SealedKey)
-			if err != nil {
-				return fmt.Errorf("key %s for %s: %w", row.KeyID, row.Purpose, err)
-			}
-			if !moved {
-				continue
-			}
-			if err := q.Reseal(ctx, db.ResealParams{SealedKey: sealed, KeyID: row.KeyID}); err != nil {
-				return err
-			}
-			changed++
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return changed, nil
 }
 
 // update runs f in a transaction that holds the lock, and then loads the result. Without wait it does nothing when another

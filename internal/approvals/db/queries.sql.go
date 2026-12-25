@@ -44,6 +44,39 @@ func (q *Queries) CountPending(ctx context.Context, arg CountPendingParams) (int
 	return count, err
 }
 
+const countToApprove = `-- name: CountToApprove :one
+SELECT count(*) FROM (SELECT FROM tools.approvals
+  WHERE kind = 'approval' AND status = 'pending' AND expires_at > $1::timestamptz
+    AND (user_id IS DISTINCT FROM $2::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM $3::uuid)
+    AND ($4::bool AND (project_id IS NULL OR project_id <> ALL($5::uuid[])) OR project_id = ANY($6::uuid[]))
+  LIMIT $7::int) x
+`
+
+type CountToApproveParams struct {
+	Now          time.Time
+	UserID       *uuid.UUID
+	AgentID      *uuid.UUID
+	EveryProject bool
+	Except       []uuid.UUID
+	Projects     []uuid.UUID
+	Most         int32
+}
+
+func (q *Queries) CountToApprove(ctx context.Context, arg CountToApproveParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countToApprove,
+		arg.Now,
+		arg.UserID,
+		arg.AgentID,
+		arg.EveryProject,
+		arg.Except,
+		arg.Projects,
+		arg.Most,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const decide = `-- name: Decide :execrows
 UPDATE tools.approvals
 SET status = $1, decided_at = $2::timestamptz, decided_by = $3::uuid, comment = $4, expires_at = $5
@@ -318,6 +351,96 @@ func (q *Queries) Poll(ctx context.Context, id uuid.UUID) (PollRow, error) {
 	var i PollRow
 	err := row.Scan(&i.Status, &i.ExpiresAt)
 	return i, err
+}
+
+const queue = `-- name: Queue :many
+SELECT id, kind, status, project_id, user_id, agent_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
+FROM tools.approvals
+WHERE (kind = 'confirm' AND $1::bool AND user_id = $2::uuid
+      AND ($3::uuid IS NULL OR agent_id = $3::uuid)
+    OR kind = 'approval' AND $4::bool
+      AND (user_id IS DISTINCT FROM $2::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM $3::uuid)
+      AND ($5::bool AND (project_id IS NULL OR project_id <> ALL($6::uuid[])) OR project_id = ANY($7::uuid[])))
+  AND (NOT $8::bool OR status = 'pending' AND expires_at > $9::timestamptz)
+  AND ($10::uuid IS NULL OR id < $10::uuid)
+ORDER BY id DESC LIMIT $11
+`
+
+type QueueParams struct {
+	Confirms     bool
+	UserID       *uuid.UUID
+	AgentID      *uuid.UUID
+	Approves     bool
+	EveryProject bool
+	Except       []uuid.UUID
+	Projects     []uuid.UUID
+	Waiting      bool
+	Now          time.Time
+	Before       *uuid.UUID
+	MaxRows      int32
+}
+
+type QueueRow struct {
+	ID        uuid.UUID
+	Kind      string
+	Status    string
+	ProjectID *uuid.UUID
+	UserID    *uuid.UUID
+	AgentID   *uuid.UUID
+	Tool      string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	DecidedAt *time.Time
+	DecidedBy *uuid.UUID
+	Comment   *string
+	UsedAt    *time.Time
+}
+
+// What somebody can decide: confirmations of their own calls, and calls of others that need an approval.
+func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error) {
+	rows, err := q.db.Query(ctx, queue,
+		arg.Confirms,
+		arg.UserID,
+		arg.AgentID,
+		arg.Approves,
+		arg.EveryProject,
+		arg.Except,
+		arg.Projects,
+		arg.Waiting,
+		arg.Now,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QueueRow{}
+	for rows.Next() {
+		var i QueueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.ProjectID,
+			&i.UserID,
+			&i.AgentID,
+			&i.Tool,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.DecidedAt,
+			&i.DecidedBy,
+			&i.Comment,
+			&i.UsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const take = `-- name: Take :one

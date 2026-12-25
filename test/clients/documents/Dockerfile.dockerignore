@@ -1,0 +1,7 @@
+# In place of the .dockerignore of the repository, which leaves this folder out.
+*
+!go.mod
+!go.sum
+!test/fixtures/devtls
+!test/clients/documents
+**/*_test.go

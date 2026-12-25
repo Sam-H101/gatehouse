@@ -1,0 +1,90 @@
+package access
+
+import (
+	"net/url"
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ projectsActions() {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("New project", ui.NewPath("project"), "plus", true)
+	}
+}
+
+templ projectList(q admin.Listing, page admin.Page[admin.Project], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "projects", Path: ui.ProjectsPath, Search: q.Search, Label: "Search projects", Hint: "Name or short name"})
+	@ui.List("projects", "Projects") {
+		if len(page.Items) == 0 && q.Search == "" {
+			@ui.Empty("No projects yet", "You only need one when some people or agents may use a workspace, a repository or a connector and others may not.") {
+				@projectsActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No project fits", "Search for a part of the name or of the short name.")
+		} else {
+			@ui.Table("Projects", ui.Columns("Name", "Description")) {
+				for _, x := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.ProjectPath(x.Slug) }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+							<span class="note"><code>{ x.Slug }</code></span>
+						}
+						@ui.Cell("Description") {
+							if x.Description == "" {
+								<span class="none">None</span>
+							} else {
+								{ shorten(x.Description, 200) }
+							}
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ projectEdit(action, submit, cancel string, in projectForm, fresh bool) {
+	@ui.Form(action, submit, cancel) {
+		if !fresh {
+			@ui.HiddenField("revision", strconv.Itoa(in.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: in.Name, Required: true, Max: 200})
+		if fresh {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Hint: "Small letters, digits and hyphens, such as web-shop. It is in addresses and in the configuration, and it never changes.",
+				Value: in.Slug, Required: true, Max: 63, Code: true,
+			})
+		}
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: in.Description, Rows: 3, Max: 1000})
+	}
+}
+
+templ projectActions(x *admin.Project) {
+	if ui.May(ctx, core.AdminAccess) {
+		@ui.ActionLink("Give a role here", ui.With(ui.NewPath("binding"), url.Values{"project": {x.Slug}}), "plus", true)
+		@ui.ActionLink("Edit", ui.ProjectPath(x.Slug)+"/edit", "edit", false)
+		@ui.ConfirmButton(deleteProject(x))
+	}
+}
+
+templ projectBody(x *admin.Project, bindings admin.Page[admin.Binding]) {
+	@ui.Facts() {
+		@ui.Fact("Short name") {
+			@ui.Copyable(x.Slug, "the short name")
+		}
+	}
+	@ui.Section("Who has a role here", "Whoever has a role everywhere has it here as well and is not in this list.") {
+		if len(bindings.Items) == 0 {
+			@ui.Empty("Nobody has a role in this project only", "Give a role in this project to a person, a group or an agent.")
+		} else {
+			@bindingTable("Roles in "+ui.Visible(x.Name), bindings.Items, showBoth, nil)
+			if bindings.Next != "" {
+				<p><a href={ ui.With(ui.BindingsPath, chosen("project", x.ID, x.Name)) }>All roles in this project</a></p>
+			}
+		}
+	}
+}

@@ -83,8 +83,9 @@ type provider struct {
 	log      *slog.Logger
 	pace     pace
 
-	ready    atomic.Pointer[endpoints] // nil until the provider answered once
-	noGroups sync.Once
+	ready      atomic.Pointer[endpoints] // nil until the provider answered once
+	noGroups   sync.Once
+	noAuthTime sync.Once
 }
 
 // metadata is what we read from the discovery document besides what the library reads.

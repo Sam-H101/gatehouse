@@ -32,6 +32,14 @@ SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoint
 WHERE checkpoint_no < @below::bigint OR checkpoint_no = @below AND id > @after::bigint
 ORDER BY checkpoint_no DESC, id LIMIT @most::int;
 
+-- name: AlarmCheckpoints :many
+-- The condition is that of the partial index.
+SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoints
+WHERE position('"alarms":[' IN body) > 0 ORDER BY id DESC LIMIT @most::int;
+
+-- name: HasEvents :one
+SELECT EXISTS (SELECT 1 FROM audit.events);
+
 -- name: CheckpointExists :one
 SELECT EXISTS (SELECT 1 FROM audit.checkpoints WHERE checkpoint_no = @checkpoint_no AND sha256(convert_to(body, 'UTF8')) = @hash::bytea);
 
@@ -77,23 +85,16 @@ SELECT extract(epoch FROM min_retention)::bigint FROM audit.settings;
 
 -- name: LeaseStream :one
 -- Takes or renews the lease. No row: another replica holds it.
-INSERT INTO audit.streams AS s (name, holder, leased_until)
-VALUES (@name, @holder, clock_timestamp() + make_interval(secs => @seconds::float8))
-ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, leased_until = excluded.leased_until
-WHERE s.holder = excluded.holder OR s.leased_until < clock_timestamp()
-RETURNING since;
+SELECT began::timestamptz AS since FROM audit.lease_stream(@name::text, @holder::uuid, @seconds::float8) began WHERE began IS NOT NULL;
 
 -- name: ReleaseStream :exec
-UPDATE audit.streams SET leased_until = '-infinity' WHERE name = @name AND holder = @holder;
+SELECT audit.release_stream(@name::text, @holder::uuid);
 
--- name: HoldsStream :one
--- Locks the lease until the end of the transaction, so that cursors move only while it is held.
-SELECT leased_until > clock_timestamp() AS held FROM audit.streams WHERE name = @name AND holder = @holder FOR UPDATE;
+-- name: MoveCursors :one
+SELECT audit.move_cursors(@name::text, @holder::uuid, @chains::bigint[], @seqs::bigint[], @ended::boolean[])::boolean AS moved;
 
--- name: MoveCursor :exec
-INSERT INTO audit.cursors AS c (stream, writer_id, seq, finished) VALUES (@stream, @writer_id, @seq, @finished)
-ON CONFLICT (stream, writer_id) DO UPDATE SET seq = excluded.seq, finished = excluded.finished, moved_at = clock_timestamp()
-WHERE excluded.seq >= c.seq;
+-- name: StreamSince :one
+SELECT since FROM audit.streams WHERE name = @name;
 
 -- name: NewCheckpoints :many
 -- Checkpoints that a stream has not sent yet. Real ones are written one after the other, so their ids are in commit order.

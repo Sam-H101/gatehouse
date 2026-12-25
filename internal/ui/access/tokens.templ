@@ -1,0 +1,161 @@
+package access
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ tokensActions() {
+	if ui.May(ctx, core.AdminTokens) {
+		@ui.ActionLink("New token", ui.NewPath("token"), "plus", true)
+	}
+}
+
+templ tokenList(q admin.Listing, f tokenFilter, page admin.Page[admin.Token], pages ui.Paging) {
+	@ui.Filter(ui.FilterBar{List: "tokens", Path: ui.TokensPath, Search: q.Search, Label: "Search tokens", Hint: "Name of the token, or its last characters", Active: f.active()}) {
+		@ui.PickField(ui.Field{Name: "agent", Label: "Agent"}, f.Agent, ui.PickPath("agents"))
+		@ui.PickField(ui.Field{Name: "user", Label: "Person"}, f.User, ui.PickPath("people"))
+		@ui.SelectField(ui.Field{Name: "ended", Label: "Show"}, []ui.Option{{Text: "Working ones"}, {Value: "true", Text: "All tokens", Chosen: f.Ended}})
+	}
+	@ui.List("tokens", "API tokens") {
+		if len(page.Items) == 0 && q.Search == "" && !f.active() {
+			@ui.Empty("No API tokens", "Assistants that sign in with a browser need none. Make a token for a script or a service.") {
+				@tokensActions()
+			}
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No token fits", "Look at all tokens to find one that has ended.")
+		} else {
+			@tokenTable("API tokens", page.Items, hideNothing)
+			@ui.Pager(pages)
+		}
+	}
+}
+
+// hiding says which column a table of tokens does not need, because the page is about it.
+type hiding int
+
+const (
+	hideNothing hiding = iota
+	hideAgent
+	hideUser
+)
+
+func tokenColumns(hide hiding) []ui.Column {
+	switch hide {
+	case hideAgent:
+		return ui.Columns("Name", "Acts for", "It may", "Last used", "State", "-Actions")
+	case hideUser:
+		return ui.Columns("Name", "Agent", "It may", "Last used", "State", "-Actions")
+	}
+	return ui.Columns("Name", "Agent", "It may", "Last used", "State", "-Actions")
+}
+
+templ tokenTable(caption string, list []admin.Token, hide hiding) {
+	@ui.Table(caption, tokenColumns(hide)) {
+		for _, t := range list {
+			<tr>
+				@ui.MainCell() {
+					<bdi>{ ui.Visible(t.Name) }</bdi>
+					<span class="note">Ends in <code>{ t.Hint }</code></span>
+				}
+				if hide != hideAgent {
+					@ui.Cell("Agent") {
+						<a href={ ui.AgentPath(t.Agent.Slug) }><bdi>{ ui.Visible(t.Agent.Name) }</bdi></a>
+						if hide == hideNothing {
+							<span class="note">
+								if t.User == nil {
+									on its own
+								} else {
+									{ "for " }
+									<a href={ ui.PersonPath(t.User.ID) }><bdi>{ ui.Visible(t.User.Name) }</bdi></a>
+								}
+							</span>
+						}
+					}
+				}
+				if hide == hideAgent {
+					@ui.Cell("Acts for") {
+						if t.User == nil {
+							Nobody, on its own
+						} else {
+							<a href={ ui.PersonPath(t.User.ID) }><bdi>{ ui.Visible(t.User.Name) }</bdi></a>
+						}
+					}
+				}
+				@ui.Cell("It may") {
+					{ scopeNames(t.Scopes) }
+					if len(t.Networks) > 0 {
+						<span class="note">
+							@alternatives("Only from ", texts(t.Networks))
+						</span>
+					}
+				}
+				@ui.Cell("Last used") {
+					@ui.Ago(t.UsedAt, "Never")
+					if t.UsedFrom.IsValid() {
+						<span class="note">from { t.UsedFrom.String() }</span>
+					}
+				}
+				@ui.Cell("State") {
+					@tokenBadge(&t)
+				}
+				@ui.ActionCell() {
+					if t.RevokedAt.IsZero() && !ended(ctx, t.ExpiresAt) && ui.May(ctx, core.AdminTokens) {
+						@ui.ConfirmButton(revoke(&t))
+					}
+				}
+			</tr>
+		}
+	}
+}
+
+templ tokenBadge(t *admin.Token) {
+	{{ tone, text := tokenState(t, ui.Now(ctx)) }}
+	@ui.Badge(tone, text)
+	<span class="note">
+		if !t.RevokedAt.IsZero() {
+			@ui.At(t.RevokedAt, "")
+		} else if tone == ui.Off {
+			@ui.At(t.ExpiresAt, "")
+		} else {
+			{ "until " }
+			@ui.At(t.ExpiresAt, "")
+		}
+	</span>
+}
+
+templ tokenEdit(in tokenForm, lives []ui.Option) {
+	@ui.Form(ui.NewPath("token"), "Create token", ui.TokensPath) {
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Hint: "What uses it, such as nightly report on the build server.", Value: in.Name, Required: true, Max: 200})
+		@ui.PickField(ui.Field{Name: "agent", Label: "Agent", Hint: "Only agents that also work on their own are in this list.", Required: true}, in.Agent, ui.PickPath("headless-agents"))
+		@ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "The roles of the agent are the limit in any case. Choose only what the program needs.", Required: true}, ui.ScopeOptions(core.TokenScopes, in.Scopes))
+		@ui.RadioField(ui.Field{Name: "life", Label: "It works for", Value: in.Life, Required: true}, lives)
+		@ui.Opened() {
+			@ui.TimeField(ui.Field{Name: "expires_at", Label: "It ends on"}, in.Expires)
+		}
+		@ui.ManyField(ui.Field{Name: "networks", Label: "Only from these networks", Hint: "Such as 192.0.2.0/24, or one address. Empty: from anywhere. A token that is stolen is then of no use elsewhere.", Code: true}, in.Networks)
+	}
+}
+
+templ tokenMade(t *admin.CreatedToken) {
+	@ui.Secret("Token "+ui.Visible(t.Name), t.Text, ui.TokensPath)
+	@ui.Facts() {
+		@ui.Fact("Agent") {
+			<a href={ ui.AgentPath(t.Agent.Slug) }><bdi>{ ui.Visible(t.Agent.Name) }</bdi></a>
+		}
+		@ui.Fact("It may") {
+			{ scopeNames(t.Scopes) }
+		}
+		@ui.Fact("Works until") {
+			@ui.At(t.ExpiresAt, "")
+		}
+		@ui.Fact("Works from") {
+			if len(t.Networks) == 0 {
+				Anywhere
+			} else {
+				@alternatives("", texts(t.Networks))
+			}
+		}
+	}
+}

@@ -1,0 +1,76 @@
+package ui
+
+import (
+	"context"
+	"io"
+	"strings"
+	"time"
+)
+
+// Clock is the time of the page, for a screen that says what is late or ends soon.
+func Clock(ctx context.Context) time.Time { return sceneOf(ctx).now }
+
+// PlainForm is Form without buttons of its own, for one with two answers. With download, the answer is a file and the page stays as it is, so
+// that the form can be sent again.
+//
+//	@ui.PlainForm(path, false) {
+//		<button type="submit" name="decision" value="approve">Allow this call once</button>
+//		<button type="submit" name="decision" value="deny" class="quiet">Deny</button>
+//	}
+templ PlainForm(action string, download bool) {
+	<form method="post" action={ action } class="form" data-download?={ download }>
+		@formToken(sceneOf(ctx).token)
+		{ children... }
+	</form>
+}
+
+// Identifier writes the name of a tool or of a setting. A narrow column breaks it after a dot or an underscore and not within a word.
+func Identifier(name string) templ.Component {
+	return templ.ComponentFunc(func(_ context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, "<code>"+breaks.Replace(templ.EscapeString(Visible(name)))+"</code>")
+		return err
+	})
+}
+
+var breaks = strings.NewReplacer(".", ".<wbr>", "_", "_<wbr>", "/", "/<wbr>")
+
+// Alike gives the tables inside it columns of the same width. It is for tables with the same columns that stand below each other.
+templ Alike() {
+	<div class="alike">
+		{ children... }
+	</div>
+}
+
+// Guide says what to do, one thing after the other. Its children are GuideStep.
+//
+//	@ui.Guide() {
+//		@ui.GuideStep(true, "Get a role") {
+//			<p>You have it.</p>
+//		}
+//		@ui.GuideStep(false, "Connect your assistant") {
+//			<p>Give it this address.</p>
+//		}
+//	}
+templ Guide() {
+	<ol class="guide">
+		{ children... }
+	</ol>
+}
+
+// GuideStep is one thing to do. done says that the person has it behind them.
+templ GuideStep(done bool, title string) {
+	<li class={ templ.KV("done", done) }>
+		<div>
+			<p class="title">
+				{ title }
+				if done {
+					<span class="badge good">
+						@Icon("good")
+						Done
+					</span>
+				}
+			</p>
+			{ children... }
+		</div>
+	</li>
+}

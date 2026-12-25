@@ -415,7 +415,9 @@ func TestStreamGapIsVisible(t *testing.T) {
 	fill(t, w, 5)
 	turn()
 	fill(t, w, 5)
-	exec(t, f.Pool, `UPDATE audit.cursors SET seq = 8 WHERE writer_id = $1`, f.onlyChain(t))
+	if !one[bool](t, f.Pool, `SELECT audit.move_cursors(s.name, s.holder, ARRAY[$1::bigint], ARRAY[8::bigint], ARRAY[false]) FROM audit.streams s`, f.onlyChain(t)) {
+		t.Fatal("the cursor did not move")
+	}
 	turn()
 	f.checkpoint(t, f.keeper(t))
 	turn()
@@ -452,6 +454,113 @@ func TestStreamGapIsVisible(t *testing.T) {
 	}
 	if end != 10 || !slices.Equal(missing, []int64{6, 7, 8}) {
 		t.Errorf("the checkpoint names %d events and the receiver misses %v, want 10 and 6 to 8", end, missing)
+	}
+}
+
+// Whoever has the application's login and even the lease can say no more about a stream than what a streamer has to say.
+func TestStreamFunctionsAreNarrow(t *testing.T) {
+	f := setup(t)
+	var out bytes.Buffer
+	s := f.streamer(t, "stdout", nil, &out, 0)
+	turn := func() {
+		t.Helper()
+		if _, err := s.turn(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn()
+	w := f.writer(t, f.Pool, Options{})
+	fill(t, w, 5)
+	turn()
+	chain := f.onlyChain(t)
+	f.checkpoint(t, f.keeper(t))
+	point := one[int64](t, f.admin, `SELECT max(id) FROM audit.checkpoints`)
+	f.emptyChains(t, 2, "1 hour")
+	f.emptyChains(t, 1, "71 hours")
+	empty := one[int64](t, f.admin, `SELECT max(writer_id) FROM audit.writers`)
+	for name, c := range map[string]cursor{
+		"behind the end of a chain":       {chain: chain, seq: 6},
+		"far behind it":                   {chain: chain, seq: 1 << 60},
+		"a chain that nobody opened":      {chain: 1 << 40, seq: 0},
+		"a chain that is not there":       {chain: -1, seq: 0},
+		"a chain without events":          {chain: empty, seq: 1},
+		"a chain in use is finished":      {chain: chain, seq: 5, finished: true},
+		"an empty one is finished early":  {chain: empty, seq: 0, finished: true},
+		"behind the last checkpoint":      {chain: 0, seq: point + 1},
+		"the checkpoints are finished":    {chain: 0, seq: point, finished: true},
+		"a number that no event ever has": {chain: chain, seq: -1},
+	} {
+		// A real one stands beside it: nothing of such a request counts.
+		if err := s.move(t.Context(), []cursor{{chain: 0, seq: point}, c}); err == nil || !strings.Contains(err.Error(), "does not fit the log") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if n := one[int](t, f.admin, `SELECT count(*) FROM audit.cursors WHERE writer_id = 0`); n != 0 {
+		t.Error("a refused request moved a cursor")
+	}
+	for _, seconds := range []float64{0, -5, 301, 1e9} {
+		if _, err := f.Pool.Exec(t.Context(), `SELECT audit.lease_stream('stdout', $1, $2)`, s.holder, seconds); err == nil {
+			t.Errorf("a lease for %v seconds", seconds)
+		}
+	}
+	// It never goes back either, or the receiver would get events again without end.
+	if err := s.move(t.Context(), []cursor{{chain: chain, seq: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := one[int](t, f.admin, `SELECT seq FROM audit.cursors WHERE writer_id = $1`, chain); n != 5 {
+		t.Errorf("the cursor went back to %d", n)
+	}
+	// Only the replica with the lease moves them, and only while it has it.
+	fill(t, w, 1)
+	moved := func(who uuid.UUID) bool {
+		return one[bool](t, f.Pool, `SELECT audit.move_cursors('stdout', $1, ARRAY[$2::bigint], ARRAY[6::bigint], ARRAY[false])`, who, chain)
+	}
+	if moved(uuid.New()) {
+		t.Error("another replica moves the cursors")
+	}
+	exec(t, f.admin, `UPDATE audit.streams SET leased_until = now() - interval '1 second'`)
+	if moved(s.holder) {
+		t.Error("a replica moves the cursors after its lease")
+	}
+	exec(t, f.Pool, `SELECT audit.lease_stream('stdout', $1, 60)`, s.holder)
+	if n := one[int](t, f.admin, `SELECT seq FROM audit.cursors WHERE writer_id = $1`, chain); n != 5 || !moved(s.holder) {
+		t.Errorf("the cursor stands at %d", n)
+	}
+	// Nobody but the owner of the schema and the application role may call them.
+	for _, fn := range []string{"lease_stream(text, uuid, float8)", "release_stream(text, uuid)", "move_cursors(text, uuid, bigint[], bigint[], boolean[])"} {
+		if one[bool](t, f.admin, `SELECT has_function_privilege('gatehouse_retention', 'audit.' || $1, 'EXECUTE')`, fn) {
+			t.Errorf("the retention role may call %s", fn)
+		}
+	}
+}
+
+// Every replica can say how far the receiver is behind, also one that does not send.
+func TestStreamBehind(t *testing.T) {
+	f := setup(t)
+	r := newReceiver(t)
+	s, other := f.streamer(t, r.URL, r.Client(), nil, 0), f.streamer(t, r.URL, r.Client(), nil, 0)
+	behind := func(want time.Duration) {
+		t.Helper()
+		if d, err := other.Behind(t.Context()); err != nil || d < want || d > want+time.Minute {
+			t.Errorf("%v behind, want %v; %v", d, want, err)
+		}
+	}
+	behind(0)
+	if _, err := s.turn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	behind(0)
+	f.oldDay(t, today().AddDate(0, 0, -1))
+	exec(t, f.admin, `UPDATE audit.streams SET since = since - interval '2 days'`)
+	at := newClock(time.Now().Add(-20 * time.Minute))
+	w := f.writer(t, f.Pool, Options{Now: at.now})
+	fill(t, w, 3)
+	behind(20 * time.Minute)
+	if _, err := s.turn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := other.Behind(t.Context()); err != nil || d != 0 {
+		t.Errorf("%v behind after everything was sent, %v", d, err)
 	}
 }
 

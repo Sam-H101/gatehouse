@@ -68,5 +68,25 @@ WHERE (sqlc.narg('kind')::text IS NULL OR kind = sqlc.narg('kind')::text)
   AND (sqlc.narg('before')::uuid IS NULL OR id < sqlc.narg('before')::uuid)
 ORDER BY id DESC LIMIT @max_rows;
 
+-- name: Queue :many
+-- What somebody can decide: confirmations of their own calls, and calls of others that need an approval.
+SELECT id, kind, status, project_id, user_id, agent_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
+FROM tools.approvals
+WHERE (kind = 'confirm' AND @confirms::bool AND user_id = sqlc.narg('user_id')::uuid
+      AND (sqlc.narg('agent_id')::uuid IS NULL OR agent_id = sqlc.narg('agent_id')::uuid)
+    OR kind = 'approval' AND @approves::bool
+      AND (user_id IS DISTINCT FROM sqlc.narg('user_id')::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM sqlc.narg('agent_id')::uuid)
+      AND (@every_project::bool AND (project_id IS NULL OR project_id <> ALL(@except::uuid[])) OR project_id = ANY(@projects::uuid[])))
+  AND (NOT @waiting::bool OR status = 'pending' AND expires_at > @now::timestamptz)
+  AND (sqlc.narg('before')::uuid IS NULL OR id < sqlc.narg('before')::uuid)
+ORDER BY id DESC LIMIT @max_rows;
+
+-- name: CountToApprove :one
+SELECT count(*) FROM (SELECT FROM tools.approvals
+  WHERE kind = 'approval' AND status = 'pending' AND expires_at > @now::timestamptz
+    AND (user_id IS DISTINCT FROM sqlc.narg('user_id')::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM sqlc.narg('agent_id')::uuid)
+    AND (@every_project::bool AND (project_id IS NULL OR project_id <> ALL(@except::uuid[])) OR project_id = ANY(@projects::uuid[]))
+  LIMIT @most::int) x;
+
 -- name: Clean :execrows
 DELETE FROM tools.approvals WHERE id IN (SELECT a.id FROM tools.approvals a WHERE a.expires_at < @before::timestamptz LIMIT 1000);

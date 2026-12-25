@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type Problem struct {
 	Field     string    `json:"field,omitempty"`
 	Scopes    []string  `json:"scopes,omitempty"`
 	Decision  *Decision `json:"decision,omitempty"`
+	SignIn    string    `json:"sign_in,omitempty"` // with the kind needs_sign_in: open this address in the browser, it leads back
 	RequestID string    `json:"request_id,omitempty"`
 }
 
@@ -86,18 +88,31 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		case core.Unauthenticated:
 			h.Set("WWW-Authenticate", "Bearer")
 		case core.MissingScope:
-			h.Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+strings.Join(e.Scopes, " ")+`"`)
+			h.Set("WWW-Authenticate", `Bearer error="insufficient_scope"`+scopeParam(e.Scopes))
 		}
 	}
 	p := Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Detail: e.Message, Kind: e.Kind, Field: e.Field, Scopes: e.Scopes}
 	if e.Decision != nil {
 		p.Decision = &Decision{e.Decision.ID, e.Decision.Mode, e.Decision.URL}
 	}
+	if e.Kind == core.NeedsSignIn {
+		p.SignIn = SignInAgain(r)
+	}
 	if info := infoFrom(r.Context()); info != nil {
 		p.RequestID = info.id.String()
 	}
 	h.Set("Cache-Control", "no-store")
 	write(w, status, "application/problem+json", p)
+}
+
+// scopeParam names the scopes that a client may ask for. The scope admin is not one of them: an assistant that read it in a challenge
+// would ask for it, and only an API token can carry it. The text of the problem still names it for whoever wrote the script.
+func scopeParam(scopes []string) string {
+	scopes = slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == core.ScopeAdmin })
+	if len(scopes) == 0 {
+		return ""
+	}
+	return `, scope="` + strings.Join(scopes, " ") + `"`
 }
 
 // WriteJSON answers with v as JSON.

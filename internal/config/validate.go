@@ -111,7 +111,12 @@ func (c *Config) checkProcess(p *problems) {
 		}
 	}
 	if c.PublicURL != "" {
-		p.check("public_url", publicAddress(c.PublicURL))
+		err := publicAddress(c.PublicURL)
+		p.check("public_url", err)
+		// The library of the authorization server refuses an issuer without TLS, also on localhost, and so do clients.
+		if err == nil && c.Plays(RoleGateway) && c.OAuth.Enabled && !strings.HasPrefix(c.PublicURL, "https://") {
+			p.add("public_url", "must be https while oauth.enabled is on: set oauth.enabled to false for development without TLS")
+		}
 	}
 	// A call can begin at the end of the delay, wait for a person and then take all of its time.
 	if longest := c.ShutdownDelay + c.MCP.ConfirmWait + c.MCP.CallTimeout; c.Plays(RoleGateway) && c.ShutdownGrace <= longest {
@@ -271,13 +276,18 @@ func (c *Config) checkAuth(p *problems) {
 }
 
 var (
-	mcpPath  = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_-]*)+$`)
-	reserved = []string{"api", "auth", "confirm", "oauth", "static"}
+	mcpPath = regexp.MustCompile(`^(/[a-z0-9][a-z0-9_-]*)+$`)
+	// The first parts of all other addresses: those of the protocols, and then those of the pages (internal/ui/paths.go).
+	reserved = []string{
+		"api", "auth", "confirm", "oauth", "static",
+		"account", "agents", "approvals", "audit", "bindings", "clients", "groups", "matrix", "new", "people", "pick", "projects", "roles", "simulator",
+		"system", "tokens", "tools",
+	}
 )
 
 func (c *Config) checkCalls(p *problems) {
 	if first, _, _ := strings.Cut(strings.TrimPrefix(c.MCP.Path, "/"), "/"); !mcpPath.MatchString(c.MCP.Path) || slices.Contains(reserved, first) {
-		p.add("mcp.path", "must be a path such as /mcp in lower case that does not start with /%s, not %q", strings.Join(reserved, ", /"), c.MCP.Path)
+		p.add("mcp.path", "must be a path such as /mcp in lower case, not %q, and not begin with one that Gatehouse uses: /%s", c.MCP.Path, strings.Join(reserved, ", /"))
 	}
 	if c.Limits.Concurrent > c.Limits.ConcurrentTotal {
 		p.add("limits.concurrent", "must not be larger than limits.concurrent_total (%d)", c.Limits.ConcurrentTotal)

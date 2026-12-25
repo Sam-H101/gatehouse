@@ -261,6 +261,9 @@ func (everything) Explain(*core.Principal, *authz.Query) authz.Explanation {
 	return authz.Explanation{}
 }
 func (everything) Version() int64 { return 1 }
+func (everything) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {
+	return nil
+}
 
 // No fixture needs a person's decision through the approvals store.
 

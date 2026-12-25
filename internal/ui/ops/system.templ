@@ -1,0 +1,231 @@
+package ops
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+	"time"
+)
+
+templ statusPage(d *admin.Dashboard) {
+	@ui.Tabs("System", systemTabs(ui.SystemPath))
+	if len(d.Notices) == 0 {
+		@ui.Notice(ui.Good, "Everything looks right") {
+			<p>The audit log, the keys and the roles are checked all the time.</p>
+		}
+	}
+	@notices(d.Notices)
+	@replicas(d.Replicas)
+	<p class="note">
+		{ "As of " }
+		@ui.Exact(d.AsOf, "")
+	</p>
+}
+
+templ settingsPage(groups []settingGroup, shown, all int, search string, changed bool) {
+	@ui.Tabs("System", systemTabs(settingsPath))
+	@ui.Filter(ui.FilterBar{List: "settings", Path: settingsPath, Search: search, Label: "Search settings", Hint: "Name, meaning or value", Active: changed}) {
+		@ui.CheckboxField(ui.Field{Name: "changed", Label: "Only what was changed"}, changed)
+	}
+	@ui.List("settings", "Settings") {
+		<p class="note">
+			if shown < all {
+				{ strconv.Itoa(shown) } of
+			}
+			{ count(int64(all), "setting", "settings") }
+		</p>
+		if shown == 0 {
+			@ui.Empty("No setting fits", "Search for a part of the name or of what it does.")
+		}
+		@ui.Alike() {
+			for _, g := range groups {
+				<h2>{ g.Title }</h2>
+				@ui.Table(g.Title, ui.Columns("Setting", "Value", "Meaning")) {
+					for _, x := range g.Settings {
+						@settingRow(&x)
+					}
+				}
+			}
+		}
+	}
+}
+
+templ settingRow(x *settingView) {
+	<tr>
+		@ui.MainCell() {
+			@ui.Identifier(x.Name)
+		}
+		@ui.Cell("Value") {
+			switch  {
+				case x.Value == "":
+					<span class="none">Not set</span>
+				case x.Value == "[secret]":
+					Set, and never shown
+				default:
+					<code>{ ui.Visible(clipped(x.Value, 400)) }</code>
+			}
+			if x.Changed {
+				<span class="note">
+					switch  {
+						case x.Default != "":
+							Changed. The default is <code>{ x.Default }</code>
+						case position.MatchString(x.Name):
+							Set here
+						default:
+							Set here, empty by default
+					}
+				</span>
+			}
+		}
+		@ui.Cell("Meaning") {
+			@inWords(x.Meaning)
+			if x.Planned {
+				<span class="note">It has no effect in this version.</span>
+			}
+		}
+	</tr>
+}
+
+// inWords shows a text with names between backquotes.
+templ inWords(text string) {
+	for _, w := range pieces(text) {
+		if w.Code {
+			<code>{ ui.Visible(w.Text) }</code>
+		} else {
+			{ ui.Visible(w.Text) }
+		}
+	}
+}
+
+templ keysPage(groups []keyGroup) {
+	@ui.Tabs("System", systemTabs(keysPath))
+	@ui.Alike() {
+		for i := range groups {
+			@keySection(i, &groups[i])
+		}
+	}
+}
+
+templ keySection(i int, g *keyGroup) {
+	@ui.Section(g.Title, g.Text) {
+		@ui.List("keys-"+strconv.Itoa(i), g.Title) {
+			@ui.Table("Keys: "+g.Title, ui.Columns("Key", "State", "Kind", "Made", "In this state since")) {
+				for _, k := range g.Keys {
+					{{ tone, state := keyState(k.Status) }}
+					<tr>
+						@ui.MainCell() {
+							@ui.Identifier(k.ID)
+						}
+						@ui.Cell("State") {
+							@ui.Badge(tone, state)
+						}
+						@ui.Cell("Kind") {
+							{ ui.Visible(k.Algorithm) }
+						}
+						@ui.Cell("Made") {
+							@ui.At(k.CreatedAt, "")
+						}
+						@ui.Cell("In this state since") {
+							@ui.At(k.ChangedAt, "")
+						}
+					</tr>
+				}
+			}
+		}
+		if g.Old > 0 {
+			<p class="note">And { count(int64(g.Old), "older key that is", "older keys that are") } out of use.</p>
+		}
+		if ui.May(ctx, core.AdminMaintenance) {
+			<div class="buttons">
+				@ui.ConfirmButton(g.overlapQuestion())
+				@ui.ConfirmButton(g.onceQuestion())
+			</div>
+		}
+	}
+}
+
+templ checkPageBody(c *checkView) {
+	@ui.Tabs("System", systemTabs(checkPath))
+	@ui.List("check", "Check") {
+		if c.Running {
+			@runningCheck(c)
+		} else {
+			if c.Failed != nil {
+				@ui.Notice(ui.Bad, "The check of "+dayWords(c.Failed.Day)+" ended without a result") {
+					<p>{ c.Failed.Text }</p>
+				}
+			}
+			if c.Last != nil {
+				@checkResult(c.Last)
+			} else if c.Failed == nil {
+				<p>Nobody has checked the log here yet.</p>
+			}
+			@ui.Section("Check a day", "Every hash, every number and every signature of the day is computed again. A day with many events takes some minutes.") {
+				@ui.Form(checkPath, "Check this day", "") {
+					@ui.InputField(ui.Field{Name: "day", Label: "Day", Hint: "A day begins at midnight UTC. The day of today can be checked as far as it goes.", Value: c.Offer.UTC().Format(time.DateOnly), Type: "date", Required: true})
+				}
+			}
+		}
+	}
+	<p class="note">A check from inside trusts the keys that are here. To be sure that nobody has changed the keys as well, run <code>gatehouse audit verify</code> with checkpoints that are kept elsewhere.</p>
+}
+
+// runningCheck looks again every two seconds and takes the whole part out of the page, so that it also shows the end. There is no form
+// meanwhile: only one check runs at a time.
+templ runningCheck(c *checkView) {
+	<div hx-get={ checkPath } hx-trigger="every 2s" hx-target="#check" hx-select="#check" hx-swap="outerHTML" hx-push-url="false" data-poll>
+		@ui.Notice(ui.Wait, "The check of "+dayWords(c.Day)+" is running") {
+			<p>
+				if c.About > 0 {
+					{ ui.Number(c.Events) } of about { count(c.About, "event", "events") } so far
+				} else {
+					{ count(c.Events, "event", "events") } so far
+				}
+			</p>
+			if c.share() > 0 {
+				@ui.Share(c.share(), 100)
+			}
+			<p class="note">
+				{ "Started " }
+				@ui.Ago(c.StartedAt, "")
+				if c.StartedBy != nil && c.StartedBy.Name != "" {
+					{ " by " }
+					<bdi>{ ui.Visible(c.StartedBy.Name) }</bdi>
+				}
+			</p>
+			<p class="needs-no-script"><a href={ checkPath }>Look again</a></p>
+		}
+	</div>
+}
+
+templ checkResult(v *admin.Verification) {
+	if len(v.Findings) == 0 {
+		@ui.Notice(ui.Good, "The log of "+dayWords(v.Day)+" is as it was written") {
+			<p>
+				{ count(v.Events, "event was", "events were") } checked
+				{ " " }
+				@ui.Ago(v.FinishedAt, "")
+			</p>
+		}
+	} else {
+		@ui.Notice(ui.Bad, "The log of "+dayWords(v.Day)+" is not as it was written") {
+			<p>
+				{ count(v.Events, "event was", "events were") } checked
+				{ " " }
+				@ui.Ago(v.FinishedAt, "")
+			</p>
+			<p>Keep a copy of the database before you change anything, and find out who had access to it. These are the differences:</p>
+			<ul class="effects">
+				for _, f := range v.Findings {
+					<li>{ ui.Visible(f) }</li>
+				}
+			</ul>
+			if v.More > 0 {
+				<p>And { count(int64(v.More), "more", "more") }. The command <code>gatehouse audit verify</code> lists all of them.</p>
+			}
+		}
+	}
+}
+
+func dayWords(day time.Time) string { return day.UTC().Format("2 January 2006") }

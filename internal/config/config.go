@@ -28,7 +28,8 @@ const (
 type Config struct {
 	// Roles that this process plays: gateway, executor, datanode, or all.
 	Roles []string `yaml:"roles"`
-	// PublicURL is the address that browsers and assistants use, without a path. https, or http on *.localhost for development.
+	// PublicURL is the address that browsers and assistants use, without a path. https, or http on *.localhost for development, which
+	// works without oauth.enabled only: an authorization server without TLS is nothing that clients accept.
 	PublicURL string `yaml:"public_url" required:"gateway"`
 	// ShutdownDelay is how long the public listener still takes new requests after the process was asked to stop. The process
 	// reports itself as not ready at once, and load balancers need this time to notice.
@@ -114,7 +115,9 @@ type Valkey struct {
 // Secrets holds the master keys that wrap every stored credential.
 type Secrets struct {
 	// MasterKeys are "id:base64 of 32 bytes", newest first. The first seals, all of them open. A secret manager puts them into a
-	// mounted file: "file:/run/secrets/master-keys", one per line.
+	// mounted file: "file:/run/secrets/master-keys", one per line. To change the key, add the new one at the end and restart every replica,
+	// move it to the front and restart them again, and then run `gatehouse secrets rewrap` until nothing is left. Only then take the old one
+	// out. Backups from before still need it.
 	MasterKeys Secret `yaml:"master_keys" required:"gateway"`
 }
 
@@ -131,6 +134,13 @@ type Auth struct {
 	SessionIdle time.Duration `yaml:"session_idle" range:"1m..720h"`
 	// SessionMax ends every browser session after this time.
 	SessionMax time.Duration `yaml:"session_max" range:"5m..2160h"`
+	// FreshSignIn is how long after proving to the provider who they are people can make changes in the browser that give something
+	// away: roles, tokens, clients, credentials. Later they sign in again and come back to the page. It protects from a session that
+	// somebody stole and from a browser that was left open: with either of them one can go on using what the person may use, and cannot
+	// turn it into a right that lasts. What only takes rights away is always possible. Tokens are not asked: their scopes and their expiry
+	// limit them. A provider with single sign-on lets people in without a password, and then the time counts at which they last
+	// gave one there (auth_time). See auth.issuers[].require_auth_time for providers that do not say it.
+	FreshSignIn time.Duration `yaml:"fresh_sign_in" range:"1m..24h"`
 	// APITokenMax is the longest life of an API token, as `gatehouse token create` makes them.
 	APITokenMax time.Duration `yaml:"api_token_max" range:"1h..43800h"`
 	// External are authorization servers whose access tokens are accepted. Only in the file.
@@ -157,6 +167,12 @@ type Issuer struct {
 	Algorithms []string `yaml:"algorithms"`
 	// AllowNetworks are private address ranges in which the provider may live.
 	AllowNetworks []netip.Prefix `yaml:"allow_networks"`
+	// RequireAuthTime refuses every sign-in for which the provider does not say when the person proved who they are (auth_time). Gatehouse
+	// asks for it each time, and providers that follow OpenID Connect answer it. Without the answer, the time of the sign-in here
+	// counts for auth.fresh_sign_in. That still stops a stolen session, whose thief cannot sign in at the provider. It does not stop
+	// somebody at a browser that was left open while the provider lets that browser in without a password. The log warns about such a
+	// provider, and the audit log marks each sign-in. Set this as soon as your provider sends auth_time.
+	RequireAuthTime bool `yaml:"require_auth_time"`
 }
 
 // External is an authorization server other than the built-in one.
@@ -184,21 +200,24 @@ type External struct {
 	AllowNetworks []netip.Prefix `yaml:"allow_networks"`
 }
 
-// OAuth configures the built-in authorization server. This version does not have it yet: clients need an API token or a token of
-// auth.external. What is not marked here already decides how long keys are kept and when they change.
+// OAuth configures the built-in authorization server, which gives assistants their tokens after a person has agreed. Its issuer is
+// public_url.
 type OAuth struct {
-	// Enabled switches it on. As long as there is none, clients are not sent to it, whatever this says.
+	// Enabled switches it on. It needs a public_url with https. Without it, clients need an API token or a token of auth.external, and the
+	// metadata of the MCP endpoint does not send them here.
 	Enabled bool `yaml:"enabled"`
 	// AccessToken is the life of an access token. It must be shorter than refresh_idle.
 	AccessToken time.Duration `yaml:"access_token" range:"1m..1h"`
 	// RefreshIdle ends a grant that was not refreshed for this long.
-	RefreshIdle time.Duration `yaml:"refresh_idle" range:"5m..8760h" planned:"yes"`
+	RefreshIdle time.Duration `yaml:"refresh_idle" range:"5m..8760h"`
 	// RefreshMax ends every grant after this time. The person then has to consent again.
 	RefreshMax time.Duration `yaml:"refresh_max" range:"5m..8760h"`
 	// KeyRotation is the time between two changes of the signing key and of the other keys of the authorization server.
 	KeyRotation time.Duration `yaml:"key_rotation" range:"24h..8760h"`
-	// Registration lets clients register themselves (RFC 7591). MCP has deprecated it.
-	Registration bool `yaml:"dynamic_registration" planned:"yes"`
+	// Registration lets clients register themselves (RFC 7591), which is off because anybody can then add clients, without a name that
+	// can be checked, and because MCP has deprecated it. Clients with a metadata document and those that an administrator adds do not
+	// need it. A client that registered itself still waits for an approval like every other one.
+	Registration bool `yaml:"dynamic_registration"`
 }
 
 // MCP is the endpoint for assistants.
@@ -229,6 +248,9 @@ type Limits struct {
 	Concurrent int `yaml:"concurrent" range:"1..10000"`
 	// ConcurrentTotal counts the running calls of everybody in one replica.
 	ConcurrentTotal int `yaml:"concurrent_total" range:"1..100000"`
+	// RequestsPerMinute counts requests to the web interface and the REST API, for each person or agent, and for each source address when
+	// nobody is signed in. A tenth of it, and at least 20, can come at once.
+	RequestsPerMinute int `yaml:"requests_per_minute" range:"60..1000000"`
 	// SignInsPerMinute counts sign-ins that start from one source address.
 	SignInsPerMinute int `yaml:"sign_ins_per_minute" range:"1..100000"`
 	// FailuresPerMinute counts bad credentials from one source address.
@@ -337,7 +359,7 @@ func Default() *Config {
 		Roles: []string{RoleGateway}, ShutdownDelay: 5 * time.Second, ShutdownGrace: 100 * time.Second, LogLevel: "info",
 		HTTP:     HTTP{Listen: ":8080", AdminListen: ":9090"},
 		Database: Database{MaxConns: 20, MaxStale: 5 * time.Second, Poll: time.Second},
-		Auth:     Auth{SessionIdle: 8 * time.Hour, SessionMax: 24 * time.Hour, APITokenMax: 365 * 24 * time.Hour},
+		Auth:     Auth{SessionIdle: 8 * time.Hour, SessionMax: 24 * time.Hour, FreshSignIn: 15 * time.Minute, APITokenMax: 365 * 24 * time.Hour},
 		OAuth: OAuth{
 			Enabled: true, AccessToken: 10 * time.Minute, RefreshIdle: 7 * 24 * time.Hour, RefreshMax: 30 * 24 * time.Hour,
 			KeyRotation: 90 * 24 * time.Hour,
@@ -347,8 +369,8 @@ func Default() *Config {
 			MaxOutput: 1 << 20, ListTTL: 30 * time.Second, StreamsPerUser: 10,
 		},
 		Limits: Limits{
-			CallsPerMinute: 600, Concurrent: 20, ConcurrentTotal: 2000, SignInsPerMinute: 20, FailuresPerMinute: 30,
-			IdempotencyTTL: 24 * time.Hour,
+			CallsPerMinute: 600, Concurrent: 20, ConcurrentTotal: 2000, RequestsPerMinute: 600, SignInsPerMinute: 20,
+			FailuresPerMinute: 30, IdempotencyTTL: 24 * time.Hour,
 		},
 		Audit: Audit{
 			Lanes: 2, Buffer: 10000, FlushEvery: 50 * time.Millisecond, FlushSize: 500, Checkpoint: 5 * time.Second,

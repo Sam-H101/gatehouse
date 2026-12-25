@@ -1,0 +1,452 @@
+package ui
+
+import (
+	"strconv"
+	"time"
+)
+
+// Form is a form of ours, with its token. The children are the fields. submit says what the button does, and cancel leads back.
+//
+//	@ui.Form("/new/agent", "Create agent", ui.AgentsPath) {
+//		@ui.InputField(ui.Field{Name: "slug", Label: "Slug", Hint: "Small letters, digits and hyphens. It never changes.", Value: in.Slug, Required: true})
+//	}
+templ Form(action, submit, cancel string) {
+	<form method="post" action={ action } class="form">
+		@formToken(sceneOf(ctx).token)
+		{ children... }
+		<div class="buttons">
+			<button type="submit">{ submit }</button>
+			if cancel != "" {
+				<a class="button quiet" href={ cancel }>Cancel</a>
+			}
+		</div>
+	</form>
+}
+
+// DraftForm is a form that is too large for one step: a role with its grants. Each StepButton sends everything that was entered, and the server
+// draws the form again. Nothing is stored before the last step, and what the form does not show has to go along in a HiddenField.
+//
+// The names of its fields are free, except for StepField. enter is the step of the Enter key.
+//
+//	@ui.DraftForm(ui.NewPath("role"), "close") {
+//		@ui.HiddenField("draft", draft)
+//		@ui.StepButton(ui.Step{Do: "add", Text: "Add a grant", Icon: "plus"})
+//		@ui.StepButton(ui.Step{Do: "save", Text: "Create role", Main: true})
+//	}
+templ DraftForm(action, enter string) {
+	<form method="post" action={ action } class="draft" novalidate data-draft>
+		@formToken(sceneOf(ctx).token)
+		// A browser takes the first button of a form for the Enter key.
+		<button type="submit" name={ StepField } value={ enter } hidden></button>
+		{ children... }
+	</form>
+}
+
+// StepButton sends a DraftForm.
+templ StepButton(s Step) {
+	<button
+		type="submit"
+		name={ StepField }
+		value={ s.Do }
+		class={ templ.KV("quiet", !s.Main), templ.KV("small", s.Small) }
+		if s.About != "" {
+			aria-label={ s.Text + " " + s.About }
+		}
+	>
+		if s.Icon != "" {
+			@Icon(s.Icon)
+		}
+		{ s.Text }
+	</button>
+}
+
+// AnswerForm asks for a decision. Its answers have the same weight: the page must not decide for the person. field says which one it was. The form is
+// about a page that somebody has read, so it does not come back by itself after a sign-in.
+//
+//	@ui.AnswerForm(path, "decision", []ui.Hidden{{"question", id}}, ui.Answer{Value: "allow", Text: "Allow"}, ui.Answer{Value: "deny", Text: "Refuse"})
+templ AnswerForm(action, field string, fields []Hidden, answers ...Answer) {
+	<form method="post" action={ action } class="form" data-forget>
+		@formToken(sceneOf(ctx).token)
+		@hidden(fields)
+		<div class="buttons even">
+			for _, a := range answers {
+				<button type="submit" name={ field } value={ a.Value } class="quiet">{ a.Text }</button>
+			}
+		</div>
+	</form>
+}
+
+// Stopped tells what to do when the browser does not go where the answer to a form leads. The policy of a page holds for every redirect after its
+// form (httpx.AllowFormTarget), also for one that an assistant adds, and a browser stops there without a word. Nobody sees it before that happens.
+templ Stopped(title string) {
+	<div data-stopped hidden role="alert" tabindex="-1">
+		@Notice(Warn, title) {
+			{ children... }
+		}
+	</div>
+}
+
+// Fold is a part of a form that most people leave alone. Open it when something in it is set.
+templ Fold(title string, open bool) {
+	<details class="fold" open?={ open }>
+		<summary>{ title }</summary>
+		{ children... }
+	</details>
+}
+
+// Together puts short fields side by side: from and to, or three numbers. The choices of a ChecksField in it stand in a row.
+templ Together() {
+	<div class="together">
+		{ children... }
+	</div>
+}
+
+// Group puts fields that belong together under one heading.
+templ Group(legend, hint string) {
+	<fieldset class="group">
+		<legend>{ legend }</legend>
+		if hint != "" {
+			<p class="hint">{ hint }</p>
+		}
+		{ children... }
+	</fieldset>
+}
+
+// HiddenField sends a value along.
+templ HiddenField(name, value string) {
+	<input type="hidden" name={ name } value={ value }/>
+}
+
+templ label(f Field) {
+	<label for={ f.id() }>
+		{ f.Label }
+		if f.optional() {
+			<span class="optional">optional</span>
+		}
+	</label>
+	@below(f)
+}
+
+templ below(f Field) {
+	if f.Hint != "" {
+		<p class="hint" id={ f.id() + "-hint" }>{ f.Hint }</p>
+	}
+	if f.fault(ctx) != "" {
+		<p class="fault" id={ f.id() + "-fault" }>
+			@Icon("bad")
+			{ f.fault(ctx) }
+		</p>
+	}
+}
+
+// InputField is one line of text.
+//
+//	@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: in.Name, Required: true, Max: 100})
+templ InputField(f Field) {
+	<div class="field">
+		@label(f)
+		<input type={ f.kind() } value={ f.Value } { f.common(ctx)... }/>
+	</div>
+}
+
+// Suggestions are values for the InputFields and PairsFields that name it in Field.List. People can enter something else. The browser searches
+// in them, so they are for some hundred values at most. An option's Text is an explanation beside its Value.
+templ Suggestions(id string, options []Option) {
+	<datalist id={ id }>
+		for _, o := range options {
+			<option value={ o.Value } label={ o.Text }></option>
+		}
+	</datalist>
+}
+
+// TextArea is several lines of text.
+//
+//	@ui.TextArea(ui.Field{Name: "grants", Label: "Grants", Value: in.Grants, Rows: 16, Code: true, Required: true})
+templ TextArea(f Field) {
+	<div class="field">
+		@label(f)
+		<textarea rows={ strconv.Itoa(f.rows()) } { f.common(ctx)... }>{ "\n" + f.Value }</textarea>
+	</div>
+}
+
+// SelectField is a choice out of a short list that is known. For people, agents, roles and projects use a PickField.
+//
+//	@ui.SelectField(ui.Field{Name: "status", Label: "State", Value: in.Status}, []ui.Option{{Text: "All"}, {Value: "active", Text: "Active"}})
+templ SelectField(f Field, options []Option) {
+	<div class="field">
+		@label(f)
+		<select { f.common(ctx)... }>
+			for _, o := range options {
+				<option value={ o.Value } selected?={ o.Chosen || o.Value == f.Value } data-opens?={ o.Opens } data-closes?={ o.Closes }>{ o.Text }</option>
+			}
+		</select>
+	</div>
+}
+
+// CheckboxField is a yes or no.
+//
+//	@ui.CheckboxField(ui.Field{Name: "headless", Label: "May act without a person", Hint: "Its own roles are then the only limit."}, in.Headless)
+templ CheckboxField(f Field, checked bool) {
+	<div class="field check">
+		<input type="checkbox" checked?={ checked } { f.common(ctx)... }/>
+		<div>
+			<label for={ f.id() }>{ f.Label }</label>
+			@below(f)
+		</div>
+	</div>
+}
+
+// ChecksField is any number out of a short list. The form has the name once for each.
+//
+//	@ui.ChecksField(ui.Field{Name: "scopes", Label: "Scopes", Required: true}, scopes)
+templ ChecksField(f Field, options []Option) {
+	@choices(f, "checkbox", options)
+}
+
+// RadioField is one out of a few, when each needs a word of explanation.
+templ RadioField(f Field, options []Option) {
+	@choices(f, "radio", options)
+}
+
+templ choices(f Field, kind string, options []Option) {
+	<fieldset
+		class="field choices"
+		id={ f.id() }
+		tabindex="-1"
+		if f.about(ctx) != "" {
+			aria-describedby={ f.about(ctx) }
+		}
+	>
+		<legend>
+			{ f.Label }
+			if f.optional() {
+				<span class="optional">optional</span>
+			}
+		</legend>
+		@below(f)
+		for i, o := range options {
+			<div class="check">
+				<input
+					type={ kind }
+					id={ f.id() + "-" + strconv.Itoa(i) }
+					name={ f.Name }
+					required?={ f.Required && kind == "radio" }
+					value={ o.Value }
+					checked?={ o.Chosen || kind == "radio" && o.Value == f.Value }
+					data-opens?={ o.Opens }
+					data-closes?={ o.Closes }
+					if o.Hint != "" {
+						aria-describedby={ f.id() + "-" + strconv.Itoa(i) + "-hint" }
+					}
+				/>
+				<div>
+					<label for={ f.id() + "-" + strconv.Itoa(i) }>{ o.Text }</label>
+					if o.Hint != "" {
+						<p class="hint" id={ f.id() + "-" + strconv.Itoa(i) + "-hint" }>{ o.Hint }</p>
+					}
+				</div>
+			</div>
+		}
+	</fieldset>
+}
+
+// Opened is a part of a form that only matters for one choice: it is there while an Option with Opens is chosen. What was entered in it is sent in
+// any case, so the handler looks at the choice first.
+//
+//	@ui.RadioField(ui.Field{Name: "proof", Label: "Proof"}, []ui.Option{{Value: "secret", Text: "A secret"}, {Value: "key", Text: "A key", Opens: true}})
+//	@ui.Opened() {
+//		@ui.TextArea(ui.Field{Name: "key", Label: "Public key"})
+//	}
+templ Opened() {
+	<div class="opened">
+		{ children... }
+	</div>
+}
+
+// Closed is the opposite of Opened: a part that makes no sense with one of the choices, and goes away while an Option with Closes is chosen.
+templ Closed() {
+	<div class="closed">
+		{ children... }
+	</div>
+}
+
+// PickField finds one of many: a person, an agent, a role, a project. The search runs on the server, at an address that UI.Choices answers.
+// It works by keyboard. Without our script, the text is sent and Picked.Resolve looks for it.
+//
+//	@ui.PickField(ui.Field{Name: "person", Label: "Person", Hint: "Name or e-mail address", Required: true}, in.Person, ui.PickPath("people"))
+templ PickField(f Field, p Picked, search string) {
+	<div class="field pick" data-pick>
+		@label(f)
+		<input type="hidden" name={ f.Name } value={ p.ID } data-pick-id/>
+		<input type="hidden" name={ f.Name + forSuffix } value={ p.Text } data-pick-for/>
+		<div class="with-icon">
+			@Icon("search")
+			<input
+				type="text"
+				role="combobox"
+				aria-expanded="false"
+				aria-autocomplete="list"
+				aria-controls={ f.id() + "-list" }
+				autocomplete="off"
+				spellcheck="false"
+				value={ p.Text }
+				hx-get={ search }
+				hx-trigger="input changed delay:200ms, open"
+				hx-target={ "#" + f.id() + "-list" }
+				hx-swap="innerHTML"
+				hx-sync="this:replace"
+				{ f.pick(ctx)... }
+			/>
+			<ul id={ f.id() + "-list" } role="listbox" aria-label={ f.Label } hidden></ul>
+		</div>
+		if len(p.Matches) > 0 {
+			<fieldset class="choices">
+				<legend>What fits “{ p.Text }”</legend>
+				for i, m := range p.Matches {
+					<div class="check">
+						<input type="radio" id={ f.id() + "-match-" + strconv.Itoa(i) } name={ f.Name + matchSuffix } value={ m.ID }/>
+						<div>
+							<label for={ f.id() + "-match-" + strconv.Itoa(i) }>{ Visible(m.Text) }</label>
+							if m.Note != "" {
+								<p class="hint">{ Visible(m.Note) }</p>
+							}
+						</div>
+					</div>
+				}
+			</fieldset>
+		}
+	</div>
+}
+
+// found is the answer to the search of a PickField.
+templ found(list []Choice, more bool) {
+	for _, c := range list {
+		<li role="option" aria-selected="false" data-id={ c.ID } data-text={ c.Text }>
+			{ Visible(c.Text) }
+			if c.Note != "" {
+				<span class="note">{ Visible(c.Note) }</span>
+			}
+		</li>
+	}
+	if len(list) == 0 {
+		<li role="option" aria-disabled="true" aria-selected="false">Nothing fits</li>
+	}
+	if more {
+		<li role="option" aria-disabled="true" aria-selected="false">There are more. Type more of the name.</li>
+	}
+}
+
+// ManyField takes any number of values, one in each line: networks, addresses. Lines that are pasted together are taken apart.
+//
+//	@ui.ManyField(ui.Field{Name: "networks", Label: "Networks", Hint: "Such as 192.0.2.0/24. Empty: from anywhere."}, in.Networks)
+templ ManyField(f Field, values []string) {
+	<fieldset
+		class="field many"
+		id={ f.id() }
+		tabindex="-1"
+		data-many
+		if f.about(ctx) != "" {
+			aria-describedby={ f.about(ctx) }
+		}
+	>
+		<legend>
+			{ f.Label }
+			if f.optional() {
+				<span class="optional">optional</span>
+			}
+		</legend>
+		@below(f)
+		for _, v := range spare(values) {
+			<div class="joined">
+				<input
+					type={ f.kind() }
+					name={ f.Name }
+					value={ v }
+					aria-label={ f.Label }
+					autocomplete="off"
+					spellcheck="false"
+					if f.Code {
+						class="mono"
+					}
+				/>
+				<button type="button" class="icon-button needs-script" data-remove aria-label="Remove this line" title="Remove">
+					@Icon("close")
+				</button>
+			</div>
+		}
+		<button type="button" class="quiet small needs-script" data-add>
+			@Icon("plus")
+			Add another
+		</button>
+	</fieldset>
+}
+
+// PairsField takes any number of pairs, one in each line: an argument of a tool, and what it has to be. Of left and right it uses Name, Label, List
+// and Code. Both names come once for each line, also when one of the two is empty, so the form tags need "keep".
+//
+//	@ui.PairsField(ui.Field{Name: "arg", Label: "Arguments"}, ui.Field{Name: "arg", Label: "Argument"}, ui.Field{Name: "pattern", Label: "Pattern"}, in.pairs())
+templ PairsField(f, left, right Field, pairs []Pair) {
+	<fieldset
+		class="field many"
+		id={ f.id() }
+		tabindex="-1"
+		data-many="pairs"
+		if f.about(ctx) != "" {
+			aria-describedby={ f.about(ctx) }
+		}
+	>
+		<legend>
+			{ f.Label }
+			if f.optional() {
+				<span class="optional">optional</span>
+			}
+		</legend>
+		@below(f)
+		<div class="heads" aria-hidden="true">
+			<span>{ left.Label }</span>
+			<span>{ right.Label }</span>
+		</div>
+		for _, p := range spare(pairs) {
+			<div class="joined">
+				@half(left, p.Left)
+				@half(right, p.Right)
+				<button type="button" class="icon-button needs-script" data-remove aria-label="Remove this line" title="Remove">
+					@Icon("close")
+				</button>
+			</div>
+		}
+		<button type="button" class="quiet small needs-script" data-add>
+			@Icon("plus")
+			Add another
+		</button>
+	</fieldset>
+}
+
+templ half(f Field, value string) {
+	<input
+		type="text"
+		name={ f.Name }
+		value={ value }
+		aria-label={ f.Label }
+		autocomplete="off"
+		spellcheck="false"
+		placeholder={ f.Label }
+		if f.List != "" {
+			list={ f.List }
+		}
+		if f.Code {
+			class="mono"
+		}
+	/>
+}
+
+// TimeField is a date with a time. The person enters it in their own zone, and the form sends UTC. Without our script it is UTC for both.
+//
+//	@ui.TimeField(ui.Field{Name: "expires", Label: "Expires"}, in.Expires)
+templ TimeField(f Field, t time.Time) {
+	<div class="field">
+		@label(f)
+		<input type="datetime-local" value={ inputTime(t) } data-utc { f.common(ctx)... }/>
+		<p class="hint" data-zone>The time is in UTC.</p>
+	</div>
+}

@@ -19,7 +19,7 @@ func TestParseGrants(t *testing.T) {
 		{"action": "tool:call", "resource": "tool/repo_*", "where": {"repo": ["handbook", "docs"], "path": "guide/**"}},
 		{"effect": "deny", "action": "code:*", "resource": "code/payments/**", "networks": ["203.0.113.0/24", "2001:db8::/32"],
 		 "hours": {"from": "22:00", "to": "06:00", "days": ["fri"], "zone": "Europe/Berlin"}},
-		{"action": "*", "resource": "**", "confirm": "approval", "limits": {"per_minute": 60, "per_day": 1000, "concurrent": 2}}]`))
+		{"action": "tool:*", "resource": "**", "confirm": "approval", "limits": {"per_minute": 60, "per_day": 1000, "concurrent": 2}}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestParseGrants(t *testing.T) {
 			Networks: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("2001:db8::/32")},
 			Hours:    &Hours{From: "22:00", To: "06:00", Days: []string{"fri"}, Zone: "Europe/Berlin"},
 		},
-		{Action: "*", Resource: "**", Confirm: core.ConfirmApproval, Limits: &Limits{PerMinute: 60, PerDay: 1000, Concurrent: 2}},
+		{Action: "tool:*", Resource: "**", Confirm: core.ConfirmApproval, Limits: &Limits{PerMinute: 60, PerDay: 1000, Concurrent: 2}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
@@ -96,6 +96,10 @@ func TestParseGrantsRefuses(t *testing.T) {
 		{`[{` + ok + `, "effect": "Deny"}]`, `unknown effect "Deny"`, "grants/0/effect"},
 		{`[{` + ok + `, "effect": "deny", "confirm": "user"}]`, "a deny cannot", "grants/0/effect"},
 		{`[{` + ok + `, "effect": "deny", "limits": {"per_day": 1}}]`, "a deny cannot", "grants/0/effect"},
+		{`[{"action": "*", "resource": "**", "confirm": "user"}]`, "only tool:call can demand a confirmation, not *", "grants/0/confirm"},
+		{`[{"action": "admin:tokens", "resource": "tokens", "confirm": "approval"}]`, "only tool:call can demand a confirmation", "grants/0/confirm"},
+		{`[{"action": "workspace:write", "resource": "workspace/**", "limits": {"per_day": 1}}]`, "only tool:call can have limits", "grants/0/limits"},
+		{`[{"action": "*", "resource": "tool/x", "limits": {"concurrent": 1}}]`, "only tool:call can have limits, not *", "grants/0/limits"},
 		{`[{"resource": "tool/x"}]`, "action is missing", "grants/0/action"},
 		{`[{"action": "tool:run", "resource": "tool/x"}]`, `unknown action "tool:run"`, "grants/0/action"},
 		{`[{"action": "tool*", "resource": "tool/x"}]`, "unknown action", "grants/0/action"},
@@ -150,7 +154,7 @@ func TestGrantLimits(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"at most 200 grants":       "[" + strings.TrimSuffix(strings.Repeat(one, MaxGrants+1), ",") + "]",
-		"larger than 256 KiB":      `[{"action": "` + strings.Repeat("a", MaxGrantsBytes) + `"}]`,
+		"larger than 48 KiB":       `[{"action": "` + strings.Repeat("a", MaxGrantsBytes) + `"}]`,
 		"more than 200 patterns":   `[{"action": "tool:call", "resource": "tool/x", "where": {"a": [` + strings.Join(many, ",") + `]}}]`,
 		"more than 16 arguments":   `[{"action": "tool:call", "resource": "tool/x", "where": {` + strings.Join(many[:17], `:"x",`) + `:"x"}}]`,
 		"more than 100 networks":   `[{"action": "tool:call", "resource": "tool/x", "networks": ["192.0.2.0/24"` + strings.Repeat(`,"192.0.2.0/24"`, 100) + `]}]`,
@@ -243,7 +247,7 @@ func TestArgText(t *testing.T) {
 func FuzzParseGrants(f *testing.F) {
 	f.Add(`[{"action": "tool:call", "resource": "tool/repo_*", "where": {"repo": ["a", "b"], "path": "x/**"}, "confirm": "user"}]`)
 	f.Add(`[{"effect": "deny", "action": "*", "resource": "**", "networks": ["192.0.2.0/24"], "hours": {"from": "22:00", "to": "06:00"}}]`)
-	f.Add(`[{"action": "code:*", "resource": "code/**", "limits": {"per_minute": 1}}]`)
+	f.Add(`[{"action": "tool:*", "resource": "**", "limits": {"per_minute": 1}}]`)
 	f.Fuzz(func(t *testing.T, s string) {
 		g, err := ParseGrants([]byte(s))
 		if err != nil {

@@ -38,7 +38,7 @@ func TestStoresWhatWasLogged(t *testing.T) {
 	if err := w.LogSync(t.Context(), Event{Action: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := (&Reader{f.Pool}).List(t.Context(), Filter{}, "", 0)
+	p, err := (&Reader{DB: f.Pool}).List(t.Context(), Filter{}, "", 0)
 	if err != nil || len(p.Events) != 2 {
 		t.Fatal(p, err)
 	}

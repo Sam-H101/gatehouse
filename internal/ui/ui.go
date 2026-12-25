@@ -1,6 +1,3 @@
-// Package ui is the web user interface: pages that the server renders, and the few files they need. It decides nothing about
-// permissions. This version has what the MCP endpoint needs: the sign-in page, a start page, and the page on which a person decides
-// about a call that waits.
 package ui
 
 import (
@@ -10,23 +7,21 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"time"
-	"uuid"
 
 	"github.com/a-h/templ"
 
-	"example.com/gatehouse/internal/approvals"
-	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
-	"example.com/gatehouse/internal/snapshot"
 )
 
 //go:embed static
@@ -49,8 +44,12 @@ var files = func() map[string]file {
 		if err != nil {
 			return err
 		}
+		kind := mime.TypeByExtension(path.Ext(p))
+		if path.Ext(p) == ".js" { // the table of the operating system can say something else, and then the browser refuses to run it
+			kind = "text/javascript; charset=utf-8"
+		}
 		sum := sha256.Sum256(b)
-		out[path.Base(p)] = file{b, mime.TypeByExtension(path.Ext(p)), hex.EncodeToString(sum[:8])}
+		out[path.Base(p)] = file{b, kind, hex.EncodeToString(sum[:8])}
 		return nil
 	})
 	if err != nil {
@@ -59,7 +58,19 @@ var files = func() map[string]file {
 	return out
 }()
 
+// icons are the names of the symbols in icons.svg.
+var icons = func() map[string]bool {
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`<symbol id="([a-z-]+)"`).FindAllSubmatch(files["icons.svg"].content, -1) {
+		out[string(m[1])] = true
+	}
+	return out
+}()
+
 func asset(name string) string { return "/static/" + name + "?v=" + files[name].version }
+
+// htmxIntegrity pins the one library that the pages use, htmx 2.0.11. A browser does not run a file with another content.
+const htmxIntegrity = "sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"
 
 // Static serves the embedded files below /static/. They are the same for everybody and hold nothing secret.
 func Static(w http.ResponseWriter, r *http.Request) {
@@ -84,34 +95,38 @@ type SignIn interface {
 	SignOutTarget(ctx context.Context) *url.URL
 }
 
-// Decisions is the part of approvals.DB that pages need.
-type Decisions interface {
-	Get(ctx context.Context, viewer *core.Principal, id uuid.UUID, may approvals.Approver) (approvals.Record, error)
-	Decide(ctx context.Context, who *core.Principal, id uuid.UUID, d approvals.Decision, may approvals.Approver) (approvals.Record, error)
+// Account says what the person may do, for the navigation. admin.Account fits.
+type Account interface {
+	Me(ctx context.Context, p *core.Principal) (*admin.Me, error)
 }
 
-// Snapshots gives the current policy and catalogue. snapshot.Source fits.
-type Snapshots interface {
-	Get() (*snapshot.Snapshot, error)
-}
-
-// Options are the parts that the pages work with. All but the last are required.
+// Options are the parts that the pages work with. SignIn and Start are required.
 type Options struct {
-	SignIn    SignIn
-	Snapshots Snapshots
-	Decisions Decisions
-	Audit     audit.Recorder
-	Endpoint  string // address of the MCP endpoint
-	Now       func() time.Time
+	SignIn SignIn
+	// Start is the start page for somebody who is signed in.
+	Start Handler
+
+	// Account and Menu make the navigation. Without them it has only the start page.
+	Account Account
+	Menu    []Entry
+	Now     func() time.Time
 }
 
-// UI holds the pages.
+// UI holds what all pages share.
 type UI struct{ o Options }
 
 // New checks the options.
 func New(o Options) (*UI, error) {
-	if o.SignIn == nil || o.Snapshots == nil || o.Decisions == nil || o.Audit == nil || o.Endpoint == "" {
+	if o.SignIn == nil || o.Start == nil {
 		return nil, errors.New("ui: a part is missing")
+	}
+	if len(o.Menu) > 0 && o.Account == nil {
+		return nil, errors.New("ui: a menu needs an Account that says who may see what")
+	}
+	for _, e := range o.Menu {
+		if e.Text == "" || authn.LocalPath(e.Path) != e.Path || !icons[e.Icon] || e.Area < AreaWork || e.Area > AreaPersonal {
+			return nil, fmt.Errorf("ui: the menu entry %q (%s) has no text, no address here, no area or an unknown icon", e.Text, e.Path)
+		}
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -119,71 +134,61 @@ func New(o Options) (*UI, error) {
 	return &UI{o}, nil
 }
 
-// Home is the start page: for visitors the choice of a sign-in provider, for others who they are.
+// Home is the start page: for visitors the choice of a sign-in provider, for others Options.Start.
 func (u *UI) Home(w http.ResponseWriter, r *http.Request) {
-	if core.PrincipalFrom(r.Context()) == nil {
-		show(w, r, http.StatusOK, signInPage(frame{Title: "Sign in"}, u.o.SignIn.Choices(r.URL.Query().Get("return"))))
-		return
+	switch {
+	case core.PrincipalFrom(r.Context()) == nil && r.Header.Get("HX-Request") != "":
+		// A part of a page was asked for, and the session had ended. The sign-in page must not appear inside that page.
+		Refuse(w, r, core.Errorf(core.Unauthenticated, "your session has ended"))
+	case core.PrincipalFrom(r.Context()) == nil:
+		send(w, r, http.StatusOK, bare("Sign in", signInBody(u.o.SignIn.Choices(r.URL.Query().Get("return")))))
+	default:
+		u.Handle(u.o.Start).ServeHTTP(w, r)
 	}
-	show(w, r, http.StatusOK, homePage(u.frame(w, r, "Start"), u.o.Endpoint))
 }
 
-// frame prepares a page for the person who is signed in.
-func (u *UI) frame(w http.ResponseWriter, r *http.Request, title string) frame {
-	f := frame{Title: title, Person: core.PrincipalFrom(r.Context()).UserName, Token: httpx.FormToken(authn.SessionToken(r))}
+// Show answers with a whole page. A screen does not have to know whether htmx asked: that takes the part it wants out of the page.
+func (u *UI) Show(w http.ResponseWriter, r *http.Request, v View) error {
+	if v.Status == 0 {
+		v.Status = http.StatusOK
+	}
+	if v.Bare {
+		f := frame{scene: u.scene(r)}
+		if p := core.PrincipalFrom(r.Context()); p != nil {
+			f.PersonID = p.UserID.String()
+		}
+		return render(w, r.WithContext(context.WithValue(r.Context(), sceneKey{}, f.scene)), v.Status, alone(v.Title, f.PersonID, v.Body))
+	}
 	if target := u.o.SignIn.SignOutTarget(r.Context()); target != nil {
 		// Otherwise the browser stops silently on the way to the provider's own sign-out.
 		if err := httpx.AllowFormTarget(w, target); err != nil {
 			httpx.Logger(r.Context()).WarnContext(r.Context(), "sign-out will not lead to the provider", "error", err)
 		}
 	}
-	return f
+	f := u.frame(w, r, &v)
+	return render(w, r.WithContext(context.WithValue(r.Context(), sceneKey{}, f.scene)), v.Status, layout(f, v))
 }
 
-// show renders first and sends then, so that a page is complete or not sent at all.
-func show(w http.ResponseWriter, r *http.Request, status int, page templ.Component) {
+// Part answers with a piece of a page, for the few requests of htmx that have an address of their own, such as the search of a
+// PickField.
+func (u *UI) Part(w http.ResponseWriter, r *http.Request, c templ.Component) error {
+	return render(w, r.WithContext(context.WithValue(r.Context(), sceneKey{}, u.scene(r))), http.StatusOK, c)
+}
+
+// render makes the whole answer first and sends it then, so that a page is complete or not sent at all.
+func render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) error {
 	var b bytes.Buffer
-	if err := page.Render(r.Context(), &b); err != nil {
-		httpx.WriteError(w, r, err)
-		return
+	if err := c.Render(r.Context(), &b); err != nil {
+		return fmt.Errorf("ui: render: %w", err)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(b.Bytes()) // the browser may be gone
+	return nil
 }
 
-// ErrorPage shows an error to a person. It is an authn.ErrorPage.
-func ErrorPage(w http.ResponseWriter, r *http.Request, status int, message string) {
-	request := ""
-	if id := httpx.RequestID(r.Context()); id != (uuid.UUID{}) {
-		request = id.String()
+func send(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	if err := render(w, r, status, c); err != nil {
+		httpx.WriteError(w, r, err)
 	}
-	title := http.StatusText(status)
-	if title == "" {
-		title = "Error"
-	}
-	show(w, r, status, errorPage(frame{Title: title}, message, request))
-}
-
-// Refuse shows an error of a handler. Only the text of a *core.Error reaches the person.
-func Refuse(w http.ResponseWriter, r *http.Request, err error) {
-	e := core.Public(err)
-	status := httpx.Status(e.Kind)
-	if status >= http.StatusInternalServerError {
-		log := httpx.Logger(r.Context())
-		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
-			log.DebugContext(r.Context(), "the browser went away")
-		} else {
-			log.LogAttrs(r.Context(), slog.LevelError, "a page failed", slog.String("kind", string(e.Kind)), slog.String("error", httpx.ErrorText(err)))
-		}
-	}
-	if e.Kind == core.Limited || e.Kind == core.Unavailable {
-		w.Header().Set("Retry-After", httpx.RetryAfter(e.RetryAfter))
-	}
-	ErrorPage(w, r, status, sentence(e.Message))
-}
-
-// NotFound answers for every address that does not exist.
-func NotFound(w http.ResponseWriter, r *http.Request) {
-	ErrorPage(w, r, http.StatusNotFound, "There is nothing at this address.")
 }

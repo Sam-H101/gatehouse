@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,13 +266,13 @@ func TestImagesArePinned(t *testing.T) {
 			t.Errorf("%s: %s is not pinned", name, s.Image)
 		}
 	}
-	for _, f := range []string{"../scripts/compose.yaml", "../test/services/compose.yaml"} {
+	for _, f := range []string{"../scripts/compose.yaml", "../test/clients/compose.yaml", "../test/services/compose.yaml"} {
 		images := regexp.MustCompile(`(?m)^\s+image: (\S+)`).FindAllStringSubmatch(read(t, f), -1)
 		if len(images) == 0 {
 			t.Errorf("%s: no image was read", f)
 		}
 		for _, m := range images {
-			if !pinned.MatchString(m[1]) {
+			if !strings.HasPrefix(m[1], "gatehouse-clients-") && !pinned.MatchString(m[1]) { // those are built there
 				t.Errorf("%s: %s is not pinned", f, m[1])
 			}
 		}
@@ -292,7 +293,7 @@ func dockerfiles(t *testing.T) []string {
 	t.Helper()
 	files := []string{"docker/Dockerfile", "../tools/Dockerfile"}
 	more, err := filepath.Glob("../test/*/*/Dockerfile")
-	if err != nil || len(more) < 2 {
+	if err != nil || len(more) < 6 {
 		t.Fatal(more, err)
 	}
 	return append(files, more...)
@@ -302,7 +303,7 @@ func dockerfiles(t *testing.T) []string {
 func TestOneToolchain(t *testing.T) {
 	image := regexp.MustCompile(`golang:[0-9][^\s"}]*`)
 	seen := map[string][]string{}
-	for _, f := range append(dockerfiles(t), "../scripts/go.sh", "../scripts/stack-check.sh") {
+	for _, f := range append(dockerfiles(t), "../scripts/go.sh", "../scripts/stack-check.sh", "../test/clients/compose.yaml") {
 		for _, i := range image.FindAllString(read(t, f), -1) {
 			seen[i] = append(seen[i], f)
 		}
@@ -375,6 +376,83 @@ func TestWorkflows(t *testing.T) {
 		if m[1] != "7" {
 			t.Errorf("an update waits for %s days, want 7", m[1])
 		}
+	}
+}
+
+// A file that no rule covers would keep its old versions for ever, and nobody would notice.
+func TestUpdatesFindEverything(t *testing.T) {
+	var rules struct {
+		Updates []struct {
+			Ecosystem   string   `yaml:"package-ecosystem"`
+			Directory   string   `yaml:"directory"`
+			Directories []string `yaml:"directories"`
+		} `yaml:"updates"`
+	}
+	if err := yaml.Load([]byte(read(t, "../.github/dependabot.yml")), &rules); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, u := range rules.Updates {
+		dirs := u.Directories
+		if u.Directory != "" {
+			dirs = append(dirs, u.Directory)
+		}
+		got[u.Ecosystem] = append(got[u.Ecosystem], dirs...)
+	}
+	kinds := map[string]string{"Dockerfile": "docker", "package-lock.json": "npm", "requirements.txt": "pip", "go.mod": "gomod", "compose.yaml": "docker-compose"}
+	want := map[string][]string{"github-actions": {"/"}}
+	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && slices.Contains([]string{".git", "dist", "node_modules", "secrets"}, d.Name()) {
+			return fs.SkipDir
+		}
+		kind := kinds[d.Name()]
+		if kind == "" || kind == "docker-compose" && !strings.Contains(read(t, p), "@sha256:") { // it names nothing that could be updated
+			return nil
+		}
+		dir := strings.TrimPrefix(filepath.ToSlash(filepath.Dir(p)), "..")
+		want[kind] = append(want[kind], "/"+strings.TrimPrefix(dir, "/"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range slices.Sorted(maps.Keys(want)) {
+		slices.Sort(got[kind])
+		slices.Sort(want[kind])
+		if !slices.Equal(got[kind], want[kind]) {
+			t.Errorf("%s: updates look into %v, and the files are in %v", kind, got[kind], want[kind])
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("there are rules for %d kinds of files, and files of %d", len(got), len(want))
+	}
+}
+
+// Several people and jobs share the test services, so a run of the tests must not take them away from the others.
+func TestServicesAreLeftAlone(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$@\"\n"), 0o700); err != nil { //nolint:gosec // G306: it has to be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	out, err := exec.CommandContext(t.Context(), "bash", "../scripts/test-env.sh", "up", "full").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), " up ") || !strings.Contains(string(out), "--no-recreate") || strings.Contains(string(out), "force") {
+		t.Errorf("test-env.sh up runs docker %s (%v)", out, err)
+	}
+	makefile := read(t, "../Makefile")
+	if !strings.Contains(makefile, "\tbash scripts/test-env.sh up full\n") || strings.Contains(makefile, "test-env.sh renew") {
+		t.Error("make env does something else than test-env.sh up")
+	}
+	for _, m := range regexp.MustCompile(`(?m)^([a-z-]+):([^#\n]*)`).FindAllStringSubmatch(makefile, -1) {
+		if strings.Contains(m[2], "env-down") {
+			t.Errorf("make %s stops the test services", m[1])
+		}
+	}
+	if strings.Contains(makefile, "$(MAKE) env-down") || strings.Count(makefile, "test-env.sh down") != 1 {
+		t.Error("something besides make env-down stops the test services")
 	}
 }
 
@@ -537,8 +615,12 @@ func TestSettings(t *testing.T) {
 		return
 	}
 
-	// Both ends of the sign-in have to say the same.
 	c, _ := load("gateway")
+	if !c.OAuth.Enabled || c.OAuth.Registration || !strings.HasPrefix(c.PublicURL, "https://") {
+		t.Errorf("the authorization server: on %v, open to everybody %v, issuer %s", c.OAuth.Enabled, c.OAuth.Registration, c.PublicURL)
+	}
+
+	// Both ends of the sign-in have to say the same.
 	idp := strings.NewReplacer(`{{ getenv "GATEHOUSE_PORT" }}`, compose(t).Services["idp"].Environment["GATEHOUSE_PORT"]).Replace(read(t, "compose/dex.yaml"))
 	var dex struct {
 		Issuer  string `yaml:"issuer"`

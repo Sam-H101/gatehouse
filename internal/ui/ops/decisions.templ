@@ -1,0 +1,156 @@
+package ops
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/approvals"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"uuid"
+)
+
+templ queueList(p *core.Principal, list []admin.Waiting, all, further bool, pages ui.Paging) {
+	@ui.Tabs("Approvals", []ui.Tab{{Text: "Waiting", Path: ui.ApprovalsPath, Current: !all}, {Text: "All", Path: ui.ApprovalsPath + "?show=all", Current: all}})
+	@ui.List("calls", "Calls") {
+		if len(list) > 0 {
+			{{ columns := ui.Columns("Tool", "State", "Assistant", "Works for", "Asked", "Decide until") }}
+			if all {
+				{{ columns = columns[:5] }}
+			}
+			@ui.Table("Calls", columns) {
+				for _, x := range list {
+					@callRow(p, &x, all)
+				}
+			}
+		} else if further {
+			@ui.Empty("No more calls", "This is the end of the list.")
+		} else if all {
+			@ui.Empty("No calls yet", "Roles can demand that a person confirms or approves a call. Such calls are listed here.")
+		} else {
+			@ui.Empty("Nothing waits for you", "When an assistant needs your decision, it shows you a link, and the call is listed here until then.")
+		}
+		@ui.Pager(pages)
+	}
+}
+
+templ callRow(p *core.Principal, x *admin.Waiting, all bool) {
+	{{ tone, state := stateOf(x.Status) }}
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.ConfirmPath(x.ID) }>
+				@ui.Identifier(x.Tool)
+			</a>
+			if x.ProjectName != "" {
+				<span class="note">Project <bdi>{ ui.Visible(x.ProjectName) }</bdi></span>
+			}
+		}
+		@ui.Cell("State") {
+			@ui.Badge(tone, state)
+			if all && !x.DecidedAt.IsZero() {
+				<span class="note">
+					@ui.Ago(x.DecidedAt, "")
+				</span>
+			}
+		}
+		@ui.Cell("Assistant") {
+			<bdi>{ assistant(x.AgentName) }</bdi>
+		}
+		@ui.Cell("Works for") {
+			<bdi>{ owner(p, x) }</bdi>
+		}
+		@ui.Cell("Asked") {
+			@ui.Ago(x.CreatedAt, "")
+		}
+		if !all {
+			@ui.Cell("Decide until") {
+				@ui.Ago(x.ExpiresAt, "")
+			}
+		}
+	</tr>
+}
+
+templ callPage(c *call, comment string) {
+	<div role="status">
+		@ui.Notice(c.tone(), c.state())
+	</div>
+	@ui.Facts() {
+		@ui.Fact("Assistant") {
+			<bdi>{ assistant(c.AgentName) }</bdi>
+		}
+		@ui.Fact("Works for") {
+			if c.Own {
+				You
+			} else if c.User == (uuid.UUID{}) {
+				Nobody: it acts on its own
+			} else if c.UserName == "" {
+				A person who is gone
+			} else {
+				<bdi>{ ui.Visible(c.UserName) }</bdi>
+			}
+		}
+		@ui.Fact("Tool") {
+			<code>{ ui.Visible(c.Name) }</code>
+			if c.Tool != nil {
+				if c.Tool.Title != "" {
+					- <bdi>{ ui.Visible(c.Tool.Title) }</bdi>
+				}
+				for _, line := range paragraphs(c.Tool.Description) {
+					<p class="note"><bdi>{ line }</bdi></p>
+				}
+			}
+		}
+		if c.Tool != nil {
+			@ui.Fact("Effect") {
+				{{ tone, text := effect(c.Tool) }}
+				@ui.Badge(tone, text)
+			}
+		}
+		if c.ProjectName != "" {
+			@ui.Fact("Project") {
+				<bdi>{ ui.Visible(c.ProjectName) }</bdi>
+			}
+		}
+		@ui.Fact("Asked at") {
+			@ui.Exact(c.CreatedAt, "")
+		}
+		if c.Status == approvals.Pending || c.Status == approvals.Approved {
+			@ui.Fact("Valid until") {
+				@ui.Exact(c.ExpiresAt, "")
+			}
+		}
+		if !c.DecidedAt.IsZero() {
+			@ui.Fact("Decided at") {
+				@ui.Exact(c.DecidedAt, "")
+				if c.ByMe {
+					by you
+				}
+			}
+		}
+		if c.Comment != "" {
+			@ui.Fact("Comment") {
+				for _, line := range paragraphs(c.Comment) {
+					<p><bdi>{ line }</bdi></p>
+				}
+			}
+		}
+	}
+	if len(c.Args) > 0 {
+		@ui.Section("Arguments", "Exactly these are used when the call runs. Characters that cannot be seen are written as \\u and their number.") {
+			@ui.JSON("Arguments", c.Args)
+		}
+	}
+	if c.CanDecide {
+		@ui.PlainForm(ui.ConfirmPath(c.ID), false) {
+			@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "It is kept with the decision.", Value: comment, Rows: 2, Max: 2000})
+			<div class="buttons">
+				<button type="submit" name="decision" value="approve">
+					if c.Mode == core.ConfirmUser {
+						Allow this call once
+					} else {
+						Approve this call once
+					}
+				</button>
+				<button type="submit" name="decision" value="deny" class="quiet">Deny</button>
+			</div>
+		}
+	}
+}

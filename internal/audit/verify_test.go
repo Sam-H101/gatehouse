@@ -73,7 +73,7 @@ func TestTamperingWithEvents(t *testing.T) {
 				t.Errorf("want a finding with %q, got %v", c.want, r.Findings)
 			}
 			// The page of the log must still open.
-			if _, err := (&Reader{f.Pool}).List(t.Context(), Filter{}, "", 500); err != nil {
+			if _, err := (&Reader{DB: f.Pool}).List(t.Context(), Filter{}, "", 500); err != nil {
 				t.Error(err)
 			}
 		})

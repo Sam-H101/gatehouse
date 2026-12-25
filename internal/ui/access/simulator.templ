@@ -1,0 +1,163 @@
+package access
+
+import (
+	"net/url"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ simulatorBody(in simulation, t *admin.Tool, a *answer) {
+	if a == nil {
+		@simulatorForm(in, t)
+	} else {
+		@ui.Beside(askAgain(in, t)) {
+			@answerWords(a, true)
+		}
+	}
+}
+
+templ askAgain(in simulation, t *admin.Tool) {
+	<h2>Ask again</h2>
+	@simulatorForm(in, t)
+}
+
+templ simulatorForm(in simulation, t *admin.Tool) {
+	@ui.Form(ui.SimulatorPath, "Ask", "") {
+		@ui.PickField(ui.Field{Name: "person", Label: "Person", Hint: "Leave it empty for an agent on its own."}, in.Person, ui.PickPath("people"))
+		@ui.PickField(ui.Field{Name: "agent", Label: "Agent", Hint: "Leave it empty to ask about the person alone."}, in.Agent, ui.PickPath("agents"))
+		@ui.PickField(ui.Field{Name: "tool", Label: "Tool", Required: true}, in.Tool, ui.PickPath("tools"))
+		@ui.PairsField(
+			ui.Field{Name: "arg", Label: "Arguments", Hint: "Some roles allow a tool only with certain arguments."}, ui.Field{Name: "arg", Label: "Argument", List: argumentsID, Code: true},
+			ui.Field{Name: "value", Label: "Value", Code: true}, in.pairs(),
+		)
+		if t != nil {
+			@ui.Suggestions(argumentsID, catalog{*t}.arguments(aboutTool(t.Name)))
+		}
+		@ui.Fold("From where, when and with which token", in.more()) {
+			@ui.ChecksField(ui.Field{Name: "scopes", Label: "The token may", Hint: "In a browser it is always everything."}, ui.ScopeOptions(core.TokenScopes, in.Scopes))
+			@ui.InputField(ui.Field{Name: "from", Label: "From the address", Hint: "Such as 192.0.2.7", Value: in.From, Max: 64, Code: true})
+			@ui.TimeField(ui.Field{Name: "at", Label: "At the time", Hint: "Empty: now"}, in.At)
+			@ui.PickField(ui.Field{Name: "project", Label: "In the project", Hint: "Only needed for a tool that works in several projects, when its arguments do not say which."}, in.Project, ui.PickPath("projects"))
+		}
+	}
+}
+
+templ answerWords(a *answer, focus bool) {
+	{{ tone, title := a.verdict() }}
+	<div
+		if focus {
+			tabindex="-1"
+			data-focus
+		}
+	>
+		@ui.Notice(tone, title) {
+			<p>
+				@a.about()
+				{ " " + a.Text }
+			</p>
+			if len(a.MissingScopes) > 0 {
+				<p>The token would have to allow: { scopeNames(a.MissingScopes) }.</p>
+			}
+		}
+	</div>
+	for _, x := range a.Sides {
+		@ui.Section(x.Title, "") {
+			if len(x.Steps) == 0 {
+				<p class="none">{ x.None }</p>
+			} else {
+				@ui.Blocks(x.Title) {
+					for i := range x.Steps {
+						@stepWords(&x.Steps[i])
+					}
+				}
+			}
+		}
+	}
+}
+
+templ stepWords(x *admin.Step) {
+	@ui.Block("", stepTone(x), nil) {
+		@grantWords(&x.Grant, nil, false)
+		<p class="note">Role <a href={ ui.With(ui.RolesPath, url.Values{"q": {x.Role}}) }>{ x.Role }</a>, { through(x) }</p>
+		if x.Matched {
+			<p class="note">This grant counts for the call.</p>
+		} else {
+			<p class="note">It does not count for this call: { x.Why }.</p>
+		}
+	}
+}
+
+func stepTone(x *admin.Step) ui.Tone {
+	switch {
+	case !x.Matched:
+		return ui.Plain
+	case x.Grant.Effect == forbids:
+		return ui.Bad
+	}
+	return ui.Good
+}
+
+templ whyBody(x explained) {
+	if x.Nothing != "" {
+		@ui.Notice(ui.Plain, "There is nothing to explain") {
+			<p>{ x.Nothing }</p>
+		}
+	}
+	if x.Answer != nil {
+		if x.Changed {
+			@ui.Notice(ui.Warn, "The roles have changed since") {
+				<p>This is what they say now about the same call. It can differ from what was decided then.</p>
+			}
+		}
+		@answerWords(x.Answer, false)
+	}
+	@ui.Section("What the audit log says", "") {
+		@ui.Facts() {
+			@ui.Fact("Decision") {
+				if x.Event.Decision == audit.Deny {
+					@ui.Badge(ui.Bad, "Refused")
+				} else {
+					@ui.Badge(ui.Good, "Allowed")
+				}
+			}
+			@ui.Fact("When") {
+				@ui.Exact(x.Event.OccurredAt, "")
+			}
+			if x.Event.UserName != "" {
+				@ui.Fact("Person") {
+					<a href={ ui.PersonPath(x.Event.User) }><bdi>{ ui.Visible(x.Event.UserName) }</bdi></a>
+				}
+			}
+			if x.Event.AgentName != "" {
+				@ui.Fact("Agent") {
+					<bdi>{ ui.Visible(x.Event.AgentName) }</bdi>
+				}
+			}
+			@ui.Fact("What") {
+				<code>{ ui.Visible(x.Event.Action) }</code>
+				if x.Event.Resource != "" {
+					<span class="note"><code>{ ui.Visible(x.Event.Resource) }</code></span>
+				}
+			}
+			if x.Event.SourceIP.IsValid() {
+				@ui.Fact("From") {
+					<code>{ x.Event.SourceIP.String() }</code>
+				}
+			}
+			if x.Event.Reason != "" {
+				@ui.Fact("Reason") {
+					<code>{ ui.Visible(x.Event.Reason) }</code>
+				}
+			}
+		}
+		<div class="buttons">
+			@ui.ActionLink("Open the event", ui.EventPath(x.Event.ID), "audit", false)
+			if x.again() != "" {
+				@ui.ActionLink("Try it in the simulator", x.again(), "simulator", false)
+			}
+		</div>
+	}
+}

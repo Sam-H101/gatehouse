@@ -60,6 +60,39 @@ func (q *Queries) AddSeal(ctx context.Context, arg AddSealParams) (int64, error)
 	return seal_no, err
 }
 
+const alarmCheckpoints = `-- name: AlarmCheckpoints :many
+SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoints
+WHERE position('"alarms":[' IN body) > 0 ORDER BY id DESC LIMIT $1::int
+`
+
+// The condition is that of the partial index.
+func (q *Queries) AlarmCheckpoints(ctx context.Context, most int32) ([]AuditCheckpoint, error) {
+	rows, err := q.db.Query(ctx, alarmCheckpoints, most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditCheckpoint{}
+	for rows.Next() {
+		var i AuditCheckpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.CheckpointNo,
+			&i.Body,
+			&i.KeyID,
+			&i.Signature,
+			&i.DbTime,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chains = `-- name: Chains :many
 SELECT writer_id, replica, boot_id, lane, genesis FROM audit.writers ORDER BY writer_id
 `
@@ -293,29 +326,19 @@ func (q *Queries) Export(ctx context.Context, day pgtype.Date) (ExportRow, error
 	return i, err
 }
 
-const holdsStream = `-- name: HoldsStream :one
-SELECT leased_until > clock_timestamp() AS held FROM audit.streams WHERE name = $1 AND holder = $2 FOR UPDATE
+const hasEvents = `-- name: HasEvents :one
+SELECT EXISTS (SELECT 1 FROM audit.events)
 `
 
-type HoldsStreamParams struct {
-	Name   string
-	Holder uuid.UUID
-}
-
-// Locks the lease until the end of the transaction, so that cursors move only while it is held.
-func (q *Queries) HoldsStream(ctx context.Context, arg HoldsStreamParams) (bool, error) {
-	row := q.db.QueryRow(ctx, holdsStream, arg.Name, arg.Holder)
-	var held bool
-	err := row.Scan(&held)
-	return held, err
+func (q *Queries) HasEvents(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasEvents)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const leaseStream = `-- name: LeaseStream :one
-INSERT INTO audit.streams AS s (name, holder, leased_until)
-VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::float8))
-ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, leased_until = excluded.leased_until
-WHERE s.holder = excluded.holder OR s.leased_until < clock_timestamp()
-RETURNING since
+SELECT began::timestamptz AS since FROM audit.lease_stream($1::text, $2::uuid, $3::float8) began WHERE began IS NOT NULL
 `
 
 type LeaseStreamParams struct {
@@ -343,27 +366,29 @@ func (q *Queries) MinRetention(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
-const moveCursor = `-- name: MoveCursor :exec
-INSERT INTO audit.cursors AS c (stream, writer_id, seq, finished) VALUES ($1, $2, $3, $4)
-ON CONFLICT (stream, writer_id) DO UPDATE SET seq = excluded.seq, finished = excluded.finished, moved_at = clock_timestamp()
-WHERE excluded.seq >= c.seq
+const moveCursors = `-- name: MoveCursors :one
+SELECT audit.move_cursors($1::text, $2::uuid, $3::bigint[], $4::bigint[], $5::boolean[])::boolean AS moved
 `
 
-type MoveCursorParams struct {
-	Stream   string
-	WriterID int64
-	Seq      int64
-	Finished bool
+type MoveCursorsParams struct {
+	Name   string
+	Holder uuid.UUID
+	Chains []int64
+	Seqs   []int64
+	Ended  []bool
 }
 
-func (q *Queries) MoveCursor(ctx context.Context, arg MoveCursorParams) error {
-	_, err := q.db.Exec(ctx, moveCursor,
-		arg.Stream,
-		arg.WriterID,
-		arg.Seq,
-		arg.Finished,
+func (q *Queries) MoveCursors(ctx context.Context, arg MoveCursorsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, moveCursors,
+		arg.Name,
+		arg.Holder,
+		arg.Chains,
+		arg.Seqs,
+		arg.Ended,
 	)
-	return err
+	var moved bool
+	err := row.Scan(&moved)
+	return moved, err
 }
 
 const newCheckpoints = `-- name: NewCheckpoints :many
@@ -498,7 +523,7 @@ func (q *Queries) OpenChain(ctx context.Context, arg OpenChainParams) (int64, er
 }
 
 const releaseStream = `-- name: ReleaseStream :exec
-UPDATE audit.streams SET leased_until = '-infinity' WHERE name = $1 AND holder = $2
+SELECT audit.release_stream($1::text, $2::uuid)
 `
 
 type ReleaseStreamParams struct {
@@ -611,6 +636,17 @@ func (q *Queries) StoredHash(ctx context.Context, arg StoredHashParams) ([]byte,
 	var hash []byte
 	err := row.Scan(&hash)
 	return hash, err
+}
+
+const streamSince = `-- name: StreamSince :one
+SELECT since FROM audit.streams WHERE name = $1
+`
+
+func (q *Queries) StreamSince(ctx context.Context, name string) (time.Time, error) {
+	row := q.db.QueryRow(ctx, streamSince, name)
+	var since time.Time
+	err := row.Scan(&since)
+	return since, err
 }
 
 const tryLock = `-- name: TryLock :one

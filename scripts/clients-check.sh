@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Lets the official MCP clients for Go, TypeScript and Python go through the whole OAuth flow against a stack of its own, without anybody
+# handling a token: connect, list the tools, call whoami, go on after the access token has ended, and ask for one more scope.
+# test/clients/README.md says what each client sends.
+#   bash scripts/clients-check.sh
+# Afterwards it removes its containers, networks, volumes and images; CLIENTS_KEEP=1 only stops them, to look at what failed.
+# dist/clients-check holds the secrets of the stack and what every client printed.
+# STEP_UP_TOOL names a tool that needs no arguments and a scope besides "mcp". Without it, nobody asks for one more scope.
+# STACK_OVERRIDE names one more Compose file, for example with subnets for a host whose address pools are used up.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CLIENTS_CHECK=$PWD/dist/clients-check
+export GATEHOUSE_VERSION=clients-check GATEHOUSE_SECRETS=$CLIENTS_CHECK/secrets GATEHOUSE_PORT=18643
+export STEP_UP_TOOL=${STEP_UP_TOOL:-} COMPOSE_PROFILES=
+project=${STACK_PROJECT:-gatehouse-clients-check}
+# Everything in this project is deleted at the end, so it must never be the stack that somebody works with.
+case $project in *clients-check*) ;; *) echo "clients-check must be a part of STACK_PROJECT" >&2 && exit 2 ;; esac
+stack() {
+  docker compose --progress quiet -p "$project" -f deploy/compose/compose.yaml -f deploy/compose/check.yaml -f test/clients/compose.yaml \
+    ${STACK_OVERRIDE:+-f "$STACK_OVERRIDE"} "$@"
+}
+logs=$CLIENTS_CHECK/logs
+gateway=https://gatehouse.localhost:$GATEHOUSE_PORT
+site=https://clients.example.com
+status=0
+ok() { echo "ok      $*"; }
+failed() { # what, log
+  echo "FAILED  $1"
+  sed 's/^/        /' "$logs/$2.log"
+  status=1
+}
+
+rm -rf "$logs" "${CLIENTS_CHECK:?}/bin"
+mkdir -p "$GATEHOUSE_SECRETS" "$logs" "$CLIENTS_CHECK/bin"
+: >"$CLIENTS_CHECK/ca.crt"
+# shellcheck disable=SC2329 # the trap calls it
+finish() {
+  stack logs --no-color gateway documents >"$logs/stack.log" 2>&1 || true # nothing there yet when the build failed
+  if [ -n "${CLIENTS_KEEP:-}" ]; then
+    stack --profile '*' stop
+    return
+  fi
+  stack --profile '*' down --volumes --remove-orphans
+  local image
+  for image in gatehouse gatehouse-clients-documents gatehouse-clients-typescript gatehouse-clients-python; do
+    docker image rm "$image:$GATEHOUSE_VERSION" >/dev/null 2>&1 || true # one that was not built yet
+  done
+}
+trap finish EXIT
+
+GO_DOCKER_ARGS="-v $CLIENTS_CHECK/bin:/out -e CGO_ENABLED=0" bash scripts/go.sh go build -o /out/ ./test/clients/golang ./test/clients/browser ./test/clients/approve
+stack build --quiet certs documents typescript python
+if ! stack up -d --wait --quiet-pull; then
+  stack ps -a --format 'table {{.Service}}\t{{.Status}}'
+  stack logs --tail 20
+  exit 1
+fi
+ok "the stack is running and healthy"
+stack cp gateway:/certs/server/ca.crt "$CLIENTS_CHECK/ca.crt"
+
+container() { # log, service and options of "docker compose run"
+  local log=$logs/$1.log
+  shift
+  stack run --rm -T --no-deps "$@" >"$log" 2>&1 </dev/null
+}
+administrator() { # log, what to do
+  container "$1" go /programs/approve -url "$gateway" "${@:2}"
+}
+
+if administrator approve -site "$site" ${STEP_UP_TOOL:+-tool "$STEP_UP_TOOL"} clients; then
+  ok "an administrator makes an agent and approves the clients"
+else
+  failed "an administrator makes an agent and approves the clients" approve
+  exit 1
+fi
+
+# The other way round has to fail, and for the right reason.
+turned_away() { # what is expected, log, what the client or its browser says, options
+  if ! container "$2" "${@:4}" go && grep -q "$3" "$logs/$2.log"; then ok "$1"; else failed "$1" "$2"; fi
+}
+turned_away "a client that nobody approved is refused" stranger 'browser: .* answers 403' -e "CLIENT_ID=$site/stranger.json"
+if administrator requested requested "$site/stranger.json"; then
+  ok "administrators see that it was tried"
+else
+  failed "administrators see that it was tried" requested
+fi
+turned_away "a person can say no" deny 'access_denied' -e BROWSER_DECISION=deny
+
+# Side by side, because each waits for more than a minute until its access token has ended.
+clients=(go typescript typescript-v1 python)
+started=()
+for client in "${clients[@]}"; do
+  REFRESH=yes container "$client" "$client" &
+  started+=($!)
+done
+for i in "${!clients[@]}"; do
+  client=${clients[i]}
+  if wait "${started[i]}"; then
+    sed -n "s/^ok /ok      $client: /p" "$logs/$client.log"
+    grep -q '^ok step-up' "$logs/$client.log" || echo "left out $client: step-up"
+  else
+    failed "$client" "$client"
+  fi
+done
+
+if administrator block block "$site/go.json"; then ok "an administrator blocks a client"; else failed "an administrator blocks a client" block; fi
+turned_away "a blocked client is refused" blocked 'browser: .* answers 403'
+exit "$status"

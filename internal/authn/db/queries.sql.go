@@ -129,10 +129,10 @@ func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) 
 }
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, sealed_id_token, created_at, seen_at, expires_at,
+INSERT INTO iam.sessions (id_hash, id, user_id, issuer, subject, provider_sid, sealed_id_token, signed_in_at, created_at, seen_at, expires_at,
                           source_ip, user_agent)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8,
-        $9, $10, $11)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz,
+        $9::timestamptz, $10, $11, $12)
 `
 
 type CreateSessionParams struct {
@@ -143,12 +143,14 @@ type CreateSessionParams struct {
 	Subject       string
 	ProviderSid   *string
 	SealedIDToken []byte
-	CreatedAt     time.Time
+	SignedInAt    time.Time
+	Now           time.Time
 	ExpiresAt     time.Time
 	SourceIp      *netip.Addr
 	UserAgent     *string
 }
 
+// signed_in_at is when the person proved who they are to the provider. That can be before now, because of single sign-on.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
 	_, err := q.db.Exec(ctx, createSession,
 		arg.IDHash,
@@ -158,7 +160,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.Subject,
 		arg.ProviderSid,
 		arg.SealedIDToken,
-		arg.CreatedAt,
+		arg.SignedInAt,
+		arg.Now,
 		arg.ExpiresAt,
 		arg.SourceIp,
 		arg.UserAgent,
@@ -303,7 +306,7 @@ func (q *Queries) FindPerson(ctx context.Context, arg FindPersonParams) (FindPer
 }
 
 const findSession = `-- name: FindSession :one
-SELECT s.id, s.user_id, u.display_name, s.issuer, s.seen_at, s.expires_at
+SELECT s.id, s.user_id, u.display_name, s.issuer, s.signed_in_at, s.seen_at, s.expires_at
 FROM iam.sessions s JOIN iam.users u ON u.id = s.user_id
 WHERE s.id_hash = $1 AND s.expires_at > $2 AND s.seen_at > $3 AND u.status = 'active'
 `
@@ -319,6 +322,7 @@ type FindSessionRow struct {
 	UserID      uuid.UUID
 	DisplayName string
 	Issuer      string
+	SignedInAt  time.Time
 	SeenAt      time.Time
 	ExpiresAt   time.Time
 }
@@ -331,6 +335,7 @@ func (q *Queries) FindSession(ctx context.Context, arg FindSessionParams) (FindS
 		&i.UserID,
 		&i.DisplayName,
 		&i.Issuer,
+		&i.SignedInAt,
 		&i.SeenAt,
 		&i.ExpiresAt,
 	)
@@ -497,8 +502,8 @@ func (q *Queries) SaveTokenUse(ctx context.Context, arg SaveTokenUseParams) erro
 }
 
 const startSignIn = `-- name: StartSignIn :exec
-INSERT INTO iam.sign_ins (id_hash, issuer, state, nonce, verifier, return_path, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO iam.sign_ins (id_hash, issuer, state, nonce, verifier, return_path, expires_at, again_for)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type StartSignInParams struct {
@@ -509,6 +514,7 @@ type StartSignInParams struct {
 	Verifier   string
 	ReturnPath string
 	ExpiresAt  time.Time
+	AgainFor   *uuid.UUID
 }
 
 func (q *Queries) StartSignIn(ctx context.Context, arg StartSignInParams) error {
@@ -520,6 +526,7 @@ func (q *Queries) StartSignIn(ctx context.Context, arg StartSignInParams) error 
 		arg.Verifier,
 		arg.ReturnPath,
 		arg.ExpiresAt,
+		arg.AgainFor,
 	)
 	return err
 }
@@ -549,15 +556,17 @@ func (q *Queries) TakeSession(ctx context.Context, idHash []byte) (TakeSessionRo
 
 const takeSignIn = `-- name: TakeSignIn :one
 DELETE FROM iam.sign_ins WHERE id_hash = $1
-RETURNING issuer, nonce, verifier, return_path, expires_at
+RETURNING issuer, state, nonce, verifier, return_path, expires_at, again_for
 `
 
 type TakeSignInRow struct {
 	Issuer     string
+	State      string
 	Nonce      string
 	Verifier   string
 	ReturnPath string
 	ExpiresAt  time.Time
+	AgainFor   *uuid.UUID
 }
 
 // Deleting the row is what makes a callback work only once, on all replicas.
@@ -566,10 +575,12 @@ func (q *Queries) TakeSignIn(ctx context.Context, idHash []byte) (TakeSignInRow,
 	var i TakeSignInRow
 	err := row.Scan(
 		&i.Issuer,
+		&i.State,
 		&i.Nonce,
 		&i.Verifier,
 		&i.ReturnPath,
 		&i.ExpiresAt,
+		&i.AgainFor,
 	)
 	return i, err
 }

@@ -1,0 +1,558 @@
+package ui
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// ActionLink is a link that looks like a button, for the head of a page. One of them at most is primary.
+//
+//	@ui.ActionLink("New agent", ui.NewPath("agent"), "plus", true)
+templ ActionLink(text, path, icon string, primary bool) {
+	<a
+		href={ path }
+		if primary {
+			class="button"
+		} else {
+			class="button quiet"
+		}
+	>
+		if icon != "" {
+			@Icon(icon)
+		}
+		{ text }
+	</a>
+}
+
+// PostButton is a form with nothing but a button, for a change that needs no question: enabling, dismissing, signing out elsewhere.
+//
+//	@ui.PostButton("Enable", ui.AgentPath(a.Slug)+"/enable")
+templ PostButton(text, action string, fields ...Hidden) {
+	<form method="post" action={ action } class="inline">
+		@formToken(sceneOf(ctx).token)
+		@hidden(fields)
+		<button type="submit" class="quiet">{ text }</button>
+	</form>
+}
+
+templ hidden(fields []Hidden) {
+	for _, h := range fields {
+		<input type="hidden" name={ h.Name } value={ h.Value }/>
+	}
+}
+
+// ConfirmButton opens a dialog that says what will happen and asks. The text of the button is Confirmation.Button.
+//
+//	@ui.ConfirmButton(ui.Confirmation{Action: path + "/delete", Title: "Delete the agent Helper?", Button: "Delete agent", Type: "helper"})
+templ ConfirmButton(c Confirmation) {
+	<button
+		type="button"
+		commandfor={ c.id() }
+		command="show-modal"
+		if c.About != "" {
+			aria-label={ c.Button + " " + c.About }
+		}
+		if c.Mild {
+			class="quiet"
+		} else {
+			class="quiet danger"
+		}
+	>
+		{ c.Button }
+	</button>
+	<dialog id={ c.id() } aria-labelledby={ c.id() + "-title" }>
+		<h2 id={ c.id() + "-title" }>{ c.Title }</h2>
+		@question(c, c.id()+"-typed") {
+			<button type="button" class="quiet" commandfor={ c.id() } command="close">Cancel</button>
+		}
+	</dialog>
+}
+
+// ConfirmPage is the body of a page that asks the same. It is what somebody sees after typing the wrong name.
+templ ConfirmPage(c Confirmation) {
+	<h2>{ c.Title }</h2>
+	@question(c, fieldID(TypedField)) {
+		<a class="button quiet" href={ c.Cancel }>Cancel</a>
+	}
+}
+
+templ question(c Confirmation, typed string) {
+	if len(c.Effects) > 0 {
+		<ul class="effects">
+			for _, e := range c.Effects {
+				<li>{ e }</li>
+			}
+		</ul>
+	}
+	<form method="post" action={ c.Action }>
+		@formToken(sceneOf(ctx).token)
+		@hidden(c.Fields)
+		if c.Type != "" {
+			<div class="field">
+				<label for={ typed }>
+					Type <code>{ c.Type }</code> to confirm
+				</label>
+				<input
+					id={ typed }
+					name={ TypedField }
+					type="text"
+					required
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					if sceneOf(ctx).faults.For(TypedField) != "" {
+						aria-invalid="true"
+					}
+				/>
+			</div>
+		}
+		<div class="buttons">
+			<button
+				type="submit"
+				if !c.Mild {
+					class="danger"
+				}
+			>
+				{ c.Button }
+			</button>
+			{ children... }
+		</div>
+	</form>
+}
+
+// Badge says in what state something is.
+//
+//	@ui.Badge(ui.Warn, "Expires soon")
+templ Badge(tone Tone, text string) {
+	<span class={ "badge", string(tone) }>
+		@Icon(string(tone))
+		{ text }
+	</span>
+}
+
+// ActiveBadge is the Badge of what can be switched on and off.
+templ ActiveBadge(active bool) {
+	if active {
+		@Badge(Good, "Active")
+	} else {
+		@Badge(Off, "Disabled")
+	}
+}
+
+// Notice says something about the page or a part of it. The children are the text, and links that help.
+//
+//	@ui.Notice(ui.Warn, "This agent can send data out") {
+//		<p>It reads repositories and calls an external API.</p>
+//	}
+templ Notice(tone Tone, title string) {
+	<div class={ "notice", string(tone) }>
+		@Icon(string(tone))
+		<div>
+			<p class="title">{ title }</p>
+			{ children... }
+		</div>
+	</div>
+}
+
+// Empty stands where a list would be, and says why there is nothing and what to do next. The children are the ways on: ActionLink.
+//
+//	@ui.Empty("No agents yet", "An agent is an assistant with rights of its own.") {
+//		@ui.ActionLink("Create the first agent", ui.NewPath("agent"), "plus", true)
+//	}
+templ Empty(title, text string) {
+	<div class="empty">
+		<p class="title">{ title }</p>
+		<p>{ text }</p>
+		<div class="buttons">
+			{ children... }
+		</div>
+	</div>
+}
+
+// Section is a part of a page with a heading. The children are its content.
+templ Section(title, lead string) {
+	<section class="part">
+		<h2>{ title }</h2>
+		if lead != "" {
+			<p class="note">{ lead }</p>
+		}
+		{ children... }
+	</section>
+}
+
+// Tabs switches between views of the same thing.
+//
+//	@ui.Tabs("Agent", []ui.Tab{{Text: "Roles", Path: p, Current: true}, {Text: "Tokens", Path: p + "/tokens", Count: 3}})
+templ Tabs(label string, tabs []Tab) {
+	<nav class="tabs" aria-label={ label }>
+		<ul>
+			for _, t := range tabs {
+				<li>
+					<a
+						href={ t.Path }
+						if t.Current {
+							aria-current="page"
+						}
+					>
+						{ t.Text }
+						if t.Count != 0 {
+							<span class="count">{ t.count() }</span>
+						}
+					</a>
+				</li>
+			}
+		</ul>
+	</nav>
+}
+
+// Facts is a list of names and values. Its children are Fact.
+//
+//	@ui.Facts() {
+//		@ui.Fact("Slug") {
+//			<code>helper</code>
+//		}
+//	}
+templ Facts() {
+	<dl class="facts">
+		{ children... }
+	</dl>
+}
+
+// Fact is one line of Facts. The children are the value.
+templ Fact(name string) {
+	<div>
+		<dt>{ name }</dt>
+		<dd>
+			{ children... }
+		</dd>
+	</div>
+}
+
+// Blocks is a list of things that need more than a line of a Table each: the grants of a role, the changes of an edit. Its children are Block.
+//
+//	@ui.Blocks("What the role allows") {
+//		@ui.Block("f-grant-1", ui.Plain, buttons) {
+//			<p>Use every tool</p>
+//		}
+//	}
+templ Blocks(label string) {
+	<ol class="blocks" aria-label={ label }>
+		{ children... }
+	</ol>
+}
+
+// Block is one of Blocks. id can be empty, and actions, which stand at the right, can be nil. The tone colours the background: Good for what is
+// new, Bad for what goes away, Plain for everything else.
+templ Block(id string, tone Tone, actions templ.Component) {
+	<li
+		if id != "" {
+			id={ id }
+			tabindex="-1"
+		}
+		class={ "block", string(tone) }
+	>
+		<div>
+			{ children... }
+		</div>
+		if actions != nil {
+			<div class="buttons">
+				@actions
+			</div>
+		}
+	</li>
+}
+
+// OpenBlock is the one of the Blocks that somebody is editing. It has the focus when the page arrives, so that its fields are next.
+templ OpenBlock(id string) {
+	<li id={ id } class="block open" tabindex="-1" data-focus>
+		{ children... }
+	</li>
+}
+
+// Beside puts something next to the main thing where there is room, and below it on small screens. The children are the main thing.
+templ Beside(second templ.Component) {
+	<div class="beside">
+		<div>
+			{ children... }
+		</div>
+		<div>
+			@second
+		</div>
+	</div>
+}
+
+// List is the part of a page that searching, filtering and paging replace. Its children are a Table with a Pager, or Empty.
+//
+//	@ui.Filter(ui.FilterBar{List: "agents", Path: ui.AgentsPath, Search: q.Search, Label: "Search agents"})
+//	@ui.List("agents", "Agents") {
+//		@ui.Table("Agents", ui.Columns("Name", "State", "#Calls")) {
+//			for _, a := range page.Items {
+//				<tr>
+//					@ui.MainCell() {
+//						<a href={ ui.AgentPath(a.Slug) }>{ a.Name }</a>
+//					}
+//					@ui.Cell("State") {
+//						@ui.ActiveBadge(a.Active)
+//					}
+//					@ui.NumberCell("Calls") {
+//						{ ui.Number(a.Calls) }
+//					}
+//				</tr>
+//			}
+//		}
+//		@ui.Pager(ui.Pages(r, page.Next))
+//	}
+templ List(id, label string) {
+	<section
+		id={ id }
+		class="list"
+		aria-label={ label }
+		tabindex="-1"
+		hx-target="this"
+		hx-select={ "#" + id }
+		hx-swap="outerHTML"
+		hx-push-url="true"
+	>
+		{ children... }
+	</section>
+}
+
+// Table shows rows. The children are the rows, made of MainCell, Cell and NumberCell. On a narrow screen each row becomes a block, and the
+// label of each cell stands beside its value.
+templ Table(caption string, columns []Column) {
+	<table class="table">
+		<caption class="sr">{ caption }</caption>
+		@tableHead(columns)
+		<tbody>
+			{ children... }
+		</tbody>
+	</table>
+}
+
+// WideTable is a Table that scrolls sideways within the page and keeps its first column, for a matrix.
+templ WideTable(caption string, columns []Column) {
+	<div class="wide" role="region" aria-label={ caption } tabindex="0">
+		<table>
+			<caption class="sr">{ caption }</caption>
+			@tableHead(columns)
+			<tbody>
+				{ children... }
+			</tbody>
+		</table>
+	</div>
+}
+
+templ tableHead(columns []Column) {
+	<thead>
+		<tr>
+			for _, c := range columns {
+				<th
+					scope="col"
+					if c.Number {
+						class="number"
+					}
+				>
+					if c.Silent {
+						<span class="sr">{ c.Text }</span>
+					} else if c.Upright {
+						<span class="upright" title={ c.Text }>{ c.Text }</span>
+					} else {
+						{ c.Text }
+					}
+				</th>
+			}
+		</tr>
+	</thead>
+}
+
+// MainCell names the row. It is the first one, and most of the time it holds the link to the thing.
+templ MainCell() {
+	<th scope="row">
+		{ children... }
+	</th>
+}
+
+// Cell is a value. The label is the heading of its column.
+templ Cell(label string) {
+	<td data-label={ label }>
+		{ children... }
+	</td>
+}
+
+// NumberCell is a figure, aligned at the right.
+templ NumberCell(label string) {
+	<td class="number" data-label={ label }>
+		{ children... }
+	</td>
+}
+
+// ActionCell holds the buttons of a row.
+templ ActionCell() {
+	<td class="row-actions">
+		{ children... }
+	</td>
+}
+
+// Sign is a Badge without a visible text, for the cells of a matrix. Explain the shapes beside the table.
+templ Sign(tone Tone, text string) {
+	<span class={ "sign", string(tone) } title={ text }>
+		@Icon(string(tone))
+		<span class="sr">{ text }</span>
+	</span>
+}
+
+// Pager leads to the next page of a List, see Pages.
+templ Pager(p Paging) {
+	if p != (Paging{}) {
+		<nav class="pager" aria-label="Pages">
+			if p.First != "" {
+				<a class="button quiet" href={ p.First } hx-get={ p.First }>First page</a>
+			}
+			if p.Next != "" {
+				<a class="button quiet" href={ p.Next } hx-get={ p.Next } rel="next">
+					Next page
+					@Icon("next")
+				</a>
+			}
+		</nav>
+	}
+}
+
+// Filter is the form above a List. The children are more filters: SelectField, TimeField. It works as an ordinary form, and with our script
+// the list follows while somebody types. Without a Label it has no search, only the filters.
+templ Filter(f FilterBar) {
+	<form
+		class="filter"
+		role="search"
+		method="get"
+		action={ f.Path }
+		hx-get={ f.Path }
+		hx-target={ "#" + f.List }
+		hx-select={ "#" + f.List }
+		hx-select-oob={ "#" + f.List + "-clear" }
+		hx-swap="outerHTML"
+		hx-replace-url="true"
+		hx-trigger="submit, picked, input delay:300ms"
+		hx-sync="this:replace"
+		hx-disinherit="*"
+	>
+		if f.Label != "" {
+			<div class="field search">
+				<label for={ f.List + "-q" }>{ f.Label }</label>
+				<div class="with-icon">
+					@Icon("search")
+					<input
+						id={ f.List + "-q" }
+						type="search"
+						name="q"
+						value={ f.Search }
+						maxlength="200"
+						autocomplete="off"
+						spellcheck="false"
+						if f.Hint != "" {
+							aria-describedby={ f.List + "-q-hint" }
+						}
+					/>
+				</div>
+				if f.Hint != "" {
+					<p class="hint" id={ f.List + "-q-hint" }>{ f.Hint }</p>
+				}
+			</div>
+		}
+		{ children... }
+		<div class="buttons">
+			<button type="submit" class="quiet needs-no-script">Apply</button>
+			<span id={ f.List + "-clear" }>
+				if f.Active || f.Search != "" {
+					<a class="button quiet" href={ f.Path }>Clear</a>
+				}
+			</span>
+		</div>
+	</form>
+}
+
+// At shows a time to the minute. The browser turns it into the reader's own time zone, and without our script it is UTC and says so. none is
+// what stands there for the zero time: "Never".
+templ At(t time.Time, none string) {
+	if t.IsZero() {
+		<span class="none">{ none }</span>
+	} else {
+		<time datetime={ t.UTC().Format(time.RFC3339) } data-time="minute">{ t.UTC().Format(minuteForm) + " UTC" }</time>
+	}
+}
+
+// Exact shows a time to the second.
+templ Exact(t time.Time, none string) {
+	if t.IsZero() {
+		<span class="none">{ none }</span>
+	} else {
+		<time datetime={ t.UTC().Format(time.RFC3339) } data-time="second">{ t.UTC().Format(secondForm) + " UTC" }</time>
+	}
+}
+
+// Ago shows how long ago something was, or how far away it is. The exact time is in the tooltip.
+templ Ago(t time.Time, none string) {
+	if t.IsZero() {
+		<span class="none">{ none }</span>
+	} else {
+		<time datetime={ t.UTC().Format(time.RFC3339) } data-time="ago" title={ t.UTC().Format(minuteForm) + " UTC" }>{ agoNow(ctx, t) }</time>
+	}
+}
+
+// Copyable is a short value that people copy: an address, an id. label says to a screen reader what is copied, which is the text as it is.
+templ Copyable(text, label string) {
+	<span class="copyable">
+		<code>{ Visible(text) }</code>
+		<button type="button" class="icon-button needs-script" data-copy={ text } aria-label={ "Copy " + label } title="Copy">
+			@Icon("copy")
+		</button>
+	</span>
+}
+
+// Code shows a longer text as it is, with a button that copies it.
+//
+//	@ui.Code("Configuration of the client", text)
+templ Code(label, text string) {
+	<figure class="code">
+		<figcaption>
+			<span>{ label }</span>
+			<button type="button" class="quiet small needs-script" data-copy={ text } aria-label={ "Copy: " + label }>
+				@Icon("copy")
+				Copy
+			</button>
+		</figcaption>
+		<pre tabindex="0" role="region" aria-label={ label } dir="ltr">{ text }</pre>
+	</figure>
+}
+
+// JSON is Code for a value from the database or a caller, with indents. Characters that cannot be seen show themselves.
+templ JSON(label string, raw json.RawMessage) {
+	@Code(label, Pretty(raw))
+}
+
+// Secret shows a text that nobody can see again: a new token, the secret of a client. Show it as the direct answer to the form, without a
+// redirect, because it must not be stored anywhere on the way. next is the page that a reload leads to, so that it does not send the form
+// again and make another secret.
+//
+//	@ui.Secret("API token", created.Text, ui.TokensPath)
+templ Secret(label, text, next string) {
+	<div class="secret" data-after={ next }>
+		<p class="title">
+			@Icon("warn")
+			Copy this now. It is shown only once and cannot be read again.
+		</p>
+		<div class="field">
+			<label for="secret">{ label }</label>
+			<div class="joined">
+				<input id="secret" type="text" readonly value={ text } autocomplete="off" spellcheck="false" data-secret/>
+				<button type="button" class="needs-script" data-copy-from="secret">
+					@Icon("copy")
+					Copy
+				</button>
+			</div>
+		</div>
+		<div class="buttons">
+			<a class="button quiet" href={ next }>I have stored it</a>
+		</div>
+	</div>
+}

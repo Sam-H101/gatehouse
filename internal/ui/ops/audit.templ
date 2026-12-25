@@ -1,0 +1,428 @@
+package ops
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+	"strings"
+	"uuid"
+)
+
+templ eventsPage(v *eventList) {
+	{{ f := v.Filter }}
+	@ui.Filter(ui.FilterBar{List: "events", Path: ui.AuditPath, Active: f.active()}) {
+		@ui.SelectField(ui.Field{Name: "action", Label: "What happened", Value: f.Action}, options("Everything", v.Actions, f.Action, deed))
+		@ui.SelectField(ui.Field{Name: "outcome", Label: "Outcome", Value: f.Outcome}, outcomeOptions())
+		@ui.SelectField(ui.Field{Name: "tool", Label: "Tool", Value: f.Tool}, options("All", v.Tools, f.Tool, ui.Visible))
+		if ui.May(ctx, core.AdminRead, core.AdminAccess) {
+			@ui.PickField(ui.Field{Name: "person", Label: "Person"}, f.Person, ui.PickPath("people"))
+			@ui.PickField(ui.Field{Name: "agent", Label: "Agent"}, f.Agent, ui.PickPath("agents"))
+			@ui.PickField(ui.Field{Name: "project", Label: "Project"}, f.Project, ui.PickPath("projects"))
+		} else {
+			@pickedFields(f)
+		}
+		@ui.TimeField(ui.Field{Name: "from", Label: "From"}, f.From)
+		@ui.TimeField(ui.Field{Name: "to", Label: "Until"}, f.To)
+		if f.Request != (uuid.UUID{}) {
+			@ui.HiddenField("request", f.Request.String())
+		}
+	}
+	@ui.List("events", "Events") {
+		<div class="buttons">
+			@ui.ActionLink("Follow live", ui.With(auditLivePath, f.query()), "wait", false)
+			@ui.ActionLink("Export", ui.With(auditExportPath, f.query()), "download", false)
+		</div>
+		@narrowed(f, ui.May(ctx, core.AdminRead, core.AdminAccess))
+		if len(v.Page.Items) > 0 {
+			@eventTable(v.Page.Items)
+		} else if v.Wrong != "" {
+			<div data-wrong>
+				@ui.Empty("Nothing was looked up", v.Wrong)
+			</div>
+		} else if v.Later {
+			@ui.Empty("No more events", "This is the end of what fits.")
+		} else if f.active() {
+			@ui.Empty("No event fits", "Choose a longer time, or clear the filters.")
+		} else {
+			@ui.Empty("No events yet", "Whatever people and assistants do is written down here.")
+		}
+		@ui.Pager(v.Paging)
+	}
+}
+
+// pickedFields keep what a link has chosen, for somebody who cannot search for people.
+templ pickedFields(f *eventFilter) {
+	if f.Person.ID != "" {
+		@ui.HiddenField("person", f.Person.ID)
+	}
+	if f.Agent.ID != "" {
+		@ui.HiddenField("agent", f.Agent.ID)
+	}
+	if f.Project.ID != "" {
+		@ui.HiddenField("project", f.Project.ID)
+	}
+}
+
+// narrowed says what the list is limited to when no field above says it.
+templ narrowed(f *eventFilter, fields bool) {
+	if f.Request != (uuid.UUID{}) {
+		<p>Only what belongs to the request <code>{ f.Request.String() }</code>. <a href={ ui.AuditPath }>Show everything</a></p>
+	}
+	if !fields {
+		if f.Person.ID != "" {
+			<p>Only the person <bdi>{ ui.Visible(f.Person.Text) }</bdi>. <a href={ ui.AuditPath }>Show everything</a></p>
+		}
+		if f.Agent.ID != "" {
+			<p>Only the agent <bdi>{ ui.Visible(f.Agent.Text) }</bdi>. <a href={ ui.AuditPath }>Show everything</a></p>
+		}
+		if f.Project.ID != "" {
+			<p>Only one project. <a href={ ui.AuditPath }>Show everything</a></p>
+		}
+	}
+}
+
+templ eventTable(events []admin.AuditEvent) {
+	@ui.Table("Events", ui.Columns("Time", "What happened", "Who", "Outcome", "#Took")) {
+		for i := range events {
+			@eventRow(&events[i])
+		}
+	}
+}
+
+templ eventRow(e *admin.AuditEvent) {
+	{{ tone, text := outcome(&e.Entry) }}
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.EventPath(e.ID) }>
+				@ui.Exact(e.OccurredAt, "")
+			</a>
+		}
+		@ui.Cell("What happened") {
+			if e.Action == "tool:call" && e.Tool != "" {
+				@ui.Identifier(e.Tool)
+			} else {
+				{ deed(e.Action) }
+				if e.Tool != "" {
+					<span class="note">
+						@ui.Identifier(e.Tool)
+					</span>
+				} else if e.Resource != "" {
+					<span class="note">{ ui.Visible(clipped(e.Resource, 80)) }</span>
+				}
+			}
+		}
+		@ui.Cell("Who") {
+			@who(e)
+		}
+		@ui.Cell("Outcome") {
+			@ui.Badge(tone, text)
+			if e.Reason != "" && e.Reason != "allowed" {
+				<span class="note">{ because(e.Reason) }</span>
+			}
+		}
+		@ui.NumberCell("Took") {
+			if e.Duration > 0 {
+				{ lasted(e.Duration) }
+			}
+		}
+	</tr>
+}
+
+// who names the person and the agent of an event. Each can be missing, and both can be gone.
+templ who(e *admin.AuditEvent) {
+	if e.User != (uuid.UUID{}) {
+		<bdi>{ named(e.UserName, "A person who is gone") }</bdi>
+		if e.Agent != (uuid.UUID{}) {
+			<span class="note">through <bdi>{ named(e.AgentName, "an agent that is gone") }</bdi></span>
+		}
+	} else if e.Agent != (uuid.UUID{}) {
+		<bdi>{ named(e.AgentName, "An agent that is gone") }</bdi>
+		<span class="note">on its own</span>
+	} else {
+		<span class="none">Nobody signed in</span>
+	}
+}
+
+func named(name, gone string) string {
+	if name == "" {
+		return gone
+	}
+	return ui.Visible(name)
+}
+
+templ eventPage(x *record) {
+	{{ tone, text := outcome(&x.Entry) }}
+	@ui.Notice(tone, text) {
+		if x.Reason != "" && x.Reason != "allowed" {
+			<p>{ because(x.Reason) }</p>
+		} else if x.Status == audit.Started {
+			<p>The log has this before something changes. How it ended is an event of its own, with the same request.</p>
+		}
+		if policyReason(&x.Entry) && ui.May(ctx, core.AdminRead) {
+			<p><a href={ ui.WhyPath(x.ID) }>See which roles were looked at</a></p>
+		}
+	}
+	@ui.Section("What happened", "") {
+		@ui.Facts() {
+			@ui.Fact("Time") {
+				@ui.Exact(x.OccurredAt, "")
+			}
+			@ui.Fact("Action") {
+				{ deed(x.Action) }
+				<span class="note">
+					(
+					@ui.Identifier(x.Action)
+					)
+				</span>
+			}
+			if x.Tool != "" {
+				@ui.Fact("Tool") {
+					<a href={ ui.ToolPath(x.Tool) }>
+						@ui.Identifier(x.Tool)
+					</a>
+				}
+			}
+			if x.Resource != "" {
+				@ui.Fact("About") {
+					@ui.Identifier(x.Resource)
+				}
+			}
+			if x.Project != (uuid.UUID{}) {
+				@ui.Fact("Project") {
+					<a href={ ui.With(ui.AuditPath, map[string][]string{"project": {x.Project.String()}}) }>Other events of the same project</a>
+				}
+			}
+			if x.Duration > 0 {
+				@ui.Fact("Took") {
+					{ lasted(x.Duration) }
+				}
+			}
+			if x.BytesIn > 0 || x.BytesOut > 0 {
+				@ui.Fact("Size") {
+					{ bytesOf(int64(x.BytesIn)) } in, { bytesOf(int64(x.BytesOut)) } out
+				}
+			}
+			@ui.Fact("Request") {
+				@ui.Copyable(x.RequestID.String(), "the id of the request")
+				<p><a href={ ui.With(ui.AuditPath, map[string][]string{"request": {x.RequestID.String()}}) }>Everything that belongs to it</a></p>
+			}
+		}
+	}
+	@ui.Section("Who", "") {
+		@ui.Facts() {
+			@ui.Fact("Person") {
+				if x.User == (uuid.UUID{}) {
+					<span class="none">Nobody</span>
+				} else {
+					<bdi>{ named(x.UserName, "A person who is gone") }</bdi>
+					<span class="note">
+						@related("person", x.User, "Everything that they did")
+						if x.UserName != "" && ui.May(ctx, core.AdminRead, core.AdminAccess) {
+							{ " · " }
+							<a href={ ui.PersonPath(x.User) }>About this person</a>
+						}
+					</span>
+				}
+			}
+			@ui.Fact("Agent") {
+				if x.Agent == (uuid.UUID{}) {
+					<span class="none">None: in the web interface or with their own token</span>
+				} else {
+					<bdi>{ named(x.AgentName, "An agent that is gone") }</bdi>
+					<span class="note">
+						@related("agent", x.Agent, "Everything that it did")
+					</span>
+				}
+			}
+			@ui.Fact("Network address") {
+				if x.SourceIP.IsValid() {
+					<code>{ x.SourceIP.String() }</code>
+				} else {
+					<span class="none">Not known</span>
+				}
+			}
+			if x.Token != (uuid.UUID{}) {
+				@ui.Fact("API token or session") {
+					<code>{ x.Token.String() }</code>
+				}
+			}
+		}
+	}
+	if len(x.Args) > 0 || len(x.Rest) > 0 {
+		@ui.Section("Details", "") {
+			if len(x.Masked) > 0 {
+				<p>The answer had something that looks like a credential, and the assistant did not get to see it: { strings.Join(x.Masked, ", ") }.</p>
+			}
+			if len(x.Args) > 0 {
+				@ui.JSON("Arguments of the call", x.Args)
+			}
+			if len(x.Rest) > 0 {
+				@ui.JSON(restLabel(x), x.Rest)
+			}
+		}
+	}
+	@ui.Section("Place in the log", "Each event has a hash of itself and of the one before it, so a later change can be found.") {
+		@ui.Facts() {
+			@ui.Fact("Event") {
+				<code>{ x.ID.String() }</code>
+			}
+			@ui.Fact("Written at") {
+				@ui.Exact(x.LoggedAt, "")
+			}
+			@ui.Fact("Chain and number") {
+				{ strconv.FormatInt(x.Chain, 10) } / { strconv.FormatInt(x.Seq, 10) }
+			}
+			@ui.Fact("Hash") {
+				<code>{ x.hash() }</code>
+			}
+			if x.PolicyVersion > 0 {
+				@ui.Fact("Version of the roles") {
+					{ strconv.FormatInt(x.PolicyVersion, 10) }
+				}
+			}
+			if x.trace() != "" {
+				@ui.Fact("Trace") {
+					<code>{ x.trace() }</code>
+				}
+			}
+		}
+	}
+}
+
+templ related(what string, id uuid.UUID, text string) {
+	<a href={ ui.With(ui.AuditPath, map[string][]string{what: {id.String()}}) }>{ text }</a>
+}
+
+func restLabel(x *record) string {
+	if len(x.Args) > 0 {
+		return "More about the call"
+	}
+	return "Details"
+}
+
+templ exportPage(f *eventFilter) {
+	<p>The file has one event in each line, as JSON, and the oldest comes first. Its last line says whether it is complete. It holds a million events at most: choose a shorter time if there are more.</p>
+	@ui.PlainForm(auditExportPath, true) {
+		@ui.TimeField(ui.Field{Name: "from", Label: "From", Hint: "Empty: from the beginning of the log."}, f.From)
+		@ui.TimeField(ui.Field{Name: "to", Label: "Until", Hint: "Empty: until now."}, f.To)
+		if list := f.words(); len(list) > 0 {
+			<div class="field">
+				<p class="title">Only events with</p>
+				<ul class="effects">
+					for _, x := range list {
+						<li>{ x.Name } <bdi>{ ui.Visible(x.Value) }</bdi></li>
+					}
+				</ul>
+			</div>
+		}
+		@ui.HiddenField("action", f.Action)
+		@ui.HiddenField("tool", f.Tool)
+		@ui.HiddenField("outcome", f.Outcome)
+		@pickedFields(f)
+		if f.Request != (uuid.UUID{}) {
+			@ui.HiddenField("request", f.Request.String())
+		}
+		<div class="buttons">
+			<button type="submit">
+				@ui.Icon("download")
+				Download
+			</button>
+			<a class="button quiet" href={ ui.With(ui.AuditPath, f.query()) }>Back to the log</a>
+		</div>
+	}
+	<p class="note">That you exported the log is written into it.</p>
+}
+
+// words are the parts of a filter besides the time, for people.
+func (f *eventFilter) words() (out []ui.Hidden) {
+	if f.Action != "" {
+		out = append(out, ui.Hidden{Name: "the action", Value: deed(f.Action)})
+	}
+	if f.Tool != "" {
+		out = append(out, ui.Hidden{Name: "the tool", Value: f.Tool})
+	}
+	for _, o := range outcomes {
+		if o.value == f.Outcome {
+			out = append(out, ui.Hidden{Name: "the outcome", Value: o.text})
+		}
+	}
+	for _, x := range []struct {
+		name string
+		p    ui.Picked
+	}{{"the person", f.Person}, {"the agent", f.Agent}, {"the project", f.Project}} {
+		if x.p.ID != "" {
+			out = append(out, ui.Hidden{Name: x.name, Value: x.p.Text})
+		}
+	}
+	if f.Request != (uuid.UUID{}) {
+		out = append(out, ui.Hidden{Name: "the request", Value: f.Request.String()})
+	}
+	return out
+}
+
+templ liveActions(restart string) {
+	<button type="button" class="quiet needs-script" data-pause="Pause" data-resume="Go on">
+		<span>Pause</span>
+	</button>
+	<a class="button quiet needs-no-script" href={ restart }>Look again</a>
+}
+
+templ livePageBody(f *eventFilter, events []admin.AuditEvent, next follower) {
+	if list := f.words(); len(list) > 0 {
+		<p>
+			Only
+			for i, x := range list {
+				if i > 0 {
+					,
+				}
+				{ x.Name } <bdi>{ ui.Visible(x.Value) }</bdi>
+			}
+		</p>
+	}
+	@poller(next)
+	<div data-most={ strconv.Itoa(liveRows) }>
+		@ui.List("live", "Events") {
+			@eventTable(events)
+		}
+	</div>
+}
+
+// poller asks for what is new. The answer replaces it with one that knows how far the page is.
+templ poller(f follower) {
+	<p
+		id="poller"
+		class="note"
+		if !f.Stopped {
+			hx-get={ f.Next }
+			hx-trigger={ f.Again }
+			hx-target="this"
+			hx-swap="outerHTML"
+			data-poll
+		}
+	>
+		if f.Stopped {
+			This page has looked for new events for an hour and has stopped. <a href={ f.Restart }>Go on</a>
+		} else {
+			<span class="needs-script">
+				{ "New events appear by themselves. Last look: " }
+				@ui.Exact(f.At, "")
+			</span>
+		}
+	</p>
+}
+
+// moreEvents are new rows, which go to the top of the table, and the next poller.
+templ moreEvents(events []admin.AuditEvent, next follower) {
+	@poller(next)
+	if len(events) > 0 {
+		<template>
+			<tbody hx-swap-oob="afterbegin:#live tbody">
+				for i := range events {
+					@eventRow(&events[i])
+				}
+			</tbody>
+		</template>
+	}
+}

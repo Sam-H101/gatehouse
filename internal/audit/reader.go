@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +30,22 @@ type Filter struct {
 	Status   Status
 }
 
+type textFilter struct{ column, value string }
+
+func (f *Filter) texts() []textFilter {
+	return []textFilter{{"tool", f.Tool}, {"action", f.Action}, {"decision", string(f.Decision)}, {"status", string(f.Status)}}
+}
+
+// Check refuses texts that no event can have.
+func (f *Filter) Check() error {
+	for _, c := range f.texts() {
+		if len(c.value) > 300 || strings.IndexByte(c.value, 0) >= 0 || !utf8.ValidString(c.value) {
+			return &core.Error{Kind: core.Invalid, Field: c.column, Message: "not a valid value"}
+		}
+	}
+	return nil
+}
+
 // Page is one page of events, the newest first.
 type Page struct {
 	Events []Entry
@@ -40,73 +58,115 @@ const (
 	readTimeout = 10 * time.Second
 )
 
-// Reader gives the UI and the API access to the log. It checks no permission: the caller has to.
+// Reader gives the UI and the API access to the log. It checks no permission: the caller has to, and sets Scope to what the answer was.
 type Reader struct {
-	DB db.DBTX
+	DB    db.DBTX
+	Scope *Scope // nil: everything
 }
 
-// List returns the newest events that match f, or those after a page. An event that is logged meanwhile never moves the pages.
-//
-// Only time, person, agent and denied calls have an index. The others are filtered while reading backwards, so a rare value in a long
-// time span can take too long; the error then says to narrow the time span.
-func (r *Reader) List(ctx context.Context, f Filter, after string, limit int) (*Page, error) {
-	if limit <= 0 {
-		limit = defaultPage
+// Scope limits a Reader to the events that somebody may see. The zero value is nothing.
+type Scope struct {
+	Every    bool        // every project, and events without one
+	Except   []uuid.UUID // with Every: but not these projects
+	Projects []uuid.UUID // without Every: only these projects, and no event without one
+}
+
+// Has reports whether an event about a project is in the scope.
+func (s *Scope) Has(project uuid.UUID) bool {
+	switch {
+	case s == nil:
+		return true
+	case s.Every:
+		return !slices.Contains(s.Except, project)
 	}
-	limit = min(limit, maxPage)
-	var where []string
-	var args []any
-	add := func(cond string, v ...any) {
-		for i := range v {
-			args = append(args, v[i])
-			cond = strings.Replace(cond, "?", fmt.Sprintf("$%d", len(args)), 1)
-		}
-		where = append(where, cond)
+	return project != (uuid.UUID{}) && slices.Contains(s.Projects, project)
+}
+
+// query collects the conditions and arguments of a statement about audit.events, which it calls e.
+type query struct {
+	where []string
+	args  []any
+}
+
+// add takes a condition with a question mark for each value.
+func (q *query) add(cond string, v ...any) {
+	for i := range v {
+		q.args = append(q.args, v[i])
+		cond = strings.Replace(cond, "?", "$"+strconv.Itoa(len(q.args)), 1)
+	}
+	q.where = append(q.where, cond)
+}
+
+func (q *query) String() string {
+	if len(q.where) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(q.where, " AND ")
+}
+
+// query begins with the conditions of the scope and the filter.
+func (r *Reader) query(f *Filter) (*query, error) {
+	q := &query{}
+	switch s := r.Scope; {
+	case s == nil:
+	case s.Every && len(s.Except) > 0:
+		q.add("(e.project_id IS NULL OR e.project_id <> ALL(?::uuid[]))", s.Except)
+	case !s.Every && len(s.Projects) == 1: // so that the index gives the order as well
+		q.add("e.project_id = ?", s.Projects[0])
+	case !s.Every:
+		q.add("e.project_id = ANY(?::uuid[])", append([]uuid.UUID{}, s.Projects...)) // never NULL, which would be neither true nor false
 	}
 	if !f.From.IsZero() {
-		add("e.logged_at >= ?", f.From)
+		q.add("e.logged_at >= ?", f.From)
 	}
 	if !f.To.IsZero() {
-		add("e.logged_at < ?", f.To)
+		q.add("e.logged_at < ?", f.To)
 	}
 	for _, c := range []struct {
 		column string
 		id     uuid.UUID
 	}{{"project_id", f.Project}, {"person_id", f.User}, {"agent_id", f.Agent}, {"request_id", f.Request}} {
 		if c.id != (uuid.UUID{}) {
-			add("e."+c.column+" = ?", c.id)
+			q.add("e."+c.column+" = ?", c.id)
 		}
 	}
-	for _, c := range []struct{ column, value string }{
-		{"tool", f.Tool}, {"action", f.Action}, {"decision", string(f.Decision)}, {"status", string(f.Status)},
-	} {
-		if c.value == "" {
-			continue
+	if err := f.Check(); err != nil {
+		return nil, err
+	}
+	for _, c := range f.texts() {
+		if c.value != "" {
+			q.add("e."+c.column+" = ?", c.value)
 		}
-		if strings.IndexByte(c.value, 0) >= 0 || !utf8.ValidString(c.value) {
-			return nil, &core.Error{Kind: core.Invalid, Field: c.column, Message: "not a valid value"}
-		}
-		add("e."+c.column+" = ?", c.value)
 	}
 	if f.Decision != "" && f.Decision != Allow {
-		where = append(where, "e.decision <> 'allow'") // spelled as in the partial index, or it would not be used
+		q.add("e.decision <> 'allow'") // spelled as in the partial index, or it would not be used
+	}
+	return q, nil
+}
+
+// List returns the newest events that match f, or those after a page. An event that is logged meanwhile never moves the pages.
+//
+// Only time, person, agent, project and denied calls have an index. The others are filtered while reading backwards, so a rare value in a
+// long time span can take too long; the error then says to narrow the time span.
+func (r *Reader) List(ctx context.Context, f Filter, after string, limit int) (*Page, error) {
+	if limit <= 0 {
+		limit = defaultPage
+	}
+	limit = min(limit, maxPage)
+	q, err := r.query(&f)
+	if err != nil {
+		return nil, err
 	}
 	if after != "" {
 		p, err := parsePosition(after)
 		if err != nil {
-			return nil, &core.Error{Kind: core.Invalid, Field: "cursor", Message: "not a cursor of this list"}
+			return nil, badCursor()
 		}
-		add("e.logged_at <= ?", time.UnixMicro(p.at)) // alone, so that partitions are left out
-		add("(e.logged_at, e.writer_id, e.seq) < (?, ?, ?)", time.UnixMicro(p.at), p.chain, p.seq)
+		q.add("e.logged_at <= ?", time.UnixMicro(p.at)) // alone, so that partitions are left out
+		q.add("(e.logged_at, e.writer_id, e.seq) < (?, ?, ?)", time.UnixMicro(p.at), p.chain, p.seq)
 	}
-	q := "SELECT " + selected + " FROM audit.events e"
-	if len(where) > 0 {
-		q += " WHERE " + strings.Join(where, " AND ")
-	}
-	args = append(args, limit+1)
-	q += fmt.Sprintf(" ORDER BY e.logged_at DESC, e.writer_id DESC, e.seq DESC LIMIT $%d", len(args))
-
-	found, err := r.read(ctx, q, args)
+	found, err := r.read(ctx, fmt.Sprintf("SELECT %s FROM audit.events e%s ORDER BY e.logged_at DESC, e.writer_id DESC, e.seq DESC LIMIT %d",
+		selected, q, limit+1), q.args)
 	if err != nil {
 		return nil, err
 	}
@@ -121,16 +181,22 @@ func (r *Reader) List(ctx context.Context, f Filter, after string, limit int) (*
 	return p, nil
 }
 
+func badCursor() error {
+	return &core.Error{Kind: core.Invalid, Field: "cursor", Message: "not a cursor of this list"}
+}
+
 // Get returns one event by its id.
 func (r *Reader) Get(ctx context.Context, id uuid.UUID) (*Entry, error) {
-	q := "SELECT " + selected + " FROM audit.events e WHERE e.event_id = $1"
-	args := []any{id}
+	q, err := r.query(&Filter{})
+	if err != nil {
+		return nil, err
+	}
+	q.add("e.event_id = ?", id)
 	if id[6]>>4 == 7 { // our ids begin with the time, which leaves out the partitions before it
 		ms := int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...))) //nolint:gosec // G115: 48 bits
-		q += " AND e.logged_at >= $2"
-		args = append(args, time.UnixMilli(ms).Add(-time.Hour))
+		q.add("e.logged_at >= ?", time.UnixMilli(ms).Add(-time.Hour))
 	}
-	found, err := r.read(ctx, q+" ORDER BY e.logged_at LIMIT 1", args)
+	found, err := r.read(ctx, "SELECT "+selected+" FROM audit.events e"+q.String()+" ORDER BY e.logged_at LIMIT 1", q.args)
 	if err != nil {
 		return nil, err
 	}
@@ -159,13 +225,18 @@ func (r *Reader) read(ctx context.Context, q string, args []any) ([]record, erro
 		}
 		return out, rows.Err()
 	}()
-	if err != nil && short.Err() != nil && ctx.Err() == nil {
-		return nil, core.Errorf(core.Timeout, "the audit log could not answer in time; narrow the time span or the filter").Because(err)
-	}
 	if err != nil {
-		return nil, fmt.Errorf("read the audit log: %w", err)
+		return nil, unread(ctx, short, err)
 	}
 	return out, nil
+}
+
+// unread explains why the log could not be read. short is the context with the time limit of the query.
+func unread(ctx, short context.Context, err error) error {
+	if short.Err() != nil && ctx.Err() == nil {
+		return core.Errorf(core.Timeout, "the audit log could not answer in time; narrow the time span or the filter").Because(err)
+	}
+	return fmt.Errorf("read the audit log: %w", err)
 }
 
 // position is the place of an event in the list.

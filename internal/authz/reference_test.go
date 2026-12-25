@@ -401,6 +401,9 @@ func randomGrant(r *rand.Rand) Grant {
 		g.Effect = "deny"
 		return g
 	}
+	if g.Action != "tool:call" {
+		return g
+	}
 	g.Confirm = pick(r, []core.ConfirmMode{"", "", core.ConfirmUser, core.ConfirmApproval})
 	if r.IntN(3) == 0 {
 		g.Limits = &Limits{PerMinute: 1 + r.IntN(3), PerDay: r.IntN(2) * 100, Concurrent: r.IntN(3)}

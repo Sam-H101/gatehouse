@@ -378,6 +378,93 @@ func TestList(t *testing.T) {
 	}
 }
 
+// The queue of an approver: calls of others in their reach, never their own, and the confirmations of nobody else.
+func TestQueue(t *testing.T) {
+	s, c, _ := setup(t, approvals.Options{})
+	open := func(user, agent, in uuid.UUID, mode core.ConfirmMode) uuid.UUID {
+		t.Helper()
+		c.advance(time.Millisecond)
+		id, err := s.Open(t.Context(), caller(user, agent), approvals.Request{Mode: mode, Project: in, Tool: "files_delete", Args: json.RawMessage(`{"path":"a.txt"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	none := uuid.UUID{}
+	names := map[uuid.UUID]string{}
+	names[open(alice, helper, project, core.ConfirmApproval)] = "alice one"
+	names[open(alice, helper, second, core.ConfirmApproval)] = "alice two"
+	names[open(alice, helper, none, core.ConfirmApproval)] = "alice nowhere"
+	names[open(bob, helper, project, core.ConfirmApproval)] = "bob one"
+	names[open(none, helper, project, core.ConfirmApproval)] = "helper one"
+	names[open(alice, helper, project, core.ConfirmUser)] = "alice confirms helper"
+	names[open(alice, other, project, core.ConfirmUser)] = "alice confirms other"
+	names[open(bob, other, project, core.ConfirmUser)] = "bob confirms"
+	everywhere, one := approvals.Reach{Every: true}, approvals.Reach{Projects: []uuid.UUID{project}}
+	own := []string{"alice confirms other", "alice confirms helper"}
+	for name, x := range map[string]struct {
+		who   *core.Principal
+		reach approvals.Reach
+		mode  core.ConfirmMode
+		want  []string
+	}{
+		"everywhere":               {person(alice), everywhere, core.ConfirmApproval, []string{"helper one", "bob one"}},
+		"another approver":         {person(bob), everywhere, core.ConfirmApproval, []string{"helper one", "alice nowhere", "alice two", "alice one"}},
+		"one project":              {person(bob), one, core.ConfirmApproval, []string{"helper one", "alice one"}},
+		"all but one":              {person(bob), approvals.Reach{Every: true, Except: []uuid.UUID{project}}, core.ConfirmApproval, []string{"alice nowhere", "alice two"}},
+		"nowhere":                  {person(bob), approvals.Reach{}, core.ConfirmApproval, nil},
+		"both kinds":               {person(alice), one, core.ConfirmNone, append(slices.Clone(own), "helper one", "bob one")},
+		"no right at all":          {person(alice), approvals.Reach{}, core.ConfirmNone, own},
+		"own confirmations":        {person(alice), everywhere, core.ConfirmUser, own},
+		"an agent of a person":     {caller(alice, other), approvals.Reach{}, core.ConfirmNone, []string{"alice confirms other"}},
+		"an agent on its own":      {caller(none, helper), everywhere, core.ConfirmNone, []string{"bob one", "alice nowhere", "alice two", "alice one"}},
+		"another agent on its own": {caller(none, other), one, core.ConfirmNone, []string{"helper one", "bob one", "alice one"}},
+		"nobody":                   {nil, everywhere, core.ConfirmNone, nil},
+	} {
+		list, more, err := s.Queue(t.Context(), x.who, x.reach, approvals.Filter{Mode: x.mode, Waiting: true, Owner: bob, EveryProject: true})
+		var got []string
+		for _, r := range list {
+			got = append(got, names[r.ID])
+			if r.Args != nil {
+				t.Errorf("%s: the list has arguments", name)
+			}
+		}
+		if err != nil || more || !slices.Equal(got, x.want) {
+			t.Errorf("%s: %q, want %q; %v, %v", name, got, x.want, more, err)
+		}
+		if x.mode == core.ConfirmApproval {
+			if n, err := s.CountToApprove(t.Context(), x.who, x.reach, 100); err != nil || n != len(x.want) {
+				t.Errorf("%s: %d are counted, want %d; %v", name, n, len(x.want), err)
+			}
+		}
+	}
+	if n, err := s.CountToApprove(t.Context(), person(bob), everywhere, 2); err != nil || n != 2 {
+		t.Errorf("the count goes on behind its limit: %d, %v", n, err)
+	}
+	page, more, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Mode: core.ConfirmApproval, Limit: 3})
+	if err != nil || len(page) != 3 || !more {
+		t.Fatalf("%d, %v, %v", len(page), more, err)
+	}
+	if all, more, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Mode: core.ConfirmApproval, Limit: 4}); err != nil || len(all) != 4 || more {
+		t.Errorf("a page that holds exactly all: %d, %v, %v", len(all), more, err)
+	}
+	if rest, more, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Mode: core.ConfirmApproval, Before: page[2].ID}); err != nil || more || len(rest) != 1 || names[rest[0].ID] != "alice one" {
+		t.Errorf("the second page: %v, %v", rest, err)
+	}
+	if _, _, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Mode: "x"}); !core.Is(err, core.Invalid) {
+		t.Errorf("a mode that does not exist: %v", err)
+	}
+	c.advance(25 * time.Hour)
+	for waiting, want := range map[bool]int{true: 0, false: 4} {
+		if l, _, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Mode: core.ConfirmApproval, Waiting: waiting}); err != nil || len(l) != want {
+			t.Errorf("a day later, waiting %v: %d, want %d; %v", waiting, len(l), want, err)
+		}
+	}
+	if n, err := s.CountToApprove(t.Context(), person(bob), everywhere, 100); err != nil || n != 0 {
+		t.Errorf("%d expired calls are counted, %v", n, err)
+	}
+}
+
 func TestWithdraw(t *testing.T) {
 	s, _, _ := setup(t, approvals.Options{})
 	p := caller(alice, helper)

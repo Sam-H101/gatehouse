@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/trace"
 
+	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/authn"
@@ -24,13 +24,14 @@ import (
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/mcpserver"
+	"example.com/gatehouse/internal/oauthas"
 	"example.com/gatehouse/internal/ratelimit"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/store"
-	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/tools/system"
 	"example.com/gatehouse/internal/ui"
+	opsui "example.com/gatehouse/internal/ui/ops"
 )
 
 // databaseWait is how long a start waits for a database that does not answer, for example because everything starts together.
@@ -53,6 +54,9 @@ type gateway struct {
 	verifier *authn.Verifier
 	mcp      *mcpserver.Server
 	peers    []*peer
+	grants   *oauthas.Server // nil: oauth.enabled is off
+	figures  *adminops.Service
+	screens  *opsui.Screens
 	front    *httpx.Server
 	routes   []Route
 
@@ -99,7 +103,7 @@ func loopback(host string) bool {
 }
 
 // Box makes the box that seals secrets from the configured master keys.
-func Box(c *config.Config) (secrets.Box, error) {
+func Box(c *config.Config) (*secrets.Keyring, error) {
 	master, err := c.Secrets.Keys()
 	if err != nil {
 		return nil, fmt.Errorf("secrets.master_keys: %w", err)
@@ -193,7 +197,8 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 		return nil, err
 	}
 	if g.signIn, err = authn.NewSignIn(authn.SignInOptions{
-		Config: c, Pool: g.pool, Sessions: g.sessions, Secrets: box, Audit: g.audit, Limits: g.limits, CrossSite: crossSite, ErrorPage: ui.ErrorPage, Log: log,
+		Config: c, Pool: g.pool, Sessions: g.sessions, Secrets: box, Audit: g.audit, Limits: g.limits, CrossSite: crossSite, CatchUp: g.holder.CatchUp,
+		ErrorPage: ui.ErrorPage, Log: log,
 	}); err != nil {
 		return nil, err
 	}
@@ -213,7 +218,7 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 		return nil, err
 	}
 
-	handler, err := g.handler(c, waiting, crossSite)
+	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite})
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +289,11 @@ func (g *gateway) start(work *group) {
 	}
 	work.Go("list of replicas", forever(g.replicas.run))
 	work.Go("scheduled jobs", forever(g.jobs.run))
+	work.Go("figures", forever(g.figures.Run))
+	work.Go("checks of the audit log", forever(g.screens.Run))
+	if g.grants != nil {
+		work.Go("ended grants", g.grants.Run)
+	}
 	work.Go("sessions", g.sessions.Run)
 	work.Go("sign-in", g.signIn.Run)
 	work.Go("tokens", g.verifier.Run)
@@ -315,65 +325,4 @@ func (g *gateway) storeEvents(ctx context.Context) {
 	if lost := g.audit.Close(ctx); lost > 0 {
 		g.log.ErrorContext(ctx, "audit events could not be stored before the end", "events", lost)
 	}
-}
-
-// signInRoutes are the addresses of authn.SignIn.
-var signInRoutes = map[string]Access{
-	"GET /auth/login":        Visitor,
-	"GET /auth/callback":     Visitor, // proves itself with the cookie and the state of the sign-in that it ends
-	"POST /auth/logout":      Visitor, // without a session there is nothing to end
-	"POST /auth/backchannel": Proof,   // signed by the provider
-}
-
-// handler puts the public address together.
-func (g *gateway) handler(c *config.Config, waiting *approvals.DB, crossSite func(http.Handler) http.Handler) (http.Handler, error) {
-	public, err := url.Parse(c.PublicURL)
-	if err != nil {
-		return nil, fmt.Errorf("public_url: %w", err)
-	}
-	// This version has no authorization server of its own, whatever oauth.enabled says. Clients must not be sent to one that is not there.
-	announced := *c
-	announced.OAuth.Enabled = false
-	if c.OAuth.Enabled {
-		g.log.Info("this version has no authorization server of its own: clients need an API token or a token of auth.external")
-	}
-	resource, err := authn.NewResource(&announced)
-	if err != nil {
-		return nil, err
-	}
-	pages, err := ui.New(ui.Options{SignIn: g.signIn, Snapshots: g.holder, Decisions: waiting, Audit: g.audit, Endpoint: resource.Address()})
-	if err != nil {
-		return nil, err
-	}
-	endpoint, err := httpx.MCPOrigins(append([]string{c.PublicURL}, c.HTTP.AllowedOrigins...)).Handler(g.mcp)
-	if err != nil {
-		return nil, err
-	}
-
-	t := &table{mux: http.NewServeMux(), sessions: g.sessions}
-	t.add("GET /{$}", Visitor, http.HandlerFunc(pages.Home))
-	t.add("GET /static/{file}", Public, http.HandlerFunc(ui.Static))
-	t.add("GET /confirm/{id}", Person, http.HandlerFunc(pages.Confirm))
-	t.add("POST /confirm/{id}", Person, httpx.LimitBody(64<<10, 10*time.Second)(crossSite(http.HandlerFunc(pages.Decide))))
-	t.add(c.MCP.Path, Proof, endpoint)
-	t.add("/", Public, http.HandlerFunc(ui.NotFound))
-	resource.Routes(t.all(Public))
-	handle, done := t.named(signInRoutes)
-	g.signIn.Routes(handle)
-	done()
-	if err := t.err(); err != nil {
-		return nil, err
-	}
-	g.routes = t.routes
-
-	hosts, err := httpx.AllowHosts(append([]string{public.Host}, c.HTTP.AllowedHosts...))
-	if err != nil {
-		return nil, err
-	}
-	inner := httpx.SecurityHeaders(public.Scheme == "https")(hosts(httpx.Routes(t.mux)))
-	return httpx.Front(httpx.FrontOptions{Log: g.log, TrustedProxies: c.HTTP.TrustedProxies})(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The id that the client sees in X-Request-Id is the one in every log line and in the audit log.
-			inner.ServeHTTP(w, r.WithContext(telemetry.WithRequestID(r.Context(), httpx.RequestID(r.Context()))))
-		})), nil
 }

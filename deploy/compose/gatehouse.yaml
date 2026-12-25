@@ -22,6 +22,12 @@ auth:
       allow_networks: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] # neutral:allow private ranges that Docker picks from
   # Everybody in this group is an administrator. In the local stack that is Alice.
   administrators: ["http://idp.localhost:5556 group:gatehouse-admins"]
+# Gatehouse is the authorization server for its MCP clients, under its public address, which has to be https. No client is approved: until an
+# administrator does that and links the client to an agent, it is refused. Clients cannot add themselves to the list either. Turn that on only
+# for a client that can neither describe itself at an address of its own nor take a client id that you give it.
+oauth:
+  enabled: true
+  dynamic_registration: false
 internal:
   cert_dir: /certs/gateway
   executor_addr: executor:7443

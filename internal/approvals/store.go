@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -303,14 +302,22 @@ type Decision struct {
 	Comment string // at most 2,000 characters
 }
 
+// MayDecide refuses callers who cannot decide about anything, whatever the policy gives them.
+func MayDecide(who *core.Principal) error {
+	if who == nil || !who.HasUser() || who.HasAgent() || who.Credential != core.Session {
+		return core.Errorf(core.Forbidden, "a person has to decide this, signed in to the web interface")
+	}
+	return nil
+}
+
 // Decide approves or denies a pending call and returns the record as it is then. Only a person at a browser session can
 // decide: a bearer token belongs to an agent, and an agent must not answer for anybody. A confirmation is up to the person the
 // call is for. An approval needs may for the project of the record, and never comes from the person the call is for.
 //
 // The caller of Decide writes the audit event.
 func (s *DB) Decide(ctx context.Context, who *core.Principal, id uuid.UUID, d Decision, may Approver) (Record, error) {
-	if who == nil || !who.HasUser() || who.HasAgent() || who.Credential != core.Session {
-		return Record{}, core.Errorf(core.Forbidden, "a person has to decide this, signed in to the web interface")
+	if err := MayDecide(who); err != nil {
+		return Record{}, err
 	}
 	d.Comment = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(d.Comment, "?"), "\x00", ""))
 	if utf8.RuneCountInString(d.Comment) > 2000 {
@@ -374,14 +381,8 @@ type Filter struct {
 // List returns records without their arguments, newest first.
 func (s *DB) List(ctx context.Context, f Filter) ([]Record, error) {
 	p := db.ListParams{
-		UserID: nullable(f.Owner), EveryProject: f.EveryProject || f.Owner != (uuid.UUID{}), Projects: slices.Clone(f.Projects),
-		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: int32(min(max(f.Limit, 0), 200)), //nolint:gosec // G115: bounded
-	}
-	if p.MaxRows == 0 {
-		p.MaxRows = 50
-	}
-	if p.Projects == nil {
-		p.Projects = []uuid.UUID{} // NULL would be neither true nor false
+		UserID: nullable(f.Owner), EveryProject: f.EveryProject || f.Owner != (uuid.UUID{}), Projects: list(f.Projects),
+		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: rows(f.Limit),
 	}
 	if f.Mode != core.ConfirmNone {
 		kind, err := kindOf(f.Mode)
@@ -390,15 +391,79 @@ func (s *DB) List(ctx context.Context, f Filter) ([]Record, error) {
 		}
 		p.Kind = &kind
 	}
-	rows, err := s.q.List(ctx, p)
+	found, err := s.q.List(ctx, p)
 	if err != nil {
 		return nil, unavailable(err)
 	}
-	out := make([]Record, 0, len(rows))
-	for _, r := range rows {
+	out := make([]Record, 0, len(found))
+	for _, r := range found {
 		out = append(out, s.record(r, nil))
 	}
 	return out, nil
+}
+
+// Reach is where somebody holds admin:approvals. The zero value is nowhere.
+type Reach struct {
+	Every    bool        // every project, and calls that belong to none
+	Except   []uuid.UUID // with Every: but not these projects
+	Projects []uuid.UUID // without Every: only these projects
+}
+
+// Queue returns what waits, or waited, for the viewer, newest first and without the arguments: confirmations of calls that are made for
+// them, and in their reach the calls of others that need an approval. An agent sees the confirmations of its own calls only. Of f it uses
+// Mode, Waiting, Before and Limit. more: there is another page.
+func (s *DB) Queue(ctx context.Context, viewer *core.Principal, reach Reach, f Filter) (page []Record, more bool, err error) {
+	if viewer == nil {
+		return nil, false, nil
+	}
+	limit := rows(f.Limit)
+	p := db.QueueParams{
+		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), Confirms: f.Mode != core.ConfirmApproval,
+		Approves: f.Mode != core.ConfirmUser, EveryProject: reach.Every, Except: list(reach.Except), Projects: list(reach.Projects),
+		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: limit + 1,
+	}
+	if f.Mode != core.ConfirmNone {
+		if _, err := kindOf(f.Mode); err != nil {
+			return nil, false, core.Errorf(core.Invalid, "unknown mode")
+		}
+	}
+	found, err := s.q.Queue(ctx, p)
+	if err != nil {
+		return nil, false, unavailable(err)
+	}
+	if more = len(found) > int(limit); more {
+		found = found[:limit]
+	}
+	page = make([]Record, 0, len(found))
+	for _, r := range found {
+		page = append(page, s.record(db.ListRow(r), nil))
+	}
+	return page, more, nil
+}
+
+// CountToApprove says how many calls of others wait for an approval in the viewer's reach, up to most.
+func (s *DB) CountToApprove(ctx context.Context, viewer *core.Principal, reach Reach, most int) (int, error) {
+	if viewer == nil {
+		return 0, nil
+	}
+	n, err := s.q.CountToApprove(ctx, db.CountToApproveParams{
+		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), EveryProject: reach.Every, Except: list(reach.Except),
+		Projects: list(reach.Projects), Now: s.o.Now(), Most: int32(min(max(most, 0), 100_000)), //nolint:gosec // G115: bounded
+	})
+	if err != nil {
+		return 0, unavailable(err)
+	}
+	return int(n), nil
+}
+
+// list is never NULL, which would be neither true nor false in a condition.
+func list(ids []uuid.UUID) []uuid.UUID { return append([]uuid.UUID{}, ids...) }
+
+func rows(limit int) int32 {
+	if limit <= 0 {
+		return 50
+	}
+	return int32(min(limit, 200)) //nolint:gosec // G115: bounded
 }
 
 // Clean deletes records that expired longer than keep ago, in small steps, and returns how many. One replica runs it now and

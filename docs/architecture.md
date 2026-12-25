@@ -56,7 +56,20 @@ user id without it is denied, and so is an id that the snapshot does not know. N
 the outcome. The web interface and the REST API call the same methods and decide nothing. Three rules hold on top of the permission: nobody
 gives away more than they have, a role of a project stays in that project, and the last administrator stays. An API token that acts for a person
 is made by that person and by nobody else. Tokens reach the administration only with the scope `admin`, which the authorization server does not
-know.
+know. Changes of the policy take turns in the whole installation and read the rights of the caller again inside of the transaction, because the
+snapshot can be seconds old. An event is written before the change and one after it, so a change that was interrupted shows as well.
+
+**Fresh sign-in.** `authn` keeps for every session when the person last proved to the provider who they are, from `auth_time` in the ID token. A
+change that gives something away compares that time with `auth.fresh_sign_in`. When it is too old, the answer has the kind `needs_sign_in`, the
+page keeps what was entered in the browser tab, and the person comes back to it from the provider. What only takes rights away never asks, so
+that a stolen session can always be stopped. API tokens are not asked: their scopes, networks and expiry limit them instead.
+
+**The authorization server** (`oauthas`) lives in the gateway, under the public address, which has to be `https`. It decides nothing about a
+person or an agent by itself: at the authorization endpoint, at the consent form and at every token request it asks the snapshot and the
+database whether the client is approved, which agent it is linked to, and whether the person is active. The documents of clients are fetched only
+for approved clients and through the guarded client. All of its state is in PostgreSQL, so any replica can answer any step. `mcpserver` and
+`authn` check its tokens with another library than the one that makes them. With `oauth.enabled: false` its routes do not exist, and the resource
+metadata names only the servers of `auth.external`.
 
 **Credentials.** API tokens and OAuth grants have their own feed (`ops.feed`), so revoking one is fast and does not rebuild the policy.
 Sessions are looked up in the database for each request of the UI.
@@ -85,6 +98,8 @@ loopback, link-local and other special ranges unless the object names them, and 
 
 **Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
 caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it.
+The web pages and the REST API share `limits.requests_per_minute` for each person or agent, and the API has 10 places for the requests that one
+caller has running. The authorization server limits sources and clients, and takes only a part of the database connections.
 
 **Goroutines** that a package starts end when the context given to its `Run` ends, recover from panics where the work comes from outside,
 and are waited for at shutdown. Queues are bounded.
@@ -125,7 +140,8 @@ Imports go downwards only.
 | `approvals` | Calls that wait for a person | `store` |
 | `invoke` | The path of a call | all of the above |
 | `authn` | OIDC sign-in, sessions, bearer tokens | `snapshot`, `audit`, `keys`, `ratelimit`, `httpx`, `store` |
-| `oauthas` | The built-in authorization server; the only importer of `authelia.com/...` | `authn`, `snapshot`, `keys` |
+| `oauthas` | The built-in authorization server; the only importer of `authelia.com/...`. It draws no page: `oauthas.Pages` is an interface, and `ui/clients` implements it | `authn`, `snapshot`, `keys`, `audit`, `ratelimit`, `httpx` |
+| `oauthas/grants` | What the authorization server and `admin` both do to a grant: revoking it, client secrets, ids of clients that registered themselves | – |
 | `mcpserver` | Everything that knows MCP; besides tests the only importer of the MCP SDK | `invoke`, `approvals`, `audit`, `authn`, `keys`, `ratelimit`, `snapshot`, `telemetry` |
 | `rpc`, `tlsid` | Generated gRPC code; certificates and peer roles | `core` |
 | `datanode`, `executor`, `sandbox` | The other two roles | `rpc`, `schema`, `httpx` |
@@ -133,9 +149,9 @@ Imports go downwards only.
 | `codestore` | Collections, versions, review, search | `store`, `catalog`, `keys` |
 | `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `config`, `snapshot`, `store`, `telemetry` |
 | `admin/access`, `admin/ops`, `admin/clients` | Its implementations: people, roles, tokens and the simulator; audit log, decisions and system; OAuth clients and consents | `admin`, all of the above |
-| `api` | REST over `admin`, and the OpenAPI document made from the same table of operations | `admin`, `authn`, `httpx` |
-| `ui` | Layout, components, static files and error pages of the web interface | `admin`, `authn`, `httpx` |
-| `ui/access`, `ui/ops`, `ui/clients` | The screens. The page for confirmations needs no right to administer | `ui`, `admin` |
+| `api` | REST over `admin`, and the OpenAPI document made from the same table of operations. `api/openapi.json` in the repository is a copy that a test compares | `admin`, `approvals`, `audit`, `authn`, `authz`, `config`, `httpx` |
+| `ui` | Layout, components, static files, error pages, the start page and the page for confirmations, which needs no right to administer | `admin`, `approvals`, `audit`, `authn`, `authz`, `httpx`, `snapshot` |
+| `ui/access`, `ui/ops`, `ui/clients` | The screens: people to tokens, simulator and matrix; dashboard, audit log, approvals, tools, system and account; clients, requests, consents and the pages of the authorization server | `ui`, `admin`, `oauthas` |
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 
@@ -159,7 +175,9 @@ takes over. Each turn has a deadline and removes a limited number of rows:
 
 | Job | Does |
 |---|---|
-| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth rows and replicas that are gone |
+| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth codes and tokens, and replicas that are gone |
+| Authorization server | Once an hour, removes grants that ended long enough ago for every replica to have forgotten them, with all that was issued for them, and requests for clients that nobody has made for 90 days |
+| Figures | Counts new audit events for the dashboard, so that showing it never reads the log |
 | Audit | Makes partitions, signs checkpoints, and seals the days that the retention command below has closed |
 | Keys | Rotates the keys that Gatehouse makes |
 | Heartbeat | Every replica reports itself every 5 s. After 15 s of silence the others share the limits without it |
@@ -203,11 +221,15 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 | `POST /mcp` | Bearer token | MCP Streamable HTTP, revisions 2026-07-28, 2025-11-25, 2025-06-18 |
 | `/.well-known/oauth-protected-resource[/mcp]` | Anyone | RFC 9728 |
 | `/.well-known/oauth-authorization-server` | Anyone | RFC 8414 |
-| `/oauth/{authorize,consent,token,revoke,jwks.json}` | See OAuth 2.1 | Authorize and consent need a session |
+| `GET /oauth/authorize`, `POST /oauth/consent` | Session | A visitor signs in first, and comes back. Nothing about the request is judged before that |
+| `POST /oauth/token`, `POST /oauth/revoke` | A code, a refresh token, or the client's secret or key | Pages of `http.allowed_origins` may use them from a browser |
+| `POST /oauth/register` | Anyone | RFC 7591. Answers 404 unless `oauth.dynamic_registration` is on |
+| `/oauth/jwks.json` | Anyone | The public keys that sign access tokens |
 | `/auth/{login,callback,logout,backchannel}` | Browser, provider | OIDC sign-in |
-| `/api/v1/...` | Session or bearer token | Described in `api/openapi.yaml` |
-| `/confirm/{id}` | Session | The page where a person confirms a call |
-| `/...` | Session | Web UI; `/static/` is open |
+| `/api/v1/...` | Session or API token with the scope `admin` | Described in [api.md](api.md) and `api/openapi.json` |
+| `/confirm/{id}` | Session | The page where a person confirms or approves a call |
+| `/` | Anyone | The choice of a provider, or the start page of the person who is signed in |
+| `/...` | Session | The other pages, listed in `internal/ui/paths.go`; `/static/` is open |
 | Everything else | Anyone | Answers 404 |
 | Admin listener: `/healthz`, `/readyz`, `/metrics`, `/debug/pprof/` | Cluster only | Never exposed |
 
@@ -215,4 +237,4 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 
 Every page has `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self';
 font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. Only the consent page and sign-out name one more target in
-`form-action`, built from the registered redirect address, because browsers apply it to the redirect after a form post.
+`form-action`, the origin of the client's redirect address or of the provider, because browsers apply it to the redirect after a form post.

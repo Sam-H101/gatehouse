@@ -57,6 +57,9 @@ type SignInOptions struct {
 	Keys     NewKeySource
 	// CrossSite refuses a post that carries a session unless it comes from one of our own forms.
 	CrossSite func(http.Handler) http.Handler
+	// CatchUp waits until the policy of this replica has what a sign-in has just changed (snapshot.Holder.CatchUp). Without it, somebody who
+	// signs in for the first time can be told that they have no rights, because the policy does not know them for a moment.
+	CatchUp   func(ctx context.Context) error
 	SourceIP  func(*http.Request) netip.Addr
 	RequestID func(context.Context) uuid.UUID
 	ErrorPage ErrorPage
@@ -157,7 +160,8 @@ func (s *SignIn) Run(ctx context.Context) error {
 	return nil
 }
 
-// Routes registers the four addresses under /auth/. The one for the provider's sign-out message has no cookie and no form token: the
+// Routes registers the four addresses under /auth/. They go inside Sessions.Middleware: without it nobody can sign in again
+// (httpx.SignInAgain), because nobody knows as whom. The one for the provider's sign-out message has no cookie and no form token: the
 // signature of the message is what authenticates it.
 func (s *SignIn) Routes(handle func(pattern string, h http.Handler)) {
 	handle("GET /auth/login", http.HandlerFunc(s.login))
@@ -253,7 +257,9 @@ func (s *SignIn) within(w http.ResponseWriter, r *http.Request, step string) boo
 	return false
 }
 
-// login sends the browser to the provider.
+// login sends the browser to the provider. Whoever is signed in already has to prove once more who they are, because otherwise a provider with
+// single sign-on would send them straight back. With "again" (httpx.SignInAgain) it also has to be the same person, at the provider that they came
+// from, and the proof is checked. If their session has ended in the meantime, it is an ordinary sign-in.
 func (s *SignIn) login(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	if !s.within(w, r, "login") {
@@ -261,9 +267,14 @@ func (s *SignIn) login(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	back := LocalPath(query.Get("return"))
-	p := s.provider(query.Get("issuer"))
+	issuer, who, again := query.Get("issuer"), core.PrincipalFrom(r.Context()), uuid.UUID{}
+	if who != nil && query.Has("again") {
+		again = who.UserID
+		issuer, _ = r.Context().Value(sessionIssuer{}).(string)
+	}
+	p := s.provider(issuer)
 	if p == nil {
-		if query.Get("issuer") == "" && len(s.providers) > 1 { // let the person choose
+		if issuer == "" && len(s.providers) > 1 { // let the person choose
 			http.Redirect(w, r, s.o.Sessions.o.SignInPage+"?return="+url.QueryEscape(back), http.StatusSeeOther)
 			return
 		}
@@ -285,7 +296,7 @@ func (s *SignIn) login(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), signInWait)
 	defer cancel()
 	err := s.q.StartSignIn(ctx, db.StartSignInParams{
-		IDHash: hashOf(browser, state), Issuer: p.cfg.URL, State: state, Nonce: nonce, Verifier: verifier, ReturnPath: back,
+		IDHash: hashOf(browser, state), Issuer: p.cfg.URL, State: state, AgainFor: personOrNil(again), Nonce: nonce, Verifier: verifier, ReturnPath: back,
 		ExpiresAt: s.o.Now().Add(signInTime),
 	})
 	if err != nil {
@@ -294,7 +305,8 @@ func (s *SignIn) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, newCookie(signInCookie, browser, int(signInTime/time.Second)))
-	http.Redirect(w, r, e.oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusSeeOther)
+	options := append(proofOptions(who != nil), oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+	http.Redirect(w, r, e.oauth.AuthCodeURL(state, options...), http.StatusSeeOther)
 }
 
 // errProvider marks failures where trying again later helps.
@@ -312,6 +324,7 @@ func (s *SignIn) callback(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		var cookie string
 		if cookie, err = s.start(ctx, r, p); err == nil {
+			s.catchUp(ctx)
 			http.SetCookie(w, newCookie(SessionCookie, cookie, 0))
 			// A whole address: whatever the path is, it stays with us.
 			http.Redirect(w, r, s.base+back, http.StatusSeeOther)
@@ -323,6 +336,12 @@ func (s *SignIn) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errDisabled):
 		s.o.Log.WarnContext(ctx, "sign-in refused", "error", err, "issuer", p.issuer)
 		s.fail(w, r, http.StatusForbidden, msgDisabled)
+	case errors.Is(err, errOtherPerson):
+		s.o.Log.WarnContext(ctx, "signing in again refused", "error", err, "issuer", p.issuer)
+		s.fail(w, r, http.StatusForbidden, msgOtherPerson)
+	case errors.Is(err, errNotAsked):
+		s.o.Log.WarnContext(ctx, "signing in again refused: the provider ignores prompt=login and max_age=0", "issuer", p.issuer, "signed_in_there", p.provenAt)
+		s.fail(w, r, http.StatusForbidden, msgNotAsked)
 	case errors.Is(err, errProvider):
 		s.o.Log.ErrorContext(ctx, "sign-in failed", "error", short(err.Error()))
 		s.fail(w, r, http.StatusServiceUnavailable, msgProvider)
@@ -340,6 +359,9 @@ type verified struct {
 	*person
 	provider *provider
 	idToken  string
+	provenAt time.Time // when they proved who they are; zero: the provider does not say
+	again    uuid.UUID // the person who had to prove it again, if somebody had to
+	begun    time.Time // when this sign-in began
 }
 
 // finish checks the answer of the provider and gets the person from it.
@@ -385,22 +407,26 @@ func (s *SignIn) finish(ctx context.Context, r *http.Request) (*verified, string
 	if one("code") == "" {
 		return nil, "", errors.New("no code")
 	}
-	person, raw, err := p.exchange(ctx, e, one("code"), try)
+	v, err := p.exchange(ctx, e, one("code"), try)
 	if err != nil {
 		return nil, "", err
 	}
-	return &verified{person, p, raw}, try.ReturnPath, nil
+	v.begun = try.ExpiresAt.Add(-signInTime)
+	if try.AgainFor != nil {
+		v.again = *try.AgainFor
+	}
+	return v, try.ReturnPath, nil
 }
 
 // exchange trades the code for an ID token and checks it.
-func (p *provider) exchange(ctx context.Context, e *endpoints, code string, try db.TakeSignInRow) (*person, string, error) {
+func (p *provider) exchange(ctx context.Context, e *endpoints, code string, try db.TakeSignInRow) (*verified, error) {
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, p.client), providerWait)
 	defer cancel()
 	tok, err := e.oauth.Exchange(ctx, code, oauth2.VerifierOption(try.Verifier))
 	if err != nil {
 		var answer *oauth2.RetrieveError
 		if !errors.As(err, &answer) {
-			return nil, "", fmt.Errorf("%w: %w", errProvider, err)
+			return nil, fmt.Errorf("%w: %w", errProvider, err)
 		}
 		// Its own text holds the whole body, which does not belong into the log.
 		status := 0
@@ -411,50 +437,68 @@ func (p *provider) exchange(ctx context.Context, e *endpoints, code string, try 
 		if status >= 500 {
 			err = fmt.Errorf("%w: %w", errProvider, err)
 		}
-		return nil, "", err
+		return nil, err
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
-		return nil, "", errors.New("no ID token")
+		return nil, errors.New("no ID token")
 	}
 	idt, err := e.idToken.Verify(ctx, raw) // signature, algorithm, issuer, audience, expiry
 	if err != nil {
-		return nil, "", fmt.Errorf("ID token: %w", err)
+		return nil, fmt.Errorf("ID token: %w", err)
 	}
 	// The library leaves the rest to us.
 	if subtle.ConstantTimeCompare([]byte(idt.Nonce), []byte(try.Nonce)) != 1 {
-		return nil, "", errors.New("ID token: wrong nonce")
+		return nil, errors.New("ID token: wrong nonce")
 	}
 	if idt.AccessTokenHash != "" {
 		if err := idt.VerifyAccessToken(tok.AccessToken); err != nil {
-			return nil, "", fmt.Errorf("ID token: %w", err)
+			return nil, fmt.Errorf("ID token: %w", err)
 		}
 	}
 	var claims map[string]any
 	if err := idt.Claims(&claims); err != nil {
-		return nil, "", fmt.Errorf("ID token: %w", err)
+		return nil, fmt.Errorf("ID token: %w", err)
 	}
 	// azp names the client that the token was made for. It has to be there when there are several audiences.
 	if azp, ok := claims["azp"]; (ok && azp != p.cfg.ClientID) || (!ok && len(idt.Audience) > 1) {
-		return nil, "", errors.New("ID token: made for another client")
+		return nil, errors.New("ID token: made for another client")
+	}
+	proven, ok := provenAt(claims["auth_time"], idt.IssuedAt, p.now())
+	if !ok {
+		if p.cfg.RequireAuthTime {
+			return nil, errors.New("ID token: no usable auth_time, which auth.issuers[].require_auth_time demands")
+		}
+		p.noAuthTime.Do(func() {
+			p.log.WarnContext(ctx, "the provider does not say when people proved who they are (auth_time), so auth.fresh_sign_in counts from the sign-in here", "issuer", p.cfg.URL)
+		})
 	}
 	if claims, err = p.complete(ctx, e, tok, idt.Subject, claims); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	who, err := readPerson(p.cfg.URL, idt.Subject, p.cfg.GroupsClaim, claims)
 	if err != nil {
-		return nil, "", fmt.Errorf("claims: %w", err)
+		return nil, fmt.Errorf("claims: %w", err)
 	}
-	return who, raw, nil
+	return &verified{person: who, provider: p, idToken: raw, provenAt: proven}, nil
 }
 
-// start stores the user and a new session and returns the value for its cookie. Its error is errDisabled or a *core.Error.
+// start stores the user and a new session and returns the value for its cookie. Its error is errDisabled, errOtherPerson, errNotAsked or a
+// *core.Error, and then the session that the browser had goes on.
 func (s *SignIn) start(ctx context.Context, r *http.Request, v *verified) (string, error) {
 	now, source := s.o.Now(), s.o.SourceIP(r)
 	cookie, id := rand.Text(), uuid.NewV7() // always a new one, so that nobody can prepare a session for somebody else
 	session := db.CreateSessionParams{
-		IDHash: hashOf(cookie), ID: id, Issuer: v.issuer, Subject: v.subject, CreatedAt: now,
+		IDHash: hashOf(cookie), ID: id, Issuer: v.issuer, Subject: v.subject, SignedInAt: now, Now: now,
 		ExpiresAt: now.Add(s.o.Config.Auth.SessionMax), SourceIp: addrOrNil(source),
+	}
+	detail := map[string]string{"issuer": v.issuer, "auth_time": "missing"}
+	if !v.provenAt.IsZero() {
+		session.SignedInAt = v.provenAt
+		detail["auth_time"] = v.provenAt.UTC().Format(time.RFC3339)
+	}
+	if v.again != (uuid.UUID{}) {
+		detail["again"] = v.again.String()
 	}
 	if v.sid != "" {
 		session.ProviderSid = &v.sid
@@ -470,22 +514,35 @@ func (s *SignIn) start(ctx context.Context, r *http.Request, v *verified) (strin
 		session.SealedIDToken = sealed
 	}
 	old, hasOld := cookieValue(r, SessionCookie)
-	refused := false
+	about, _ := json.Marshal(detail, json.Deterministic(true)) // a map of texts can always be written
+	event := audit.Event{Action: "session.start", Resource: "account", Decision: audit.Allow, Status: audit.OK, Token: id, Detail: about}
+	var refused error
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		user, events, err := s.admit(ctx, tx, v.person, v.provider.cfg.Name)
-		detail, _ := json.Marshal(map[string]string{"issuer": v.issuer}) // a map of texts can always be written
-		event := audit.Event{
-			Action: "session.start", Resource: "account", Decision: audit.Allow, Status: audit.OK, Token: id, Detail: detail,
+		refuse := func(user uuid.UUID, reason string, err error) error {
+			refused = err
+			e := event
+			e.Decision, e.Status, e.Reason, e.Token = audit.Deny, audit.Refused, reason, uuid.UUID{}
+			return errors.Join(err, s.record(ctx, now, user, source, e))
 		}
+		q := db.New(tx)
+		if v.again != (uuid.UUID{}) { // before anything is stored about somebody who was not asked for
+			user, err := q.FindIdentity(ctx, db.FindIdentityParams{Issuer: v.issuer, Subject: v.subject})
+			switch {
+			case err != nil && !errors.Is(err, pgx.ErrNoRows):
+				return err
+			case user != v.again:
+				return refuse(user, "another_person", errOtherPerson)
+			case !v.provenAt.IsZero() && v.provenAt.Before(v.begun.Add(-sameMoment)):
+				return refuse(user, "no_new_proof", errNotAsked)
+			}
+		}
+		user, events, err := s.admit(ctx, tx, v.person, v.provider.cfg.Name)
 		if errors.Is(err, errDisabled) {
-			refused = true
-			event.Decision, event.Status, event.Reason, event.Token = audit.Deny, audit.Refused, "user_disabled", uuid.UUID{}
-			return errors.Join(err, s.record(ctx, now, user, source, event))
+			return refuse(user, "user_disabled", err)
 		}
 		if err != nil {
 			return err
 		}
-		q := db.New(tx)
 		if hasOld {
 			if _, err := q.TakeSession(ctx, hashOf(old)); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -500,13 +557,24 @@ func (s *SignIn) start(ctx context.Context, r *http.Request, v *verified) (strin
 		return s.record(ctx, now, user, source, append(events, event)...)
 	})
 	if err != nil {
-		if refused {
-			return "", errDisabled
+		if refused != nil {
+			return "", refused
 		}
 		return "", unavailable(err)
 	}
 	s.o.Log.InfoContext(ctx, "signed in", "user", session.UserID, "session", id, "issuer", v.issuer)
 	return cookie, nil
+}
+
+func (s *SignIn) catchUp(ctx context.Context) {
+	if s.o.CatchUp == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := s.o.CatchUp(ctx); err != nil { // the person is signed in all the same
+		s.o.Log.WarnContext(ctx, "the policy of this replica does not have a sign-in yet", "error", err)
+	}
 }
 
 func sealLabel(session uuid.UUID) string { return "iam.sessions/" + session.String() }

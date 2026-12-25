@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -100,6 +101,23 @@ type peer struct {
 	conn *grpc.ClientConn
 	up   prometheus.Gauge
 	log  *slog.Logger
+
+	mu    sync.Mutex
+	since time.Time // of the last change; zero: nobody has asked it yet
+	good  bool
+}
+
+// state is what the last look at the peer found, for the notices to administrators.
+func (p *peer) state() (known, up bool, since time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.since.IsZero(), p.good, p.since
+}
+
+func (p *peer) found(up bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.good, p.since = up, time.Now()
 }
 
 // peers makes the connections of the gateway. They connect by themselves, now and after every failure, so a role that is away does
@@ -148,6 +166,7 @@ func (p *peer) watch(ctx context.Context) {
 			return
 		}
 		if up := err == nil; !known || up != was {
+			p.found(up)
 			if up {
 				p.up.Set(1)
 				p.log.InfoContext(ctx, "the peer answers", "peer", p.role)

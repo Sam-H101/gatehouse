@@ -223,6 +223,9 @@ func who(p *core.Principal) string {
 func (policy) Decide(*core.Principal, *authz.Query) authz.Decision     { return authz.Decision{} }
 func (policy) Explain(*core.Principal, *authz.Query) authz.Explanation { return authz.Explanation{} }
 func (policy) Version() int64                                          { return 1 }
+func (policy) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {
+	return nil
+}
 
 func (p policy) VisibleTools(c *core.Principal, _ time.Time) []string {
 	p.w.mu.Lock()

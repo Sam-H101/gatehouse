@@ -72,6 +72,15 @@ type Group struct {
 	Issuer      string    `json:"issuer,omitzero"` // set: the provider decides who is in it, and members cannot be edited here
 	ClaimValue  string    `json:"claim_value,omitzero"`
 	Members     int       `json:"members"`
+	Revision    int       `json:"revision"`
+}
+
+// GroupEdit changes how a group is called. Revision is the one that was read, as in every edit here: another one in the database is a
+// Conflict, because somebody else has changed the thing in the meantime.
+type GroupEdit struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Revision    int    `json:"revision,omitzero"`
 }
 
 type GroupDetail struct {
@@ -89,6 +98,7 @@ type Agent struct {
 	Headless    bool      `json:"headless"`  // may act without a person, with its own grants only
 	Discovery   bool      `json:"discovery"` // searches for tools instead of getting the whole list
 	CreatedAt   time.Time `json:"created_at"`
+	Revision    int       `json:"revision"`
 }
 
 type AgentDetail struct {
@@ -99,7 +109,7 @@ type AgentDetail struct {
 	Warnings []Warning `json:"warnings"`
 }
 
-// AgentEdit creates or changes an agent. The slug never changes.
+// AgentEdit creates or changes an agent. The slug never changes. For a change, Revision is the one that was read.
 type AgentEdit struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
@@ -107,6 +117,7 @@ type AgentEdit struct {
 	Active      bool   `json:"active"`
 	Headless    bool   `json:"headless"`
 	Discovery   bool   `json:"discovery"`
+	Revision    int    `json:"revision,omitzero"`
 }
 
 type Project struct {
@@ -114,6 +125,7 @@ type Project struct {
 	Slug        string    `json:"slug"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitzero"`
+	Revision    int       `json:"revision"` // in an edit the one that was read; a new project has none yet
 }
 
 // People manages who exists. Reading needs admin:read or admin:access, changing admin:access, always for the whole installation.
@@ -128,7 +140,7 @@ type People interface {
 	Groups(ctx context.Context, p *core.Principal, l Listing) (Page[Group], error)
 	Group(ctx context.Context, p *core.Principal, id uuid.UUID) (*GroupDetail, error)
 	CreateGroup(ctx context.Context, p *core.Principal, name, description string) (*Group, error)
-	UpdateGroup(ctx context.Context, p *core.Principal, id uuid.UUID, name, description string) error
+	UpdateGroup(ctx context.Context, p *core.Principal, id uuid.UUID, e GroupEdit) (*Group, error)
 	DeleteGroup(ctx context.Context, p *core.Principal, id uuid.UUID) error
 	// SetMember puts a person into a group or takes them out. Joining a group gives its roles, so it needs what Bind needs for each.
 	SetMember(ctx context.Context, p *core.Principal, group, user uuid.UUID, member bool) error
@@ -136,12 +148,13 @@ type People interface {
 	Agents(ctx context.Context, p *core.Principal, l Listing) (Page[Agent], error)
 	Agent(ctx context.Context, p *core.Principal, slug string) (*AgentDetail, error)
 	CreateAgent(ctx context.Context, p *core.Principal, e AgentEdit) (*Agent, error)
-	UpdateAgent(ctx context.Context, p *core.Principal, e AgentEdit) error
+	UpdateAgent(ctx context.Context, p *core.Principal, e AgentEdit) (*Agent, error)
 	DeleteAgent(ctx context.Context, p *core.Principal, slug string) error
 
 	Projects(ctx context.Context, p *core.Principal, l Listing) (Page[Project], error)
+	Project(ctx context.Context, p *core.Principal, slug string) (*Project, error)
 	CreateProject(ctx context.Context, p *core.Principal, e Project) (*Project, error)
-	UpdateProject(ctx context.Context, p *core.Principal, e Project) error // by Slug
+	UpdateProject(ctx context.Context, p *core.Principal, e Project) (*Project, error) // by Slug
 	// DeleteProject fails with a Conflict while the project still holds workspaces, repositories, connectors or collections.
 	DeleteProject(ctx context.Context, p *core.Principal, slug string) error
 }
@@ -196,7 +209,7 @@ type BindingFilter struct {
 	Role, Subject, Project uuid.UUID
 }
 
-// Policy manages roles and bindings with admin:access. Three rules hold on top of the permission:
+// Policy manages roles and bindings. Reading needs admin:read or admin:access, changing admin:access. Three rules hold on top of the permission:
 //
 // Nobody gives away more than they have. Creating or changing a role, binding one, and putting somebody into a group are refused unless
 // the caller's own grants cover every allow in the roles concerned, in the same project (authz.Authorizer.Covers).
@@ -213,6 +226,7 @@ type Policy interface {
 	DeleteRole(ctx context.Context, p *core.Principal, id uuid.UUID) error
 
 	Bindings(ctx context.Context, p *core.Principal, f BindingFilter) (Page[Binding], error)
+	Binding(ctx context.Context, p *core.Principal, id uuid.UUID) (*Binding, error)
 	Bind(ctx context.Context, p *core.Principal, b NewBinding) (*Binding, error)
 	Unbind(ctx context.Context, p *core.Principal, id uuid.UUID) error
 }
@@ -254,7 +268,8 @@ type Step struct {
 
 // Matrix shows which tools a set of callers may use.
 type Matrix struct {
-	Tools []string    `json:"tools"`
+	Tools []string    `json:"tools"`         // at most 100
+	More  int         `json:"more,omitzero"` // further tools that match
 	Rows  []MatrixRow `json:"rows"`
 }
 
@@ -334,6 +349,7 @@ type TokenFilter struct {
 // and the caller's grants must cover those of the agent. The scope "admin" needs a caller who holds the administrator role.
 type Tokens interface {
 	Tokens(ctx context.Context, p *core.Principal, f TokenFilter) (Page[Token], error)
+	Token(ctx context.Context, p *core.Principal, id uuid.UUID) (*Token, error)
 	CreateToken(ctx context.Context, p *core.Principal, n NewToken) (*CreatedToken, error)
 	RevokeToken(ctx context.Context, p *core.Principal, id uuid.UUID) error
 }
@@ -399,8 +415,16 @@ type AuditLog interface {
 	Event(ctx context.Context, p *core.Principal, id uuid.UUID) (*AuditEvent, error)
 	// Export writes matching events as JSON lines, oldest first, at most a million, and ends with a line that says how it ended.
 	Export(ctx context.Context, p *core.Principal, f audit.Filter, w io.Writer) error
-	// Actions and tools that occur in the filter's time span, for its drop-down lists.
+	// Values are the actions and tools that occur in the part of the log that the caller may read, for the lists of its filters.
 	Values(ctx context.Context, p *core.Principal) (actions, tools []string, err error)
+}
+
+// AuditFollower shows the log while it grows, for a page that asks every few seconds. The implementation of AuditLog has it as well.
+type AuditFollower interface {
+	// Follow returns what was logged since Listing.After, which is Page.Next of the call before, the newest first. Without After it returns
+	// the newest events. Next is always set, also when there is nothing new. A page that is full means that there is more: ask again at
+	// once. Events that were stored late come with their old time. After an hour without a call the position is too old (Invalid).
+	Follow(ctx context.Context, p *core.Principal, f audit.Filter, l Listing) (Page[AuditEvent], error)
 }
 
 type Waiting struct {
@@ -410,7 +434,8 @@ type Waiting struct {
 
 // Decisions is the queue of calls that wait for an approval, with admin:approvals, and the caller's own confirmations.
 type Decisions interface {
-	Queue(ctx context.Context, p *core.Principal, f approvals.Filter) ([]Waiting, error) // Owner and Projects are set here, not by the caller
+	// Queue lists the newest first. Owner and Projects of the filter are set here, not by the caller, and Page.Next is Before of the next page.
+	Queue(ctx context.Context, p *core.Principal, f approvals.Filter) (Page[Waiting], error)
 	Waiting(ctx context.Context, p *core.Principal, id uuid.UUID) (*Waiting, error)
 	Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d approvals.Decision) (*Waiting, error)
 }
@@ -474,6 +499,23 @@ type Verification struct {
 	FinishedAt time.Time `json:"finished_at"`
 }
 
+// Checking is how far a check of the audit log is, and what came out of the last one that ended.
+type Checking struct {
+	Running   bool          `json:"running"`
+	Day       time.Time     `json:"day,omitzero"`    // these are about the one that runs
+	Events    int64         `json:"events,omitzero"` // read so far
+	About     int64         `json:"about,omitzero"`  // how many there are, roughly; 0: not known
+	StartedAt time.Time     `json:"started_at,omitzero"`
+	StartedBy *Ref          `json:"started_by,omitzero"`
+	Last      *Verification `json:"last,omitzero"`
+}
+
+// AuditProgress is about System.VerifyAudit, for a page that shows how far it is, with admin:maintenance. The implementation of System has it
+// as well.
+type AuditProgress interface {
+	Checking(ctx context.Context, p *core.Principal) (*Checking, error)
+}
+
 type Tool struct {
 	Name        string          `json:"name"`
 	Title       string          `json:"title,omitzero"`
@@ -518,11 +560,14 @@ type Client struct {
 	AuthMethod   string          `json:"auth_method"`
 	JWKS         json.RawMessage `json:"jwks,omitzero"`
 	JWKSURI      string          `json:"jwks_uri,omitzero"`
+	HasSecret    bool            `json:"has_secret"` // false for one that signs in with a secret: it cannot connect until NewClientSecret has made one
 	CreatedAt    time.Time       `json:"created_at"`
 	Live         int             `json:"live"` // grants that still work
+	Revision     int             `json:"revision"`
 }
 
-// ClientEdit creates or changes a client. For the kind "metadata", the document has the redirect addresses, grant types and keys.
+// ClientEdit creates or changes a client. For the kind "metadata", the document has the redirect addresses, grant types and keys. For a change,
+// Revision is the one that was read.
 type ClientEdit struct {
 	Issuer       string          `json:"issuer"`
 	ClientID     string          `json:"client_id"` // empty for a new registered client: one is made
@@ -536,6 +581,7 @@ type ClientEdit struct {
 	AuthMethod   string          `json:"auth_method"`
 	JWKS         json.RawMessage `json:"jwks,omitzero"`
 	JWKSURI      string          `json:"jwks_uri,omitzero"`
+	Revision     int             `json:"revision,omitzero"`
 }
 
 // CreatedClient has the only copy of the secret, when the client has one.

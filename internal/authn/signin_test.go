@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +82,34 @@ func TestSignIn(t *testing.T) {
 	}
 	if n := g.one(`SELECT count(*)::text FROM iam.sign_ins`); n != "0" {
 		t.Errorf("%s sign-in records are left", n)
+	}
+}
+
+// The policy of the replica hears of somebody before their browser goes on. Otherwise the first page says that they have no rights.
+func TestSignInWaitsForThePolicy(t *testing.T) {
+	g, op := fakeGateway(t, func(*config.Config) {})
+	var known []string
+	var answer error
+	g.signIn.o.CatchUp = func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("nothing ends the wait")
+		}
+		known = append(known, g.one(`SELECT coalesce(string_agg(display_name, ' ' ORDER BY id), '') FROM iam.users`))
+		return answer
+	}
+	for i, name := range []string{"Alice", "Bob"} {
+		op.next(map[string]any{"sub": name, "name": name, "sid": "s-" + name})
+		if p := g.browser().get("/auth/login?return=/whoami"); p.body != name || len(known) != i+1 {
+			t.Errorf("%s: %d %q, asked %q", name, p.status, p.body, known)
+		}
+		answer = errors.New("the database went away") // whoever has signed in is signed in
+	}
+	if !slices.Equal(known, []string{"Alice", "Alice Bob"}) {
+		t.Errorf("the policy was asked for when these people were there: %q", known)
+	}
+	op.setIDToken(func(map[string]any) string { return "a.b.c" })
+	if g.browser().get("/auth/login"); len(known) != 2 {
+		t.Error("a sign-in that failed waits as well")
 	}
 }
 
