@@ -1,14 +1,25 @@
-version: "2"
-# One entry per package that talks to the database. The generated code goes to <package>/db.
-sql:
-  - &base
-    engine: postgresql
+#!/usr/bin/env bash
+# Generates <package>/db from <package>/queries.sql. Without arguments for every package that has one.
+#   scripts/sqlc.sh internal/snapshot internal/audit
+set -euo pipefail
+cd "$(dirname "$0")/.."
+packages=("$@")
+[ ${#packages[@]} -gt 0 ] || mapfile -t packages < <(find internal -name queries.sql -printf '%h\n' | sort)
+[ ${#packages[@]} -gt 0 ] || exit 0
+config=$(mktemp ./.sqlc-XXXXXX.yaml) # next to the sources, because sqlc resolves paths from the file
+trap 'rm -f "$config"' EXIT
+{
+  echo 'version: "2"'
+  echo 'sql:'
+  for p in "${packages[@]}"; do
+    cat <<Y
+  - engine: postgresql
     schema: internal/store/migrations
-    queries: internal/snapshot/queries.sql
+    queries: $p/queries.sql
     gen:
-      go: &go
+      go:
         package: db
-        out: internal/snapshot/db
+        out: $p/db
         sql_package: pgx/v5
         emit_pointers_for_null_types: true
         emit_empty_slices: true
@@ -22,6 +33,9 @@ sql:
           - {db_type: cidr, go_type: {import: net/netip, type: Prefix}}
           - {db_type: json, go_type: {import: encoding/json, type: RawMessage}}
           - {db_type: json, nullable: true, go_type: {import: encoding/json, type: RawMessage}}
-          - {db_type: pg_catalog.json, go_type: {import: encoding/json, type: RawMessage}}
-          - {db_type: pg_catalog.json, nullable: true, go_type: {import: encoding/json, type: RawMessage}}
           - {db_type: jsonb, go_type: {import: encoding/json, type: RawMessage}}
+          - {db_type: jsonb, nullable: true, go_type: {import: encoding/json, type: RawMessage}}
+Y
+  done
+} >"$config"
+GO_IMAGE=gatehouse-tools:local scripts/go.sh sqlc generate -f "$config"

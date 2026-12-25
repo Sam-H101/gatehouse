@@ -23,7 +23,7 @@ make generate    # after changing *.sql, *.proto or *.templ
 - Errors for callers are `*core.Error`. Wrap other errors with `%w` and a short context.
 - Untrusted JSON is decoded with `encoding/json/v2` (it refuses duplicate names and invalid UTF-8). `encoding/json` ignores the case of
   names, so never use it on a request.
-- SQL lives in `<package>/queries.sql` and becomes `<package>/db` through sqlc. Queries that are built at run time are written by hand
+- SQL lives in `<package>/queries.sql` and becomes `<package>/db` through sqlc (`scripts/sqlc.sh <package>`). Queries that are built at run time are written by hand
   with parameters. Never the simple query protocol.
 - Migrations are numbered files in `internal/store/migrations`. A released file never changes. Schema changes expand first and
   contract in a later release, so two versions of the program can run at once.

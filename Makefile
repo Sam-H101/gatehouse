@@ -14,7 +14,8 @@ tools: ## Build the image with the code generators
 	docker compose -f tools/compose.yaml build tools
 
 generate: ## Run every code generator
-	$(TOOLS) sh -ec 'sqlc generate; [ ! -d proto ] || buf generate; templ generate -path internal'
+	scripts/sqlc.sh
+	$(TOOLS) sh -ec '[ ! -d proto ] || buf generate; templ generate -path internal'
 
 check-generate: generate ## Fail when generated code is not up to date
 	git diff --exit-code -- '*.pb.go' '*_templ.go' '*/db/*.go'
