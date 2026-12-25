@@ -40,7 +40,7 @@ func Status(k core.Kind) int {
 		return http.StatusBadRequest
 	case core.Unauthenticated:
 		return http.StatusUnauthorized
-	case core.Forbidden, core.MissingScope, core.NeedsDecision:
+	case core.Forbidden, core.MissingScope, core.NeedsDecision, core.NeedsSignIn:
 		return http.StatusForbidden
 	case core.NotFound:
 		return http.StatusNotFound

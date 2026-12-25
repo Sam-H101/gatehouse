@@ -51,6 +51,13 @@ could not check for `database.max_stale` refuses calls with "unavailable".
 **Identities.** "No person" is a statement, never a missing value. `core.Principal.AgentOnly` is set from the stored credential; an empty
 user id without it is denied, and so is an id that the snapshot does not know. No special number or name stands for "nobody" or "everybody".
 
+**Administration.** Everything outside of tool calls goes through `admin.Guard`: it asks the policy, demands a sign-in that is at most
+`auth.fresh_sign_in` old for whatever could hand over the installation, writes the audit event, runs the change in a transaction and writes
+the outcome. The web interface and the REST API call the same methods and decide nothing. Three rules hold on top of the permission: nobody
+gives away more than they have, a role of a project stays in that project, and the last administrator stays. An API token that acts for a person
+is made by that person and by nobody else. Tokens reach the administration only with the scope `admin`, which the authorization server does not
+know.
+
 **Credentials.** API tokens and OAuth grants have their own feed (`ops.feed`), so revoking one is fast and does not rebuild the policy.
 Sessions are looked up in the database for each request of the UI.
 
@@ -124,8 +131,11 @@ Imports go downwards only.
 | `datanode`, `executor`, `sandbox` | The other two roles | `rpc`, `schema`, `httpx` |
 | `tools/...` | Built-in tools and connectors as catalogue entries | `catalog`, `schema`, `rpc`, `store` |
 | `codestore` | Collections, versions, review, search | `store`, `catalog`, `keys` |
-| `admin` | The service layer that the REST API and the UI share; every method checks a permission and writes an audit event | all of the above |
-| `api`, `ui` | REST and web UI over `admin`. The page for confirmations asks `approvals` itself, because it needs no right to administer | `admin`, `approvals`, `audit`, `authn`, `httpx`, `snapshot` |
+| `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `config`, `snapshot`, `store`, `telemetry` |
+| `admin/access`, `admin/ops`, `admin/clients` | Its implementations: people, roles, tokens and the simulator; audit log, decisions and system; OAuth clients and consents | `admin`, all of the above |
+| `api` | REST over `admin`, and the OpenAPI document made from the same table of operations | `admin`, `authn`, `httpx` |
+| `ui` | Layout, components, static files and error pages of the web interface | `admin`, `authn`, `httpx` |
+| `ui/access`, `ui/ops`, `ui/clients` | The screens. The page for confirmations needs no right to administer | `ui`, `admin` |
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 

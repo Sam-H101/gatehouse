@@ -13,6 +13,7 @@ const (
 	Invalid         Kind = "invalid"         // the request is wrong; change it
 	Unauthenticated Kind = "unauthenticated" // no valid credential
 	Forbidden       Kind = "forbidden"       // known and visible, but not allowed
+	NeedsSignIn     Kind = "needs_sign_in"   // allowed, but the person signed in too long ago for it
 	MissingScope    Kind = "missing_scope"   // the policy allows it, the token does not
 	NotFound        Kind = "not_found"       // not there, or not yours: the two are never told apart
 	Conflict        Kind = "conflict"        // the thing changed in between, or a name is taken

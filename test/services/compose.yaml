@@ -10,6 +10,7 @@ services:
     environment: {POSTGRES_USER: admin, POSTGRES_PASSWORD: test-admin, POSTGRES_DB: gatehouse}
     volumes: ["../../deploy/db/roles.sql:/roles.sql:ro", "./init-db.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro"]
     tmpfs: [/var/lib/postgresql]
+    shm_size: 256mb # each database takes some for its statistics, and tests make thousands
     healthcheck: {test: [CMD, pg_isready, -h, 127.0.0.1, -U, gatehouse_app, -d, gatehouse], interval: 1s, timeout: 2s, retries: 60}
   valkey:
     image: valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c

@@ -38,7 +38,10 @@ type Principal struct {
 
 	Scopes    []string // what the credential allows, sorted; nil for sessions, which have no such limit
 	ExpiresAt time.Time
-	SourceIP  netip.Addr
+	// SignedInAt is when the person proved who they are to their provider, for browser sessions. Changes that could hand over the
+	// installation need a recent one.
+	SignedInAt time.Time
+	SourceIP   netip.Addr
 	// DiscoveryMode: the agent searches for tools instead of receiving the whole list.
 	DiscoveryMode bool
 }
@@ -81,10 +84,16 @@ const (
 	ScopeCodeRead   = "code:read"   // search and read stored code
 	ScopeCodeRun    = "code:run"    // run stored tools
 	ScopeOffline    = "offline_access"
+	// ScopeAdmin opens the administration, the audit log and the account to a token. Only API tokens can carry it, and only an
+	// administrator can give it. The authorization server does not know it, so no client can ever ask a person for it.
+	ScopeAdmin = "admin"
 )
 
 // Scopes that a client can ask for, in the order the consent page shows them.
 var Scopes = []string{ScopeMCP, ScopeFilesRead, ScopeFilesWrite, ScopeRepoRead, ScopeAPICall, ScopeCodeRead, ScopeCodeRun}
+
+// TokenScopes are those that an API token can have.
+var TokenScopes = append(slices.Clone(Scopes), ScopeAdmin)
 
 // Action is what a caller wants to do.
 type Action string
@@ -119,6 +128,23 @@ const (
 var Actions = []Action{
 	ToolCall, WorkspaceRead, WorkspaceWrite, RepoRead, CodeRead, CodeWrite, CodeReview, CodePublish, AuditRead,
 	AccountManage, AdminRead, AdminAccess, AdminClients, AdminTokens, AdminTools, AdminApprovals, AdminSettings, AdminMaintenance,
+}
+
+// Scopes returns what a token needs for an action outside of tool calls, whose tools name their scopes themselves.
+func (a Action) Scopes() []string {
+	switch a {
+	case ToolCall:
+		return nil
+	case WorkspaceRead:
+		return []string{ScopeFilesRead}
+	case WorkspaceWrite:
+		return []string{ScopeFilesWrite}
+	case RepoRead:
+		return []string{ScopeRepoRead}
+	case CodeRead:
+		return []string{ScopeCodeRead}
+	}
+	return []string{ScopeAdmin} // also for an action that nobody has thought of here
 }
 
 // ConfirmMode is what a grant demands before a call runs.
