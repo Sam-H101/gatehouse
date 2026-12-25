@@ -22,10 +22,14 @@ const (
 // Principal is an authenticated caller: a person, an agent, or an agent acting for a person. It never changes after it
 // was made, so it can be shared between goroutines.
 type Principal struct {
-	UserID    uuid.UUID // zero: an agent on its own
+	UserID    uuid.UUID // zero only together with AgentOnly
 	UserName  string
 	AgentID   uuid.UUID // zero: a person who uses the UI or the REST API directly
 	AgentName string
+	// AgentOnly: the credential was made for an agent on its own. Only authn sets it, from the stored credential. An empty
+	// UserID without it means that a look-up went wrong, and the policy denies everything: otherwise a lost id would remove
+	// the person's limits from a call.
+	AgentOnly bool
 
 	Credential   Credential
 	CredentialID uuid.UUID // session id, API token id; zero for OAuth tokens

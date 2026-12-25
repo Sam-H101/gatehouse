@@ -1,0 +1,218 @@
+edition = "2024";
+
+package gatehouse.datanode.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// WorkspaceService reads and changes files. Only the gateway may call it. The datanode has no database and no policy: the
+// gateway decided already, and it sends the limits of the workspace with every call. The datanode still refuses every path that is
+// not in its one accepted spelling, that leaves the workspace, or that a deny pattern matches.
+//
+// Errors: INVALID_ARGUMENT for a bad path or pattern, NOT_FOUND, ALREADY_EXISTS, FAILED_PRECONDITION when if_match does not fit,
+// PERMISSION_DENIED for a denied path or a read-only workspace, RESOURCE_EXHAUSTED for a quota or too many calls at once. The
+// message of an error is written for the caller and names no server path.
+service WorkspaceService {
+  rpc List(ListRequest) returns (ListResponse);
+  rpc Stat(StatRequest) returns (StatResponse);
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc Read(ReadRequest) returns (stream ReadResponse);
+  rpc Write(stream WriteRequest) returns (WriteResponse);
+  rpc Patch(PatchRequest) returns (PatchResponse);
+  rpc MakeDirectory(MakeDirectoryRequest) returns (MakeDirectoryResponse);
+  rpc Move(MoveRequest) returns (MoveResponse);
+  // Delete moves to the trash.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  rpc ListTrash(ListTrashRequest) returns (ListTrashResponse);
+  rpc Restore(RestoreRequest) returns (RestoreResponse);
+  // Purge removes trash for good: one entry, or everything older than a moment.
+  rpc Purge(PurgeRequest) returns (PurgeResponse);
+  rpc Usage(UsageRequest) returns (UsageResponse);
+  // Drop deletes a whole workspace that the datanode owns. It refuses mounted shares.
+  rpc Drop(DropRequest) returns (DropResponse);
+}
+
+// Workspace names a workspace and carries its limits.
+message Workspace {
+  string id = 1;     // UUID
+  string mount = 2;  // empty: a directory of our own; else the name of a configured mount
+  int64 max_bytes = 3;
+  int32 max_files = 4;
+  int64 max_file_size = 5;
+  repeated string deny = 6;
+  bool read_only = 7;
+}
+
+message Entry {
+  string path = 1;
+  bool directory = 2;
+  int64 size = 3;
+  google.protobuf.Timestamp modified_at = 4;
+  string sha256 = 5;  // hex; set by Stat, Read and changing calls, not by List
+}
+
+message ListRequest {
+  Workspace workspace = 1;
+  string path = 2;  // empty: the top
+  bool recursive = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+message ListResponse {
+  repeated Entry entries = 1;
+  string next_cursor = 2;
+}
+
+message StatRequest {
+  Workspace workspace = 1;
+  string path = 2;
+}
+message StatResponse {
+  Entry entry = 1;
+}
+
+message SearchRequest {
+  Workspace workspace = 1;
+  string path = 2;
+  string name_pattern = 3;  // path pattern, empty: every file
+  string text = 4;          // empty: names only
+  bool regex = 5;           // RE2
+  bool ignore_case = 6;
+  int32 limit = 7;
+}
+message SearchResponse {
+  repeated Match matches = 1;
+  bool truncated = 2;       // a limit on results, files or bytes was reached
+  int64 bytes_scanned = 3;
+}
+message Match {
+  string path = 1;
+  int32 line = 2;  // 0: the name matched
+  string text = 3;
+  bool text_cut = 4;
+}
+
+message ReadRequest {
+  Workspace workspace = 1;
+  string path = 2;
+  int64 offset = 3;
+  int64 limit = 4;  // 0: to the end, within max_file_size
+}
+message ReadResponse {
+  oneof part {
+    Entry entry = 1;  // first
+    bytes data = 2;
+  }
+}
+
+message WriteRequest {
+  oneof part {
+    WriteStart start = 1;  // first
+    bytes data = 2;
+  }
+}
+message WriteStart {
+  Workspace workspace = 1;
+  string path = 2;
+  oneof precondition {
+    string if_match = 3;     // hex SHA-256 of the content that is replaced
+    bool create_only = 4;    // fail when the file exists
+    bool overwrite = 5;      // replace whatever is there
+  }
+  bool make_parents = 6;
+}
+message WriteResponse {
+  Entry entry = 1;
+  bool created = 2;
+}
+
+message PatchRequest {
+  Workspace workspace = 1;
+  string path = 2;
+  string if_match = 3;  // may be empty: then every old text must be found exactly as often as expected
+  repeated Replacement replacements = 4;
+}
+message Replacement {
+  string old_text = 1;
+  string new_text = 2;
+  int32 count = 3;  // how often old_text must occur; 0 means exactly once
+}
+message PatchResponse {
+  Entry entry = 1;
+  string diff = 2;  // unified, cut at a limit
+}
+
+message MakeDirectoryRequest {
+  Workspace workspace = 1;
+  string path = 2;
+}
+message MakeDirectoryResponse {
+  Entry entry = 1;
+}
+
+message MoveRequest {
+  Workspace workspace = 1;
+  string from = 2;
+  string to = 3;  // never replaces something
+}
+message MoveResponse {
+  Entry entry = 1;
+}
+
+message DeleteRequest {
+  Workspace workspace = 1;
+  string path = 2;
+  string if_match = 3;
+  bool recursive = 4;  // needed for a directory that is not empty
+}
+message DeleteResponse {
+  string trash_id = 1;
+}
+
+message TrashEntry {
+  string id = 1;
+  string path = 2;  // where it was
+  bool directory = 3;
+  int64 size = 4;
+  google.protobuf.Timestamp deleted_at = 5;
+}
+message ListTrashRequest {
+  Workspace workspace = 1;
+  int32 limit = 2;
+  string cursor = 3;
+}
+message ListTrashResponse {
+  repeated TrashEntry entries = 1;
+  string next_cursor = 2;
+}
+message RestoreRequest {
+  Workspace workspace = 1;
+  string id = 2;
+  string to = 3;  // empty: where it was
+}
+message RestoreResponse {
+  Entry entry = 1;
+}
+message PurgeRequest {
+  Workspace workspace = 1;
+  oneof what {
+    string id = 2;
+    google.protobuf.Timestamp older_than = 3;
+  }
+}
+message PurgeResponse {
+  int32 entries = 1;
+  int64 bytes = 2;
+}
+
+message UsageRequest {
+  Workspace workspace = 1;
+}
+message UsageResponse {
+  int64 bytes = 1;
+  int32 files = 2;
+  int64 trash_bytes = 3;
+}
+message DropRequest {
+  Workspace workspace = 1;
+}
+message DropResponse {}

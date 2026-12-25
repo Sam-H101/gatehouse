@@ -5,6 +5,7 @@
 #
 # A line that has to mention such a value (an SSRF test needs private addresses) carries "neutral:allow" with the
 # reason, or its file is listed in scripts/neutral-allow.txt.
+# Generated *.pb.go files are left out: their escaped descriptors look like paths, and their .proto sources are checked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +25,7 @@ allow_list=scripts/neutral-allow.txt
 status=0
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
-  case "$file" in scripts/check-neutral.sh | "$allow_list" | go.sum | *.png | *.ico | *.woff2) continue ;; esac
+  case "$file" in scripts/check-neutral.sh | "$allow_list" | go.sum | *.pb.go | *.png | *.ico | *.woff2) continue ;; esac
   if [ -f "$allow_list" ] && grep -Fxq -- "$file" "$allow_list"; then continue; fi
   for pattern in "${patterns[@]}"; do
     if hits=$(grep -nIP -- "$pattern" "$file" | grep -v 'neutral:allow'); then

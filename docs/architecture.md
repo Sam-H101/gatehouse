@@ -47,6 +47,9 @@ request id. An object the caller may not see is answered exactly like one that d
 and uses it to the end. Changes come through `ops.state` (triggers count them), `LISTEN/NOTIFY` and a poll every second. A replica that
 could not check for `database.max_stale` refuses calls with "unavailable".
 
+**Identities.** "No person" is a statement, never a missing value. `core.Principal.AgentOnly` is set from the stored credential; an empty
+user id without it is denied, and so is an id that the snapshot does not know. No special number or name stands for "nobody" or "everybody".
+
 **Credentials.** API tokens and OAuth grants have their own feed (`ops.feed`), so revoking one is fast and does not rebuild the policy.
 Sessions are looked up in the database for each request of the UI.
 
@@ -56,6 +59,16 @@ saw". Use the numbered feed. Never hold a transaction open while calling somethi
 **Database.** The gateway signs in as `gatehouse_app`, which cannot change or delete audit events, change the schema or skip a trigger.
 Session-level features (LISTEN, session locks) use a direct connection, never the pool. Scheduled jobs take a transaction-level
 advisory lock.
+
+**Audit log.** Whoever owns the database can remove the end of the log together with its newest checkpoints, and nothing inside the
+database shows it. So every signed checkpoint also leaves the database (the log output, and the event stream when one is configured), and
+`gatehouse audit verify` accepts such a checkpoint as its anchor. Text from callers is cleaned (NUL bytes, invalid UTF-8, length) before it
+reaches the writer, because one bad value would fail the whole batch. SQL cannot check a signature, so the retention job itself verifies the
+seal, the findings for the day and the checksum of the export before it drops anything.
+
+**Internal gRPC.** Every server has the recovery interceptor (the library does not recover from a panic, and one bad run would end all
+others), and so does every goroutine that a handler starts. `MaxConnectionAge` is one to two minutes, with a grace time above the longest
+call: clients look for new replicas only when a connection ends.
 
 **Secrets** are sealed with `secrets.Box` under a label that names their place. Nothing returns one through the UI or the API.
 

@@ -1,0 +1,198 @@
+edition = "2024";
+
+package gatehouse.datanode.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// RepositoryService queries bare mirrors and updates them. Only the gateway may call it. Queries never contact the Git host. A ref
+// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it.
+service RepositoryService {
+  // Sync updates a mirror, or makes it. The credential lives in memory for the time of the call and reaches neither a git process
+  // nor the disk. One sync per repository runs at a time; a second call gets ABORTED.
+  rpc Sync(SyncRequest) returns (SyncResponse);
+  rpc Refs(RefsRequest) returns (RefsResponse);
+  rpc Tree(TreeRequest) returns (TreeResponse);
+  rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
+  rpc Grep(GrepRequest) returns (GrepResponse);
+  rpc Log(LogRequest) returns (LogResponse);
+  rpc Diff(DiffRequest) returns (DiffResponse);
+  rpc Blame(BlameRequest) returns (BlameResponse);
+  // Remove deletes the mirror.
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+}
+
+message Remote {
+  string url = 1;  // https://... or ssh://...
+  string username = 2;
+  string password = 3 [debug_redact = true];
+  string ssh_private_key = 4 [debug_redact = true];
+  string host_key = 5;                 // authorized_keys form; required for ssh
+  string ca_pem = 6;
+  repeated string allow_networks = 7;  // private prefixes that this repository may use
+}
+
+message SyncRequest {
+  string repository_id = 1;
+  Remote remote = 2;
+  int64 max_bytes = 3;  // of the mirror on disk
+}
+message SyncResponse {
+  string default_ref = 1;  // "refs/heads/main", empty for an empty repository
+  int64 size_bytes = 2;
+  int32 refs = 3;
+  bool changed = 4;
+}
+
+message Commit {
+  string id = 1;
+  repeated string parents = 2;
+  string author_name = 3;
+  string author_email = 4;
+  google.protobuf.Timestamp authored_at = 5;
+  google.protobuf.Timestamp committed_at = 6;
+  string subject = 7;
+  string body = 8;
+}
+
+message RefsRequest {
+  string repository_id = 1;
+  string prefix = 2;  // of the short name
+  int32 limit = 3;
+  string cursor = 4;
+}
+message RefsResponse {
+  repeated Ref refs = 1;
+  string default_ref = 2;
+  string next_cursor = 3;
+}
+message Ref {
+  string name = 1;  // "refs/heads/main"
+  string commit = 2;
+  google.protobuf.Timestamp committed_at = 3;
+}
+
+message TreeRequest {
+  string repository_id = 1;
+  string ref = 2;  // branch, tag, full ref name or full commit id; empty: the default branch
+  string path = 3;
+  bool recursive = 4;
+  int32 limit = 5;
+  string cursor = 6;
+}
+message TreeResponse {
+  string commit = 1;
+  repeated TreeEntry entries = 2;
+  string next_cursor = 3;
+}
+message TreeEntry {
+  string path = 1;
+  Kind kind = 2;
+  int64 size = 3;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_FILE = 1;
+    KIND_DIRECTORY = 2;
+    KIND_LINK = 3;
+    KIND_SUBMODULE = 4;
+  }
+}
+
+message ReadFileRequest {
+  string repository_id = 1;
+  string ref = 2;
+  string path = 3;
+  int64 offset = 4;
+  int64 limit = 5;
+}
+message ReadFileResponse {
+  oneof part {
+    FileInfo info = 1;  // first
+    bytes data = 2;
+  }
+}
+message FileInfo {
+  string commit = 1;
+  string blob = 2;
+  int64 size = 3;
+  bool lfs_pointer = 4;  // the file is a pointer to large file storage, not the content
+}
+
+message GrepRequest {
+  string repository_id = 1;
+  string ref = 2;
+  string pattern = 3;
+  bool regex = 4;
+  bool ignore_case = 5;
+  repeated string paths = 6;    // literal files or directories
+  int32 limit = 7;
+  int32 context_lines = 8;
+}
+message GrepResponse {
+  string commit = 1;
+  repeated GrepMatch matches = 2;
+  bool truncated = 3;
+}
+message GrepMatch {
+  string path = 1;
+  int32 line = 2;
+  string text = 3;
+  bool is_context = 4;
+  bool text_cut = 5;
+}
+
+message LogRequest {
+  string repository_id = 1;
+  string ref = 2;
+  string path = 3;
+  int32 limit = 4;
+  string cursor = 5;
+}
+message LogResponse {
+  repeated Commit commits = 1;
+  string next_cursor = 2;
+}
+
+message DiffRequest {
+  string repository_id = 1;
+  string from = 2;  // empty: the first parent of to
+  string to = 3;
+  repeated string paths = 4;
+  int64 max_bytes = 5;
+}
+message DiffResponse {
+  string from_commit = 1;
+  string to_commit = 2;
+  string diff = 3;
+  repeated DiffFile files = 4;
+  bool truncated = 5;
+}
+message DiffFile {
+  string path = 1;
+  string status = 2;  // A, M, D, T
+  int32 added = 3;
+  int32 deleted = 4;
+  bool binary = 5;
+}
+
+message BlameRequest {
+  string repository_id = 1;
+  string ref = 2;
+  string path = 3;
+  int32 from_line = 4;
+  int32 to_line = 5;
+}
+message BlameResponse {
+  string commit = 1;
+  repeated BlameLine lines = 2;
+  map<string, Commit> commits = 3;
+}
+message BlameLine {
+  int32 line = 1;
+  string commit = 2;
+  string text = 3;
+}
+
+message RemoveRequest {
+  string repository_id = 1;
+}
+message RemoveResponse {}

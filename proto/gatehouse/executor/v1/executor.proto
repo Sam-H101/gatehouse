@@ -1,0 +1,134 @@
+edition = "2024";
+
+package gatehouse.executor.v1;
+
+// ExecutorService runs stored code, one locked-down child process per run. Only the gateway may call it. It holds no secret, has no
+// network and no database. Everything a script wants from outside is a question to the gateway on the same stream, and the gateway
+// decides on it like on a direct call.
+service ExecutorService {
+  // Run starts with one start message. Then the executor sends calls and the gateway answers each with a result, until the executor
+  // sends done. RESOURCE_EXHAUSTED before any other message means that no slot is free: try another replica.
+  rpc Run(stream RunRequest) returns (stream RunResponse);
+  // Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway.
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // ImportOpenAPI reads a document and returns its operations with JSON Schemas. Parsers of such documents have crashed before,
+  // so this runs in a child process, too.
+  rpc ImportOpenAPI(ImportOpenAPIRequest) returns (ImportOpenAPIResponse);
+}
+
+message Program {
+  string source = 1;                // must define main(input)
+  map<string, string> modules = 2;  // load() name: source
+  // SHA-256 over the canonical manifest, its Ed25519 signature and the id of the key. The executor verifies it with the public keys
+  // it was configured with, so a program that was changed in the database does not run.
+  bytes manifest = 3;
+  bytes signature = 4;
+  string key_id = 5;
+  bool unsigned_test_run = 6;  // a draft that its author tries out; the gateway answers its calls with recorded or mock results
+}
+
+message Limits {
+  int64 timeout_ms = 1;
+  uint64 steps = 2;
+  int64 memory_bytes = 3;
+  int32 max_output = 4;
+  int32 max_calls = 5;
+}
+
+message RunRequest {
+  oneof message {
+    RunStart start = 1;
+    CallResult result = 2;
+  }
+}
+message RunStart {
+  string run_id = 1;
+  Program program = 2;
+  bytes input_json = 3;
+  Limits limits = 4;
+  repeated string capabilities = 5;  // "http.get", "files.read": the child cannot even ask for anything else
+}
+message CallResult {
+  uint32 id = 1;
+  oneof outcome {
+    bytes value_json = 2;
+    string error = 3;  // text for the script
+  }
+}
+
+message RunResponse {
+  oneof message {
+    Call call = 1;
+    Done done = 2;
+  }
+}
+message Call {
+  uint32 id = 1;  // counts up from 1
+  string function = 2;
+  bytes args_json = 3;
+}
+message Done {
+  Outcome outcome = 1;
+  bytes output_json = 2;
+  string log = 3;             // what the script printed, cut at a limit
+  string error = 4;           // for the author of the tool only: it is text from the script
+  Usage usage = 5;
+}
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_OK = 1;
+  OUTCOME_SCRIPT_ERROR = 2;    // the script failed
+  OUTCOME_LIMIT_TIME = 3;
+  OUTCOME_LIMIT_MEMORY = 4;
+  OUTCOME_LIMIT_STEPS = 5;
+  OUTCOME_LIMIT_OUTPUT = 6;
+  OUTCOME_LIMIT_CALLS = 7;
+  OUTCOME_CRASHED = 8;         // the child died; treated like a limit
+  OUTCOME_HOSTILE = 9;         // the child broke the protocol or made a forbidden system call: raise an alert
+  OUTCOME_BAD_SIGNATURE = 10;
+}
+message Usage {
+  int64 duration_ms = 1;
+  uint64 steps = 2;
+  int32 calls = 3;
+}
+
+message CheckRequest {
+  Program program = 1;
+}
+message CheckResponse {
+  bool ok = 1;
+  repeated Problem problems = 2;
+  repeated string functions_used = 3;  // capability functions that the source names, to compare with the manifest
+}
+message Problem {
+  string file = 1;
+  int32 line = 2;
+  int32 column = 3;
+  string message = 4;
+}
+
+message ImportOpenAPIRequest {
+  bytes document = 1;
+}
+message ImportOpenAPIResponse {
+  string title = 1;
+  repeated string servers = 2;
+  repeated Operation operations = 3;
+  repeated SkippedOperation skipped = 4;
+}
+message Operation {
+  string id = 1;
+  string method = 2;
+  string path = 3;
+  string summary = 4;
+  string description = 5;
+  bytes input_schema = 6;   // JSON Schema 2020-12, type object
+  bytes output_schema = 7;  // may be empty
+  bytes params = 8;         // JSON: where each argument goes, as in tools.operations.params
+}
+message SkippedOperation {
+  string method = 1;
+  string path = 2;
+  string reason = 3;
+}
