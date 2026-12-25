@@ -1,0 +1,45 @@
+// Package approvals keeps calls that wait for a person: "confirm" is decided by the person the agent acts for, "approval" by
+// somebody else who has admin:approvals. A record holds the exact arguments that will run, and it is used at most once.
+package approvals
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+	"uuid"
+
+	"example.com/gatehouse/internal/core"
+)
+
+// Request is a call that needs a decision.
+type Request struct {
+	Mode    core.ConfirmMode
+	Project uuid.UUID
+	Tool    string
+	Args    json.RawMessage // canonical encoding of the normalised arguments
+}
+
+// Status of a record.
+type Status string
+
+const (
+	Pending   Status = "pending"
+	Approved  Status = "approved"
+	Denied    Status = "denied"
+	Used      Status = "used"
+	Withdrawn Status = "withdrawn"
+	Expired   Status = "expired" // not stored: pending or approved, but too old
+)
+
+// Store is what the invoker and the MCP server need. All methods bind a record to the person AND the agent, so another
+// agent of the same person cannot use it.
+type Store interface {
+	// Take uses up an approved record for exactly this caller, tool and arguments. ok is false when there is none.
+	Take(ctx context.Context, p *core.Principal, r Request) (id uuid.UUID, ok bool, err error)
+	// Open returns the pending record for this caller, tool and arguments, or makes one.
+	Open(ctx context.Context, p *core.Principal, r Request) (id uuid.UUID, err error)
+	// Wait returns when the record is no longer pending, when ctx ends, or after max.
+	Wait(ctx context.Context, p *core.Principal, id uuid.UUID, max time.Duration) (Status, error)
+	// Withdraw ends a pending record, for example because the person declined in the client.
+	Withdraw(ctx context.Context, p *core.Principal, id uuid.UUID) error
+}

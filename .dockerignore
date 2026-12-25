@@ -1,0 +1,10 @@
+.git
+.github
+bin
+dist
+tmp
+docs
+*.md
+*.log
+*.out
+.env

@@ -1,0 +1,8 @@
+# The development toolchain. Images are built through Compose, because plain `docker build` needs the buildx plugin for
+# cache mounts and Compose does not.
+name: gatehouse-tools
+services:
+  tools:
+    image: gatehouse-tools:local
+    build: {context: .}
+    profiles: [build]

@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/tmp/
+/.env
+*.local.yaml
+*.log
+*.out
+*.test
+*.prof
+coverage.*
+.idea/
+.vscode/
+.DS_Store

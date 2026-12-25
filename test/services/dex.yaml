@@ -1,0 +1,23 @@
+# Test identity provider. Everything here is a public fixture. The password of every user is "password".
+issuer: http://idp.localhost:5556
+storage: {type: memory}
+web: {http: 0.0.0.0:5556}
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: [code]
+  pkce: {enforce: true, codeChallengeMethodsSupported: [S256]}
+expiry: {idTokens: 10m}
+signer: {type: local, config: {keysRotationPeriod: 6h}}
+enablePasswordDB: true
+staticClients:
+  - id: gatehouse
+    name: Gatehouse
+    secret: gatehouse-test-secret
+    redirectURIs:
+      - https://gatehouse.localhost:8443/auth/callback
+      - http://gatehouse.localhost:8080/auth/callback
+      - http://127.0.0.1/auth/callback
+staticPasswords:
+  - {email: alice@example.com, username: alice, userID: 00000000-0000-4000-8000-000000000001, hash: "$2y$10$gkUL4rht9bNiTTJ6xFiD5.pTZhqKoRui74dDcFn3YlyGuKUFSKjTa", groups: [gatehouse-admins, engineering]}
+  - {email: bob@example.com, username: bob, userID: 00000000-0000-4000-8000-000000000002, hash: "$2y$10$gkUL4rht9bNiTTJ6xFiD5.pTZhqKoRui74dDcFn3YlyGuKUFSKjTa", groups: [support]}
+  - {email: carol@example.com, username: carol, userID: 00000000-0000-4000-8000-000000000003, hash: "$2y$10$gkUL4rht9bNiTTJ6xFiD5.pTZhqKoRui74dDcFn3YlyGuKUFSKjTa"}

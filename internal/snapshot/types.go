@@ -1,0 +1,85 @@
+// Package snapshot holds what every request reads: the policy, the catalogue, and who exists. A Snapshot is built from one
+// consistent read of the database and swapped in atomically. Requests take no lock and do no query for it.
+//
+// A replica that cannot check for changes refuses calls after MaxStale, so a revocation is active everywhere, or the replica
+// refuses, within that time.
+package snapshot
+
+import (
+	"context"
+	"crypto/sha256"
+	"log/slog"
+	"net/netip"
+	"time"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+
+	"example.com/gatehouse/internal/authz"
+	"example.com/gatehouse/internal/catalog"
+)
+
+// Snapshot never changes after it was built.
+type Snapshot struct {
+	Version  int64
+	Policy   authz.Authorizer
+	Catalog  *catalog.Catalog
+	Users    map[uuid.UUID]User
+	Agents   map[uuid.UUID]Agent
+	Projects map[uuid.UUID]Project
+	Clients  map[string]Client // by OAuth client_id
+	Settings map[string][]byte // ops.settings, JSON values
+	BuiltAt  time.Time
+}
+
+type User struct {
+	ID     uuid.UUID
+	Name   string
+	Active bool
+}
+type Agent struct {
+	ID        uuid.UUID
+	Slug      string
+	Name      string
+	Active    bool
+	Headless  bool
+	Discovery bool
+}
+type Project struct {
+	ID   uuid.UUID
+	Slug string
+	Name string
+}
+type Client struct {
+	ClientID string
+	Name     string
+	Agent    uuid.UUID
+	Approved bool
+	Scopes   []string
+}
+
+// Token is a live API token.
+type Token struct {
+	ID        uuid.UUID
+	Agent     uuid.UUID
+	User      uuid.UUID // zero: none
+	Scopes    []string
+	Networks  []netip.Prefix
+	ExpiresAt time.Time
+}
+
+// Source is what the request path uses.
+type Source interface {
+	// Get returns the current snapshot, or a *core.Error of kind Unavailable when it could not be checked for too long.
+	Get() (*Snapshot, error)
+	// Token finds a live API token by the SHA-256 of its text.
+	Token(hash [sha256.Size]byte) (Token, bool)
+	// GrantRevoked reports whether an OAuth grant was revoked.
+	GrantRevoked(id string) bool
+	// Subscribe calls f after every swap and after every credential change, from one goroutine. f must not block.
+	Subscribe(f func()) (cancel func())
+}
+
+// Provider adds tools to the catalogue. It reads in the transaction of the snapshot, so its rows and the policy belong
+// together. A row that it cannot use is logged and left out: one broken tool must not stop the others.
+type Provider func(ctx context.Context, tx pgx.Tx, log *slog.Logger) ([]*catalog.Tool, error)

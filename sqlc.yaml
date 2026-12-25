@@ -1,0 +1,27 @@
+version: "2"
+# One entry per package that talks to the database. The generated code goes to <package>/db.
+sql:
+  - &base
+    engine: postgresql
+    schema: internal/store/migrations
+    queries: internal/snapshot/queries.sql
+    gen:
+      go: &go
+        package: db
+        out: internal/snapshot/db
+        sql_package: pgx/v5
+        emit_pointers_for_null_types: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+        overrides:
+          - {db_type: uuid, go_type: {import: uuid, type: UUID}}
+          - {db_type: uuid, nullable: true, go_type: {import: uuid, type: UUID, pointer: true}}
+          - {db_type: timestamptz, go_type: {import: time, type: Time}}
+          - {db_type: timestamptz, nullable: true, go_type: {import: time, type: Time, pointer: true}}
+          - {db_type: inet, nullable: true, go_type: {import: net/netip, type: Addr, pointer: true}}
+          - {db_type: cidr, go_type: {import: net/netip, type: Prefix}}
+          - {db_type: json, go_type: {import: encoding/json, type: RawMessage}}
+          - {db_type: json, nullable: true, go_type: {import: encoding/json, type: RawMessage}}
+          - {db_type: pg_catalog.json, go_type: {import: encoding/json, type: RawMessage}}
+          - {db_type: pg_catalog.json, nullable: true, go_type: {import: encoding/json, type: RawMessage}}
+          - {db_type: jsonb, go_type: {import: encoding/json, type: RawMessage}}
