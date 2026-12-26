@@ -431,6 +431,21 @@ func (b *Tab) Click(name string) {
 const lure = `<!doctype html><html lang="en"><title>Win a prize</title><link rel="icon" href="data:,"><h1>Double click to win a prize</h1>
 <script>addEventListener("mousedown", () => { location.href = new URLSearchParams(location.search).get("to"); })</script></html>`
 
+// slow makes the time of a page a hundredth of ours until __quick is called. A page refuses clicks in its first moment, and the second click of a person
+// falls into it. The one of a test does so only when the machine has nothing else to do, or when the moment lasts longer.
+const slow = `(() => {
+  const times = 100, now = performance.now, wait = window.setTimeout, stamp = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+  performance.now = () => now.call(performance) / times;
+  window.setTimeout = (f, ms, ...more) => wait(f, ms * times, ...more);
+  Object.defineProperty(Event.prototype, "timeStamp", { ...stamp, get() { return stamp.get.call(this) / times; } });
+  window.__quick = () => {
+    performance.now = now;
+    window.setTimeout = wait;
+    Object.defineProperty(Event.prototype, "timeStamp", stamp);
+    dispatchEvent(new Event("focus")); // the moment begins anew, and lasts as long as it should
+  };
+})()`
+
 // Lure is a double click on a page of another site, which opens a page of ours between the two clicks. The second one goes to where the button of this
 // name stands when the person opens the page themselves. The caller looks at what has come of it.
 func (b *Tab) Lure(path, button string) {
@@ -442,23 +457,31 @@ func (b *Tab) Lure(path, button string) {
 	}))
 	defer s.Close()
 	b.site.Route(host+":80", s.Listener.Addr().String())
-	press := func(at looked, count int64) {
+	press := func(at looked, count int64, wait time.Duration) {
 		b.t.Helper()
 		for _, what := range []input.DispatchMouseEventType{input.DispatchMouseEventTypeMousePressed, input.DispatchMouseEventTypeMouseReleased} {
-			call(b, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: what, X: at.X, Y: at.Y, Button: input.MouseButtonLeft, ClickCount: count})
+			ctx, stop := context.WithTimeout(b.ctx, wait)
+			_, err := chromedp.Call(ctx, input.DispatchMouseEvent, input.DispatchMouseEventParams{Type: what, X: at.X, Y: at.Y, Button: input.MouseButtonLeft, ClickCount: count})
+			stop()
+			// The first click leaves the page, and the browser never answers for an event that the old page took with it. Whether the new one came is what
+			// leave looks at.
+			if count > 1 || !errors.Is(err, context.DeadlineExceeded) {
+				b.must("click", err)
+			}
 		}
 	}
-	for range 5 {
-		b.Open(path)
-		at := b.locate("click", button, "")
-		b.Open("http://" + host + "/?to=" + url.QueryEscape(whole(path)))
-		b.leave(func() { press(at, 1) })
-		press(at, 2)
-		if early, err := eval[bool](b, `!document.documentElement.matches(".settled")`); err == nil && early {
-			return // the click came as fast as that of a person
-		}
+	b.Open(path)
+	at := b.locate("click", button, "")
+	b.Open("http://" + host + "/?to=" + url.QueryEscape(whole(path)))
+	id := call(b, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: slow}).Identifier
+	b.leave(func() { press(at, 1, 2*time.Second) })
+	press(at, 2, oneCall)
+	late, err := eval[bool](b, `document.documentElement.matches(".settled")`)
+	call(b, page.RemoveScriptToEvaluateOnNewDocument, page.RemoveScriptToEvaluateOnNewDocumentParams{Identifier: id})
+	if err == nil && late {
+		b.t.Fatal("the second click came after the moment in which a page refuses clicks")
 	}
-	b.t.Fatal("this machine is too slow for a double click")
+	_, _ = eval[bool](b, `window.__quick?.() ?? true`) // when the click has worked after all, there is another page, and the caller sees it
 }
 
 // Point moves the pointer to something without clicking.

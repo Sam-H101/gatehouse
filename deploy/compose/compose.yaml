@@ -121,6 +121,7 @@ services:
       GATEHOUSE_HTTP_ALLOWED_HOSTS: gatehouse.localhost:${GATEHOUSE_PORT_2:-8444} # the port of the second gateway
       GATEHOUSE_TELEMETRY_OTLP: ${GATEHOUSE_OTLP:-}
       SSL_CERT_DIR: /trust/mock-api # besides the usual authorities, which come from a file
+      GOMEMLIMIT: 1800MiB # a little less than mem_limit, so that the collector works harder before the kernel ends the process
     ports: ["127.0.0.1:${GATEHOUSE_PORT:-8443}:${GATEHOUSE_PORT:-8443}"]
     networks:
       edge: {aliases: [gatehouse.localhost]}
@@ -138,6 +139,10 @@ services:
     healthcheck: # the address that it asks can stand in the file, so it needs the file as well
       <<: *healthcheck
       test: [CMD, /usr/local/bin/gatehouse, healthcheck, --config, /etc/gatehouse/gatehouse.yaml]
+    # Uploads, large requests and answers of APIs have shares of their own that stay below this.
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 1000
     stop_grace_period: 2m # shutdown_grace and 20 seconds for the audit log
     depends_on: &gateway-needs
       certs: {condition: service_completed_successfully}
@@ -210,6 +215,9 @@ services:
     init: true
     networks: [repositories]
     volumes: ["git-state:/state", "${GATEHOUSE_SECRETS:-./secrets}/git:/run/secrets:ro"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 200
     healthcheck: {test: [CMD, gitserver, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 15s, start_interval: 500ms}
     depends_on: {setup: {condition: service_completed_successfully}}
 
@@ -219,8 +227,12 @@ services:
     image: gatehouse-fixture-api:dev
     build: {context: ../.., dockerfile: test/fixtures/mockapi/Dockerfile}
     profiles: [tools]
+    init: true
     networks: [apis]
     volumes: ["mock-api-tls:/state", "${GATEHOUSE_SECRETS:-./secrets}/mock-api:/run/secrets:ro"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 100
     healthcheck: {test: [CMD, /usr/local/bin/mockapi, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 10s, start_interval: 500ms}
     depends_on: {setup: {condition: service_completed_successfully}}
 

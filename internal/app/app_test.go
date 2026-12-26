@@ -31,6 +31,7 @@ import (
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/invoke"
+	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/store"
 	"example.com/gatehouse/internal/testutil/testdb"
@@ -427,7 +428,9 @@ roles: [executor, datanode]
 shutdown_delay: 200ms
 http: {admin_listen: "127.0.0.1:0"}
 internal: {listen: "127.0.0.1:0", cert_dir: %s}
-`, dir))
+executor: {worker: %s}
+datanode: {data_dir: %s, worker: %s}
+`, dir, worker, t.TempDir(), worker))
 	a, err := New(t.Context(), Options{Config: c, Version: "1", Log: quiet})
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +449,8 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 	wait(t, "ready", func() bool { code, _ := get(t, admin+"/readyz"); return code == 200 })
-	if _, body := get(t, admin+"/readyz"); !strings.Contains(body, "executor certificate: ok") || !strings.Contains(body, "datanode certificate: ok") {
+	if _, body := get(t, admin+"/readyz"); !strings.Contains(body, "executor certificate: ok") || !strings.Contains(body, "datanode certificate: ok") ||
+		!strings.Contains(body, "datanode: ok") && !strings.Contains(body, "datanode: partly ok: repositories are not served") { // that depends on the git of this machine
 		t.Errorf("%s", body)
 	}
 
@@ -457,7 +461,7 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	ps, err := peers(&gate, own, reg, quiet)
+	ps, err := peers(&gate, own, reg, rpcrole.Common{Log: quiet})
 	if err != nil || len(ps) != 2 {
 		t.Fatal(ps, err)
 	}
@@ -471,7 +475,7 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 	if err != nil {
 		t.Fatal(err)
 	}
-	others, err := peers(&gate, thief, prometheus.NewRegistry(), quiet)
+	others, err := peers(&gate, thief, prometheus.NewRegistry(), rpcrole.Common{Log: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +524,7 @@ internal: {listen: "127.0.0.1:0", cert_dir: %s}
 func TestPeersNeedCertificates(t *testing.T) {
 	c := config.Default()
 	c.Internal.ExecutorAddr = "executor.example.com:7443"
-	if _, err := peers(c, nil, prometheus.NewRegistry(), quiet); err == nil || !strings.Contains(err.Error(), "internal.cert_dir") {
+	if _, err := peers(c, nil, prometheus.NewRegistry(), rpcrole.Common{Log: quiet}); err == nil || !strings.Contains(err.Error(), "internal.cert_dir") {
 		t.Errorf("%v", err)
 	}
 }

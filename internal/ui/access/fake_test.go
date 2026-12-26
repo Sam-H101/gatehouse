@@ -776,7 +776,7 @@ func (w *world) Simulate(_ context.Context, _ *core.Principal, q admin.Question)
 	out := &admin.Answer{Allowed: e.Decision.Allowed, Reason: e.Decision.Reason, Text: "This is the sentence of the policy.", MissingScopes: e.Decision.MissingScopes, Confirm: e.Decision.Confirm, PolicyVersion: 7}
 	for _, s := range e.Steps {
 		if !w.hideAgents || s.Side != authz.AgentSubject {
-			out.Steps = append(out.Steps, admin.Step(s))
+			out.Steps = append(out.Steps, admin.Step{Side: s.Side, Via: s.Via, Role: s.Role, Grant: s.Grant, Matched: s.Matched, Why: s.Why})
 		}
 	}
 	out.AgentHidden = w.hideAgents && q.Agent != uuid.UUID{}

@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -155,6 +157,8 @@ type call struct {
 	audited *catalog.Tool // the same, but set as soon as it was found
 	args    map[string]any
 	raw     json.RawMessage // canonical encoding of args
+	whole   map[string]any  // args, and what identifies the upload if there is one
+	bound   json.RawMessage // canonical encoding of whole: what decisions, idempotency keys and the audit log are about
 	project uuid.UUID
 	policy  authz.Decision
 	slots   []string
@@ -296,7 +300,7 @@ func (c *call) visible(t *catalog.Tool) bool {
 		return true
 	}
 	c.policy = d
-	if t.Target == nil {
+	if t.Target == nil && !t.Anywhere {
 		return false
 	}
 	// As if the token had the scopes, because "your token lacks a scope" is a better answer than "not found".
@@ -313,6 +317,10 @@ func (c *call) validate(ctx context.Context) error {
 	if int64(len(c.r.Args)) > c.e.o.MCP.MaxBody {
 		c.reason = tooLargeArgs
 		return core.Errorf(core.TooLarge, "the arguments are larger than %d bytes", c.e.o.MCP.MaxBody)
+	}
+	if c.r.Upload != nil && !c.tool.TakesUpload {
+		c.reason = invalidArgs
+		return core.Errorf(core.Invalid, "the tool %s takes no content beside its arguments", c.tool.Name)
 	}
 	if c.tool.Input == nil {
 		c.reason = noValidator
@@ -337,7 +345,24 @@ func (c *call) validate(ctx context.Context) error {
 		c.reason = internal
 		return fmt.Errorf("encode the arguments: %w", err)
 	}
-	c.args, c.raw = args, raw
+	c.args, c.raw, c.whole, c.bound = args, raw, args, raw
+	if c.r.Upload != nil {
+		return c.bindUpload()
+	}
+	return nil
+}
+
+// uploadArg stands for the upload among the arguments. No property of a tool that takes one has this name.
+const uploadArg = "$upload"
+
+func (c *call) bindUpload() (err error) {
+	sum := sha256.Sum256(c.r.Upload)
+	c.whole = maps.Clone(c.args)
+	c.whole[uploadArg] = map[string]any{"bytes": int64(len(c.r.Upload)), "sha256": hex.EncodeToString(sum[:])}
+	if c.bound, err = Canonical(c.whole); err != nil {
+		c.reason = internal
+		return fmt.Errorf("encode the arguments: %w", err)
+	}
 	return nil
 }
 
@@ -378,6 +403,7 @@ func (c *call) authorize() error {
 	}
 	c.policy = c.snap.Policy.Decide(c.p, &authz.Query{
 		Action: core.ToolCall, Resource: resource(c.tool), Project: c.project, Args: c.args, Scopes: c.tool.Scopes, Now: c.start,
+		Anywhere: c.tool.Anywhere,
 	})
 	d := &c.policy
 	if d.Allowed {
@@ -456,7 +482,7 @@ func (c *call) remember(ctx context.Context) (res *catalog.Result, done bool, er
 		return nil, false, nil
 	}
 	claim := &Claim{
-		Principal: c.p.Key(), Tool: c.tool.Name, Key: c.r.IdempotencyKey, Digest: sha256.Sum256(c.raw), Lease: c.timeout() + leaseMargin,
+		Principal: c.p.Key(), Tool: c.tool.Name, Key: c.r.IdempotencyKey, Digest: sha256.Sum256(c.bound), Lease: c.timeout() + leaseMargin,
 		Repeatable: c.tool.Idempotent,
 	}
 	outcome, err := c.e.o.Idempotency.Begin(ctx, claim)
@@ -504,7 +530,7 @@ func (c *call) confirm(ctx context.Context) error {
 	if mode != core.ConfirmUser {
 		c.reason = needsApproval
 	}
-	r := approvals.Request{Mode: mode, Project: c.project, Tool: c.tool.Name, Version: c.tool.Version, Args: c.raw}
+	r := approvals.Request{Mode: mode, Project: c.project, Tool: c.tool.Name, Version: c.tool.Version, Args: c.bound}
 	id, ok, err := c.e.o.Decisions.Take(ctx, c.p, r)
 	if err != nil {
 		c.reason = noDecision
@@ -542,7 +568,7 @@ func (c *call) run(ctx context.Context) (*catalog.Result, error) {
 	rctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	inner := &catalog.Call{
-		Tool: c.tool, Principal: c.p, Args: c.args, Raw: c.raw, Project: c.project, ID: c.r.ID, Depth: c.depth(),
+		Tool: c.tool, Principal: c.p, Args: c.args, Raw: c.raw, Upload: c.r.Upload, Project: c.project, ID: c.r.ID, Depth: c.depth(),
 	}
 	progress, stop := c.progress()
 	defer stop()
@@ -688,7 +714,11 @@ func (c *call) public(ctx context.Context, err error) *core.Error {
 		e = &core.Error{Kind: core.Internal, Message: "internal error", Cause: err}
 	}
 	out := *e
-	out.Message, out.Field, out.Cause = message(e.Message, maxMessage), message(e.Field, 200), nil
+	out.Message, out.Field, out.Advice, out.Cause = message(e.Message, maxMessage), message(e.Field, 200), message(e.Advice, 300), nil
+	out.InTool = c.ran
+	if out.Kind == core.NotFound && out.Advice == "" && c.tool != nil {
+		out.Advice = c.tool.Lost // the same for what is not there and for what is not allowed
+	}
 	switch {
 	case !c.ran:
 	case out.Kind == core.Unauthenticated:
@@ -701,13 +731,13 @@ func (c *call) public(ctx context.Context, err error) *core.Error {
 		out.Message += c.perhaps()
 	}
 	c.reason = cmp.Or(c.reason, reason("error_"+string(out.Kind)))
-	if !c.logged && (e.Cause != nil || out.Kind == core.Internal) {
+	if cause := core.ForLog(err); cause != nil && !c.logged {
 		c.logged = true
 		level := slog.LevelWarn
 		if out.Kind == core.Internal {
 			level = slog.LevelError
 		}
-		c.e.o.Log.Log(ctx, level, "a tool call failed", "tool", c.r.toolName(), "kind", out.Kind, "reason", c.reason, "error", message(err.Error(), 1000))
+		c.e.o.Log.Log(ctx, level, "a tool call failed", "tool", c.r.toolName(), "kind", out.Kind, "reason", c.reason, "error", message(cause.Error(), 1000))
 	}
 	return &out
 }

@@ -1,7 +1,7 @@
 # REST API
 
 The REST API under `/api/v1` does everything that the administration pages do, except for one thing: it does not decide on calls that wait for
-a person. It is for scripts and tools that automate the administration. Assistants do not use it, they use `/mcp`.
+a person. It is for scripts and tools that automate the administration. Apps do not use it, they use `/mcp`.
 
 This page explains how to sign in, what holds for every request, and shows five complete examples. The exact description of every operation is
 the OpenAPI 3.1 document. An installation serves its own at `/api/v1/openapi.json` to every caller that it knows, and the repository has it
@@ -34,6 +34,10 @@ For a script that runs without a person, make a headless agent of its own with a
 | Simulations, explanations, the matrix | `admin:read` | |
 | API tokens of others | `admin:read` or `admin:tokens` | `admin:tokens` |
 | OAuth clients, their requests and consents | `admin:read` or `admin:clients` | `admin:clients` |
+| Workspaces, repositories and connectors, with their operations and documents | `admin:read` or `admin:tools` | `admin:tools` |
+| The shares for new workspaces | `admin:tools` | |
+| Asking for a sync of a repository | | `admin:tools` or `admin:maintenance` |
+| The files of a workspace and its trash | `tool:call` for the tool `files_*` that does the same | `tool:call`, in the same way |
 | Audit log | `audit:read` | |
 | Dashboard, settings | `admin:read` | |
 | Signing keys | `admin:read` or `admin:maintenance` | `admin:maintenance` |
@@ -41,7 +45,11 @@ For a script that runs without a person, make a headless agent of its own with a
 | Calls that wait for a person | `admin:approvals` for those of others | not possible here |
 | Own account, below `/me` | `account:manage`, with the session of a browser | the same |
 
-So `admin:read` alone shows the whole administration apart from the audit log. The text of a token and the secret of a client are never shown again,
+The lists of workspaces, repositories and connectors are for everybody and have what the caller may see. Whoever may see that a workspace or a repository
+exists (`workspace:read`, `repo:read`), or may use a tool with it, sees it without its settings. For the files, the roles count as they do for an app: a
+role that covers some paths only covers no more here. See [files.md](files.md).
+
+So `admin:read` alone shows the whole administration apart from the audit log and the files. The text of a token and the secret of a client are never shown again,
 not even to an administrator.
 
 Nobody can give away more than they have. An agent that gives a role to others therefore has to hold everything that this role allows, and a

@@ -33,9 +33,11 @@ const (
 // decides on it like on a direct call.
 type ExecutorServiceClient interface {
 	// Run starts with one start message. Then the executor sends calls and the gateway answers each with a result, until the executor
-	// sends done. RESOURCE_EXHAUSTED before any other message means that no slot is free: try another replica.
+	// sends done. Without a free slot the call ends with rpcrole.Busy before any other message, and the gateway tries another replica
+	// (rpcrole.Elsewhere). After the first message of the executor, a run is never repeated.
 	Run(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RunRequest, RunResponse], error)
-	// Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway.
+	// Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway. Check and
+	// ImportOpenAPI wait for a free slot like a run, and answer rpcrole.Busy when there is none.
 	Check(ctx context.Context, in *CheckRequest, opts ...grpc.CallOption) (*CheckResponse, error)
 	// ImportOpenAPI reads a document and returns its operations with JSON Schemas. Parsers of such documents have crashed before,
 	// so this runs in a child process, too.
@@ -92,9 +94,11 @@ func (c *executorServiceClient) ImportOpenAPI(ctx context.Context, in *ImportOpe
 // decides on it like on a direct call.
 type ExecutorServiceServer interface {
 	// Run starts with one start message. Then the executor sends calls and the gateway answers each with a result, until the executor
-	// sends done. RESOURCE_EXHAUSTED before any other message means that no slot is free: try another replica.
+	// sends done. Without a free slot the call ends with rpcrole.Busy before any other message, and the gateway tries another replica
+	// (rpcrole.Elsewhere). After the first message of the executor, a run is never repeated.
 	Run(grpc.BidiStreamingServer[RunRequest, RunResponse]) error
-	// Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway.
+	// Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway. Check and
+	// ImportOpenAPI wait for a free slot like a run, and answer rpcrole.Busy when there is none.
 	Check(context.Context, *CheckRequest) (*CheckResponse, error)
 	// ImportOpenAPI reads a document and returns its operations with JSON Schemas. Parsers of such documents have crashed before,
 	// so this runs in a child process, too.

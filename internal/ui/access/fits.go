@@ -9,6 +9,7 @@ import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 	"example.com/gatehouse/internal/ui"
 )
 
@@ -27,7 +28,7 @@ func (c catalog) fits(g *authz.Grant) (f fit, ok bool) {
 	if len(c) == 0 || !aboutTools(g.Action) {
 		return f, false
 	}
-	p, err := authz.CompilePattern(g.Resource)
+	p, err := pathspec.Compile(g.Resource)
 	if err != nil {
 		return f, false
 	}
@@ -91,7 +92,10 @@ func (c catalog) resources(action string) (out []ui.Option) {
 		return []ui.Option{{Value: d.Only}}
 	}
 	if d.Root != "tool" {
-		if d.Root != "" {
+		switch {
+		case d.Whole:
+			out = append(out, ui.Option{Value: d.Root + "/**", Text: "Every " + d.Of})
+		case d.Root != "":
 			out = append(out, ui.Option{Value: d.Root + "/**", Text: "Every " + d.Of + " with all that is in it"})
 		}
 		return append(out, ui.Option{Value: "**", Text: "Everything"})
@@ -166,6 +170,12 @@ func examples(action string) []example {
 		return nil
 	case d.Root == "tool":
 		return []example{{"tool/files_read", "this tool"}, {"tool/files_*", "any tool whose name begins with files_"}, {"tool/**", "any tool"}}
+	case d.Whole:
+		return []example{
+			{d.Root + "/drafts", "the " + d.Of + " drafts"},
+			{d.Root + "/team-*", "every " + d.Of + " whose name begins with team-"},
+			{d.Root + "/**", "every " + d.Of},
+		}
 	case d.Of != "":
 		return []example{
 			{d.Root + "/drafts/**", "the " + d.Of + " drafts with all that is in it"},

@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/catalog"
+	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/telemetry"
 )
@@ -90,9 +91,8 @@ func (g *gate) held(token string) (places int, bodies int64) {
 	who := g.callers[token].Key()
 	g.s.running.mu.Lock()
 	defer g.s.running.mu.Unlock()
-	g.s.bodies.mu.Lock()
-	defer g.s.bodies.mu.Unlock()
-	return g.s.running.n[who], g.s.bodies.used
+	bodies, _ = g.s.bodies.Used()
+	return g.s.running.n[who], bodies
 }
 
 func (g *gate) nothingHeld(after string) {
@@ -100,9 +100,8 @@ func (g *gate) nothingHeld(after string) {
 	eventually(g.t, "nothing to be held after "+after, func() bool {
 		g.s.running.mu.Lock()
 		defer g.s.running.mu.Unlock()
-		g.s.bodies.mu.Lock()
-		defer g.s.bodies.mu.Unlock()
-		return len(g.s.running.n) == 0 && g.s.bodies.used == 0 && len(g.s.bodies.by) == 0
+		bytes, owners := g.s.bodies.Used()
+		return len(g.s.running.n) == 0 && bytes == 0 && owners == 0
 	})
 }
 
@@ -161,13 +160,13 @@ func TestStalledBodiesCount(t *testing.T) {
 func TestMemoryOfBodies(t *testing.T) {
 	const size = 2000
 	g := start(t, func(d *Deps) { d.Config.MaxBody = 4 * size })
-	if b := g.s.bodies; b.total != bodyMemory || b.share != bodyMemory/8 {
-		t.Errorf("%d in total, %d for one caller", b.total, b.share)
+	if total, share := bodyShares(4 * size); total != bodyMemory || share != bodyMemory/8 {
+		t.Errorf("%d in total, %d for one caller", total, share)
 	}
-	if b := newBudget(64 << 20); b.total != 256<<20 || b.share != 64<<20 {
-		t.Errorf("with large bodies: %d in total, %d for one caller", b.total, b.share)
+	if total, share := bodyShares(64 << 20); total != 256<<20 || share != 64<<20 {
+		t.Errorf("with large bodies: %d in total, %d for one caller", total, share)
 	}
-	g.s.bodies = &budget{total: 5 * size, share: 4 * size, by: map[string]int64{}}
+	g.s.bodies = httpx.NewBudget(5*size, 4*size)
 	list := func(token string) *message { return msg(v2026, "tools/list", "").as(token) }
 
 	// Without an announcement it is as much as a body may have.

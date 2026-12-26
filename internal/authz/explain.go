@@ -2,6 +2,7 @@ package authz
 
 import (
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 var _ Authorizer = (*Policy)(nil)
@@ -14,7 +15,7 @@ func (p *Policy) Explain(pr *core.Principal, q *Query) Explanation {
 	at := *q
 	at.Now = x.at // both parts look at the same moment
 	e := Explanation{Decision: p.Decide(pr, &at)}
-	if pr == nil || !ValidName(q.Resource) {
+	if pr == nil || !pathspec.ValidName(q.Resource) {
 		return e
 	}
 	if u := p.users[pr.UserID]; pr.HasUser() && u != nil {
@@ -52,9 +53,11 @@ func (p *Policy) steps(out []Step, side SubjectKind, via string, bs []bound, x *
 				continue
 			}
 			s := Step{Side: side, Via: via, Role: r.name, Grant: *g.src, Why: outside}
+			f, arg := g.check(x)
 			if outside == "" {
-				f, arg := g.check(x.q.Args, x.ip, x.at)
 				s.Matched, s.Why = f == holds, f.text(arg)
+			} else {
+				s.Elsewhere = f == holds && x.now < b.expires
 			}
 			out = append(out, s)
 		}
@@ -65,9 +68,9 @@ func (p *Policy) steps(out []Step, side SubjectKind, via string, bs []bound, x *
 func (f failure) text(arg string) string {
 	switch f {
 	case argMissing:
-		return "the argument " + quoted(arg) + " is missing"
+		return "the argument " + pathspec.Quoted(arg) + " is missing"
 	case argDiffers:
-		return "the argument " + quoted(arg) + " does not match"
+		return "the argument " + pathspec.Quoted(arg) + " does not match"
 	case wrongNetwork:
 		return "the caller's address is not in one of the networks"
 	case wrongTime:

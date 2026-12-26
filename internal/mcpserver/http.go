@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/httpx"
 )
 
 // Our own error codes. The specification keeps -32768 to -32000 for itself; these say the same as the HTTP status.
@@ -397,16 +398,19 @@ func (s *Server) receive(x *exchange, r *http.Request) ([]byte, error) {
 		size, start = n, n
 	}
 	who := core.PrincipalFrom(r.Context()).Key()
-	if err := s.bodies.take(who, size); err != nil {
-		return nil, err
+	switch err := s.bodies.Take(who, size); {
+	case errors.Is(err, httpx.ErrShare):
+		return nil, &core.Error{Kind: core.Limited, Message: "too many large requests at once", RetryAfter: time.Second}
+	case err != nil:
+		return nil, &core.Error{Kind: core.Unavailable, Message: "too many large requests are being worked on, try again shortly", RetryAfter: time.Second}
 	}
 	b := bytes.NewBuffer(make([]byte, 0, start+bytes.MinRead))
 	_, err := b.ReadFrom(http.MaxBytesReader(x.w, r.Body, s.d.Config.MaxBody))
 	if used := int64(b.Cap()); used < size {
-		s.bodies.free(who, size-used)
+		s.bodies.Free(who, size-used)
 		size = used
 	}
-	x.hold(func() { s.bodies.free(who, size) })
+	x.hold(func() { s.bodies.Free(who, size) })
 	return b.Bytes(), err
 }
 

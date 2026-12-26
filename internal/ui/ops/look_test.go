@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/ui/ops"
 	"example.com/gatehouse/test/browser"
 )
@@ -50,6 +51,8 @@ func TestScreens(t *testing.T) {
 		{"approve", "/confirm/" + id(108).String(), nil},
 		{"confirm", "/confirm/" + id(109).String(), nil},
 		{"confirm-made", "/confirm/" + id(105).String(), nil},
+		{"confirm-by-hand", "/confirm/" + id(109).String(), byHand(approvals.Approved)},
+		{"approvals-by-hand", "/approvals", byHand(approvals.Pending)},
 		{"confirm-others", "/confirm/" + id(106).String(), nil},
 		{"confirm-denied", "/confirm/" + id(106).String(), asDenied},
 		{"confirm-hostile", "/confirm/" + id(109).String(), asHostile},

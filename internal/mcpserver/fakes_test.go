@@ -31,6 +31,7 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/keys"
+	"example.com/gatehouse/internal/pathspec"
 	"example.com/gatehouse/internal/snapshot"
 )
 
@@ -223,6 +224,10 @@ func who(p *core.Principal) string {
 func (policy) Decide(*core.Principal, *authz.Query) authz.Decision     { return authz.Decision{} }
 func (policy) Explain(*core.Principal, *authz.Query) authz.Explanation { return authz.Explanation{} }
 func (policy) Version() int64                                          { return 1 }
+func (policy) Values(*core.Principal, *authz.Query, string, core.ConfirmMode) pathspec.Rules {
+	return nil
+}
+
 func (policy) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {
 	return nil
 }

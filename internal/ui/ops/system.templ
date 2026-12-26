@@ -80,9 +80,6 @@ templ settingRow(x *settingView) {
 		}
 		@ui.Cell("Meaning") {
 			@inWords(x.Meaning)
-			if x.Planned {
-				<span class="note">It has no effect in this version.</span>
-			}
 		}
 	</tr>
 }

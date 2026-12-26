@@ -19,6 +19,7 @@ import (
 
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/tlsid"
@@ -56,6 +57,7 @@ type App struct {
 	probe *httpx.Server // admin listener
 	certs map[string]*tlsid.Files
 	inner *inner   // nil without the roles executor and datanode
+	parts []*part  // of these two roles
 	gate  *gateway // nil without the role gateway
 
 	outer  *group // admin listener: first to start and last to end
@@ -88,9 +90,6 @@ func New(ctx context.Context, o Options) (_ *App, err error) {
 		}
 	}()
 	c := o.Config
-	if names := c.WithoutEffect(); len(names) > 0 {
-		a.log.WarnContext(ctx, "these settings have no effect in this version", "settings", names)
-	}
 
 	if a.certs, err = certificates(c, a.log); err != nil {
 		return nil, err
@@ -110,6 +109,7 @@ func New(ctx context.Context, o Options) (_ *App, err error) {
 		return nil, err
 	}
 	a.flush = flush
+	calls := rpcrole.Common{Log: a.log, Metrics: rpcrole.NewMetrics(a.reg), Tracers: tracers}
 
 	var files []*tlsid.Files
 	for _, role := range []string{config.RoleExecutor, config.RoleDatanode} {
@@ -118,12 +118,15 @@ func New(ctx context.Context, o Options) (_ *App, err error) {
 		}
 	}
 	if len(files) > 0 {
-		if a.inner, err = newInner(ctx, c, files, a.log); err != nil {
+		if a.parts, err = parts(ctx, &room{c: c, log: a.log, reg: a.reg}); err != nil {
+			return nil, err
+		}
+		if a.inner, err = newInner(ctx, c, files, a.parts, calls); err != nil {
 			return nil, fmt.Errorf("internal listener: %w", err)
 		}
 	}
 	if c.Plays(config.RoleGateway) {
-		if a.gate, err = a.newGateway(ctx, tracers.Tracer("example.com/gatehouse")); err != nil {
+		if a.gate, err = a.newGateway(ctx, tracers.Tracer("example.com/gatehouse"), calls); err != nil {
 			return nil, err
 		}
 	}
@@ -150,7 +153,7 @@ func (a *App) checks() []telemetry.Check {
 	}
 	for _, role := range []string{config.RoleExecutor, config.RoleDatanode} {
 		if f := a.certs[role]; c.Plays(role) && f != nil {
-			out = append(out, telemetry.Check{Name: role + " certificate", Run: f.Check})
+			out = append(out, telemetry.Check{Name: role + " certificate", Run: f.Check}, a.ofParts(role))
 		}
 	}
 	return out
@@ -203,10 +206,13 @@ func (a *App) Run(ctx context.Context) error {
 	for role, f := range a.certs {
 		a.work.Go("certificate of "+role, forever(func(ctx context.Context) { f.Run(ctx, certEvery) }))
 	}
-	if a.gate != nil {
-		a.gate.start(a.work)
+	for _, p := range a.parts {
+		for _, t := range p.tasks {
+			a.work.Go(t.name, t.run)
+		}
 	}
 	if a.gate != nil {
+		a.gate.start(a.work)
 		serving.Go(func() {
 			if err := a.gate.front.Run(serve); err != nil {
 				a.stopWith(fmt.Errorf("public listener: %w", err))
@@ -275,6 +281,7 @@ func (a *App) close(until time.Time) {
 		} else {
 			together(ctx, a.work.stop, a.sendTraces)
 		}
+		closeParts(a.parts)
 		if a.probe != nil {
 			last, cancel := context.WithTimeout(context.Background(), adminClose) // also when the time above is used up
 			defer cancel()

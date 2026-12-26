@@ -199,18 +199,6 @@ func TestConfigCheck(t *testing.T) {
 	}
 }
 
-// Settings of parts that are not finished do nothing. The check says so, because otherwise somebody relies on them.
-func TestConfigCheckNamesWhatHasNoEffect(t *testing.T) {
-	file := writeConfig(t, "postgres://gatehouse_app@db.example.com/gatehouse")
-	const says = "have no effect in this version"
-	if code, _, errs := run(t, nil, "config", "check", "--config", file); code != 0 || strings.Contains(errs, says) {
-		t.Errorf("nothing of the kind is set: %d %s", code, errs)
-	}
-	if code, _, errs := run(t, []string{"GATEHOUSE_EXECUTOR_SLOTS=3"}, "config", "check", "--config", file); code != 0 || !strings.Contains(errs, says+": executor.slots") {
-		t.Errorf("%d %s", code, errs)
-	}
-}
-
 // The health check needs one address and nothing else. It does not judge the other settings: it runs beside a process that has already
 // done that, perhaps with files and variables that only this process has.
 func TestHealthcheckNeedsOnlyTheAddress(t *testing.T) {

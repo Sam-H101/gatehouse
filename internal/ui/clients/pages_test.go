@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -18,22 +19,27 @@ import (
 	"example.com/gatehouse/test/browser"
 )
 
-// policy knows who may use which tools. asked is what it was asked about.
+// policy knows who may use which tools. last is what it was asked about, by one of several pages at a time.
 type policy struct {
 	authz.Authorizer
 	tools []string
-	asked *core.Principal
-	at    time.Time
+	last  atomic.Pointer[question]
+}
+
+type question struct {
+	who *core.Principal
+	at  time.Time
 }
 
 func (p *policy) VisibleTools(who *core.Principal, at time.Time) []string {
-	p.asked, p.at = who, at
+	p.last.Store(&question{who, at})
 	return p.tools
 }
 
 func withTools(t testing.TB, a *app, n int) *policy {
 	t.Helper()
 	p := &policy{}
+	p.last.Store(&question{}) // not asked yet
 	var tools []*catalog.Tool
 	for i := range n {
 		x := &catalog.Tool{Name: fmt.Sprintf("tool_%03d", i), Title: fmt.Sprintf("Read something %d", i), Scopes: []string{core.ScopeMCP}}

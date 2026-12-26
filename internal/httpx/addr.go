@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -98,6 +99,45 @@ func NewGuard(allow []netip.Prefix) (*Guard, error) {
 		g.allow = append(g.allow, p.Masked())
 	}
 	return g, nil
+}
+
+// Opened are the networks that the operator lets the administrators of projects name in the objects that they make. nil: none.
+type Opened struct{ list []netip.Prefix }
+
+// NewOpened takes the same networks as NewGuard.
+func NewOpened(list []netip.Prefix) (*Opened, error) {
+	g, err := NewGuard(list)
+	if err != nil {
+		return nil, err
+	}
+	return &Opened{g.allow}, nil
+}
+
+// Check says which of the networks that somebody names is not open to them. The text is for that person.
+func (o *Opened) Check(named []netip.Prefix) error {
+	for _, n := range named {
+		if !o.covers(n) {
+			return fmt.Errorf("%s is not among the networks that the operator of this Gatehouse has opened for connectors and repositories (setting egress.private_networks)", n)
+		}
+	}
+	return nil
+}
+
+// covers reports whether n lies in an opened network. What a guard wants to be named by itself, such as the metadata service in the link-local range, the
+// operator has to have named by itself as well.
+func (o *Opened) covers(n netip.Prefix) bool {
+	if o == nil || !n.IsValid() {
+		return false
+	}
+	in := func(least int) bool {
+		return slices.ContainsFunc(o.list, func(p netip.Prefix) bool { return p.Bits() >= least && p.Bits() <= n.Bits() && p.Contains(n.Addr()) })
+	}
+	for _, s := range special {
+		if s.prefix.Bits() <= n.Bits() && s.prefix.Contains(n.Addr()) && !in(s.prefix.Bits()) {
+			return false
+		}
+	}
+	return in(0)
 }
 
 // Check returns an error that contains ErrAddress unless a may be connected to.

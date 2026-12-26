@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 	"uuid"
 
@@ -17,6 +18,7 @@ import (
 
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/catalog"
+	"example.com/gatehouse/internal/core"
 )
 
 // Snapshot never changes after it was built.
@@ -30,6 +32,15 @@ type Snapshot struct {
 	Clients  map[ClientKey]Client
 	Settings map[string][]byte // ops.settings, JSON values
 	BuiltAt  time.Time
+}
+
+// Listed are the tools that an app of the caller finds in its list, sorted: those that some call could be allowed for, without the ones that are for pages
+// and scripts only.
+func (s *Snapshot) Listed(p *core.Principal, now time.Time) []string {
+	return slices.DeleteFunc(s.Policy.VisibleTools(p, now), func(name string) bool {
+		t := s.Catalog.Get(name)
+		return t == nil || t.Hidden
+	})
 }
 
 type User struct {

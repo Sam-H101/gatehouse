@@ -10,13 +10,11 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 ARG VERSION=dev
 ARG COMMIT=unknown
-# gatehouse-worker is a program of its own, because a small one starts faster and gives stored code less to attack. It is left out
-# while its source does not exist. Without gatehouse there is nothing to ship, so that is an error.
+# gatehouse-worker is a program of its own, because a small one starts faster and gives stored code less to attack.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     set -eu; \
     mkdir -p /out/usr/local/bin; \
     for program in gatehouse gatehouse-worker; do \
-      if [ "$program" = gatehouse-worker ] && [ ! -d "cmd/$program" ]; then echo "cmd/$program does not exist: left out"; continue; fi; \
       go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o "/out/usr/local/bin/$program" "./cmd/$program"; \
     done
 # A new volume takes its owner from the directory in the image, so the directories have to exist here.

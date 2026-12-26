@@ -37,7 +37,7 @@ const (
 )
 
 // calls has at least one entry for each operation.
-var calls = map[string][]call{
+var calls = merged(resourceCalls, connectorCalls, map[string][]call{
 	"users":         {{want: []string{"People.Users({Limit:50})"}}, {path: "/users" + listed, want: []string{"People.Users(" + listing + ")"}}},
 	"user":          {{path: users1, want: []string{"People.User(#1)"}}},
 	"setUserActive": {{path: users1, want: []string{"People.SetUserActive(#1, false)"}}, {path: users1, body: `{"active":true}`, want: []string{"People.SetUserActive(#1, true)"}}},
@@ -201,7 +201,7 @@ var calls = map[string][]call{
 	"dismissClientRequest": {{path: "/client-requests?client_id=https://a.example.com/client.json", want: []string{"Clients.DismissClientRequest(https://a.example.com/client.json)"}}},
 	"userConsents":         {{path: users1 + "/consents", want: []string{"Clients.UserConsents(#1)"}}},
 	"withdrawConsent":      {{path: users1 + "/consents?client_id=c&resource=r", want: []string{"Clients.WithdrawConsent(#1, c, r)"}}},
-}
+})
 
 func (c *call) of(op *operation) (path, body string) {
 	path, body = c.path, c.body
@@ -260,6 +260,10 @@ func TestEveryOperation(t *testing.T) {
 					t.Error("the answer may be stored")
 				}
 				switch {
+				case op.download != nil:
+					if !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+						t.Errorf("a browser would show it: %v", h)
+					}
 				case op.stream != nil:
 					if h.Get("Content-Type") != streamType {
 						t.Errorf("a stream of %q", h.Get("Content-Type"))
@@ -288,9 +292,9 @@ func TestEveryMethodHasAnOperation(t *testing.T) {
 		offered[op.calls], offered[op.reads] = true, true
 	}
 	methods := map[string]bool{}
-	for service := range reflect.TypeFor[Services]().Fields() {
-		for m := range service.Type.Methods() {
-			name := service.Name + "." + m.Name
+	for service, part := range new(Services).parts() {
+		for m := range part.Type().Methods() {
+			name := service + "." + m.Name
 			methods[name] = true
 			if offered[name] == (leftOut[name] != "") {
 				t.Errorf("%s: either an operation calls it, or leftOut says why none does", name)

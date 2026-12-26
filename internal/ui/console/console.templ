@@ -1,0 +1,306 @@
+package console
+
+import (
+	"strconv"
+	"strings"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ toolsPage(x *tools) {
+	if x.Missing != "" {
+		@ui.Notice(ui.Warn, "This agent cannot use the tool for you") {
+			<p>
+				<bdi>{ ui.Visible(x.Agent.Name) }</bdi> and you must both have a role that allows <code>{ ui.Visible(cut(x.Missing, 64)) }</code>.
+				Choose another agent, or one of its tools below.
+			</p>
+		}
+	}
+	if len(x.Agents) == 0 {
+		@ui.Empty("There is no agent yet", "A tool is always used by an agent for a person. An administrator can create one.")
+	} else {
+		@ui.Filter(ui.FilterBar{List: "tools", Path: ui.ConsolePath, Search: x.Query.Search, Label: "Search tools", Hint: "Name or title"}) {
+			@ui.SelectField(ui.Field{Name: "agent", Label: "Agent", Required: true}, x.options())
+		}
+		@ui.List("tools", "Tools") {
+			if len(x.Page.Items) > 0 {
+				@ui.Table("Tools", ui.Columns("Tool", "What it does", "Effect")) {
+					for i := range x.Page.Items {
+						@toolRow(x.Agent.Slug, &x.Page.Items[i])
+					}
+				}
+				@ui.Pager(x.Pages)
+			} else if x.Query.Search != "" || x.Query.After != "" {
+				@ui.Empty("No tool fits", "Search for a part of the name or the title, or choose another agent.")
+			} else {
+				@ui.Empty("This agent has no tool for you", "A tool needs a role of yours and one of the agent that both allow it. Choose another agent, or ask an administrator for a role.") {
+					@ui.ActionLink("My roles", ui.AccountPath, "", false)
+				}
+			}
+		}
+	}
+}
+
+templ toolRow(agent string, t *admin.ConsoleTool) {
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.TryPath(agent, t.Name) }>
+				@ui.Identifier(t.Name)
+			</a>
+			if t.Project != nil {
+				<span class="note">Project <bdi>{ ui.Visible(t.Project.Name) }</bdi></span>
+			}
+		}
+		@ui.Cell("What it does") {
+			if t.Title != "" {
+				<bdi>{ ui.Visible(t.Title) }</bdi>
+				<span class="note">{ oneLine(t.Description, 140) }</span>
+			} else {
+				{ oneLine(t.Description, 140) }
+			}
+		}
+		@ui.Cell("Effect") {
+			@effect(t)
+			if s := asked(t); s != "" {
+				<span class="note">{ s }</span>
+			}
+		}
+	</tr>
+}
+
+// effect says what a call can do at worst.
+templ effect(t *admin.ConsoleTool) {
+	switch {
+		case t.ReadOnly:
+			@ui.Badge(ui.Plain, "Only reads")
+		case t.Destructive:
+			@ui.Badge(ui.Warn, "Can delete or overwrite")
+		default:
+			@ui.Badge(ui.Plain, "Adds or changes")
+	}
+}
+
+// asked says who agrees before a call runs.
+func asked(t *admin.ConsoleTool) string {
+	switch {
+	case t.Confirm == core.ConfirmUser && t.Sometimes:
+		return "You may be asked before it runs; it depends on the arguments"
+	case t.Confirm == core.ConfirmUser:
+		return "You are asked before it runs"
+	case t.Confirm == core.ConfirmApproval && t.Sometimes:
+		return "Somebody else may have to approve it first; it depends on the arguments"
+	case t.Confirm == core.ConfirmApproval:
+		return "Somebody else has to approve it first"
+	}
+	return ""
+}
+
+// oneLine is a description on a page, where its lines run on.
+func oneLine(s string, most int) string { return ui.Visible(cut(strings.Join(strings.Fields(s), " "), most)) }
+
+templ toolPage(x *page) {
+	if x.Out != nil {
+		@outcome(x)
+	}
+	@ui.Beside(about(x)) {
+		<h2>
+			if x.Out != nil {
+				Run it again
+			} else {
+				Arguments
+			}
+		</h2>
+		@callForm(x)
+	}
+}
+
+templ about(x *page) {
+	<h2>About the tool</h2>
+	<p><bdi>{ oneLine(x.Tool.Description, 400) }</bdi></p>
+	<div>
+		@effect(&x.Tool)
+	</div>
+	if s := asked(&x.Tool); s != "" {
+		<p class="note">{ s }.</p>
+	}
+	<div>
+		@ui.Copyable(x.Tool.Name, "the name of the tool")
+	</div>
+	<ul class="refs">
+		<li><a href={ ui.ToolPath(x.Tool.Name) }>Everything about it</a></li>
+		<li><a href={ ui.TryPath(x.Agent.Slug, "") }>Another agent or tool</a></li>
+	</ul>
+}
+
+templ callForm(x *page) {
+	@ui.PlainForm(x.At.path(x.shown()), false) {
+		// A browser takes the first button of a form for the Enter key.
+		<button type="submit" name={ ui.StepField } value={ doRun } hidden></button>
+		@ui.HiddenField(keyField, x.Key)
+		if x.JSON {
+			@ui.TextArea(ui.Field{
+				Name: argsField, Label: "Arguments as JSON", Hint: "What an app would send. The names are those of the input schema.", Value: x.Args, Rows: 14, Code: true, Required: true,
+			})
+		} else {
+			@fields(x)
+		}
+		if !x.Tool.ReadOnly {
+			@ui.Notice(ui.Warn, "A run from here is a real one") {
+				if x.Tool.Destructive {
+					<p>This tool can delete or overwrite something.</p>
+				} else {
+					<p>This tool adds or changes something.</p>
+				}
+			}
+		}
+		<div class="buttons">
+			<button type="submit" name={ ui.StepField } value={ doRun } class={ templ.KV("danger", x.Tool.Destructive) }>Run the tool</button>
+			if x.Form.Many {
+				<p class="note">The tool has too many arguments for a form.</p>
+			} else if x.JSON {
+				<button type="submit" name={ ui.StepField } value={ doForm } formaction={ x.At.path("") } formnovalidate class="quiet">Use the form</button>
+			} else if len(x.Form.Fields) > 0 || x.Form.Open {
+				<button type="submit" name={ ui.StepField } value={ doJSON } formaction={ x.At.path(viewJSON) } formnovalidate class="quiet">Edit as JSON</button>
+			}
+		</div>
+	}
+}
+
+// few is how many arguments that are not needed the form shows at once.
+const few = 4
+
+templ fields(x *page) {
+	{{ must, may := x.Form.parts() }}
+	if len(x.Form.Fields) == 0 {
+		<p class="none">It takes no arguments.</p>
+	}
+	for i := range must {
+		@input(i, &must[i])
+	}
+	if len(may) > few {
+		@ui.Fold("Optional arguments: "+strconv.Itoa(len(may)), filled(may)) {
+			for i := range may {
+				@input(len(must)+i, &may[i])
+			}
+		}
+	} else {
+		for i := range may {
+			@input(len(must)+i, &may[i])
+		}
+	}
+	if x.Form.Open {
+		<p class="note">The tool also takes arguments that its schema does not name. Edit the arguments as JSON to send some.</p>
+	}
+}
+
+templ input(i int, x *field) {
+	switch x.Kind {
+		case line:
+			if len(x.Given) > 0 && hasLines(x.Given[0]) {
+				@ui.TextArea(x.describe(i, 3))
+			} else {
+				@ui.InputField(x.describe(i, 0))
+			}
+		case text:
+			@ui.TextArea(x.describe(i, 2))
+		case number:
+			@ui.InputField(x.describe(i, 0))
+		case yesNo, choice:
+			@ui.SelectField(x.describe(i, 0), x.offered())
+		case choices:
+			@ui.ChecksField(x.describe(i, 0), x.offered())
+		case lines, numbers:
+			@ui.ManyField(x.describe(i, 0), x.Given)
+		default:
+			@ui.TextArea(x.describe(i, 4))
+	}
+}
+
+templ outcome(x *page) {
+	{{ tone, title := x.verdict() }}
+	{{ e := x.Out.Problem }}
+	<div
+		if e == nil || e.Kind != core.Invalid {
+			tabindex="-1"
+			data-focus
+		}
+	>
+		@ui.Notice(tone, title) {
+			if e != nil {
+				<p><bdi>{ ui.Visible(sentence(e.Message)) }</bdi></p>
+				if e.Decision != "" {
+					<p><a href={ e.Decision } target="_blank" rel="noopener">Look at the call and decide (opens a new tab)</a>, then come back and run it again.</p>
+				}
+			}
+			<p class="note">
+				It took { took(x.Out.TookMS) }.
+				if x.Out.Event != nil {
+					<a href={ ui.EventPath(*x.Out.Event) }>Its event in the audit log</a>
+				} else {
+					Number in the audit log:
+					@ui.Copyable(x.Out.Request.String(), "the number of the call")
+				}
+			</p>
+		}
+	</div>
+	if said, more := x.text(); said != "" {
+		@ui.Code("What the agent gets to read", said)
+		if more {
+			<p class="note">This is only the beginning of { ui.Number(len(x.Out.Text)) } bytes.</p>
+		}
+	} else if e == nil {
+		<p class="none">The tool has said nothing.</p>
+	}
+	if len(x.Out.Structured) > 0 {
+		@ui.Fold("The same as data", false) {
+			@ui.JSON("Data of the result", x.structured())
+		}
+	}
+	if x.Out.Answer != nil {
+		@why(x)
+	}
+}
+
+templ why(x *page) {
+	{{ a := x.Out.Answer }}
+	{{
+		title := "Why it is not allowed"
+		if a.Allowed {
+			title = "Why it is allowed"
+		}
+	}}
+	@ui.Fold(title, !a.Allowed) {
+		<p>{ a.Text }</p>
+		if len(a.Steps) > 0 {
+			@ui.Blocks("Roles that say something about the call") {
+				for i := range a.Steps {
+					@step(&a.Steps[i])
+				}
+			}
+		}
+		if a.AgentHidden {
+			<p class="note">These are your own roles. Only administrators see those of an agent.</p>
+		}
+		if ui.May(ctx, core.AdminRead) {
+			<p><a href={ x.simulator() }>Ask the simulator about it</a></p>
+		}
+	}
+}
+
+templ step(x *admin.Step) {
+	{{ tone, effect := verdictOf(x) }}
+	@ui.Block("", tone, nil) {
+		<p>
+			{ effect }
+			<code>{ ui.Visible(x.Grant.Resource) }</code>
+		</p>
+		<p class="note">Role <bdi>{ ui.Visible(x.Role) }</bdi>, through <bdi>{ ui.Visible(x.Via) }</bdi></p>
+		if x.Matched {
+			<p class="note">It counts for this call.</p>
+		} else {
+			<p class="note">It does not count for this call: { ui.Visible(x.Why) }.</p>
+		}
+	}
+}

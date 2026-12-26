@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 // Grant is one entry of a role, as stored in policy.roles.grants and edited in the UI. Parse and Validate refuse unknown
@@ -18,7 +19,7 @@ import (
 type Grant struct {
 	Effect   string `json:"effect,omitempty"` // "allow" (default) or "deny"
 	Action   string `json:"action"`           // one of core.Actions, "*", or a family such as "code:*"
-	Resource string `json:"resource"`         // pattern, see Pattern
+	Resource string `json:"resource"`         // pattern, see pathspec.Pattern
 
 	// Where limits arguments: every named argument must match one of its patterns. A missing argument fails an allow and
 	// matches a deny. For a list, an allow needs every value to match and a deny needs one.
@@ -109,6 +110,11 @@ type Query struct {
 	Args     map[string]any // for Where: decoded, with schema defaults applied and paths in their one accepted spelling
 	Scopes   []string       // what the target needs from the token
 	Now      time.Time      // zero: the current time
+	// Anywhere: a right in any project is enough, and Project is not looked at. For a tool that lists what the caller can see.
+	Anywhere bool
+	// Partial: Args are not all of the arguments, and the question is whether some call with these could be allowed. An argument that is
+	// missing is no reason against an allow, and a deny counts only if it holds without it. For showing things, never for a call.
+	Partial bool
 }
 
 // Decision answers a Query.
@@ -154,6 +160,9 @@ const (
 type Authorizer interface {
 	// Decide never fails: what it cannot decide it denies.
 	Decide(p *core.Principal, q *Query) Decision
+	// Values answers q for every value of the argument arg at once: Decide would allow q with this value, and demand no more of a person than most, exactly
+	// for the texts that the rules cover. For finding out what a caller may see before a search begins. Anywhere and Partial have no meaning here.
+	Values(p *core.Principal, q *Query, arg string, most core.ConfirmMode) pathspec.Rules
 	// VisibleTools returns the names of the tools the caller may list, sorted. Scopes hide a tool only when the caller cannot
 	// step up; otherwise nobody would ever ask for the missing scope.
 	VisibleTools(p *core.Principal, now time.Time) []string
@@ -179,4 +188,6 @@ type Step struct {
 	Grant   Grant
 	Matched bool
 	Why     string // for a grant that did not match: which condition failed
+	// Elsewhere: the role is given in another project, and there the grant would match.
+	Elsewhere bool
 }

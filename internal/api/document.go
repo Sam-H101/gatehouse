@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"uuid"
 
+	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/httpx"
@@ -141,9 +142,16 @@ func (s *schemas) operation(op *operation) object {
 	}
 	if op.body != nil {
 		content := object{"schema": s.of(op.body), "example": jsontext.Value(op.example)}
-		types := object{jsonType: content}
-		if op.method == http.MethodPatch {
-			types[mergeType] = content
+		types := object{}
+		for _, name := range op.types() {
+			types[name] = content
+		}
+		out["requestBody"] = object{"required": true, "content": types}
+	}
+	if op.content != nil {
+		types := object{}
+		for _, name := range op.types() {
+			types[name] = object{} // OpenAPI 3.1 wants no schema for a file
 		}
 		out["requestBody"] = object{"required": true, "content": types}
 	}
@@ -151,6 +159,8 @@ func (s *schemas) operation(op *operation) object {
 	switch {
 	case op.stream != nil:
 		answers["200"] = object{"description": op.answer, "content": object{streamType: object{"schema": object{"type": "string"}}}}
+	case op.download != nil:
+		answers["200"] = object{"description": op.answer, "content": object{"application/octet-stream": object{}}}
 	case op.out == nil:
 		answers["204"] = object{"description": "Done."}
 	default:
@@ -164,7 +174,7 @@ func (s *schemas) operation(op *operation) object {
 	for _, k := range op.kinds() {
 		statuses = append(statuses, httpx.Status(k))
 	}
-	if op.body != nil {
+	if op.body != nil || op.content != nil {
 		statuses = append(statuses, http.StatusUnsupportedMediaType)
 	}
 	for _, status := range statuses {
@@ -189,6 +199,7 @@ var plain = map[reflect.Type]object{
 	reflect.TypeFor[netip.Addr]():      {"type": "string", "examples": []string{"192.0.2.10", "2001:db8::10"}},
 	reflect.TypeFor[netip.Prefix]():    {"type": "string", "examples": []string{"192.0.2.0/24", "2001:db8::/32"}},
 	reflect.TypeFor[revision]():        {"type": "string", "pattern": `^"[1-9][0-9]*"$`},
+	reflect.TypeFor[admin.Secret]():    {"type": "string", "writeOnly": true},
 	reflect.TypeFor[json.RawMessage](): {},
 	reflect.TypeFor[any]():             {},
 	reflect.TypeFor[authz.OneOrMany](): {"anyOf": []object{{"type": "string"}, {"type": "array", "items": object{"type": "string"}}}},
@@ -316,7 +327,7 @@ func literal(s string) any {
 }
 
 // memberTexts says what members of the contract's types mean, where the name does not.
-var memberTexts = map[string]string{ //nolint:gosec // G101: texts about tokens, and no tokens
+var memberTexts = merged(resourceTexts, connectorTexts, map[string]string{ //nolint:gosec // G101: texts about tokens, and no tokens
 	"User.last_sign_in":           "Also when that session has ended. Without it, nobody knows: it was before Gatehouse began to keep this time.",
 	"UserDetail.bindings":         "The roles of the person and those that come through a group.",
 	"UserDetail.sessions":         "How many browser sessions are open.",
@@ -410,4 +421,4 @@ var memberTexts = map[string]string{ //nolint:gosec // G101: texts about tokens,
 	"Problem.scopes":              "All scopes that the operation needs, for `missing_scope`.",
 	"Problem.sign_in":             "For `needs_sign_in`: open this address in the browser. It leads back.",
 	"Problem.request_id":          "Names the request in the log and in the audit log.",
-}
+})

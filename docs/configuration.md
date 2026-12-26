@@ -1,6 +1,6 @@
 # Configuration
 
-<!-- Generated from internal/config/config.go by: go test ./internal/config -run TestReference -update -->
+<!-- Generated from the comments in internal/config by: go test ./internal/config -run TestReference -update -->
 
 Gatehouse reads one YAML file and then environment variables, which win. Every setting has a default that is safe in production, except
 for the few that only the operator can know. Everything is checked at start, and all mistakes are reported at once. An unknown name is a
@@ -14,8 +14,6 @@ mistake too, in the file and in the environment.
 - **Kubernetes** adds variables such as `GATEHOUSE_PORT` for a Service called `gatehouse`, and they count as unknown settings. Set
   `enableServiceLinks: false` in the pods.
 - **Durations** are written like `500ms`, `30s`, `10m` or `72h`. Sizes are in bytes.
-
-A setting with the words *no effect in this version* belongs to a part that is not written yet. It is read and checked, and nothing uses it.
 
 ## Examples
 
@@ -48,7 +46,7 @@ http:
   trusted_proxies: [198.51.100.0/24]
 ```
 
-An executor. It holds no secret and knows no database. In this version it starts and answers the gateway, and does nothing else yet:
+An executor. It runs stored code and reads imported API descriptions. It holds no secret and knows no database:
 
 ```yaml
 roles: [executor]
@@ -56,7 +54,7 @@ internal:
   cert_dir: /run/certs
 ```
 
-A datanode. In this version it does no more than the executor:
+A datanode. It keeps workspaces and Git mirrors on its volume and needs the programs git and gatehouse-worker, which its image has:
 
 ```yaml
 roles: [datanode]
@@ -75,7 +73,7 @@ These stand at the top of the file.
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
 | `roles` | `gateway` | list | `roles` that this process plays: gateway, executor, datanode, or all. |
-| `public_url` | required for gateway | text | `public_url` is the address that browsers and assistants use, without a path. https, or http on *.localhost for development, which works without oauth.enabled only: an authorization server without TLS is nothing that clients accept. |
+| `public_url` | required for gateway | text | `public_url` is the address that browsers and apps use, without a path. https, or http on *.localhost for development, which works without oauth.enabled only: an authorization server without TLS is nothing that clients accept. |
 | `shutdown_delay` | `5s` | `0s` to `2m` | `shutdown_delay` is how long the public listener still takes new requests after the process was asked to stop. The process reports itself as not ready at once, and load balancers need this time to notice. |
 | `shutdown_grace` | `1m40s` | `1s` to `30m` | `shutdown_grace` is how long running calls may go on after the process was asked to stop, shutdown_delay included. It must be longer than shutdown_delay, mcp.confirm_wait and mcp.call_timeout together. The orchestrator must wait 20 seconds longer than this before it kills the process, so that the audit log is complete. |
 | `log_level` | `info` | `debug`, `info`, `warn`, `error` | `log_level` is the least important kind of line that is logged. |
@@ -177,7 +175,7 @@ External is an authorization server other than the built-in one.
 
 ## oauth
 
-OAuth configures the built-in authorization server, which gives assistants their tokens after a person has agreed. Its issuer is public_url.
+OAuth configures the built-in authorization server, which gives apps their tokens after a person has agreed. Its issuer is public_url.
 
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
@@ -190,7 +188,7 @@ OAuth configures the built-in authorization server, which gives assistants their
 
 ## mcp
 
-MCP is the endpoint for assistants.
+MCP is the endpoint for apps.
 
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
@@ -241,36 +239,38 @@ Internal is the gRPC traffic between the roles, always with mutual TLS.
 |---|---|---|---|
 | `internal.listen` | `:7443` | text | `listen` is where executor and datanode accept calls. |
 | `internal.cert_dir` | required for executor and datanode | text | `cert_dir` holds tls.crt, tls.key and ca.crt. They are read again when they change. A process that plays several roles needs a certificate for each: cert_dir then holds one directory for every role, as `gatehouse certs` makes them. |
-| `internal.executor_addr` | – | text | `executor_addr` is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available. This version only asks the executor whether it is healthy. |
-| `internal.datanode_addr` | – | text | `datanode_addr` is how the gateway reaches the datanode. Empty: workspaces and repositories are not available. This version only asks the datanode whether it is healthy. |
+| `internal.executor_addr` | – | text | `executor_addr` is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available and OpenAPI documents cannot be read. |
+| `internal.datanode_addr` | – | text | `datanode_addr` is how the gateway reaches the datanode. Empty: workspaces and repositories are not available. |
 
 ## executor
 
-Executor runs stored code. In this version the role starts and answers the gateway, and does nothing else yet.
+Executor runs stored code and reads OpenAPI documents, each in a process of its own that is thrown away afterwards. A container needs memory for all of them: 256 MiB, and memory_bytes with 16 MiB on top for every slot.
 
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
-| `executor.slots` | `25` | `1` to `10000` | *No effect in this version.* `slots` is how many runs go on at once. One more is refused. |
-| `executor.memory_bytes` | `67108864` | `16777216` to `4294967296` | *No effect in this version.* `memory_bytes` is the memory of one run. |
-| `executor.steps` | `50000000` | `1000` to `1000000000000` | *No effect in this version.* `steps` is how many steps of computation one run may take. |
-| `executor.timeout` | `10s` | `100ms` to `10m` | *No effect in this version.* `timeout` ends a run that takes longer. |
-| `executor.max_output` | `262144` | `1024` to `16777216` | *No effect in this version.* `max_output` is the size of the largest result of one run, in bytes. |
-| `executor.max_calls` | `100` | `0` to `100000` | *No effect in this version.* `max_calls` is how many calls of capabilities one run may make. |
-| `executor.worker` | `/usr/local/bin/gatehouse-worker` | text | *No effect in this version.* `worker` is the path of the gatehouse-worker program. |
+| `executor.slots` | `25` | `1` to `10000` | `slots` is how many runs go on at once. One more is refused, and the gateway asks the next replica. A document takes the places of as many runs as have 512 MiB together, or all of them when there are fewer. |
+| `executor.memory_bytes` | `67108864` | `16777216` to `4294967296` | `memory_bytes` is the memory of one run. |
+| `executor.steps` | `50000000` | `1000` to `1000000000000` | `steps` is how many steps of computation one run may take. It stops honest programs that never end; the limits on time and memory are those that hold. |
+| `executor.timeout` | `10s` | `100ms` to `10m` | `timeout` ends a run that takes longer, with the time that it waits for its calls. |
+| `executor.max_output` | `262144` | `1024` to `2097152` | `max_output` is the size of the largest result of one run, in bytes. |
+| `executor.max_calls` | `100` | `0` to `100000` | `max_calls` is how many calls of functions from outside one run may make. |
+| `executor.worker` | `/usr/local/bin/gatehouse-worker` | text | `worker` is the path of the gatehouse-worker program. |
+| `executor.manifest_keys` | – | list | `manifest_keys` are the public keys whose signature a published version of stored code needs, each as id:base64. They are set here and not asked of the gateway, so that whoever takes over a gateway cannot add one of their own. Without any, only drafts can be tried out. To change the key: add the new one here on every executor and restart them, let the gateway sign with it, and remove the old one when no published version has its signature any more. |
 
 ## datanode
 
-Datanode keeps workspaces and Git mirrors. In this version the role starts and answers the gateway, and does nothing else yet.
+Datanode keeps workspaces and Git mirrors on its volume, and runs git for them. It has no database and decides nothing about rights, but it keeps to its own limits whatever the gateway asks for.
 
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
-| `datanode.data_dir` | `/var/lib/gatehouse` | text | *No effect in this version.* `data_dir` is the volume for both. Only this process may use it. |
-| `datanode.mounts` | – | map | *No effect in this version.* `mounts` are existing shares that can become a workspace, as name: directory. |
-| `datanode.git` | `/usr/bin/git` | text | *No effect in this version.* `git` is the path of the git program. |
-| `datanode.worker` | `/usr/local/bin/gatehouse-worker` | text | *No effect in this version.* `worker` is the path of the gatehouse-worker program. |
-| `datanode.git_timeout` | `10s` | `1s` to `10m` | *No effect in this version.* `git_timeout` ends a git query that takes longer. |
-| `datanode.syncs` | `2` | `1` to `64` | *No effect in this version.* `syncs` is how many repositories are updated at once. |
-| `datanode.queries` | `32` | `1` to `1024` | *No effect in this version.* `queries` is how many git queries run at once. |
+| `datanode.data_dir` | `/var/lib/gatehouse` | text | `data_dir` is the volume for both. Only this process may use it. |
+| `datanode.mounts` | – | map | `mounts` are existing shares that can become a workspace, as name: directory. |
+| `datanode.git` | `/usr/bin/git` | text | `git` is the path of the git program. |
+| `datanode.worker` | `/usr/local/bin/gatehouse-worker` | text | `worker` is the path of the gatehouse-worker program. |
+| `datanode.git_timeout` | `10s` | `1s` to `10m` | `git_timeout` ends a git query that takes longer. |
+| `datanode.syncs` | `4` | `1` to `64` | `syncs` is how many repositories are updated at once. Those of one project get a part of the places only, so that its slow Git hosts do not stop the others. The same holds for queries about one repository, and for transfers of one workspace. |
+| `datanode.queries` | `32` | `1` to `1024` | `queries` is how many git queries run at once. |
+| `datanode.transfers` | `64` | `1` to `4096` | `transfers` is how many files of workspaces are read or written at once. Searches have places of their own, one less than there are processors. |
 
 ## egress
 
@@ -279,6 +279,7 @@ Egress limits what the gateway itself connects to: connectors, client documents,
 | Setting | Default | Allowed | Meaning |
 |---|---|---|---|
 | `egress.proxy` | – | text | `proxy` is the address of an HTTP proxy that every outgoing request must use, without a password. |
+| `egress.private_networks` | – | list | `private_networks` are the networks that connectors and repositories may name to reach something that is not on the public internet. Empty: none, so whoever manages the tools of a project cannot reach the services next to Gatehouse. Name what is needed, and not the network of its database. |
 
 ## telemetry
 

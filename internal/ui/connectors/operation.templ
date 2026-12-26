@@ -1,0 +1,171 @@
+package connectors
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+)
+
+templ operationButtons(c *admin.Connector, o *admin.Operation) {
+	if c.BaseURL != "" && ui.May(ctx, core.AdminTools) {
+		@ui.ActionLink("Edit", ui.OperationPath(c.Slug, o.Slug)+"/edit", "edit", false)
+		@ui.ConfirmButton(switchingOne(c, o, !o.On))
+		@ui.ConfirmButton(deletingOne(c, o))
+	}
+}
+
+templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
+	{{ tone, text := effect(o.Mutates, o.Destructive) }}
+	if o.On && !c.Active {
+		@ui.Notice(ui.Warn, "The connector is switched off") {
+			<p>So this operation is no tool at the moment.</p>
+		}
+	}
+	@ui.Section("What models read", "") {
+		if o.Description == "" {
+			<p class="none">Nothing yet. It needs a description before it can be switched on.</p>
+		}
+		for _, line := range paragraphs(o.Description) {
+			<p><bdi>{ line }</bdi></p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@onOff(o.On)
+		}
+		@ui.Fact("Tool") {
+			if o.On {
+				<a href={ ui.ToolPath(o.Tool) }>
+					@ui.Identifier(o.Tool)
+				</a>
+			} else {
+				@ui.Identifier(o.Tool)
+				{ " " }<span class="note">when it is on</span>
+			}
+		}
+		@ui.Fact("Effect") {
+			@ui.Badge(tone, text)
+		}
+		if c.BaseURL != "" {
+			@ui.Fact("Sends") {
+				<code>{ o.Method } { ui.Visible(o.Path) }</code>
+			}
+			@ui.Fact("Comes from") {
+				if o.Imported {
+					The document of the API
+				} else {
+					Written by hand
+				}
+			}
+			@ui.Fact("A model gets") {
+				if len(o.KeepFields) == 0 {
+					The whole answer
+				} else {
+					Only these fields of the answer:
+					for i, k := range o.KeepFields {
+						if i > 0 {
+							,
+						}
+						<code>{ ui.Visible(k) }</code>
+					}
+				}
+			}
+			@ui.Fact("The audit log keeps") {
+				{ auditWords(o.AuditArgs) }
+			}
+		}
+		@ui.Fact("Last change") {
+			@ui.Ago(o.UpdatedAt, "")
+			if o.UpdatedBy != nil {
+				{ " by " }<bdi>{ ui.Visible(o.UpdatedBy.Name) }</bdi>
+			}
+		}
+	}
+	@ui.Section("Arguments", "The app fills these in.") {
+		if len(args) == 0 {
+			<p>It takes none.</p>
+		} else {
+			@ui.Table("Arguments", ui.Columns("Name", "Goes to", "Needed", "Meaning")) {
+				for _, a := range args {
+					<tr>
+						@ui.MainCell() {
+							@ui.Identifier(a.Name)
+						}
+						@ui.Cell("Goes to") {
+							{ a.Place }
+						}
+						@ui.Cell("Needed") {
+							if a.Must {
+								Yes
+							} else {
+								<span class="none">No</span>
+							}
+						}
+						@ui.Cell("Meaning") {
+							if a.Text == "" {
+								<span class="none">Not described</span>
+							} else {
+								<bdi>{ a.Text }</bdi>
+							}
+						}
+					</tr>
+				}
+			}
+		}
+		@ui.Fold("JSON schemas", false) {
+			@ui.JSON("Schema of the arguments", o.Input)
+			if len(o.Output) > 0 {
+				@ui.JSON("Schema of the answer", o.Output)
+			}
+		}
+	}
+}
+
+templ operationFormOf(f operationForm, action, submit, cancel string) {
+	@ui.Form(action, submit, cancel) {
+		if f.now != nil {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		}
+		if f.now == nil || !f.now.On {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 35, Code: true,
+				Hint: "Small letters, digits and underscores. It is the end of the name of the tool: api_" + f.connector.Slug + "_get_ticket.",
+			})
+		} else {
+			<p class="note">Its short name cannot change while it is on, because apps and roles know the tool by it.</p>
+		}
+		@ui.InputField(ui.Field{Name: "title", Label: "Title", Value: f.Title, Max: 200, Hint: "For people, such as Read a ticket."})
+		@ui.TextArea(ui.Field{
+			Name: "description", Label: "Description", Value: f.Description, Required: true, Rows: 4, Max: 4000,
+			Hint: "A model decides with it when to use the tool. Say what the operation does, when it is the right one, and what it needs.",
+		})
+		if !f.imported() {
+			@ui.Group("The request", "") {
+				@ui.SelectField(ui.Field{Name: "method", Label: "Method", Value: f.Method, Required: true}, methods)
+				@ui.InputField(ui.Field{Name: "path", Label: "Path", Value: f.Path, Required: true, Max: 1000, Code: true, Hint: "Below the address of the connector. Arguments stand in braces: /tickets/{id}"})
+				@ui.TextArea(ui.Field{
+					Name: "input_schema", Label: "Arguments, as a JSON schema", Value: f.Input, Required: true, Rows: 12, Code: true,
+					Hint: "An object with one property for each argument, and with \"additionalProperties\": false.",
+				})
+				@ui.TextArea(ui.Field{
+					Name: "params", Label: "Where each argument goes, as JSON", Value: f.Params, Required: true, Rows: 6, Code: true,
+					Hint: "One entry for each argument: \"in\" is path, query, header or body, and \"name\" is what the API calls it.",
+				})
+				@ui.TextArea(ui.Field{Name: "output_schema", Label: "Answer, as a JSON schema", Value: f.Output, Rows: 6, Code: true, Hint: "It helps to notice when the API changes."})
+			}
+		}
+		@ui.RadioField(ui.Field{Name: "effect", Label: "What can it do?", Value: f.Effect, Required: true, Hint: "Roles, confirmations and apps rely on this."}, effects)
+		@ui.ManyField(ui.Field{
+			Name: "keep_fields", Label: "Fields of the answer that a model gets", Code: true,
+			Hint: "Such as /title, or /customer/name. In a list they count for each entry. Without any, a model gets the whole answer.",
+		}, f.KeepFields)
+		if f.imported() && len(f.inPath()) > 0 {
+			@ui.ChecksField(ui.Field{
+				Name: "slashes", Label: "Arguments that may have a slash",
+				Hint: "For an API that takes a value such as group/project as one part of the path. The slash is sent as %2F. Leave it off if you do not need it.",
+			}, f.inPath())
+		}
+		@ui.SelectField(ui.Field{Name: "audit_args", Label: "What the audit log keeps of a call", Value: f.AuditArgs, Required: true}, auditArgs)
+	}
+}

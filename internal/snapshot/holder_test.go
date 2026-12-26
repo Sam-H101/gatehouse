@@ -1109,3 +1109,20 @@ func BenchmarkLoad(b *testing.B) {
 		}
 	}
 }
+
+type allows struct{ authz.Authorizer }
+
+func (allows) VisibleTools(*core.Principal, time.Time) []string {
+	return []string{"files_read", "files_trash", "whoami", "withdrawn"}
+}
+
+// What only pages use is no tool that an app could be told of, or counted for.
+func TestListed(t *testing.T) {
+	c, faults := catalog.New(1, []*catalog.Tool{{Name: "files_read"}, {Name: "files_trash", Hidden: true}, {Name: "whoami"}})
+	if len(faults) > 0 {
+		t.Fatal(faults)
+	}
+	if got := (&Snapshot{Policy: allows{}, Catalog: c}).Listed(&core.Principal{}, time.Now()); !slices.Equal(got, []string{"files_read", "whoami"}) {
+		t.Error(got)
+	}
+}

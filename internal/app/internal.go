@@ -12,11 +12,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/tlsid"
 )
 
@@ -47,33 +47,29 @@ func certificates(c *config.Config, log *slog.Logger) (map[string]*tlsid.Files, 
 
 // inner is the listener for calls from other roles.
 type inner struct {
-	srv    *grpc.Server
-	health *health.Server
-	ln     net.Listener
+	srv *rpcrole.Server
+	ln  net.Listener
 }
 
-// newInner opens the port. The health service is what the gateway watches; a role adds its own services and methods.
-func newInner(ctx context.Context, c *config.Config, files []*tlsid.Files, log *slog.Logger) (*inner, error) {
-	methods := tlsid.Methods{}
-	for _, m := range []string{"Check", "List", "Watch"} {
-		methods["/"+healthpb.Health_ServiceDesc.ServiceName+"/"+m] = []string{tlsid.Gateway}
-	}
+// newInner opens the port. The health service is what the gateway watches; parts bring the services of their roles.
+func newInner(ctx context.Context, c *config.Config, files []*tlsid.Files, ps []*part, common rpcrole.Common) (*inner, error) {
 	creds := files[0].Server(tlsid.Gateway)
 	if len(files) > 1 {
 		creds = tlsid.ServerFor(files, tlsid.Gateway)
 	}
-	s := &inner{health: health.NewServer()}
-	s.srv = tlsid.NewServer(tlsid.ServerOptions{Creds: creds, Methods: methods, LongestCall: c.MCP.CallTimeout, Log: log}) //nolint:contextcheck // every call brings its own
-	healthpb.RegisterHealthServer(s.srv, s.health)
-	if err := methods.Check(s.srv); err != nil {
+	var services []rpcrole.Service
+	for _, p := range ps {
+		services = append(services, p.services...)
+	}
+	srv, err := rpcrole.NewServer(rpcrole.ServerOptions{Common: common, Creds: creds, Services: services}) //nolint:contextcheck // every call brings its own
+	if err != nil {
 		return nil, err
 	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.Internal.Listen)
 	if err != nil {
 		return nil, err
 	}
-	s.ln = ln
-	return s, nil
+	return &inner{srv, ln}, nil
 }
 
 func (s *inner) run(ctx context.Context) error {
@@ -85,7 +81,7 @@ func (s *inner) run(ctx context.Context) error {
 
 // drain lets running calls end until ctx does. Then it cancels them.
 func (s *inner) drain(ctx context.Context) {
-	s.health.Shutdown() // ends the watches too
+	s.srv.Health.Shutdown() // ends the watches too
 	done := make(chan struct{})
 	go func() { defer close(done); s.srv.GracefulStop() }()
 	select {
@@ -124,7 +120,8 @@ func (p *peer) found(up bool) {
 
 // peers makes the connections of the gateway. They connect by themselves, now and after every failure, so a role that is away does
 // not keep the gateway from starting.
-func peers(c *config.Config, own *tlsid.Files, reg prometheus.Registerer, log *slog.Logger) ([]*peer, error) {
+func peers(c *config.Config, own *tlsid.Files, reg prometheus.Registerer, common rpcrole.Common) ([]*peer, error) {
+	log := common.Log
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "gatehouse_peer_up", Help: "Whether the last health check of another role succeeded.",
 	}, []string{"role"})
@@ -142,7 +139,7 @@ func peers(c *config.Config, own *tlsid.Files, reg prometheus.Registerer, log *s
 			closeAll(out)
 			return nil, fmt.Errorf("%s needs internal.cert_dir as well", t.setting)
 		}
-		conn, err := tlsid.Dial(t.address, own.Client(t.role))
+		conn, err := rpcrole.Dial(rpcrole.ClientOptions{Common: common, Target: t.address, Role: t.role, Creds: own.Client(t.role)})
 		if err != nil {
 			closeAll(out)
 			return nil, fmt.Errorf("%s: %w", t.setting, err)
@@ -150,6 +147,16 @@ func peers(c *config.Config, own *tlsid.Files, reg prometheus.Registerer, log *s
 		out = append(out, &peer{role: t.role, conn: conn, up: up.WithLabelValues(t.role), log: log})
 	}
 	return out, nil
+}
+
+// connTo returns the connection to a role, or nil when the gateway was not told where it is.
+func connTo(ps []*peer, role string) *grpc.ClientConn {
+	for _, p := range ps {
+		if p.role == role {
+			return p.conn
+		}
+	}
+	return nil
 }
 
 func closeAll(ps []*peer) {

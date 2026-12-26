@@ -385,7 +385,7 @@ type Me struct {
 	User     User      `json:"user"`
 	Groups   []Ref     `json:"groups"`
 	Bindings []Binding `json:"bindings"`
-	Tools    []string  `json:"tools"` // what the person's own side allows; an assistant can use no more than that
+	Tools    []string  `json:"tools"` // what the person's own side allows; an agent can use no more than that
 	May      []string  `json:"may"`   // actions other than tool:call for which the person has some grant, for the navigation
 }
 
@@ -404,7 +404,8 @@ type Account interface {
 	EndMySession(ctx context.Context, p *core.Principal, id uuid.UUID) error
 	EndMyOtherSessions(ctx context.Context, p *core.Principal) (ended int, err error)
 	MyTokens(ctx context.Context, p *core.Principal, f TokenFilter) (Page[Token], error)
-	// AgentsForMe lists the active agents that the caller can make a token for, those that can do nothing for them last.
+	// AgentsForMe lists the active agents that the caller can make a token for by their short names, those that can do nothing for them last, and at most
+	// 500 of them.
 	AgentsForMe(ctx context.Context, p *core.Principal) ([]MyAgent, error)
 	CreateMyToken(ctx context.Context, p *core.Principal, n NewToken) (*CreatedToken, error)
 	RevokeMyToken(ctx context.Context, p *core.Principal, id uuid.UUID) error

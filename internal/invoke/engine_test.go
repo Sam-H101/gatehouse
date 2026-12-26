@@ -257,6 +257,9 @@ func TestNothingChangesTwice(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
+		if !err.InTool {
+			t.Errorf("%s: it looks like a refusal of Gatehouse", c.name)
+		}
 		again := c.want != core.Upstream
 		if (err.RetryAfter > 0) != again || strings.Contains(err.Message, "may have changed something") == again {
 			t.Errorf("%s: %s, after %v", c.name, err.Message, err.RetryAfter)
@@ -358,7 +361,7 @@ func TestHiddenToolsDoNotExist(t *testing.T) {
 // leaves out.
 func TestForeignObjectsDoNotExist(t *testing.T) {
 	b := newBench(t, `[{"action":"tool:call","resource":"tool/files_read","where":{"path":"open/**"}}]`, &catalog.Tool{
-		Name: "files_read", Family: catalog.Files,
+		Name: "files_read", Family: catalog.Files, Lost: "call files_workspaces",
 		Target: func(_ context.Context, args map[string]any) (uuid.UUID, map[string]any, error) {
 			switch args["workspace"] {
 			case "mine":
@@ -378,6 +381,9 @@ func TestForeignObjectsDoNotExist(t *testing.T) {
 	_, errs["of others"] = b.call("files_read", `{"workspace":"foreign","path":"open/a"}`)
 	_, errs["not granted"] = b.call("files_read", `{"workspace":"mine","path":"closed/a"}`)
 	same(t, errs)
+	if e := errs["not granted"]; e.Advice != "call files_workspaces" {
+		t.Errorf("the advice is %q", e.Advice)
+	}
 	if b.has("run") || b.has("admit") {
 		t.Fatal("it went on")
 	}
@@ -394,6 +400,72 @@ func TestForeignObjectsDoNotExist(t *testing.T) {
 	}
 	if e, d := b.last(); e.Project != project || string(d.Args) != `{"path":"open/a","workspace":"mine"}` {
 		t.Errorf("project %v, args %s", e.Project, d.Args)
+	}
+}
+
+// A tool that lists what the caller can see needs a grant in some project. The event belongs to no project, because the call does not.
+func TestToolForAnyProject(t *testing.T) {
+	b := newBench(t, allTools, &catalog.Tool{Name: "files_workspaces", Family: catalog.Files, Anywhere: true}, &catalog.Tool{Name: "whoami", Family: catalog.System})
+	if _, err := b.call("files_workspaces", `{}`); err != nil {
+		t.Error(err)
+	}
+	if e, _ := b.last(); e.Project != core.NoProject || e.Decision != audit.Allow {
+		t.Errorf("%+v", e)
+	}
+	// Without the mark only a grant that applies everywhere counts, and alice has hers in one project.
+	if _, err := b.call("whoami", `{}`); err == nil || err.Kind != core.NotFound {
+		t.Errorf("a right in one project was enough for the whole installation: %v", err)
+	}
+	b = newBench(t, `[{"action":"tool:call","resource":"tool/files_read"}]`, &catalog.Tool{Name: "files_workspaces", Family: catalog.Files, Anywhere: true})
+	if _, err := b.call("files_workspaces", `{}`); err == nil || err.Kind != core.NotFound || err.Message != "tool not found" {
+		t.Errorf("without any grant: %v", err)
+	}
+}
+
+// Content beside the arguments is part of the call: a person confirms this content, and an idempotency key belongs to it.
+func TestUploadBelongsToTheCall(t *testing.T) {
+	var got *catalog.Call
+	put := &catalog.Tool{Name: "files_write", Project: project, Mutates: true, TakesUpload: true, Audit: catalog.AuditRedacted, Run: func(_ context.Context, c *catalog.Call) (*catalog.Result, error) {
+		got = c
+		return &catalog.Result{Text: "stored"}, nil
+	}}
+	b := newBench(t, `[{"action":"tool:call","resource":"tool/*","confirm":"user"}]`, put, &catalog.Tool{Name: "files_move", Project: project, Mutates: true})
+	b.decisions.approved = true
+	send := func(tool, content string) *core.Error {
+		r := b.request(tool, `{"path":"a"}`)
+		r.IdempotencyKey, r.Upload = "key", []byte(content)
+		b.keys.stored = nil
+		_, err := b.do(t.Context(), r)
+		return err
+	}
+	// echo -n hello | sha256sum
+	const want = `{"$upload":{"bytes":5,"sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"},"path":"a"}`
+	if err := send("files_write", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Upload) != "hello" || string(got.Raw) != `{"path":"a"}` || len(got.Args) != 1 {
+		t.Errorf("the handler got %q, %s, %v", got.Upload, got.Raw, got.Args)
+	}
+	if asked := string(b.decisions.asked[0].Args); asked != want {
+		t.Errorf("a person decides on %s", asked)
+	}
+	events := b.audit.all()
+	if d := detailOf(t, events[0]); string(d.Args) != want || events[0].BytesIn != len(`{"path":"a"}`)+5 {
+		t.Errorf("the audit log has %s, %d bytes", d.Args, events[0].BytesIn)
+	}
+	if err := send("files_write", "hellO"); err != nil {
+		t.Fatal(err)
+	}
+	if err := send("files_write", ""); err != nil || got.Upload == nil {
+		t.Fatalf("an empty file: %v, %v", got.Upload, err)
+	}
+	c := b.keys.claims
+	if c[0].Digest == c[1].Digest || c[1].Digest == c[2].Digest || string(b.decisions.asked[0].Args) == string(b.decisions.asked[1].Args) {
+		t.Error("other content counts as the same call")
+	}
+	got = nil
+	if err := send("files_move", "hello"); err == nil || err.Kind != core.Invalid || b.has("run") {
+		t.Errorf("a tool that takes no content: %v", err)
 	}
 }
 

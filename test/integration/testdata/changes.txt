@@ -58,6 +58,42 @@ PATCH /api/v1/clients/{id}
 POST /api/v1/clients/{id}/secret
     oauth.client.secret started clients {"asked":{"id":"id-1"}}
     oauth.client.secret ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"revoked_grants":0}}
+POST /api/v1/connectors
+    tools.connector.create started connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
+    tools.connector.create ok connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"connector":{"id":"id-2","slug":"name-1","name":"New"}}}
+DELETE /api/v1/connectors/{slug}
+    tools.connector.delete started connector/name-1 in a project {}
+    tools.connector.delete ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"tools":0,"was":{"name":"name-1","base_url":"https://address-1","auth":{"kind":"none"},"ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}}
+PATCH /api/v1/connectors/{slug}
+    tools.connector.update started connector/name-1 in a project {"asked":{"name":"Changed","base_url":"https://address-1","auth":{"kind":"none"},"ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
+    tools.connector.update ok connector/name-1 in a project {"asked":{"name":"Changed","base_url":"https://address-1","auth":{"kind":"none"},"ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"}}}
+POST /api/v1/connectors/{slug}/imports
+    tools.import.create started connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"}}
+    tools.import.create ok connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}}}
+DELETE /api/v1/connectors/{slug}/imports/{id}
+    tools.import.delete started connector/name-1 in a project {"asked":{"id":"id-1"}}
+    tools.import.delete ok connector/name-1 in a project {"asked":{"id":"id-1"},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}}}
+POST /api/v1/connectors/{slug}/imports/{id}/choices
+    tools.import.choose started connector/name-1 in a project {"asked":{"import":"id-1","operations":1}}
+    tools.import.choose ok connector/name-1 in a project {"asked":{"import":"id-1","operations":1},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"made":["get_ticket"],"renewed":null,"switched_off":null}}
+POST /api/v1/connectors/{slug}/operations
+    tools.operation.create started connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"}}
+    tools.operation.create ok connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+DELETE /api/v1/connectors/{slug}/operations/{operation}
+    tools.operation.delete started connector/name-1 in a project {"asked":{"slug":"look"}}
+    tools.operation.delete ok connector/name-1 in a project {"asked":{"slug":"look"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"on":false,"was":{"slug":"look","description":"For the tests.","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+PATCH /api/v1/connectors/{slug}/operations/{operation}
+    tools.operation.update started connector/name-1 in a project {"asked":{"operation":"look","to":{"slug":"look","description":"Changed","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+    tools.operation.update ok connector/name-1 in a project {"asked":{"operation":"look","to":{"slug":"look","description":"Changed","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"look","description":"For the tests.","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+PATCH /api/v1/connectors/{slug}/status
+    tools.connector.disable started connector/name-1 in a project {}
+    tools.connector.disable ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+POST /api/v1/connectors/{slug}/switches
+    tools.operation.enable started connector/name-1 in a project {"asked":{"operations":["book","look"]}}
+    tools.operation.enable ok connector/name-1 in a project {"asked":{"operations":["book","look"]},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"changed":["book","look"]}}
+POST /api/v1/connectors/{slug}/tests
+    tools.connector.test started connector/name-1 in a project {}
+    tools.connector.test ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"base_url":"https://address-1"}}
 POST /api/v1/groups
     iam.group.create started groups/id-1 {"asked":{"name":"name-1"}}
     iam.group.create ok groups/id-1 {"asked":{"name":"name-1"},"names":{"group":{"id":"id-1","name":"name-1"}}}
@@ -100,6 +136,18 @@ DELETE /api/v1/projects/{slug}
 PATCH /api/v1/projects/{slug}
     policy.project.update started projects/name-1 {"asked":{"name":"Changed","description":"","revision":1}}
     policy.project.update ok projects/name-1 {"asked":{"name":"Changed","description":"","revision":1},"outcome":{"before":{"id":"id-1","name":"name-1"}}}
+POST /api/v1/repositories
+    tools.repository.create started repo/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","url":"https://git.example.com/new.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648}}
+    tools.repository.create ok repo/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","url":"https://git.example.com/new.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"New"}}}
+DELETE /api/v1/repositories/{slug}
+    tools.repository.delete started repo/name-1 in a project {}
+    tools.repository.delete ok repo/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"name-1","name":"name-1","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648,"revision":1}}}
+PATCH /api/v1/repositories/{slug}
+    tools.repository.update started repo/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648,"revision":1}}
+    tools.repository.update ok repo/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648,"revision":1},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"}}}
+POST /api/v1/repositories/{slug}/syncs
+    tools.repository.sync started repo/name-1 in a project {}
+    tools.repository.sync ok repo/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"waiting_already":false}}
 POST /api/v1/roles
     policy.role.create started roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
     policy.role.create ok roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]},"outcome":{"id":"id-1"}}
@@ -124,6 +172,33 @@ DELETE /api/v1/users/{id}/consents
 DELETE /api/v1/users/{id}/sessions
     iam.user.end_sessions started users/id-1 {}
     iam.user.end_sessions ok users/id-1 {"names":{"kind":"user","subject":{"id":"id-1","name":"name-1"}},"outcome":{"ended_sessions":1}}
+POST /api/v1/workspaces
+    tools.workspace.create started workspace/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30}}
+    tools.workspace.create ok workspace/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"New"}}}
+DELETE /api/v1/workspaces/{slug}
+    tools.workspace.delete started workspace/name-1 in a project {}
+    tools.workspace.delete ok workspace/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"name-1","name":"name-1","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30,"revision":1}}}
+PATCH /api/v1/workspaces/{slug}
+    tools.workspace.update started workspace/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30,"revision":1}}
+    tools.workspace.update ok workspace/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30,"revision":1},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1"}}}
+PUT /api/v1/workspaces/{slug}/content
+    tool:call started tool/files_write in a project {"via":"web","args":{"$upload":{"bytes":4,"sha256":"d6924223112656a3d41d35b5e3cbc889578ed5138d2febacfa09644147ace73e"},"encoding":"text","overwrite":false,"path":"name-1","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_write in a project {"via":"web","credential":"session"}
+DELETE /api/v1/workspaces/{slug}/files
+    tool:call started tool/files_delete in a project {"via":"web","args":{"path":"notes/name-1.md","recursive":true,"workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_delete in a project {"via":"web","credential":"session"}
+POST /api/v1/workspaces/{slug}/folders
+    tool:call started tool/files_make_directory in a project {"via":"web","args":{"path":"name-1","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_make_directory in a project {"via":"web","credential":"session"}
+POST /api/v1/workspaces/{slug}/moves
+    tool:call started tool/files_move in a project {"via":"web","args":{"path":"notes/name-1.md","to":"name-2","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_move in a project {"via":"web","credential":"session"}
+DELETE /api/v1/workspaces/{slug}/trash/{id}
+    tool:call started tool/files_purge in a project {"via":"web","args":{"id":"trash-1","path":"notes/name-1.md","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_purge in a project {"via":"web","credential":"session"}
+POST /api/v1/workspaces/{slug}/trash/{id}
+    tool:call started tool/files_restore in a project {"via":"web","args":{"id":"trash-1","path":"notes/name-1.md","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_restore in a project {"via":"web","credential":"session"}
 POST /audit/export
     audit.export started audit {"asked":{"to":"time"}}
     audit.export ok audit {"asked":{"to":"time"},"outcome":{"type":"end","events":"some","complete":true}}
@@ -154,6 +229,45 @@ POST /clients/{id}/unblock
 POST /confirm/{id}
     approval.approve started approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"}}
     approval.approve ok approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"},"outcome":{}}
+POST /connectors/{slug}/delete
+    tools.connector.delete started connector/name-1 in a project {}
+    tools.connector.delete ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"tools":0,"was":{"name":"name-1","base_url":"https://address-1","auth":{"kind":"none"},"ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}}
+POST /connectors/{slug}/disable
+    tools.connector.disable started connector/name-1 in a project {}
+    tools.connector.disable ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+POST /connectors/{slug}/edit
+    tools.connector.update started connector/name-1 in a project {"asked":{"name":"Changed","base_url":"https://address-1","auth":{"kind":"none"},"networks":["127.0.0.1/32"],"timeout_ms":20000,"max_request":1048576,"max_response":1048576}}
+    tools.connector.update ok connector/name-1 in a project {"asked":{"name":"Changed","base_url":"https://address-1","auth":{"kind":"none"},"networks":["127.0.0.1/32"],"timeout_ms":20000,"max_request":1048576,"max_response":1048576},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1","ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","timeout_ms":15000}}}
+POST /connectors/{slug}/enable
+    tools.connector.enable started connector/name-1 in a project {}
+    tools.connector.enable ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+POST /connectors/{slug}/imports/{id}
+    tools.import.choose started connector/name-1 in a project {"asked":{"import":"id-1","operations":1}}
+    tools.import.choose ok connector/name-1 in a project {"asked":{"import":"id-1","operations":1},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"made":["get_ticket"],"renewed":null,"switched_off":null}}
+POST /connectors/{slug}/imports/{id}/delete
+    tools.import.delete started connector/name-1 in a project {"asked":{"id":"id-1"}}
+    tools.import.delete ok connector/name-1 in a project {"asked":{"id":"id-1"},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}}}
+POST /connectors/{slug}/operations/{operation}/delete
+    tools.operation.delete started connector/name-1 in a project {"asked":{"slug":"look"}}
+    tools.operation.delete ok connector/name-1 in a project {"asked":{"slug":"look"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"on":false,"was":{"slug":"look","description":"For the tests.","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+POST /connectors/{slug}/operations/{operation}/disable
+    tools.operation.disable started connector/name-1 in a project {"asked":{"operations":["look"]}}
+    tools.operation.disable ok connector/name-1 in a project {"asked":{"operations":["look"]},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"changed":["look"]}}
+POST /connectors/{slug}/operations/{operation}/edit
+    tools.operation.update started connector/name-1 in a project {"asked":{"operation":"look","to":{"slug":"look","description":"Changed.","method":"GET","path":"/tickets/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+    tools.operation.update ok connector/name-1 in a project {"asked":{"operation":"look","to":{"slug":"look","description":"Changed.","method":"GET","path":"/tickets/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"}},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"look","description":"For the tests.","method":"GET","path":"/tickets/{id}","forms_sha256":"c201697172a75beccc2033f27f1370e88a8d28f9a249cd201ffa8b0e3aeaffa9","mutates":false,"destructive":false,"audit_args":"redacted"}}}
+POST /connectors/{slug}/operations/{operation}/enable
+    tools.operation.enable started connector/name-1 in a project {"asked":{"operations":["look"]}}
+    tools.operation.enable ok connector/name-1 in a project {"asked":{"operations":["look"]},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"changed":["look"]}}
+POST /connectors/{slug}/sign-in
+    tools.connector.update started connector/name-1 in a project {"asked":{"name":"name-1","base_url":"https://address-1","auth":{"kind":"header","header":"X-Api-Key"},"credential":"new","ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
+    tools.connector.update ok connector/name-1 in a project {"asked":{"name":"name-1","base_url":"https://address-1","auth":{"kind":"header","header":"X-Api-Key"},"credential":"new","ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"auth":{"kind":"none"}}}}
+POST /connectors/{slug}/switch
+    tools.operation.enable started connector/name-1 in a project {"asked":{"operations":["look"]}}
+    tools.operation.enable ok connector/name-1 in a project {"asked":{"operations":["look"]},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"changed":["look"]}}
+POST /connectors/{slug}/test
+    tools.connector.test started connector/name-1 in a project {}
+    tools.connector.test ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"base_url":"https://address-1"}}
 POST /groups/{id}/add
     iam.membership.create started groups/id-1 {"asked":{"user":"id-2"}}
     iam.membership.create ok groups/id-1 {"asked":{"user":"id-2"},"names":{"kind":"user","subject":{"id":"id-2","name":"name-1"},"group":{"id":"id-1","name":"name-2"}},"outcome":{"changed":true,"group":"name-2"}}
@@ -184,18 +298,33 @@ POST /new/client/registered
 POST /new/client/service
     oauth.client.create started clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"}}
     oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /new/connector
+    tools.connector.create started connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
+    tools.connector.create ok connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"connector":{"id":"id-2","slug":"name-1","name":"New"}}}
 POST /new/group
     iam.group.create started groups/id-1 {"asked":{"name":"name-1"}}
     iam.group.create ok groups/id-1 {"asked":{"name":"name-1"},"names":{"group":{"id":"id-1","name":"name-1"}}}
+POST /new/import/{slug}
+    tools.import.create started connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"}}
+    tools.import.create ok connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}}}
+POST /new/operation/{slug}
+    tools.operation.create started connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"}}
+    tools.operation.create ok connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
 POST /new/project
     policy.project.create started projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
     policy.project.create ok projects/name-1 {"asked":{"id":"id-1","slug":"name-1","name":"New","revision":1}}
+POST /new/repository
+    tools.repository.create started repo/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","url":"https://git.example.com/new.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648}}
+    tools.repository.create ok repo/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","url":"https://git.example.com/new.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"New"}}}
 POST /new/role
     policy.role.create started roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
     policy.role.create ok roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]},"outcome":{"id":"id-1"}}
 POST /new/token
     iam.token.create started tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"}}
     iam.token.create ok tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-2","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-2"}}
+POST /new/workspace
+    tools.workspace.create started workspace/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":500,"max_file_size":10485760,"deny":["**/*.pem"],"read_only":false,"trash_days":7}}
+    tools.workspace.create ok workspace/name-1 in a project {"asked":{"slug":"name-1","name":"New","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":500,"max_file_size":10485760,"deny":["**/*.pem"],"read_only":false,"trash_days":7},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"New"}}}
 POST /people/{id}/assistants/withdraw
     oauth.consent.withdraw started clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"}}
     oauth.consent.withdraw ok clients {"asked":{"user":"id-1","client_id":"name-1","resource":"https://gatehouse.localhost:8443/mcp"},"names":{"kind":"user","subject":{"id":"id-1","name":"name-2"},"client":{"id":"id-2","name":"name-1"}},"outcome":{"revoked_grants":0,"withdrawn_consents":1}}
@@ -214,6 +343,15 @@ POST /projects/{slug}/delete
 POST /projects/{slug}/edit
     policy.project.update started projects/name-1 {"asked":{"name":"Changed","description":"","revision":1}}
     policy.project.update ok projects/name-1 {"asked":{"name":"Changed","description":"","revision":1},"outcome":{"before":{"id":"id-1","name":"name-1"}}}
+POST /repositories/{slug}/delete
+    tools.repository.delete started repo/name-1 in a project {}
+    tools.repository.delete ok repo/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"name-1","name":"name-1","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":15,"max_bytes":2147483648,"revision":1}}}
+POST /repositories/{slug}/edit
+    tools.repository.update started repo/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":20,"max_bytes":2147483648,"revision":1}}
+    tools.repository.update ok repo/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","url":"https://git.example.com/name-1.git","auth":"none","username":"","host_key":"","networks":[],"sync_minutes":20,"max_bytes":2147483648,"revision":1},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1","sync_minutes":15}}}
+POST /repositories/{slug}/sync
+    tools.repository.sync started repo/name-1 in a project {}
+    tools.repository.sync ok repo/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"repository":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"waiting_already":false}}
 POST /roles/{id}/delete
     policy.role.delete started roles/name-1 {"asked":{"id":"id-1"}}
     policy.role.delete ok roles/name-1 {"asked":{"id":"id-1"},"outcome":{"bindings":[],"description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
@@ -229,6 +367,36 @@ POST /system/keys/{purpose}/rotate
 POST /tokens/{id}/revoke
     iam.token.revoke started tokens {"asked":{"id":"id-1"}}
     iam.token.revoke ok tokens {"asked":{"id":"id-1"},"names":{"agent":{"id":"id-2","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-2","hint":"abcd","name":"x","user":null}}
+POST /workspaces/{slug}/delete
+    tools.workspace.delete started workspace/name-1 in a project {}
+    tools.workspace.delete ok workspace/name-1 in a project {"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"was":{"slug":"name-1","name":"name-1","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":10000,"max_file_size":10485760,"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"read_only":false,"trash_days":30,"revision":1}}}
+POST /workspaces/{slug}/delete-file
+    tool:call started tool/files_delete in a project {"via":"web","args":{"path":"notes/name-1.md","recursive":true,"workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_delete in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/edit
+    tools.workspace.update started workspace/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":500,"max_file_size":10485760,"deny":[],"read_only":false,"trash_days":7,"revision":1}}
+    tools.workspace.update ok workspace/name-1 in a project {"asked":{"slug":"name-1","name":"Changed","description":"","project":"id-1","mount":"","max_bytes":1073741824,"max_files":500,"max_file_size":10485760,"deny":[],"read_only":false,"trash_days":7,"revision":1},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"workspace":{"id":"id-2","slug":"name-1","name":"name-1"}},"outcome":{"before":{"deny":["**/*.pem","**/*.key","**/.env","**/id_rsa","**/id_ed25519"],"max_files":10000,"name":"name-1","trash_days":30}}}
+POST /workspaces/{slug}/edit-file
+    tool:call started tool/files_write in a project {"via":"web","args":{"$upload":{"bytes":8,"sha256":"de36f4dd3adcfb77ae99a6d4d4af6423f1bc9e6d34664badf43889bd7a75ccb3"},"encoding":"text","if_match":"d47cd809b55acbb91f27f68180367d0fdf6997acb09692bd2341fc6c4407da8a","overwrite":false,"path":"notes/name-1.md","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_write in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/move
+    tool:call started tool/files_move in a project {"via":"web","args":{"path":"notes/name-1.md","to":"name-2","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_move in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/new-file
+    tool:call started tool/files_write in a project {"via":"web","args":{"$upload":{"bytes":4,"sha256":"d6924223112656a3d41d35b5e3cbc889578ed5138d2febacfa09644147ace73e"},"encoding":"text","overwrite":false,"path":"name-1","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_write in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/new-folder
+    tool:call started tool/files_make_directory in a project {"via":"web","args":{"path":"name-1","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_make_directory in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/trash/purge
+    tool:call started tool/files_purge in a project {"via":"web","args":{"id":"trash-1","path":"notes/name-1.md","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_purge in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/trash/restore
+    tool:call started tool/files_restore in a project {"via":"web","args":{"id":"trash-1","path":"notes/name-1.md","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_restore in a project {"via":"web","credential":"session"}
+POST /workspaces/{slug}/upload
+    tool:call started tool/files_write in a project {"via":"web","args":{"$upload":{"bytes":4,"sha256":"d6924223112656a3d41d35b5e3cbc889578ed5138d2febacfa09644147ace73e"},"encoding":"text","overwrite":true,"path":"chart.png","workspace":"files"},"credential":"session"}
+    tool:call ok tool/files_write in a project {"via":"web","credential":"session"}
 PATCH /api/v1/agents/{slug}, an agent with everything
     iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"For the tests","active":false,"headless":true,"discovery":true,"revision":1}}
     iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"For the tests","active":false,"headless":true,"discovery":true,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}

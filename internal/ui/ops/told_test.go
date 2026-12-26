@@ -49,6 +49,9 @@ func TestTheLogSaysWho(t *testing.T) {
 		{"oauth.client.update", "clients", approved(`"approved":false`, "true"), "App approved Desk Assistant", "", "", ""},
 		{"oauth.client.update", "clients", approved(`"scopes":["mcp"]`, "true"), "App changed Desk Assistant", "", "", ""},
 		{"oauth.consent.withdraw", "clients", names(client, person), "Consent withdrawn Desk Assistant, for Bob Example", "", "", ""},
+		{"tools.workspace.create", "workspace/docs", names(`"workspace":`+ref(71, "docs", "Documents"), project), "New workspace Documents", "New workspace: Documents", "Workspace Documents In the project Handbook", ui.WorkspacePath("docs")},
+		{"tools.repository.sync", "repo/shop", names(`"repository":` + ref(72, "shop", "Shop")), "Sync of a repository requested Shop", "", "Repository Shop", ui.RepositoryPath("shop")},
+		{"tools.connector.disable", "connector/crm", names(`"connector":` + ref(73, "crm", "Customers")), "Connector switched off Customers", "", "Connector Customers", ui.ConnectorPath("crm")},
 		// The authorization server.
 		{"oauth.consent.give", "clients", `{"client_id":"https://app.example.com/client.json","client_name":"Desk Assistant"}`, "App allowed by a person Desk Assistant", "", "App Desk Assistant", ""},
 		{"oauth.client.blocked", "clients", `{"client_id":"https://app.example.com/client.json"}`, "Unknown app refused https://app.example.com/client.json", "", "", ""},

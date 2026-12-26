@@ -20,6 +20,7 @@ import (
 	_ "time/tzdata" // a role with a time zone must mean the same on an image without zone files
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 // Limits of one role. They keep a decision fast whatever people store.
@@ -230,7 +231,7 @@ type grant struct {
 	deny        bool
 	conditional bool // it depends on arguments, address or time
 	actions     actionSet
-	res         *Pattern
+	res         *pathspec.Pattern
 	where       []cond
 	hours       *window
 	key         string // of its counters; empty: no limits
@@ -239,7 +240,7 @@ type grant struct {
 
 type cond struct {
 	arg  string
-	pats []*Pattern
+	pats []*pathspec.Pattern
 }
 
 func compileGrant(g *Grant) (*grant, error) {
@@ -255,7 +256,7 @@ func compileGrant(g *Grant) (*grant, error) {
 	if c.actions, err = parseAction(g.Action); err != nil {
 		return nil, err
 	}
-	if c.res, err = CompilePattern(g.Resource); err != nil {
+	if c.res, err = pathspec.Compile(g.Resource); err != nil {
 		return nil, invalid("resource", "resource: %v", err)
 	}
 	if err := checkResource(g.Action, c.actions, c.res); err != nil {
@@ -307,7 +308,7 @@ func parseAction(s string) (actionSet, error) {
 
 // roots are the first segments of the resources that each action is about. An action of administration may name any of them.
 var roots = map[core.Action]string{
-	core.ToolCall: "tool", core.WorkspaceRead: "workspace", core.WorkspaceWrite: "workspace", core.RepoRead: "repo",
+	core.ToolCall: "tool", core.WorkspaceRead: "workspace", core.RepoRead: "repo",
 	core.CodeRead: "code", core.CodeWrite: "code", core.CodeReview: "code", core.CodePublish: "code",
 	core.AuditRead: "audit", core.AccountManage: "account",
 }
@@ -319,9 +320,9 @@ var allRoots = []string{
 
 // checkResource refuses a pattern that covers nothing the action is about. The dangerous case is a deny with a misspelled
 // resource: it would look like a protection and be none.
-func checkResource(action string, set actionSet, p *Pattern) error {
-	head := p.segments()[0]
-	if head.any {
+func checkResource(action string, set actionSet, p *pathspec.Pattern) error {
+	head := p.Segments()[0]
+	if head.Any {
 		return nil
 	}
 	possible := map[string]bool{}
@@ -338,22 +339,22 @@ func checkResource(action string, set actionSet, p *Pattern) error {
 		}
 	}
 	names := slices.Sorted(maps.Keys(possible))
-	if !slices.ContainsFunc(names, head.match) {
-		return invalid("resource", "%s is never about %q: a resource for it begins with %s", action, p.raw,
+	if !slices.ContainsFunc(names, head.Match) {
+		return invalid("resource", "%s is never about %q: a resource for it begins with %s", action, p,
 			strings.Join(names, ", "))
 	}
 	if set == actionBits[core.ToolCall] && !coversSomeTool(p) {
-		return invalid("resource", "%q covers no tool: tools are called tool/<name>, and a name has only a-z, 0-9 and _", p.raw)
+		return invalid("resource", "%q covers no tool: tools are called tool/<name>, and a name has only a-z, 0-9 and _", p)
 	}
 	return nil
 }
 
 // coversSomeTool: the resource of a tool has exactly two segments, "tool" and the name.
-func coversSomeTool(p *Pattern) bool {
-	segs := p.segments()
-	fixed := slices.DeleteFunc(slices.Clone(segs), func(s segment) bool { return s.any })
-	canBeName := func(s segment) bool {
-		return !slices.ContainsFunc(s.parts, func(lit string) bool { return strings.Trim(lit, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" })
+func coversSomeTool(p *pathspec.Pattern) bool {
+	segs := p.Segments()
+	fixed := slices.DeleteFunc(slices.Clone(segs), func(s pathspec.Segment) bool { return s.Any })
+	canBeName := func(s pathspec.Segment) bool {
+		return !slices.ContainsFunc(s.Literals, func(lit string) bool { return strings.Trim(lit, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" })
 	}
 	switch len(fixed) {
 	case 0:
@@ -361,7 +362,7 @@ func coversSomeTool(p *Pattern) bool {
 	case 1:
 		return len(segs) > 1 && canBeName(fixed[0])
 	case 2:
-		return fixed[0].match("tool") && canBeName(fixed[1])
+		return fixed[0].Match("tool") && canBeName(fixed[1])
 	}
 	return false
 }
@@ -386,7 +387,7 @@ func (c *grant) compileWhere(where map[string]OneOrMany) error {
 		}
 		w := cond{arg: arg}
 		for _, s := range pats {
-			p, err := CompilePattern(s)
+			p, err := pathspec.Compile(s)
 			if err != nil {
 				return invalid(at, "argument %q: %v", arg, err)
 			}
@@ -535,21 +536,31 @@ const (
 )
 
 // check compares the conditions of a grant with a call. What cannot be compared (a missing argument, an object, a name that no
-// pattern may cover, an unknown address) fails an allow and matches a deny, so both err on the side of refusing.
-func (c *grant) check(args map[string]any, ip netip.Addr, now time.Time) (failure, string) {
+// pattern may cover, an unknown address) fails an allow and matches a deny, so both err on the side of refusing. Only for a question
+// with partial arguments it is the other way round for the missing ones: they could still have any value.
+func (c *grant) check(x *question) (failure, string) {
 	for i := range c.where {
 		w := &c.where[i]
-		v, ok := args[w.arg]
+		if w.arg == x.open {
+			continue
+		}
+		v, ok := x.q.Args[w.arg]
+		if !ok && x.q.Partial {
+			if c.deny {
+				return argMissing, w.arg
+			}
+			continue
+		}
 		if f := w.check(v, ok, c.deny); f != holds {
 			return f, w.arg
 		}
 	}
-	if nets := c.src.Networks; len(nets) > 0 && (ip.IsValid() || !c.deny) {
-		if !slices.ContainsFunc(nets, func(n netip.Prefix) bool { return n.Contains(ip) }) {
+	if nets := c.src.Networks; len(nets) > 0 && (x.ip.IsValid() || !c.deny) {
+		if !slices.ContainsFunc(nets, func(n netip.Prefix) bool { return n.Contains(x.ip) }) {
 			return wrongNetwork, ""
 		}
 	}
-	if c.hours != nil && !c.hours.contains(now) {
+	if c.hours != nil && !c.hours.contains(x.at) {
 		return wrongTime, ""
 	}
 	return holds, ""
@@ -559,11 +570,11 @@ func (w *cond) check(v any, present, deny bool) failure {
 	n, hits := 0, 0
 	one := func(v any) {
 		n++
-		if s, ok := argText(v); !ok || !ValidName(s) {
+		if s, ok := argText(v); !ok || !pathspec.ValidName(s) {
 			if deny {
 				hits++
 			}
-		} else if slices.ContainsFunc(w.pats, func(p *Pattern) bool { return p.match(s) }) {
+		} else if slices.ContainsFunc(w.pats, func(p *pathspec.Pattern) bool { return p.MatchValid(s) }) {
 			hits++
 		}
 	}

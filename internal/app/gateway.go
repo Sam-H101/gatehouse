@@ -27,6 +27,7 @@ import (
 	"example.com/gatehouse/internal/mcpserver"
 	"example.com/gatehouse/internal/oauthas"
 	"example.com/gatehouse/internal/ratelimit"
+	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/store"
@@ -55,6 +56,7 @@ type gateway struct {
 	verifier *authn.Verifier
 	mcp      *mcpserver.Server
 	peers    []*peer
+	families []*family
 	grants   *oauthas.Server // nil: oauth.enabled is off
 	figures  *adminops.Service
 	screens  *opsui.Screens
@@ -131,7 +133,7 @@ func OpenKeys(ctx context.Context, c *config.Config, pool *pgxpool.Pool, box sec
 	return m, nil
 }
 
-func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, err error) {
+func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole.Common) (_ *gateway, err error) {
 	c, log := a.o.Config, a.log
 	g := &gateway{log: log, limiting: newGroup(log, a.stopWith), policy: newGroup(log, a.stopWith)}
 	defer func() { //nolint:contextcheck // what was opened has to be closed even when ctx has ended
@@ -174,9 +176,20 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 		log.InfoContext(ctx, "valkey.addresses is not set: every replica counts limits for itself, which is right for a single one only")
 	}
 
+	if g.peers, err = peers(c, a.certs[config.RoleGateway], a.reg, calls); err != nil {
+		return nil, err
+	}
+	if g.families, err = families(&base{
+		c: c, log: log, reg: a.reg, tracer: tracer, replica: a.o.Replica, pool: g.pool, box: box, audit: g.audit,
+		datanode: connTo(g.peers, config.RoleDatanode), executor: connTo(g.peers, config.RoleExecutor),
+		snapshots: func() (*snapshot.Snapshot, error) { return g.holder.Get() },
+	}); err != nil {
+		return nil, err
+	}
+
 	if g.holder, err = snapshot.New(snapshot.Options{
 		Pool: g.pool, ListenURL: c.Database.ListenURL.Reveal(), Poll: c.Database.Poll, MaxStale: c.Database.MaxStale,
-		AccessToken: c.OAuth.AccessToken, Providers: append([]snapshot.Provider{builtIn}, a.o.Providers...), Log: log,
+		AccessToken: c.OAuth.AccessToken, Providers: append(providers(g.families), a.o.Providers...), Log: log,
 	}); err != nil {
 		return nil, err
 	}
@@ -185,6 +198,9 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 
 	waiting, idempotency := approvals.New(g.pool, approvals.Options{}), invoke.NewKeys(g.pool, box, c.Limits.IdempotencyTTL, nil)
 	g.jobs = newJobs(g.pool, log, newJobMetrics(a.reg), waiting, idempotency)
+	for _, f := range g.families {
+		g.jobs.list = append(g.jobs.list, f.jobs...)
+	}
 	engine, err := invoke.New(invoke.Options{
 		Snapshots: g.holder, Limiter: g.limits, Decisions: waiting, Idempotency: idempotency, Audit: g.audit,
 		Limits: c.Limits, MCP: c.MCP, PublicURL: c.PublicURL, Log: log, Metrics: a.reg, Tracer: tracer,
@@ -215,11 +231,8 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer) (_ *gateway, 
 	}); err != nil {
 		return nil, err
 	}
-	if g.peers, err = peers(c, a.certs[config.RoleGateway], a.reg, log); err != nil {
-		return nil, err
-	}
 
-	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite}) //nolint:contextcheck // the pages take the context of each request
+	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite, invoker: engine}) //nolint:contextcheck // the pages take the context of each request
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +311,11 @@ func (g *gateway) start(work *group) {
 	work.Go("sessions", g.sessions.Run)
 	work.Go("sign-in", g.signIn.Run)
 	work.Go("tokens", g.verifier.Run)
+	for _, f := range g.families {
+		for _, t := range f.tasks {
+			work.Go(t.name, t.run)
+		}
+	}
 	for _, p := range g.peers {
 		work.Go("connection to "+p.role, forever(p.watch))
 	}
@@ -306,6 +324,7 @@ func (g *gateway) start(work *group) {
 // close ends what the requests used, at the same time as what beside names, and then the connections that all of them share.
 func (g *gateway) close(ctx context.Context, beside ...func(context.Context)) {
 	together(ctx, append(beside, g.storeEvents, g.limiting.stop, g.policy.stop)...)
+	closeFamilies(g.families)
 	closeAll(g.peers)
 	if g.pool == nil {
 		return

@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/gob"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -82,6 +83,7 @@ func TestValidConfigurationPasses(t *testing.T) {
 		"stdout":         func(c *Config) { c.Audit.Stream = "stdout" },
 		"proxy":          func(c *Config) { c.Egress.Proxy = "http://proxy.example.com:3128" },
 		"mounts":         func(c *Config) { c.Datanode.Mounts = map[string]string{"team-share": "/srv/share"} },
+		"manifest keys":  func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("k1", 32), publicKey("k2", 32)} },
 		"addresses": func(c *Config) {
 			c.Internal.ExecutorAddr, c.Internal.DatanodeAddr = "dns:///executor:7443", "datanode:7443"
 		},
@@ -238,6 +240,10 @@ func TestEveryRule(t *testing.T) {
 		{"executor.timeout", func(c *Config) { c.Executor.Timeout = 2 * time.Minute }},
 		{"executor.worker", func(c *Config) { c.Executor.Worker = "" }},
 		{"executor.worker", func(c *Config) { c.Executor.Worker = "gatehouse-worker" }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("k1", 32), publicKey("k1", 32)} }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("k1", 64)} }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("", 32)} }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{marker} }},
 		{"datanode.worker", func(c *Config) { c.Datanode.Worker = "/usr/../bin/x" }},
 		{"datanode.git", func(c *Config) { c.Datanode.Git = "git" }},
 		{"datanode.data_dir", func(c *Config) { c.Datanode.DataDir = "" }},
@@ -247,6 +253,7 @@ func TestEveryRule(t *testing.T) {
 		{"datanode.mounts", func(c *Config) { c.Datanode.Mounts = map[string]string{"a": "/var/lib/gatehouse/x"} }},
 		{"datanode.mounts", func(c *Config) { c.Datanode.Mounts = map[string]string{"a": "/var/lib"} }},
 		{"egress.proxy", func(c *Config) { c.Egress.Proxy = "proxy.example.com:3128" }},
+		{"egress.private_networks", func(c *Config) { c.Egress.PrivateNetworks = prefix("::/0") }},
 		{"egress.proxy", func(c *Config) { c.Egress.Proxy = "http://user:" + marker + "@proxy.example.com:3128" }},
 		{"telemetry.otlp", func(c *Config) { c.Telemetry.OTLP = "https://user:" + marker + "@otel.example.com:4317" }},
 		{"telemetry.sample_ratio", func(c *Config) { c.Telemetry.SampleRatio = math.NaN() }},
@@ -780,7 +787,7 @@ func TestSettingsForDisplay(t *testing.T) {
 		"database.url":                 {Value: hidden, Changed: true},
 		"valkey.password":              {},
 		"http.trusted_proxies":         {Value: "198.51.100.0/24, 2001:db8::/32", Changed: true},
-		"datanode.mounts":              {Value: "a=/srv/a, b=/srv/b", Changed: true, Planned: true},
+		"datanode.mounts":              {Value: "a=/srv/a, b=/srv/b", Changed: true},
 		"auth.issuers[0].client_id":    {Value: "gatehouse", Changed: true},
 		"auth.issuers[0].groups_claim": {Value: "groups", Changed: true},
 		"oauth.enabled":                {Value: "true"},
@@ -791,4 +798,8 @@ func TestSettingsForDisplay(t *testing.T) {
 			t.Errorf("%+v, want %+v", got[name], want)
 		}
 	}
+}
+
+func publicKey(id string, size int) string {
+	return id + ":" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, size))
 }

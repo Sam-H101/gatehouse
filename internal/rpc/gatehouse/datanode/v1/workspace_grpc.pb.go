@@ -33,6 +33,7 @@ const (
 	WorkspaceService_Purge_FullMethodName         = "/gatehouse.datanode.v1.WorkspaceService/Purge"
 	WorkspaceService_Usage_FullMethodName         = "/gatehouse.datanode.v1.WorkspaceService/Usage"
 	WorkspaceService_Drop_FullMethodName          = "/gatehouse.datanode.v1.WorkspaceService/Drop"
+	WorkspaceService_Mounts_FullMethodName        = "/gatehouse.datanode.v1.WorkspaceService/Mounts"
 )
 
 // WorkspaceServiceClient is the client API for WorkspaceService service.
@@ -43,9 +44,9 @@ const (
 // gateway decided already, and it sends the limits of the workspace with every call. The datanode still refuses every path that is
 // not in its one accepted spelling, that leaves the workspace, or that a deny pattern matches.
 //
-// Errors: INVALID_ARGUMENT for a bad path or pattern, NOT_FOUND, ALREADY_EXISTS, FAILED_PRECONDITION when if_match does not fit,
-// PERMISSION_DENIED for a denied path or a read-only workspace, RESOURCE_EXHAUSTED for a quota or too many calls at once. The
-// message of an error is written for the caller and names no server path.
+// Errors: handlers return *core.Error, and internal/rpcrole carries it over. Invalid for a bad path or pattern and for a file where a folder is, NotFound, Conflict when
+// something is there already, also a folder that shall be made, or if_match does not fit, Forbidden for a denied path or a read-only workspace,
+// TooLarge for a quota, Limited for too many calls at once. The message of an error is written for the caller and names no server path.
 type WorkspaceServiceClient interface {
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
 	Stat(ctx context.Context, in *StatRequest, opts ...grpc.CallOption) (*StatResponse, error)
@@ -62,8 +63,11 @@ type WorkspaceServiceClient interface {
 	// Purge removes trash for good: one entry, or everything older than a moment.
 	Purge(ctx context.Context, in *PurgeRequest, opts ...grpc.CallOption) (*PurgeResponse, error)
 	Usage(ctx context.Context, in *UsageRequest, opts ...grpc.CallOption) (*UsageResponse, error)
-	// Drop deletes a whole workspace that the datanode owns. It refuses mounted shares.
+	// Drop deletes the directory of a workspace that the datanode owns. It takes the id alone, because the settings of the workspace are gone already, and so it
+	// can never be about a share. One that is not there is no error, because the gateway repeats this until it has an answer.
 	Drop(ctx context.Context, in *DropRequest, opts ...grpc.CallOption) (*DropResponse, error)
+	// Mounts names the shares of datanode.mounts, for the form of a new workspace. It says nothing about their paths.
+	Mounts(ctx context.Context, in *MountsRequest, opts ...grpc.CallOption) (*MountsResponse, error)
 }
 
 type workspaceServiceClient struct {
@@ -226,6 +230,16 @@ func (c *workspaceServiceClient) Drop(ctx context.Context, in *DropRequest, opts
 	return out, nil
 }
 
+func (c *workspaceServiceClient) Mounts(ctx context.Context, in *MountsRequest, opts ...grpc.CallOption) (*MountsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MountsResponse)
+	err := c.cc.Invoke(ctx, WorkspaceService_Mounts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkspaceServiceServer is the server API for WorkspaceService service.
 // All implementations must embed UnimplementedWorkspaceServiceServer
 // for forward compatibility.
@@ -234,9 +248,9 @@ func (c *workspaceServiceClient) Drop(ctx context.Context, in *DropRequest, opts
 // gateway decided already, and it sends the limits of the workspace with every call. The datanode still refuses every path that is
 // not in its one accepted spelling, that leaves the workspace, or that a deny pattern matches.
 //
-// Errors: INVALID_ARGUMENT for a bad path or pattern, NOT_FOUND, ALREADY_EXISTS, FAILED_PRECONDITION when if_match does not fit,
-// PERMISSION_DENIED for a denied path or a read-only workspace, RESOURCE_EXHAUSTED for a quota or too many calls at once. The
-// message of an error is written for the caller and names no server path.
+// Errors: handlers return *core.Error, and internal/rpcrole carries it over. Invalid for a bad path or pattern and for a file where a folder is, NotFound, Conflict when
+// something is there already, also a folder that shall be made, or if_match does not fit, Forbidden for a denied path or a read-only workspace,
+// TooLarge for a quota, Limited for too many calls at once. The message of an error is written for the caller and names no server path.
 type WorkspaceServiceServer interface {
 	List(context.Context, *ListRequest) (*ListResponse, error)
 	Stat(context.Context, *StatRequest) (*StatResponse, error)
@@ -253,8 +267,11 @@ type WorkspaceServiceServer interface {
 	// Purge removes trash for good: one entry, or everything older than a moment.
 	Purge(context.Context, *PurgeRequest) (*PurgeResponse, error)
 	Usage(context.Context, *UsageRequest) (*UsageResponse, error)
-	// Drop deletes a whole workspace that the datanode owns. It refuses mounted shares.
+	// Drop deletes the directory of a workspace that the datanode owns. It takes the id alone, because the settings of the workspace are gone already, and so it
+	// can never be about a share. One that is not there is no error, because the gateway repeats this until it has an answer.
 	Drop(context.Context, *DropRequest) (*DropResponse, error)
+	// Mounts names the shares of datanode.mounts, for the form of a new workspace. It says nothing about their paths.
+	Mounts(context.Context, *MountsRequest) (*MountsResponse, error)
 	mustEmbedUnimplementedWorkspaceServiceServer()
 }
 
@@ -306,6 +323,9 @@ func (UnimplementedWorkspaceServiceServer) Usage(context.Context, *UsageRequest)
 }
 func (UnimplementedWorkspaceServiceServer) Drop(context.Context, *DropRequest) (*DropResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Drop not implemented")
+}
+func (UnimplementedWorkspaceServiceServer) Mounts(context.Context, *MountsRequest) (*MountsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Mounts not implemented")
 }
 func (UnimplementedWorkspaceServiceServer) mustEmbedUnimplementedWorkspaceServiceServer() {}
 func (UnimplementedWorkspaceServiceServer) testEmbeddedByValue()                          {}
@@ -562,6 +582,24 @@ func _WorkspaceService_Drop_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkspaceService_Mounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MountsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkspaceServiceServer).Mounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkspaceService_Mounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkspaceServiceServer).Mounts(ctx, req.(*MountsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkspaceService_ServiceDesc is the grpc.ServiceDesc for WorkspaceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -616,6 +654,10 @@ var WorkspaceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Drop",
 			Handler:    _WorkspaceService_Drop_Handler,
+		},
+		{
+			MethodName: "Mounts",
+			Handler:    _WorkspaceService_Mounts_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -67,6 +67,19 @@ type Entry struct {
 	// Needs are actions of which the person needs one, as in admin.Me.May. Empty: everybody who is signed in sees the entry. It only
 	// decides what is shown; the service layer decides what is allowed.
 	Needs []core.Action
+	// Tools is how the names of the tools behind the page begin. Whoever may use one of them sees the entry too.
+	Tools string
+}
+
+func (e *Entry) shown(to rights) bool {
+	return len(e.Needs) == 0 && e.Tools == "" || slices.ContainsFunc(e.Needs, func(a core.Action) bool { return slices.Contains(to.actions, string(a)) }) ||
+		e.Tools != "" && slices.ContainsFunc(to.tools, func(name string) bool { return strings.HasPrefix(name, e.Tools) })
+}
+
+// rights are what somebody may do somewhere, as in admin.Me. known: the question had an answer.
+type rights struct {
+	actions, tools []string
+	known          bool
 }
 
 // SeeAccess is what admin.People and admin.Policy want for reading.
@@ -100,7 +113,7 @@ type scene struct {
 	now    time.Time
 	faults Faults
 	labels map[string]string // of the fields on the page, by name: whoever reads the list of faults looks for a label
-	may    func() (actions []string, known bool)
+	may    func() rights
 
 	foreign string // see foreign
 	again   bool   // see Again
@@ -119,25 +132,25 @@ func sceneOf(ctx context.Context) scene {
 func (u *UI) scene(r *http.Request) scene {
 	return scene{
 		token: httpx.FormToken(authn.SessionToken(r)), now: u.o.Now(),
-		may:     sync.OnceValues(func() ([]string, bool) { return u.may(r) }), // the menu and the components ask, and one answer is enough
+		may:     sync.OnceValue(func() rights { return u.may(r) }), // the menu and the components ask, and one answer is enough
 		foreign: foreign(r), again: Again(r), answer: r.Method == http.MethodPost,
 	}
 }
 
-// may finds out for which actions the person has some grant.
-func (u *UI) may(r *http.Request) (actions []string, known bool) {
+// may finds out for which actions and tools the person has some grant.
+func (u *UI) may(r *http.Request) rights {
 	p := core.PrincipalFrom(r.Context())
 	if p == nil || u.o.Account == nil {
-		return nil, false
+		return rights{}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), menuWait)
 	defer cancel()
 	me, err := u.o.Account.Me(ctx, p)
 	if err != nil { // the page itself may be fine, or says better what is wrong
 		httpx.Logger(ctx).WarnContext(ctx, "the navigation is not complete", "error", httpx.ErrorText(err))
-		return nil, false
+		return rights{}
 	}
-	return me.May, true
+	return rights{me.May, me.Tools, true}
 }
 
 // Now is the time of the request, for a component that has to know whether something has ended.
@@ -154,9 +167,9 @@ func May(ctx context.Context, actions ...core.Action) bool {
 	return s.may == nil || holds(s.may, actions)
 }
 
-func holds(ask func() (actions []string, known bool), actions []core.Action) bool {
-	may, known := ask()
-	return !known || slices.ContainsFunc(actions, func(a core.Action) bool { return slices.Contains(may, string(a)) })
+func holds(ask func() rights, actions []core.Action) bool {
+	may := ask()
+	return !may.known || slices.ContainsFunc(actions, func(a core.Action) bool { return slices.Contains(may.actions, string(a)) })
 }
 
 // For goes around a page with a form that only some people may send. Whoever has no grant for one of these actions gets otherwise, or without
@@ -169,7 +182,7 @@ func (u *UI) For(h, otherwise http.Handler, actions ...core.Action) http.Handler
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost && !holds(func() ([]string, bool) { return u.may(r) }, actions) {
+		if r.Method != http.MethodPost && !holds(func() rights { return u.may(r) }, actions) {
 			otherwise.ServeHTTP(w, r)
 			return
 		}
@@ -198,9 +211,9 @@ func (u *UI) frame(w http.ResponseWriter, r *http.Request, v *View) frame {
 
 // sections are the entries of the menu that this person can use.
 func (u *UI) sections(r *http.Request, s scene, in string) []section {
-	var may []string
+	var may rights
 	if len(u.o.Menu) > 0 {
-		may, _ = s.may()
+		may = s.may()
 	}
 	all := append([]Entry{{Area: AreaWork, Text: "Home", Path: StartPath, Icon: "home"}}, u.o.Menu...)
 	if in == "" {
@@ -216,7 +229,7 @@ func (u *UI) sections(r *http.Request, s scene, in string) []section {
 	for s := AreaWork; s <= AreaPersonal; s++ {
 		sec := section{Title: areaTitles[s]}
 		for _, e := range all {
-			if e.Area != s || len(e.Needs) > 0 && !slices.ContainsFunc(e.Needs, func(a core.Action) bool { return slices.Contains(may, string(a)) }) {
+			if e.Area != s || !e.shown(may) {
 				continue
 			}
 			x := entry{Entry: e}

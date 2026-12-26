@@ -1,0 +1,264 @@
+package files
+
+import (
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ newAction(text, path string) {
+	if ui.May(ctx, core.AdminTools) {
+		@ui.ActionLink(text, path, "plus", true)
+	}
+}
+
+// noStore says why nothing here can work without the role that has the files.
+templ noStore(what string) {
+	@ui.Notice(ui.Warn, "This installation has no place for files") {
+		<p>
+			{ what } are kept by the role datanode, and none is set up (<code>internal.datanode_addr</code>). Settings can be prepared here, and nobody can read a file before the role
+			is there.
+		</p>
+	}
+}
+
+// decideFirst stands above a form whose call waits for a decision.
+templ decideFirst(d *core.Pending, then string, form templ.Component) {
+	<div role="alert" tabindex="-1" data-focus>
+		if d.Mode == core.ConfirmApproval {
+			@ui.Notice(ui.Wait, "Somebody else has to approve this") {
+				<p>
+					Your role allows it after an approval. The request is made. <a href={ d.URL } target="_blank" rel="noopener">See what it says</a> (in a new tab). When it is approved, { then }.
+				</p>
+			}
+		} else {
+			@ui.Notice(ui.Wait, "This needs your confirmation") {
+				<p>
+					Your role demands it for this kind of call. <a href={ d.URL } target="_blank" rel="noopener">Look at the call and allow it</a> (in a new tab). Then come back here and { then }.
+				</p>
+			}
+		}
+	</div>
+	@form
+}
+
+templ workspaceList(stores bool, q admin.Listing, page admin.Page[admin.Workspace], pages ui.Paging) {
+	if !stores {
+		@noStore("Workspaces")
+	}
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@ui.Filter(ui.FilterBar{List: "workspaces", Path: ui.WorkspacesPath, Search: q.Search, Label: "Search workspaces", Hint: "Name or short name"})
+	}
+	@ui.List("workspaces", "Workspaces") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No workspace fits", "Search for a part of the name or of the short name.")
+		} else if len(page.Items) == 0 && ui.May(ctx, core.AdminTools) {
+			@ui.Empty("No workspaces yet", "A workspace is a folder of its own for files that agents read and write: drafts, reports, notes.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No workspace for you yet", "Whoever manages roles can give you one that allows the files of a workspace.")
+		} else {
+			@ui.Table("Workspaces", ui.Columns("Workspace", "What it is for", "Project", "Files")) {
+				for _, x := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.WorkspacePath(x.Slug) }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+							<span class="note"><code>{ x.Slug }</code></span>
+						}
+						@ui.Cell("What it is for") {
+							if x.Description == "" {
+								<span class="none">Nobody has said</span>
+							} else {
+								<bdi>{ first(x.Description, 140) }</bdi>
+							}
+						}
+						@ui.Cell("Project") {
+							<bdi>{ ui.Visible(x.Project.Name) }</bdi>
+						}
+						@ui.Cell("Files") {
+							@changeable(x.ReadOnly)
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ changeable(readOnly bool) {
+	if readOnly {
+		@ui.Badge(ui.Off, "Read only")
+	} else {
+		@ui.Badge(ui.Good, "Can be changed")
+	}
+}
+
+templ workspaceActions(x *admin.WorkspaceDetail) {
+	if x.May.Browse {
+		@ui.ActionLink("Open files", ui.FilesPath(x.Slug, ""), "folder", true)
+	}
+	if x.May.Manage {
+		@ui.ActionLink("Edit", ui.WorkspacePath(x.Slug)+"/edit", "edit", false)
+		@ui.ConfirmButton(workspaceDeletion(x))
+	}
+}
+
+templ projectName(x admin.Ref) {
+	if ui.May(ctx, ui.SeeAccess...) {
+		<a href={ ui.ProjectPath(x.Slug) }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+	} else {
+		<bdi>{ ui.Visible(x.Name) }</bdi>
+	}
+}
+
+templ lastChange(x *admin.Ref) {
+	if x != nil {
+		{ " by " }<bdi>{ ui.Visible(x.Name) }</bdi>
+	}
+}
+
+templ workspacePage(x *admin.WorkspaceDetail) {
+	@ui.Tabs("Workspace", workspaceTabs(x, "Overview"))
+	if x.Problem != "" {
+		@ui.Notice(ui.Bad, "The files cannot be reached") {
+			<p>{ sentence(ui.Visible(x.Problem)) }</p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Project") {
+			@projectName(x.Project)
+		}
+		@ui.Fact("Files") {
+			@changeable(x.ReadOnly)
+		}
+		if text := rights(&x.May); text != "" {
+			@ui.Fact("Your rights") {
+				{ text }
+				if len(x.May.Paths) > 0 {
+					<p class="note">
+						{ "Your roles name these paths: " }
+						@patterns(x.May.Paths)
+					</p>
+				}
+				if x.May.Write && len(x.May.WritePaths) > 0 {
+					<p class="note">
+						{ "You can write here: " }
+						@patterns(x.May.WritePaths)
+					</p>
+				}
+			}
+		}
+		if x.Usage != nil {
+			@ui.Fact("Holds") {
+				{ count(x.Usage.Files, "file or folder", "files and folders") } of at most { ui.Number(x.MaxFiles) }, and { size(x.Usage.Bytes) } of { size(x.MaxBytes) }
+				@ui.Share(x.Usage.Bytes, x.MaxBytes)
+				if x.Usage.TrashBytes > 0 {
+					<p class="note">{ size(x.Usage.TrashBytes) } of it are in the trash.</p>
+				}
+				if almostFull(x) {
+					<p class="note warn">It is almost full. Then nothing new can be written: delete what is not needed, empty the trash or raise the limits.</p>
+				}
+			}
+		}
+		if x.May.Settings {
+			@ui.Fact("Largest file") {
+				{ size(x.MaxFileSize) }
+			}
+			@ui.Fact("Where they are") {
+				if x.Mount == "" {
+					In a folder of its own
+				} else {
+					On the share <code>{ ui.Visible(x.Mount) }</code>
+				}
+			}
+			@ui.Fact("Closed to everybody") {
+				if len(x.Deny) == 0 {
+					Nothing. Whoever has a role for this workspace can open every file that the role allows.
+				} else {
+					@patterns(x.Deny)
+				}
+			}
+			@ui.Fact("Trash") {
+				Deleted files can be brought back for { count(x.TrashDays, "day", "days") }
+			}
+			@ui.Fact("Last change of the settings") {
+				@ui.Ago(x.UpdatedAt, "")
+				@lastChange(x.UpdatedBy)
+			}
+		}
+	}
+	if x.May.Manage {
+		@ui.Section("Who can use it", "") {
+			<p>
+				Roles decide. An agent gets to the files with a role in the project <bdi>{ ui.Visible(x.Project.Name) }</bdi> that allows <code>tool:call</code>{ " for tools such as " }<code>tool/files_*</code>. The agent and the person that it works for both need one.
+				if !x.May.Browse && x.Problem == "" {
+					You manage this workspace, and none of your roles opens its files.
+				}
+			</p>
+			if ui.May(ctx, ui.SeeAccess...) {
+				<p><a href={ ui.RolesPath }>Go to the roles</a></p>
+			}
+		}
+	}
+}
+
+templ patterns(list []string) {
+	for i, p := range list {
+		if i > 0 {
+			{ ", " }
+		}
+		<code>{ ui.Visible(p) }</code>
+	}
+}
+
+templ workspaceSettings(f workspaceForm, action, submit, cancel string) {
+	@ui.Form(action, submit, cancel) {
+		if f.now != nil {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 200, Hint: "People and models see it: Monthly reports."})
+		if f.now == nil {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 63, Code: true,
+				Hint: "Small letters, digits and hyphens, such as reports. Agents and roles name the workspace with it. It never changes.",
+			})
+			@ui.ProjectField("The roles of this project count for the workspace. It never changes.", f.Project, f.none, ui.PickPath(pickWorkspaceProjects))
+		}
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: f.Description, Rows: 2, Max: 2000, Hint: "What belongs here. Models read it to find the right workspace."})
+		if f.now == nil && len(f.shares) > 0 {
+			@ui.SelectField(ui.Field{Name: "mount", Label: "Where the files are", Value: f.Mount, Hint: "A share is a folder that whoever runs the server has made available, with the files that are in it. It never changes."}, places(f.shares))
+		}
+		@ui.CheckboxField(ui.Field{Name: "read_only", Label: "Read only", Hint: "No agent and no person can change a file through Gatehouse, whatever their roles say."}, f.ReadOnly)
+		@ui.ManyField(ui.Field{
+			Name: "deny", Label: "Files that are closed to everybody", Code: true,
+			Hint: "Nobody can read, write or see them here, whatever a role says. * stands for any part of a name, ** for any number of folders: **/*.pem closes every file that ends with .pem.",
+		}, f.Deny)
+		@ui.Group("Limits", "When one is reached, nothing new can be written. Reading goes on.") {
+			@ui.Together() {
+				@ui.InputField(ui.Field{Name: "max_bytes", Label: "Space for all files", Value: f.MaxBytes, Required: true, Max: 30, Hint: "With the trash. Such as 500 MiB or 2 GiB."})
+				@ui.InputField(ui.Field{Name: "max_file_size", Label: "Largest file", Value: f.MaxFileSize, Required: true, Max: 30, Hint: "Such as 10 MiB. An upload can have 64 MiB at most."})
+			}
+			@ui.Together() {
+				@ui.InputField(ui.Field{Name: "max_files", Label: "Number of files", Value: number(f.MaxFiles), Required: true, Type: "number", Hint: "Up to 1 000 000."})
+				@ui.InputField(ui.Field{Name: "trash_days", Label: "Days in the trash", Value: number(f.TrashDays), Required: true, Type: "number", Hint: "Then it is gone for good."})
+			}
+		}
+	}
+}
+
+func number(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
+}
+
+func places(shares []string) []ui.Option {
+	out := []ui.Option{{Value: "", Text: "In a folder of its own, which is empty at first"}}
+	for _, s := range shares {
+		out = append(out, ui.Option{Value: s, Text: "On the share " + s})
+	}
+	return out
+}

@@ -245,7 +245,7 @@ func (t *CreatedToken) look(ctx context.Context, pool *pgxpool.Pool, scopes []st
 	p := &core.Principal{
 		UserID: t.UserID, AgentID: t.AgentID, AgentOnly: t.UserID == uuid.UUID{}, Credential: core.APIToken, CredentialID: t.ID, Scopes: scopes,
 	}
-	t.Tools = s.Policy.VisibleTools(p, time.Now())
+	t.Tools = s.Listed(p, time.Now())
 	for _, tool := range s.Catalog.All() {
 		for _, x := range s.Policy.Explain(p, &authz.Query{Action: core.ToolCall, Resource: "tool/" + tool.Name, Project: tool.Project}).Steps {
 			if x.Grant.Effect != "deny" {

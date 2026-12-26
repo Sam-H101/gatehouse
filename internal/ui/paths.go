@@ -21,6 +21,11 @@ const (
 	BindingsPath = "/bindings"
 	TokensPath   = "/tokens"
 
+	WorkspacesPath   = "/workspaces"
+	RepositoriesPath = "/repositories"
+	ConnectorsPath   = "/connectors"
+	ConsolePath      = "/console"
+
 	ClientsPath        = "/clients"
 	ClientRequestsPath = "/clients/requests"
 
@@ -47,8 +52,31 @@ func ProjectPath(slug string) string         { return ProjectsPath + "/" + url.P
 func RolePath(id uuid.UUID) string           { return RolesPath + "/" + id.String() }
 func ClientPath(id uuid.UUID) string         { return ClientsPath + "/" + id.String() }
 func ToolPath(name string) string            { return ToolsPath + "/" + url.PathEscape(name) }
+func WorkspacePath(slug string) string       { return WorkspacesPath + "/" + url.PathEscape(slug) }
+func TrashPath(workspace string) string      { return WorkspacePath(workspace) + "/trash" }
+func RepositoryPath(slug string) string      { return RepositoriesPath + "/" + url.PathEscape(slug) }
+func ConnectorPath(slug string) string       { return ConnectorsPath + "/" + url.PathEscape(slug) }
 func EventPath(id uuid.UUID) string          { return AuditPath + "/" + id.String() }
 func ConfirmPath(id uuid.UUID) string        { return "/confirm/" + id.String() }
+
+// FilesPath shows a folder or a file of a workspace; an empty path is the top. The path is a parameter, because it has slashes itself.
+func FilesPath(workspace, path string) string {
+	return With(WorkspacePath(workspace)+"/files", url.Values{"path": {path}})
+}
+
+// OperationPath is one operation of a connector, and ImportPath a document from which somebody chooses operations.
+func OperationPath(connector, operation string) string {
+	return ConnectorPath(connector) + "/operations/" + url.PathEscape(operation)
+}
+
+func ImportPath(connector string, id uuid.UUID) string {
+	return ConnectorPath(connector) + "/imports/" + id.String()
+}
+
+// TryPath is the console with an agent and a tool chosen. Both can be empty.
+func TryPath(agent, tool string) string {
+	return With(ConsolePath, url.Values{"agent": {agent}, "tool": {tool}})
+}
 
 // WhyPath explains with the policy of now why an event of the audit log was allowed or refused.
 func WhyPath(event uuid.UUID) string { return SimulatorPath + "/event/" + event.String() }

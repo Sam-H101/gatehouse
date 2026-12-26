@@ -3,11 +3,11 @@ package authz
 import (
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 	"uuid"
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 // Forever is the moment to ask Covers about when a right is to be given without an end: only bindings without one count then.
@@ -118,15 +118,15 @@ func (p *Policy) holds(s *subject, g *grant, c *comparison) bool {
 	return open == 0 && c.left > 0
 }
 
-func (c *comparison) includes(wide, narrow *Pattern) bool {
+func (c *comparison) includes(wide, narrow *pathspec.Pattern) bool {
 	c.left--
-	return c.left > 0 && wide.includes(narrow)
+	return c.left > 0 && wide.Includes(narrow)
 }
 
 // overlaps says yes when there is no time left to find out, because it is asked about denies.
-func (c *comparison) overlaps(a, b *Pattern) bool {
+func (c *comparison) overlaps(a, b *pathspec.Pattern) bool {
 	c.left--
-	return c.left <= 0 || a.overlaps(b)
+	return c.left <= 0 || a.Overlaps(b)
 }
 
 // narrower reports whether the conditions of wide hold for every call for which those of narrow hold. Both are allows or both are denies.
@@ -134,8 +134,8 @@ func (c *comparison) narrower(narrow, wide *grant) bool {
 	for i := range wide.where {
 		w := &wide.where[i]
 		n := narrow.argument(w.arg)
-		if n == nil || !every(n.pats, func(x *Pattern) bool {
-			return slices.ContainsFunc(w.pats, func(y *Pattern) bool { return c.includes(y, x) })
+		if n == nil || !every(n.pats, func(x *pathspec.Pattern) bool {
+			return slices.ContainsFunc(w.pats, func(y *pathspec.Pattern) bool { return c.includes(y, x) })
 		}) {
 			return false
 		}
@@ -161,8 +161,8 @@ func (c *comparison) meets(deny, allow *grant) bool {
 	// compared do not matter here.
 	for i := range deny.where {
 		d := &deny.where[i]
-		if a := allow.argument(d.arg); a != nil && !slices.ContainsFunc(d.pats, func(x *Pattern) bool {
-			return slices.ContainsFunc(a.pats, func(y *Pattern) bool { return c.overlaps(x, y) })
+		if a := allow.argument(d.arg); a != nil && !slices.ContainsFunc(d.pats, func(x *pathspec.Pattern) bool {
+			return slices.ContainsFunc(a.pats, func(y *pathspec.Pattern) bool { return c.overlaps(x, y) })
 		}) {
 			return false
 		}
@@ -201,53 +201,6 @@ func (c *grant) demands(o *grant) bool {
 	mine := c.src.Limits
 	within := func(n, limit int) bool { return limit == 0 || n > 0 && n <= limit }
 	return mine != nil && within(mine.PerMinute, most.PerMinute) && within(mine.PerDay, most.PerDay) && within(mine.Concurrent, most.Concurrent)
-}
-
-// includes reports whether p covers every name that o covers. A star of o stands for any text, so only a star of p can take it; two stars can
-// only be taken by two. The answer is exact, but for patterns that differ only in names that do not exist: "**/*" does not include "**".
-func (p *Pattern) includes(o *Pattern) bool {
-	return p.raw == o.raw || p.segs != nil && p.match(o.raw)
-}
-
-// overlaps reports whether some name is covered by both.
-func (p *Pattern) overlaps(o *Pattern) bool {
-	if o.segs == nil {
-		return p.match(o.raw)
-	}
-	if p.segs == nil {
-		return o.match(p.raw)
-	}
-	a, b := p.segs, o.segs
-	// rest[i][j]: what is left of a after i segments and of b after j has a name in common.
-	var rest [maxSegments + 1][maxSegments + 1]bool
-	for i := len(a); i >= 0; i-- {
-		for j := len(b); j >= 0; j-- {
-			switch {
-			case i == len(a) && j == len(b):
-				rest[i][j] = true
-			case i < len(a) && a[i].any:
-				rest[i][j] = rest[i+1][j] || j < len(b) && rest[i][j+1]
-			case j < len(b) && b[j].any:
-				rest[i][j] = rest[i][j+1] || i < len(a) && rest[i+1][j]
-			case i < len(a) && j < len(b):
-				rest[i][j] = rest[i+1][j+1] && a[i].overlaps(&b[j])
-			}
-		}
-	}
-	return rest[0][0]
-}
-
-// overlaps: when both have a star, whatever stands between the ends can follow one after the other.
-func (s *segment) overlaps(o *segment) bool {
-	if len(o.parts) == 1 {
-		return s.match(o.parts[0])
-	}
-	if len(s.parts) == 1 {
-		return o.match(s.parts[0])
-	}
-	a, b := s.parts[0], o.parts[0]
-	y, z := s.parts[len(s.parts)-1], o.parts[len(o.parts)-1]
-	return (strings.HasPrefix(a, b) || strings.HasPrefix(b, a)) && (strings.HasSuffix(y, z) || strings.HasSuffix(z, y))
 }
 
 func (w *window) sameZone(o *window) bool { return w.zone.String() == o.zone.String() }
@@ -294,7 +247,7 @@ func Lifted(old, now []Grant) []Grant {
 func Refuses(grants []Grant, action core.Action, resource string) bool {
 	return slices.ContainsFunc(grants, func(x Grant) bool {
 		g, err := compileGrant(&x)
-		return err != nil || g.deny && g.actions&actionBits[action] != 0 && g.res.match(resource)
+		return err != nil || g.deny && g.actions&actionBits[action] != 0 && g.res.MatchValid(resource)
 	})
 }
 

@@ -91,14 +91,13 @@ templ toolPage(t *admin.Tool, in, out shape) {
 				(<code>{ ui.Visible(x) }</code>)
 			}
 		}
-		if ui.May(ctx, core.AdminRead) || ui.May(ctx, core.AuditRead) {
-			@ui.Fact("Look further") {
-				if ui.May(ctx, core.AdminRead) {
-					<p><a href={ whoMay(t.Name) }>Who may use it</a></p>
-				}
-				if ui.May(ctx, core.AuditRead) {
-					<p><a href={ eventsOf(t.Name) }>Its calls in the audit log</a></p>
-				}
+		@ui.Fact("Look further") {
+			<p><a href={ ui.TryPath("", t.Name) }>Try it in the tool console</a></p>
+			if ui.May(ctx, core.AdminRead) {
+				<p><a href={ whoMay(t.Name) }>Who may use it</a></p>
+			}
+			if ui.May(ctx, core.AuditRead) {
+				<p><a href={ eventsOf(t.Name) }>Its calls in the audit log</a></p>
 			}
 		}
 	}

@@ -5,13 +5,13 @@
 #   bash scripts/clients-check.sh
 # Afterwards it removes its containers, networks, volumes and images; CLIENTS_KEEP=1 only stops them, to look at what failed.
 # dist/clients-check holds the secrets of the stack and what every client printed.
-# STEP_UP_TOOL names a tool that needs no arguments and a scope besides "mcp". Without it, nobody asks for one more scope.
+# STEP_UP_TOOL names a tool that needs no arguments and a scope besides "mcp", for which the clients ask one more time. Empty leaves this step out.
 # STACK_OVERRIDE names one more Compose file, for example with subnets for a host whose address pools are used up.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CLIENTS_CHECK=$PWD/dist/clients-check
 export GATEHOUSE_VERSION=clients-check GATEHOUSE_SECRETS=$CLIENTS_CHECK/secrets GATEHOUSE_PORT=18643
-export STEP_UP_TOOL=${STEP_UP_TOOL:-} COMPOSE_PROFILES=
+export STEP_UP_TOOL=${STEP_UP_TOOL-files_workspaces} COMPOSE_PROFILES=
 project=${STACK_PROJECT:-gatehouse-clients-check}
 # Everything in this project is deleted at the end, so it must never be the stack that somebody works with.
 case $project in *clients-check*) ;; *) echo "clients-check must be a part of STACK_PROJECT" >&2 && exit 2 ;; esac

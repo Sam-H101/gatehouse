@@ -17,9 +17,13 @@ type Request struct {
 	Principal *core.Principal
 	Tool      string
 	Args      json.RawMessage // empty means {}
-	ID        uuid.UUID       // zero: a new one is made
-	TraceID   [16]byte
-	Via       string // "mcp", "rest" or "script", for the audit log
+	// Upload is content for a tool that takes one beside its arguments, which are limited to the size of an MCP message. It belongs to the call
+	// like an argument: decisions of people, idempotency keys and the audit log are bound to its size and hash. Whoever fills it bounds how
+	// many are in memory at once. nil: none.
+	Upload  []byte
+	ID      uuid.UUID // zero: a new one is made
+	TraceID [16]byte
+	Via     string // "mcp", "rest", "web", "console" or "script", for the audit log
 	// IdempotencyKey makes a changing call run once, however often it is sent.
 	IdempotencyKey string
 	Progress       func(done, total float64, message string)

@@ -117,7 +117,9 @@ func TestHandleLetsOnlySessionsAndOurFormsThrough(t *testing.T) {
 }
 
 func TestErrorsBecomePages(t *testing.T) {
-	menu := func(o *Options) { o.Menu, o.Account = []Entry{{AreaWork, "Tools", ToolsPath, "tool", nil}}, account{} }
+	menu := func(o *Options) {
+		o.Menu, o.Account = []Entry{{AreaWork, "Tools", ToolsPath, "tool", nil, ""}}, account{}
+	}
 	for _, c := range []struct {
 		name string
 		err  error
@@ -256,23 +258,25 @@ func TestRetryShowsTheFormAgain(t *testing.T) {
 
 // account says what somebody may do.
 type account struct {
-	may []string
-	err error
+	may   []string
+	tools []string
+	err   error
 }
 
 func (a account) Me(context.Context, *core.Principal) (*admin.Me, error) {
 	if a.err != nil {
 		return nil, a.err
 	}
-	return &admin.Me{May: a.may}, nil
+	return &admin.Me{May: a.may, Tools: a.tools}, nil
 }
 
 func TestNavigation(t *testing.T) {
 	menu := []Entry{
-		{AreaWork, "Tools", ToolsPath, "tool", nil},
-		{AreaAccess, "Agents", AgentsPath, "agent", SeeAccess},
-		{AreaAccess, "Clients", ClientsPath, "client", []core.Action{core.AdminClients}},
-		{AreaAccess, "Client requests", ClientRequestsPath, "client", []core.Action{core.AdminClients}},
+		{AreaWork, "Tools", ToolsPath, "tool", nil, ""},
+		{AreaWork, "Workspaces", WorkspacesPath, "folder", []core.Action{core.AdminTools}, "files_"},
+		{AreaAccess, "Agents", AgentsPath, "agent", SeeAccess, ""},
+		{AreaAccess, "Clients", ClientsPath, "client", []core.Action{core.AdminClients}, ""},
+		{AreaAccess, "Client requests", ClientRequestsPath, "client", []core.Action{core.AdminClients}, ""},
 	}
 	page := func(path, in string, a account) string {
 		u := newUI(t, func(o *Options) { o.Menu, o.Account = menu, a })
@@ -282,7 +286,10 @@ func TestNavigation(t *testing.T) {
 	}
 	body := page("/", "", account{may: []string{"mcp:use"}})
 	has(t, body, `href="/tools"`, `<a href="/" aria-current="page">`)
-	hasNot(t, body, `href="/agents"`, `href="/clients"`, ">Access<") // no heading over nothing
+	hasNot(t, body, `href="/agents"`, `href="/clients"`, ">Access<", `href="/workspaces"`) // no heading over nothing
+	has(t, page("/", "", account{tools: []string{"files_read"}}), `href="/workspaces"`)
+	has(t, page("/", "", account{may: []string{"admin:tools"}}), `href="/workspaces"`)
+	hasNot(t, page("/", "", account{tools: []string{"repo_files_read"}, may: []string{"tool:call"}}), `href="/workspaces"`)
 	body = page("/agents/helper", "", account{may: []string{"admin:read"}})
 	has(t, body, `<a href="/agents" aria-current="true">`, ">Access<")
 	hasNot(t, body, `href="/clients"`)
@@ -297,7 +304,7 @@ func TestNavigation(t *testing.T) {
 	hasNot(t, body, `href="/agents"`)
 
 	for name, e := range map[string]Entry{
-		"no text": {AreaWork, "", "/x", "tool", nil}, "another site": {AreaWork, "X", "//evil.example", "tool", nil}, "no icon": {AreaWork, "X", "/x", "nothing", nil}, "no area": {0, "X", "/x", "tool", nil},
+		"no text": {AreaWork, "", "/x", "tool", nil, ""}, "another site": {AreaWork, "X", "//evil.example", "tool", nil, ""}, "no icon": {AreaWork, "X", "/x", "nothing", nil, ""}, "no area": {0, "X", "/x", "tool", nil, ""},
 	} {
 		o := newUI(t).o
 		o.Menu, o.Account = []Entry{e}, account{}

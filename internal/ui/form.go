@@ -148,6 +148,23 @@ type Choice struct {
 // Search finds up to a few dozen things that a person can pick. It asks the service layer as that person.
 type Search func(ctx context.Context, p *core.Principal, text string) ([]Choice, error)
 
+// Projects makes the search of a field out of a list of projects, such as those in which somebody can make something new.
+func Projects(list func(context.Context, *core.Principal) ([]admin.Ref, error)) Search {
+	return func(ctx context.Context, p *core.Principal, text string) ([]Choice, error) {
+		all, err := list(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		out := []Choice{}
+		for _, x := range all {
+			if strings.Contains(strings.ToLower(x.Name+" "+x.Slug), strings.ToLower(strings.TrimSpace(text))) {
+				out = append(out, Choice{ID: x.ID.String(), Text: x.Name, Note: x.Slug})
+			}
+		}
+		return out, nil
+	}
+}
+
 // Resolve looks for what was typed when nothing was picked, which is how a PickField works without JavaScript. If more than one thing
 // fits, the form is shown again and offers them. Nothing typed leaves the field empty.
 func (c *Picked) Resolve(ctx context.Context, p *core.Principal, field string, search Search) error {

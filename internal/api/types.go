@@ -347,7 +347,6 @@ type setting struct {
 	Name    string `json:"name" doc:"Such as database.max_conns."`
 	Value   string `json:"value" doc:"[secret] for a secret that is set, empty for what is not set."`
 	Changed bool   `json:"changed" doc:"It differs from the default."`
-	Planned bool   `json:"planned" doc:"This version does nothing with it."`
 }
 
 func settingsOf(in []config.Setting, err error) (list[setting], error) {

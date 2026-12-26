@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -131,6 +132,17 @@ func TestDangerousNamesAreRedacted(t *testing.T) {
 		if got := strings.Count(b.String(), redacted); got != 10 {
 			t.Errorf("%s: %d of 10 lines say that something was removed", name, got)
 		}
+	}
+}
+
+// A credential in a harmless place, by its form.
+func TestCredentialsAreMaskedEverywhere(t *testing.T) {
+	const token = "ghp_0123456789abcdefghijABCDEFGHIJ012345" //nolint:gosec // G101: made up
+	l, b := newLog(t, LogOptions{})
+	l.Info("about "+token, "path", "/api/v1/users/"+token, "error", fmt.Errorf("no user %s", token), slog.Group("g", "path", token))
+	l.With("path", token).WithGroup("g").Info("x", "reason", token)
+	if s := b.String(); strings.Contains(s, token) || strings.Count(s, "[masked: ") != 6 || !strings.Contains(s, `"path":"/api/v1/users/[masked: `) {
+		t.Error(s)
 	}
 }
 

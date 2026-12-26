@@ -757,7 +757,7 @@ func TestTimesComeFromTheClockOfTheOptions(t *testing.T) {
 	a := newApp(t, func(o *clients.Options) { o.Now = func() time.Time { return now } })
 	p := withTools(t, a, 5)
 	a.visitor(t).get(a.consent("clock", nil))
-	if !p.at.Equal(now) {
-		t.Errorf("the policy was asked for %s and not for %s", p.at, now)
+	if at := p.last.Load().at; !at.Equal(now) {
+		t.Errorf("the policy was asked for %s and not for %s", at, now)
 	}
 }

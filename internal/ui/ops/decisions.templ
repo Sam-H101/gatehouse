@@ -80,11 +80,13 @@ templ callRow(p *core.Principal, x *admin.Waiting, list int) {
 			}
 		}
 		@ui.Cell("App") {
-			if x.ClientName != "" {
+			if byHand(x) {
+				<bdi>{ actor(p, x) }</bdi>
+			} else if x.ClientName != "" {
 				<bdi>{ ui.Visible(x.ClientName) }</bdi>
-				<span class="note">Acts as <bdi>{ actor(x) }</bdi></span>
+				<span class="note">Acts as <bdi>{ actor(p, x) }</bdi></span>
 			} else {
-				Acts as <bdi>{ actor(x) }</bdi>
+				Acts as <bdi>{ actor(p, x) }</bdi>
 			}
 		}
 		if list != forSomebodyElse {
@@ -118,18 +120,24 @@ templ callPage(c *call, comment string) {
 				<bdi>{ ui.Visible(c.ClientName) }</bdi>
 			}
 		}
-		@ui.Fact("Acts as") {
-			<bdi>{ actor(c.Waiting) }</bdi>
-		}
-		@ui.Fact("Works for") {
-			if c.Own {
-				You
-			} else if c.User == (uuid.UUID{}) {
-				Nobody: it acts on its own
-			} else if c.UserName == "" {
-				A person who is gone
-			} else {
-				<bdi>{ ui.Visible(c.UserName) }</bdi>
+		if byHand(c.Waiting) {
+			@ui.Fact("Made by") {
+				<bdi>{ c.Actor }</bdi>
+			}
+		} else {
+			@ui.Fact("Acts as") {
+				<bdi>{ c.Actor }</bdi>
+			}
+			@ui.Fact("Works for") {
+				if c.Own {
+					You
+				} else if c.User == (uuid.UUID{}) {
+					Nobody: it acts on its own
+				} else if c.UserName == "" {
+					A person who is gone
+				} else {
+					<bdi>{ ui.Visible(c.UserName) }</bdi>
+				}
 			}
 		}
 		@ui.Fact("Tool") {
@@ -203,7 +211,7 @@ templ callPage(c *call, comment string) {
 	if c.CanDecide {
 		@ui.Deciding(nil) {
 			@ui.PlainForm(ui.ConfirmPath(c.ID), false) {
-				@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: "If you deny the call, the app is told what you write here. It is kept with the decision.", Value: comment, Rows: 2, Max: 2000})
+				@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: commentHint(c.Waiting), Value: comment, Rows: 2, Max: 2000})
 				<div class="buttons">
 					if c.Mode == core.ConfirmUser {
 						@ui.DecidingButton("Allow this call once", "", "decision", "approve")

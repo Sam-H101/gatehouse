@@ -91,21 +91,18 @@ type deed struct {
 	Of     string // what that something is in: "workspace"
 	Root   string // the first part of its resources; empty: they can be anything
 	Only   string // its resource, when there is only one
+	Whole  bool   // it is never about something in it, so "/**" at the end says nothing more
 }
 
 var deeds = []deed{
 	{Action: core.ToolCall, Name: "Use tools", All: "use any tool", One: "use the tool", Some: "use any tool whose name fits", Root: "tool"},
 	{
-		Action: core.WorkspaceRead, Name: "Read workspaces in the web interface and the API", All: "read any workspace in the web interface and the API",
-		One: "read the workspace", Some: "read any workspace that fits", Part: "read", Of: "workspace", Root: "workspace",
+		Action: core.WorkspaceRead, Name: "See workspaces and their settings", All: "see any workspace and its settings",
+		One: "see the workspace", Some: "see any workspace that fits", Of: "workspace", Root: "workspace", Whole: true,
 	},
 	{
-		Action: core.WorkspaceWrite, Name: "Change workspaces in the web interface and the API", All: "change files in any workspace in the web interface and the API",
-		One: "change files in the workspace", Some: "change files in any workspace that fits", Part: "change", Of: "workspace", Root: "workspace",
-	},
-	{
-		Action: core.RepoRead, Name: "Read repositories in the web interface and the API", All: "read any repository in the web interface and the API",
-		One: "read the repository", Some: "read any repository that fits", Part: "read", Of: "repository", Root: "repo",
+		Action: core.RepoRead, Name: "See repositories and their settings", All: "see any repository and its settings",
+		One: "see the repository", Some: "see any repository that fits", Of: "repository", Root: "repo", Whole: true,
 	},
 	{
 		Action: core.CodeRead, Name: "Read stored code", All: "read any stored code", One: "read the stored code of the collection",
@@ -134,7 +131,6 @@ var deeds = []deed{
 	{Action: core.AdminSettings, Name: "Change settings", All: "change the settings", Only: "settings"},
 	{Action: core.AdminMaintenance, Name: "Rotate keys, sync repositories and check the audit log", All: "rotate keys, sync repositories and check the audit log", Only: "maintenance"},
 	// Families.
-	{Action: "workspace:*", Name: "Read and change workspaces", All: "read and change any workspace in the web interface and the API", One: "read and change the workspace", Some: "read and change any workspace that fits", Part: "read and change", Of: "workspace", Root: "workspace"},
 	{Action: "code:*", Name: "Everything with stored code", All: "read, write, review and publish any stored code", One: "read, write, review and publish the stored code of the collection", Some: "read, write, review and publish stored code in any collection that fits", Part: "read, write, review and publish", Of: "collection", Root: "code"},
 	{Action: "admin:*", Name: "The whole administration", All: "use the whole administration: people, roles, apps, tokens and settings"},
 	{Action: "*", Name: "Everything", All: "do anything"},
@@ -213,17 +209,20 @@ func what(action, resource string) phrase {
 	case rest == "**":
 		return say(d.All)
 	}
+	if d.Whole {
+		rest = strings.TrimSuffix(rest, "/**")
+	}
 	name, inner, deeper := strings.Cut(rest, "/")
 	many := strings.Contains(name, "*")
 	switch {
-	case name == "**", deeper && d.Of == "":
+	case name == "**", deeper && (d.Of == "" || d.Whole):
 		return say(d.Some+" ", rest)
 	case !deeper || inner == "**":
 		if d.Root == "tool" && name != "*" && strings.Count(name, "*") == 1 && strings.HasSuffix(name, "*") {
 			return say("use any tool whose name begins with ", strings.TrimSuffix(name, "*"))
 		}
 		in := ""
-		if !deeper && d.Of != "" { // "/**" is missing, which is easy to forget
+		if !deeper && d.Of != "" && !d.Whole { // "/**" is missing, which is easy to forget
 			in = ", but nothing that is in it"
 		}
 		switch {

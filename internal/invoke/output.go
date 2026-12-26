@@ -149,12 +149,13 @@ type storedError struct {
 	Kind    core.Kind `json:"kind"`
 	Message string    `json:"message"`
 	Field   string    `json:"field,omitzero"`
+	Advice  string    `json:"advice,omitzero"`
 }
 
 func encodeOutcome(r *catalog.Result, e *core.Error) ([]byte, error) {
 	var s stored
 	if e != nil {
-		s.Error = &storedError{Kind: e.Kind, Message: e.Message, Field: e.Field}
+		s.Error = &storedError{Kind: e.Kind, Message: e.Message, Field: e.Field, Advice: e.Advice}
 	} else {
 		s = stored{Text: r.Text, Structured: r.Structured, IsError: r.IsError, Truncated: r.Truncated}
 		for _, b := range r.Blobs {
@@ -170,7 +171,7 @@ func decodeOutcome(b []byte) (*catalog.Result, *core.Error, error) {
 		return nil, nil, err
 	}
 	if s.Error != nil {
-		return nil, &core.Error{Kind: s.Error.Kind, Message: s.Error.Message, Field: s.Error.Field}, nil
+		return nil, &core.Error{Kind: s.Error.Kind, Message: s.Error.Message, Field: s.Error.Field, Advice: s.Error.Advice}, nil
 	}
 	r := &catalog.Result{Text: s.Text, Structured: s.Structured, IsError: s.IsError, Truncated: s.Truncated}
 	for _, b := range s.Blobs {

@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info: {}
+paths:
+  /things/{id}:
+    parameters: [{$ref: '#/components/parameters/Missing'}]
+    get: {operationId: broken-parameter}
+  /things:
+    get: {operationId: list things!}
+    head: {operationId: list things!}
+    post:
+      operationId: list things!
+      requestBody: {$ref: 'bodies.yaml#/Thing'}
+    put:
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Loop'}}}}
+    patch:
+      parameters:
+        - {name: X-Trace-Id, in: header, schema: {type: string}}
+        - {name: x-trace-id, in: header, schema: {type: integer}}
+        - {name: Host, in: header, schema: {type: string}}
+        - {name: token, in: cookie, schema: {type: string}}
+        - {name: _method, in: query, schema: {type: string}}
+        - {name: nested, in: query, schema: {type: array, items: {type: object}}}
+        - {in: query}
+        - 5
+      requestBody: {content: {application/xml: {}}}
+    trace: {}
+    x-internal: true
+  '/files/{path}{ext}': {get: {operationId: adjacent}}
+  '/files//{path}': {get: {operationId: emptyPart}}
+  /files/../secret: {get: {operationId: dots}}
+  '/files/{a': {get: {operationId: openBrace}}
+  /files?download=1: {get: {operationId: question}}
+  things: {get: {operationId: noSlash}}
+  /null: null
+  /nothing: {get: null}
+  x-paths: {get: {}}
+components:
+  schemas:
+    Loop: {$ref: '#/components/schemas/Loop'}

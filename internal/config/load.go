@@ -274,7 +274,6 @@ type Setting struct {
 	Name    string `json:"name"`    // database.max_conns
 	Value   string `json:"value"`   // "[secret]" for a secret that is set, empty for whatever is not set
 	Changed bool   `json:"changed"` // it differs from the default
-	Planned bool   `json:"planned"` // this version does nothing with it
 }
 
 // Settings lists the whole configuration for display. Secrets are hidden, and it is all text, so it can go on a page.
@@ -287,21 +286,8 @@ func (c *Config) Settings() []Setting {
 			return // its elements follow
 		}
 		v := display(s.value)
-		out = append(out, Setting{Name: s.name, Value: v, Changed: v != defaults[s.name], Planned: planned(s.field)})
+		out = append(out, Setting{Name: s.name, Value: v, Changed: v != defaults[s.name]})
 	})
-	return out
-}
-
-func planned(f reflect.StructField) bool { return f.Tag.Get("planned") != "" }
-
-// WithoutEffect names the settings that somebody has changed and that this version does nothing with.
-func (c *Config) WithoutEffect() []string {
-	var out []string
-	for _, s := range c.Settings() {
-		if s.Planned && s.Changed {
-			out = append(out, s.Name)
-		}
-	}
 	return out
 }
 

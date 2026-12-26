@@ -39,6 +39,7 @@ import (
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/ratelimit"
@@ -124,7 +125,7 @@ type Server struct {
 	hub      *hub
 	waits    *slots
 	running  *slots // requests of each caller
-	bodies   *budget
+	bodies   *httpx.Budget
 	pace     *ratelimit.Limits
 	claims   sync.Map // ids of approvals that a retry is using right now
 
@@ -170,7 +171,7 @@ func New(d Deps) (*Server, error) {
 	s := &Server{
 		d: d, log: d.Log, timing: normalTiming, hub: newHub(d.Config.StreamsPerUser), waits: newSlots(waitsPerCaller),
 		running: newSlots(requestsPerCall * d.Limits.Concurrent), pace: ratelimit.NewMemory(d.Now),
-		bodies:   newBudget(d.Config.MaxBody),
+		bodies:   httpx.NewBudget(bodyShares(d.Config.MaxBody)),
 		metadata: public.Scheme + "://" + public.Host + "/.well-known/oauth-protected-resource" + d.Config.Path,
 	}
 	s.http = s.chain(s.library())

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -31,10 +32,15 @@ type Error struct {
 	Kind    Kind
 	Message string // for the caller: no internal addresses, names or causes
 	Field   string // the argument that is wrong, for Invalid
+	// Advice is what an app can do next, in the names of tools and their arguments. Pages and the REST API leave it out: these names say nothing to a person.
+	Advice string
 
 	Scopes     []string      // for MissingScope: everything the call needs at once
 	RetryAfter time.Duration // for Limited and Unavailable
 	Decision   *Pending      // for NeedsDecision
+	// InTool: every check has let the call through, and then the tool failed. Limited and Unavailable are about something behind the tool then, and not
+	// about Gatehouse or the caller.
+	InTool bool
 
 	Cause error // for the log only
 }
@@ -48,12 +54,20 @@ type Pending struct {
 
 func (e *Error) Error() string {
 	if e.Cause != nil {
-		return fmt.Sprintf("%s: %s: %v", e.Kind, e.Message, e.Cause)
+		return fmt.Sprintf("%s: %s: %v", e.Kind, e.Told(), e.Cause)
 	}
-	return fmt.Sprintf("%s: %s", e.Kind, e.Message)
+	return fmt.Sprintf("%s: %s", e.Kind, e.Told())
 }
 
 func (e *Error) Unwrap() error { return e.Cause }
+
+// Told is the text for an app.
+func (e *Error) Told() string {
+	if e.Advice == "" {
+		return e.Message
+	}
+	return strings.TrimRight(e.Message, ".") + ": " + e.Advice
+}
 
 // Errorf makes an error with a text for the caller.
 func Errorf(kind Kind, format string, args ...any) *Error {
@@ -77,6 +91,32 @@ func Public(err error) *Error {
 		return e
 	}
 	return &Error{Kind: Internal, Message: "internal error", Cause: err}
+}
+
+// ForLog is what a log says about err: the causes that the caller is not told, and nil when there are none. The text for the caller is not among them. It
+// can quote what they asked for, such as a path, and that stays out of every log. Only an Internal error without a cause stays as it is, because it is all
+// that anybody will ever know, and it quotes nobody.
+func ForLog(err error) error {
+	var e *Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	switch x := err.(type) { //nolint:errorlint // goes through the tree step by step
+	case *Error:
+		if x.Cause == nil && x.Kind == Internal {
+			return x
+		}
+		return ForLog(x.Cause)
+	case interface{ Unwrap() []error }:
+		var all []error
+		for _, part := range x.Unwrap() {
+			all = append(all, ForLog(part))
+		}
+		return errors.Join(all...)
+	case interface{ Unwrap() error }:
+		return ForLog(x.Unwrap())
+	}
+	return nil
 }
 
 // Is reports whether err is an *Error of this kind.

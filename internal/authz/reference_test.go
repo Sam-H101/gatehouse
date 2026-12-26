@@ -532,3 +532,28 @@ func dump(e Explanation) string {
 	b, _ := json.MarshalIndent(e, "", " ")
 	return string(b)
 }
+
+// refMatch is the obvious recursive definition of a pattern. It stands here a second time, next to the one in pathspec, so that this file stays a complete definition of a decision.
+func refMatch(pat, name []string) bool {
+	if len(pat) == 0 {
+		return len(name) == 0
+	}
+	if pat[0] == "**" {
+		return refMatch(pat[1:], name) || len(name) > 0 && refMatch(pat, name[1:])
+	}
+	return len(name) > 0 && refSegment(pat[0], name[0]) && refMatch(pat[1:], name[1:])
+}
+
+func refSegment(p, v string) bool {
+	if p == "" {
+		return v == ""
+	}
+	if p[0] == '*' {
+		return refSegment(p[1:], v) || v != "" && refSegment(p, v[1:])
+	}
+	return v != "" && p[0] == v[0] && refSegment(p[1:], v[1:])
+}
+
+func reference(pat, name string) bool {
+	return refMatch(strings.Split(pat, "/"), strings.Split(name, "/"))
+}

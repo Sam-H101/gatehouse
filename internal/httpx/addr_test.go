@@ -3,6 +3,7 @@ package httpx
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -107,6 +108,50 @@ func TestGuardNamedNetworks(t *testing.T) {
 		if _, err := NewGuard([]netip.Prefix{bad}); err == nil {
 			t.Errorf("%v: accepted", bad)
 		}
+	}
+}
+
+// What the operator opens for others opens no more than its text says.
+func TestOpened(t *testing.T) {
+	for _, c := range []struct {
+		opened, named string
+		ok            bool
+	}{
+		{"", "10.0.0.0/8", false},
+		{"", "8.8.8.0/24", false}, // it would open the way for a connection without TLS
+		{"10.0.0.0/8", "10.0.0.0/8", true},
+		{"10.0.0.0/8", "10.1.2.3/32", true},
+		{"10.0.0.0/16", "10.0.0.0/8", false},
+		{"10.0.0.0/8", "172.16.0.0/12", false},
+		{"10.0.0.0/8", "10.0.0.0/7", false},
+		{"10.0.0.0/9 10.128.0.0/9", "10.0.0.0/8", false}, // both halves are not the whole: the text is what counts
+		{"127.0.0.0/8", "127.0.0.1/32", true},
+		{"169.254.0.0/16", "169.254.7.0/24", true},
+		{"169.254.0.0/16", "169.254.169.254/32", false}, // the metadata service has to be opened by itself
+		{"169.254.0.0/16 169.254.169.254/32", "169.254.169.254/32", true},
+		{"100.0.0.0/8", "100.64.0.0/10", false}, // a public range with a special one in it
+		{"fc00::/7", "fd12:3456::/32", true},
+		{"fc00::/7", "fd00:ec2::254/128", false},
+		{"fc00::/7", "10.0.0.0/8", false},
+	} {
+		var list []netip.Prefix
+		for _, s := range strings.Fields(c.opened) {
+			list = append(list, netip.MustParsePrefix(s))
+		}
+		o, err := NewOpened(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := o.Check([]netip.Prefix{netip.MustParsePrefix(c.named)}); (err == nil) != c.ok {
+			t.Errorf("%s with %q opened: %v", c.named, c.opened, err)
+		}
+	}
+	if _, err := NewOpened([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}); err == nil {
+		t.Error("everything can be opened at once")
+	}
+	var none *Opened
+	if none.Check(nil) != nil || none.Check([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}) == nil {
+		t.Error("without a setting, something else than nothing is open")
 	}
 }
 

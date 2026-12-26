@@ -1,0 +1,151 @@
+package main
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+const user = "ght_tools"
+
+// tools answers the calls of the agent with all tools.
+func tools(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		} `json:"params"`
+	}
+	if r.Header.Get("MCP-Protocol-Version") == "" {
+		problem(w, http.StatusBadRequest, "invalid")
+		return
+	}
+	if err := json.UnmarshalRead(r.Body, &q); err != nil || r.Header.Get("Authorization") != "Bearer "+user {
+		problem(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+	text, failed := "", false
+	switch q.Params.Name {
+	case "files_write":
+		text = "Created reports/may.md."
+	case "files_search":
+		text = "reports/may.md:3: 412 tickets."
+	case "files_read":
+		text, failed = "the path contains ..", true
+	case "repo_search":
+		text = map[any]string{"handbook": "docs/first-week.md:3: laptop", "payroll": "runs.csv:2: 2026-01,2"}[q.Params.Arguments["repo"]]
+	case "api_tickets_list_tickets":
+		text = "Printer on the second floor is out of toner"
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{"content": []any{map[string]string{"type": "text", "text": text}}, "isError": failed}})
+	fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
+}
+
+// resources answers the administration of what the tools work with, and reports whether it knew the address.
+func (f *fake) resources(w http.ResponseWriter, r *http.Request, path string) bool {
+	made := func(text string) bool {
+		w.WriteHeader(http.StatusCreated)
+		say(text)(w, r)
+		return true
+	}
+	switch r.Method + " " + path {
+	case "POST /projects":
+		return made(`{"id":"p1"}`)
+	case "POST /roles":
+		return made(`{"id":"r1"}`)
+	case "POST /workspaces", "POST /repositories", "POST /connectors":
+		var b struct {
+			Project  string   `json:"project"`
+			Networks []string `json:"networks"`
+		}
+		if err := json.UnmarshalRead(r.Body, &b); err != nil || b.Project != "p1" {
+			problem(w, http.StatusBadRequest, "invalid")
+			return true
+		}
+		f.networks = b.Networks
+		return made(`{}`)
+	case "GET /repositories/handbook", "GET /repositories/payroll":
+		if len(f.networks) != 1 || f.networks[0] != "192.0.2.0/24" {
+			say(`{"sync":{"state":"failed","error":"no network"}}`)(w, r)
+			return true
+		}
+		say(`{"sync":{"state":"ok"}}`)(w, r)
+	case "GET /repositories/inside":
+		say(`{"sync":{"state":"failed","error":"the Git host is in a private or special network"}}`)(w, r)
+	case "POST /connectors/tickets/imports":
+		var b map[string]any
+		if err := json.UnmarshalRead(r.Body, &b); err != nil || b["openapi"] != "3.1.0" {
+			problem(w, http.StatusBadRequest, "invalid")
+			return true
+		}
+		return made(`{"id":"i1"}`)
+	case "POST /connectors/tickets/imports/i1/choices":
+		say(`{"items":[{"slug":"list_tickets"},{"slug":"get_ticket"}]}`)(w, r)
+	case "POST /connectors/tickets/switches":
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+func sampled() *samples {
+	return &samples{gitNetwork: "192.0.2.0/24", apiNetwork: "198.51.100.0/24", gitPassword: "p", apiToken: "t", document: []byte("openapi: 3.1.0\npaths: {}\n")}
+}
+
+func TestGoodTools(t *testing.T) {
+	good, out := (&fake{samples: sampled()}).look(t)
+	if !good || strings.Contains(out, "FAILED") || strings.Count(out, "ok      ") != 17 {
+		t.Errorf("%v\n%s", good, out)
+	}
+}
+
+func TestFaultsOfTools(t *testing.T) {
+	conflict := func(w http.ResponseWriter, _ *http.Request) { problem(w, http.StatusConflict, "conflict") }
+	answers := func(tool, text string) http.HandlerFunc { // an installation in which one tool says something else
+		return func(w http.ResponseWriter, r *http.Request) {
+			var q struct {
+				Params struct {
+					Name string `json:"name"`
+				} `json:"params"`
+			}
+			b, _ := readAll(r)
+			if json.Unmarshal(b, &q) == nil && q.Params.Name == tool {
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":%q}]}}`, text)
+				return
+			}
+			if r.Header.Get("Authorization") == "" {
+				(&fake{}).ServeHTTP(w, r)
+				return
+			}
+			tools(w, r)
+		}
+	}
+	for _, c := range []struct {
+		name, where string
+		answer      http.HandlerFunc
+		failed      string
+	}{
+		{"no project", "POST /api/v1/projects", conflict, "makes a role"},
+		{"no workspace", "POST /api/v1/workspaces", conflict, "an app writes into a workspace"},
+		{"nothing is found", "POST /mcp", answers("files_search", "nothing"), "an app writes into a workspace"},
+		{"files from elsewhere", "POST /mcp", answers("files_read", "-----BEGIN PRIVATE KEY-----"), "an app writes into a workspace"},
+		{"no sync", "GET /api/v1/repositories/payroll", say(`{"sync":{"state":"failed","error":"refused"}}`), "copies of the sample repositories"},
+		{"a sync without an end", "GET /api/v1/repositories/handbook", say(`{"sync":{"state":"running"}}`), "copies of the sample repositories"},
+		{"no search", "POST /mcp", answers("repo_search", "nothing"), "copies of the sample repositories"},
+		{"every network", "GET /api/v1/repositories/inside", say(`{"sync":{"state":"ok"}}`), "a repository that does not name"},
+		{"no document", "POST /api/v1/connectors/tickets/imports", conflict, "the document of the sample API"},
+		{"other operations", "POST /api/v1/connectors/tickets/imports/i1/choices", say(`{"items":[]}`), "the document of the sample API"},
+		{"no answer", "POST /mcp", answers("api_tickets_list_tickets", "{}"), "the document of the sample API"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			good, out := (&fake{samples: sampled(), change: map[string]http.HandlerFunc{c.where: c.answer}}).look(t)
+			if _, first, _ := strings.Cut(out, "FAILED  "); good || !strings.HasPrefix(first, c.failed) {
+				t.Errorf("want the first failure in %q:\n%s", c.failed, out)
+			}
+		})
+	}
+}

@@ -19,7 +19,7 @@ templ projectList(q admin.Listing, page admin.Page[admin.Project], pages ui.Pagi
 	@ui.Filter(ui.FilterBar{List: "projects", Path: ui.ProjectsPath, Search: q.Search, Label: "Search projects", Hint: "Name or short name"})
 	@ui.List("projects", "Projects") {
 		if len(page.Items) == 0 && q.Search == "" {
-			@ui.Empty("No projects yet", "You only need one when some people or agents may use a workspace, a repository or a connector and others may not.") {
+			@ui.Empty("No projects yet", "Every workspace, repository and connector belongs to a project. A role can count in one project alone, so what is in it is open to some people and agents and not to others.") {
 				@projectsActions()
 			}
 		} else if len(page.Items) == 0 {

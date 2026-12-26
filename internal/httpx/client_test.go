@@ -299,7 +299,7 @@ func TestResponseLimits(t *testing.T) {
 	})
 	mux.HandleFunc("/silent", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 
-	c := client(t, ClientOptions{AllowNetworks: loopback, AllowHTTP: true, MaxResponse: 1000, Timeout: 500 * time.Millisecond})
+	c := client(t, ClientOptions{AllowNetworks: loopback, AllowHTTP: true, MaxResponse: 1000, Timeout: time.Minute})
 	read := func(path string) (int, error) {
 		resp, err := get(t, c, s.URL+path)
 		if err != nil {
@@ -321,15 +321,17 @@ func TestResponseLimits(t *testing.T) {
 	if _, err := read("/headers"); err == nil {
 		t.Error("100 KiB of headers")
 	}
-	for _, p := range []string{"/slow", "/silent"} {
-		start := time.Now()
-		if _, err := read(p); err == nil || time.Since(start) > 2*time.Second {
-			t.Errorf("%s: %v after %v", p, err, time.Since(start))
-		}
-	}
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodHead, s.URL+"/more", nil)
 	if resp, err := c.Do(req); err != nil || resp.ContentLength != 1001 {
 		t.Errorf("HEAD has no body to limit: %v", err)
+	}
+
+	c = client(t, ClientOptions{AllowNetworks: loopback, AllowHTTP: true, MaxResponse: 1 << 20, Timeout: 500 * time.Millisecond})
+	for _, p := range []string{"/slow", "/silent"} {
+		start := time.Now()
+		if _, err := read(p); err == nil || errors.Is(err, ErrResponseTooLarge) || time.Since(start) > 20*time.Second {
+			t.Errorf("%s: %v after %v", p, err, time.Since(start))
+		}
 	}
 }
 

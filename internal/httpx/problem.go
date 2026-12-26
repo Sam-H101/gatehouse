@@ -77,7 +77,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 			level = slog.LevelDebug // the client hung up, which is no fault of ours
 		}
-		Logger(r.Context()).Log(r.Context(), level, "request failed", "kind", string(e.Kind), "error", ErrorText(err))
+		Logger(r.Context()).Log(r.Context(), level, "request failed", "kind", string(e.Kind), "error", ErrorText(core.ForLog(err)))
 	}
 	h := w.Header()
 	if e.Kind == core.Limited || e.Kind == core.Unavailable {

@@ -68,15 +68,22 @@ func TestEveryPartRuns(t *testing.T) {
 audit: {stream: stdout}
 internal: {cert_dir: %s, executor_addr: "127.0.0.1:1", datanode_addr: "127.0.0.1:1"}
 `, filepath.Join(dir, "gateway"))), quiet)
+	beside := []string{
+		"audit checkpoints", "audit stream", "certificate of gateway", "checks of the audit log", "connection to datanode", "connection to executor",
+		"ended grants", "figures", "list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
+	}
+	for _, f := range a.gate.families { // each has a test of its own for what it needs
+		for _, one := range f.tasks {
+			beside = append(beside, one.name)
+		}
+	}
+	slices.Sort(beside)
 	for _, c := range []struct {
 		name string
 		of   *group
 		want []string
 	}{
-		{"beside the requests", a.work, []string{
-			"audit checkpoints", "audit stream", "certificate of gateway", "checks of the audit log", "connection to datanode", "connection to executor",
-			"ended grants", "figures", "list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
-		}},
+		{"beside the requests", a.work, beside},
 		{"for the limits", a.gate.limiting, []string{"limits"}},
 		{"for the policy", a.gate.policy, []string{"policy"}},
 		{"to the end", a.outer, []string{"admin listener"}},
@@ -294,21 +301,4 @@ func TestNewKeysOfOtherReplicasArriveAtOnce(t *testing.T) {
 	wait(t, "the new key arrives", func() bool {
 		return slices.ContainsFunc(a.gate.keys.List(), func(k keys.Info) bool { return k.ID == id })
 	})
-}
-
-// Whoever sets something that this version does not use learns it from the log, and nobody else is bothered.
-func TestSettingsWithoutEffectAreLogged(t *testing.T) {
-	const says = "these settings have no effect in this version"
-	for extra, want := range map[string]bool{"": false, "executor: {slots: 3}": true} {
-		var logs buffer
-		c := gatewayConfig(t, "postgres://gatehouse_app@127.0.0.1:1/gatehouse", extra)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel() // the line comes before the database is needed
-		if _, err := New(ctx, Options{Config: c, Version: "1", Log: slog.New(slog.NewTextHandler(&logs, nil))}); err == nil {
-			t.Fatal("it started without a database")
-		}
-		if got := strings.Contains(logs.String(), says) && strings.Contains(logs.String(), "[executor.slots]"); got != want || !want && strings.Contains(logs.String(), says) {
-			t.Errorf("%q: the log says\n%s", extra, logs.String())
-		}
-	}
 }

@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc"
 )
 
@@ -112,6 +114,7 @@ func TestSpansReachTheCollector(t *testing.T) {
 	ctx := ContextFromMeta(t.Context(), map[string]any{"traceparent": goodParent})
 	_, span := tp.Tracer("test").Start(ctx, "tools/call whoami")
 	span.SetAttributes(attribute.String("long", strings.Repeat("x", 5000)))
+	span.SetStatus(codes.Error, `there is no "notes/diary.md"`) // as the library for gRPC does it
 	span.End()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -129,6 +132,9 @@ func TestSpansReachTheCollector(t *testing.T) {
 	s := r.ScopeSpans[0].Spans[0]
 	if s.Name != "tools/call whoami" || trace.TraceID(s.TraceId).String() != goodTrace || len(s.Attributes[0].Value.GetStringValue()) != 1024 {
 		t.Errorf("span: %v", s)
+	}
+	if s.Status.GetMessage() != "" || s.Status.GetCode() != tracepb.Status_STATUS_CODE_ERROR {
+		t.Errorf("the text of an error leaves with the span: %v", s.Status)
 	}
 }
 

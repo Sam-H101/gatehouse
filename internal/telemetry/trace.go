@@ -69,12 +69,30 @@ func NewTracerProvider(ctx context.Context, o TraceOptions) (trace.TracerProvide
 	limits := sdktrace.NewSpanLimits()
 	limits.AttributeValueLengthLimit = 1024 // the default has no limit
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithBatcher(silent{exporter}),
 		sdktrace.WithSampler(sampler(o)),
 		sdktrace.WithRawSpanLimits(limits),
 		sdktrace.WithResource(resource.NewSchemaless(attrs...)),
 	)
 	return tp, tp.Shutdown, nil
+}
+
+// silent leaves out what an error said. The library for gRPC takes the text of a failed call over, and that can quote what somebody has asked for. The code
+// is enough here, and the log has the cause.
+type silent struct{ sdktrace.SpanExporter }
+
+func (s silent) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	out := make([]sdktrace.ReadOnlySpan, len(spans))
+	for i, span := range spans {
+		out[i] = silentSpan{span}
+	}
+	return s.SpanExporter.ExportSpans(ctx, out)
+}
+
+type silentSpan struct{ sdktrace.ReadOnlySpan }
+
+func (s silentSpan) Status() sdktrace.Status {
+	return sdktrace.Status{Code: s.ReadOnlySpan.Status().Code}
 }
 
 func sampler(o TraceOptions) sdktrace.Sampler {

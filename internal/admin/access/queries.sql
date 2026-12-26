@@ -122,9 +122,6 @@ WHERE (sqlc.narg('slug')::text IS NULL OR slug = sqlc.narg('slug')::text)
   AND slug > @after::text
 ORDER BY slug LIMIT @max_rows;
 
--- name: ActiveAgents :many
-SELECT id, slug, name FROM iam.agents WHERE status = 'active' ORDER BY slug LIMIT @max_rows;
-
 -- name: LockAgent :one
 SELECT id, name, description, (status = 'active')::boolean AS active, headless, (tool_mode = 'discovery')::boolean AS discovery, revision
 FROM iam.agents WHERE slug = @slug FOR UPDATE;

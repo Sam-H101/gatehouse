@@ -97,7 +97,7 @@ func projectList(q admin.Listing, page admin.Page[admin.Project], pages ui.Pagin
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = ui.Empty("No projects yet", "You only need one when some people or agents may use a workspace, a repository or a connector and others may not.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var4), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Empty("No projects yet", "Every workspace, repository and connector belongs to a project. A role can count in one project alone, so what is in it is open to some people and agents and not to others.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var4), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

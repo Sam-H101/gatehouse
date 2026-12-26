@@ -191,7 +191,9 @@ func fill(v reflect.Value, name string) {
 		v.SetMapIndex(reflect.ValueOf("path"), one)
 	case reflect.Struct:
 		for f, field := range v.Fields() {
-			fill(field, f.Name)
+			if f.Tag.Get("json") != "-" { // no part of an answer
+				fill(field, f.Name)
+			}
 		}
 	default:
 		panic("fill: " + v.Type().String())
@@ -541,13 +543,24 @@ func authenticate(next http.Handler) http.Handler {
 	})
 }
 
+// whole puts s in the place of every service. The methods that a family needs are in its own test file.
+func whole(s *services) (all Services) {
+	for name, part := range all.parts() {
+		if !reflect.TypeOf(s).Implements(part.Type()) {
+			panic("services has not every method of " + name)
+		}
+		part.Set(reflect.ValueOf(s))
+	}
+	return all
+}
+
 func newWorld(t testing.TB, way ...func(http.Handler) http.Handler) *world {
 	t.Helper()
 	s := &services{t: t}
 	w := &world{services: s}
 	way = append(way, authenticate)
 	var err error
-	w.api, err = New(Options{Services: Services{s, s, s, s, s, s, s, s, s}, Authenticate: way[0], AtOnce: &w.atOnce})
+	w.api, err = New(Options{Services: whole(s), Authenticate: way[0], AtOnce: &w.atOnce})
 	if err != nil {
 		t.Fatal(err)
 	}

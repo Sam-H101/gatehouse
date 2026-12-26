@@ -14,8 +14,10 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 | The stack: gateway, certificates, database, limits, sign-in provider, sample Git host, sample API, telemetry | Works |
 | Web pages for people, agents, roles, connected apps, tokens, approvals, the audit log and the system | Work |
 | REST API for the same | Works, see [api.md](api.md) |
-| MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works, with one tool: `whoami` |
-| Repositories, workspaces, API connectors and stored code as tools | Planned. The executor and the datanode start and answer the gateway, and do nothing else yet: the settings `executor.*` and `datanode.*` have no effect |
+| MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works. The tool `whoami` is always there |
+| Workspaces with files, and repositories, as tools | Work, see [files.md](files.md) and [repositories.md](repositories.md). They need the datanode, so the profile `tools` of [step 9](#9-add-more-parts) |
+| Internal APIs as tools, and a console to try a tool in the browser | Work, see [connectors.md](connectors.md). The import of an API description needs the executor, so the profile `tools` too |
+| Stored code as tools | Planned. The executor can run code, and nothing stores some for it yet |
 | Audit log | Works. Old events leave the database only when somebody runs `gatehouse audit retention` once a day, which this stack does not. See [architecture.md](architecture.md#life-of-a-process) |
 
 The plan behind this table is in [plan.md](../plan.md).
@@ -78,7 +80,7 @@ used a tool yet, so there are no calls. Two warnings stand above them, and both 
 
 | Warning | Why |
 |---|---|
-| *Parts of Gatehouse are not running* | The executor and the datanode start with the profile `tools` only, see [step 9](#9-add-more-parts). No tool needs them yet |
+| *Parts of Gatehouse are not running* | The executor and the datanode start with the profile `tools` only, see [step 9](#9-add-more-parts). Without the executor no API description can be imported |
 | *The connection to the database is not verified* | The database is in a network of its own on your machine, without TLS. In production, use `sslmode=verify-full` |
 
 In the first minute, the page can also say that the calls have not been counted yet. Under *Next steps* are links to what you do now: make an agent,
@@ -206,12 +208,29 @@ the provider sends people back to the public address. In production, a load bala
 database need **synchronised clocks**, by NTP for example. A gateway whose clock is more than a minute behind refuses the new tokens of the others. From a
 difference of one second on, a warning in its log says so: see [administration.md](administration.md#clocks).
 
+**Give the app something to work with.** With the profile `tools`, this takes three steps, and each guide goes through them with the samples:
+
+1. Open *Projects* and create one, such as `Customer support`. Everything that follows belongs to a project.
+2. Add one of these, or all three:
+
+   | What | What an app can do then | Guide |
+   |---|---|---|
+   | A workspace | Read, search and write files in a folder that you see in the browser too | [files.md](files.md#step-by-step) |
+   | A repository, from the sample Git host | Search and read source code and its history | [repositories.md](repositories.md#step-by-step-with-a-sample-repository) |
+   | A connector, to the sample API | List, read and create tickets, with a credential that the app never sees | [connectors.md](connectors.md#step-by-step-with-the-sample-api) |
+
+3. Write a role that allows the tools, and assign it to `My assistant`, as in step 5. You are an administrator and need nothing more. Anybody else
+   needs the role too, or the app sees nothing new for them.
+
+*Tool console* then shows in the browser what the app would get. An app with an API token also needs the scope of the tools, such as `files:read`:
+make a new token for it. An app that has signed in through the browser asks you for the scope when it needs it.
+
 **Sample Git host.** Reachable from the datanode only. `https://git:8443/public/handbook.git` and `https://git:8443/public/tickets.git` are
-open. `https://git:8443/private/payroll.git` needs the user `gatehouse` and the password in `secrets/git/password`. It speaks SSH too, on port
-2222.
+open. `https://git:8443/private/payroll.git` needs the user `gatehouse` and the password in `deploy/compose/secrets/git/password`. It speaks SSH too,
+on port 2222.
 
 **Sample API.** A small ticket system, reachable from the gateway only: `https://mock-api:8443`, described by `/openapi.yaml`. Its token is
-in `secrets/mock-api/token`.
+in `deploy/compose/secrets/mock-api/token`.
 
 **Telemetry.** The gateway sends traces only when it knows where to:
 
@@ -219,7 +238,8 @@ in `secrets/mock-api/token`.
 GATEHOUSE_OTLP=collector:4317 docker compose -f deploy/compose/compose.yaml --profile telemetry up -d --build --wait
 ```
 
-Everybody may look at the dashboard. To search in traces, sign in to it as `admin` with the password in `secrets/grafana/admin-password`.
+Everybody may look at the dashboard. To search in traces, sign in to it as `admin` with the password in
+`deploy/compose/secrets/grafana/admin-password`.
 
 ## Change the ports
 
@@ -227,7 +247,7 @@ Set these variables, or write them into `deploy/compose/.env`, which git ignores
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GATEHOUSE_PORT` | `8443` | Port of the gateway. It is part of the public address, so clients need the new one |
+| `GATEHOUSE_PORT` | `8443` | Port of the gateway. It is part of the public address, so apps need the new one |
 | `GATEHOUSE_PORT_2` | `8444` | Port of the second gateway |
 | `GRAFANA_PORT` | `3000` | Port of the dashboard |
 | `GATEHOUSE_OTLP` | empty | Where traces go |

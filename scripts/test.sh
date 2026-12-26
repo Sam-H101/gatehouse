@@ -20,4 +20,5 @@ if [ ${#chosen[@]} -eq 0 ]; then
   echo "Part $part has no packages."
   exit 0
 fi
-exec go test -race "${chosen[@]}"
+# The packages with a browser take minutes each, and more when everything runs at once. The usual limit of 10 minutes would end them on a small machine.
+exec go test -race -timeout 30m "${chosen[@]}"

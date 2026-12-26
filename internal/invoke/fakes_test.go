@@ -258,7 +258,7 @@ func newBench(t *testing.T, grants string, tools ...*catalog.Tool) *bench {
 			tool.Output = &watchedValidator{s, "output schema", compile(t, string(tool.OutputSchema))}
 		}
 		src.Tools = append(src.Tools, authz.Tool{
-			Name: tool.Name, Project: tool.Project, Scopes: tool.Scopes, Global: tool.Project == core.NoProject && tool.Target == nil,
+			Name: tool.Name, Project: tool.Project, Scopes: tool.Scopes, Global: tool.Project == core.NoProject && tool.Target == nil && !tool.Anywhere,
 		})
 	}
 	policy, err := authz.Compile(src)

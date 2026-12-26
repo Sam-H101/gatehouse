@@ -933,6 +933,7 @@ type SearchRequest struct {
 	xxx_hidden_Regex       bool                   `protobuf:"varint,5,opt,name=regex"`
 	xxx_hidden_IgnoreCase  bool                   `protobuf:"varint,6,opt,name=ignore_case,json=ignoreCase"`
 	xxx_hidden_Limit       int32                  `protobuf:"varint,7,opt,name=limit"`
+	xxx_hidden_Visible     *[]*PathRule           `protobuf:"bytes,8,rep,name=visible"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -1022,38 +1023,51 @@ func (x *SearchRequest) GetLimit() int32 {
 	return 0
 }
 
+func (x *SearchRequest) GetVisible() []*PathRule {
+	if x != nil {
+		if x.xxx_hidden_Visible != nil {
+			return *x.xxx_hidden_Visible
+		}
+	}
+	return nil
+}
+
 func (x *SearchRequest) SetWorkspace(v *Workspace) {
 	x.xxx_hidden_Workspace = v
 }
 
 func (x *SearchRequest) SetPath(v string) {
 	x.xxx_hidden_Path = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *SearchRequest) SetNamePattern(v string) {
 	x.xxx_hidden_NamePattern = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *SearchRequest) SetText(v string) {
 	x.xxx_hidden_Text = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
 func (x *SearchRequest) SetRegex(v bool) {
 	x.xxx_hidden_Regex = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
 }
 
 func (x *SearchRequest) SetIgnoreCase(v bool) {
 	x.xxx_hidden_IgnoreCase = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
 }
 
 func (x *SearchRequest) SetLimit(v int32) {
 	x.xxx_hidden_Limit = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *SearchRequest) SetVisible(v []*PathRule) {
+	x.xxx_hidden_Visible = &v
 }
 
 func (x *SearchRequest) HasWorkspace() bool {
@@ -1149,6 +1163,7 @@ type SearchRequest_builder struct {
 	Regex       *bool
 	IgnoreCase  *bool
 	Limit       *int32
+	Visible     []*PathRule
 }
 
 func (b0 SearchRequest_builder) Build() *SearchRequest {
@@ -1157,29 +1172,30 @@ func (b0 SearchRequest_builder) Build() *SearchRequest {
 	_, _ = b, x
 	x.xxx_hidden_Workspace = b.Workspace
 	if b.Path != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_Path = b.Path
 	}
 	if b.NamePattern != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_NamePattern = b.NamePattern
 	}
 	if b.Text != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_Text = b.Text
 	}
 	if b.Regex != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
 		x.xxx_hidden_Regex = *b.Regex
 	}
 	if b.IgnoreCase != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
 		x.xxx_hidden_IgnoreCase = *b.IgnoreCase
 	}
 	if b.Limit != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_Limit = *b.Limit
 	}
+	x.xxx_hidden_Visible = &b.Visible
 	return m0
 }
 
@@ -4514,10 +4530,12 @@ func (b0 UsageResponse_builder) Build() *UsageResponse {
 }
 
 type DropRequest struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Workspace *Workspace             `protobuf:"bytes,1,opt,name=workspace"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkspaceId *string                `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DropRequest) Reset() {
@@ -4545,39 +4563,47 @@ func (x *DropRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *DropRequest) GetWorkspace() *Workspace {
+func (x *DropRequest) GetWorkspaceId() string {
 	if x != nil {
-		return x.xxx_hidden_Workspace
+		if x.xxx_hidden_WorkspaceId != nil {
+			return *x.xxx_hidden_WorkspaceId
+		}
+		return ""
 	}
-	return nil
+	return ""
 }
 
-func (x *DropRequest) SetWorkspace(v *Workspace) {
-	x.xxx_hidden_Workspace = v
+func (x *DropRequest) SetWorkspaceId(v string) {
+	x.xxx_hidden_WorkspaceId = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
 }
 
-func (x *DropRequest) HasWorkspace() bool {
+func (x *DropRequest) HasWorkspaceId() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Workspace != nil
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *DropRequest) ClearWorkspace() {
-	x.xxx_hidden_Workspace = nil
+func (x *DropRequest) ClearWorkspaceId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_WorkspaceId = nil
 }
 
 type DropRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Workspace *Workspace
+	WorkspaceId *string
 }
 
 func (b0 DropRequest_builder) Build() *DropRequest {
 	m0 := &DropRequest{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_Workspace = b.Workspace
+	if b.WorkspaceId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_WorkspaceId = b.WorkspaceId
+	}
 	return m0
 }
 
@@ -4624,11 +4650,221 @@ func (b0 DropResponse_builder) Build() *DropResponse {
 	return m0
 }
 
+type MountsRequest struct {
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MountsRequest) Reset() {
+	*x = MountsRequest{}
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MountsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MountsRequest) ProtoMessage() {}
+
+func (x *MountsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+type MountsRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+}
+
+func (b0 MountsRequest_builder) Build() *MountsRequest {
+	m0 := &MountsRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	return m0
+}
+
+type MountsResponse struct {
+	state             protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Mounts *[]*Mount              `protobuf:"bytes,1,rep,name=mounts"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *MountsResponse) Reset() {
+	*x = MountsResponse{}
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MountsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MountsResponse) ProtoMessage() {}
+
+func (x *MountsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *MountsResponse) GetMounts() []*Mount {
+	if x != nil {
+		if x.xxx_hidden_Mounts != nil {
+			return *x.xxx_hidden_Mounts
+		}
+	}
+	return nil
+}
+
+func (x *MountsResponse) SetMounts(v []*Mount) {
+	x.xxx_hidden_Mounts = &v
+}
+
+type MountsResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Mounts []*Mount
+}
+
+func (b0 MountsResponse_builder) Build() *MountsResponse {
+	m0 := &MountsResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Mounts = &b.Mounts
+	return m0
+}
+
+type Mount struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_ReadOnly    bool                   `protobuf:"varint,2,opt,name=read_only,json=readOnly"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *Mount) Reset() {
+	*x = Mount{}
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Mount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Mount) ProtoMessage() {}
+
+func (x *Mount) ProtoReflect() protoreflect.Message {
+	mi := &file_gatehouse_datanode_v1_workspace_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *Mount) GetName() string {
+	if x != nil {
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *Mount) GetReadOnly() bool {
+	if x != nil {
+		return x.xxx_hidden_ReadOnly
+	}
+	return false
+}
+
+func (x *Mount) SetName(v string) {
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
+}
+
+func (x *Mount) SetReadOnly(v bool) {
+	x.xxx_hidden_ReadOnly = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
+}
+
+func (x *Mount) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *Mount) HasReadOnly() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *Mount) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Name = nil
+}
+
+func (x *Mount) ClearReadOnly() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_ReadOnly = false
+}
+
+type Mount_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Name     *string
+	ReadOnly *bool
+}
+
+func (b0 Mount_builder) Build() *Mount {
+	m0 := &Mount{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_Name = b.Name
+	}
+	if b.ReadOnly != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
+		x.xxx_hidden_ReadOnly = *b.ReadOnly
+	}
+	return m0
+}
+
 var File_gatehouse_datanode_v1_workspace_proto protoreflect.FileDescriptor
 
 const file_gatehouse_datanode_v1_workspace_proto_rawDesc = "" +
 	"\n" +
-	"%gatehouse/datanode/v1/workspace.proto\x12\x15gatehouse.datanode.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc0\x01\n" +
+	"%gatehouse/datanode/v1/workspace.proto\x12\x15gatehouse.datanode.v1\x1a!gatehouse/datanode/v1/paths.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc0\x01\n" +
 	"\tWorkspace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05mount\x18\x02 \x01(\tR\x05mount\x12\x1b\n" +
@@ -4658,7 +4894,7 @@ const file_gatehouse_datanode_v1_workspace_proto_rawDesc = "" +
 	"\tworkspace\x18\x01 \x01(\v2 .gatehouse.datanode.v1.WorkspaceR\tworkspace\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"B\n" +
 	"\fStatResponse\x122\n" +
-	"\x05entry\x18\x01 \x01(\v2\x1c.gatehouse.datanode.v1.EntryR\x05entry\"\xe7\x01\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1c.gatehouse.datanode.v1.EntryR\x05entry\"\xa2\x02\n" +
 	"\rSearchRequest\x12>\n" +
 	"\tworkspace\x18\x01 \x01(\v2 .gatehouse.datanode.v1.WorkspaceR\tworkspace\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12!\n" +
@@ -4667,7 +4903,8 @@ const file_gatehouse_datanode_v1_workspace_proto_rawDesc = "" +
 	"\x05regex\x18\x05 \x01(\bR\x05regex\x12\x1f\n" +
 	"\vignore_case\x18\x06 \x01(\bR\n" +
 	"ignoreCase\x12\x14\n" +
-	"\x05limit\x18\a \x01(\x05R\x05limit\"\x8b\x01\n" +
+	"\x05limit\x18\a \x01(\x05R\x05limit\x129\n" +
+	"\avisible\x18\b \x03(\v2\x1f.gatehouse.datanode.v1.PathRuleR\avisible\"\x8b\x01\n" +
 	"\x0eSearchResponse\x126\n" +
 	"\amatches\x18\x01 \x03(\v2\x1c.gatehouse.datanode.v1.MatchR\amatches\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\x12#\n" +
@@ -4770,10 +5007,17 @@ const file_gatehouse_datanode_v1_workspace_proto_rawDesc = "" +
 	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12\x14\n" +
 	"\x05files\x18\x02 \x01(\x05R\x05files\x12\x1f\n" +
 	"\vtrash_bytes\x18\x03 \x01(\x03R\n" +
-	"trashBytes\"M\n" +
-	"\vDropRequest\x12>\n" +
-	"\tworkspace\x18\x01 \x01(\v2 .gatehouse.datanode.v1.WorkspaceR\tworkspace\"\x0e\n" +
-	"\fDropResponse2\xcf\t\n" +
+	"trashBytes\"0\n" +
+	"\vDropRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\x0e\n" +
+	"\fDropResponse\"\x0f\n" +
+	"\rMountsRequest\"F\n" +
+	"\x0eMountsResponse\x124\n" +
+	"\x06mounts\x18\x01 \x03(\v2\x1c.gatehouse.datanode.v1.MountR\x06mounts\"8\n" +
+	"\x05Mount\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\tread_only\x18\x02 \x01(\bR\breadOnly2\xa6\n" +
+	"\n" +
 	"\x10WorkspaceService\x12O\n" +
 	"\x04List\x12\".gatehouse.datanode.v1.ListRequest\x1a#.gatehouse.datanode.v1.ListResponse\x12O\n" +
 	"\x04Stat\x12\".gatehouse.datanode.v1.StatRequest\x1a#.gatehouse.datanode.v1.StatResponse\x12U\n" +
@@ -4788,10 +5032,11 @@ const file_gatehouse_datanode_v1_workspace_proto_rawDesc = "" +
 	"\aRestore\x12%.gatehouse.datanode.v1.RestoreRequest\x1a&.gatehouse.datanode.v1.RestoreResponse\x12R\n" +
 	"\x05Purge\x12#.gatehouse.datanode.v1.PurgeRequest\x1a$.gatehouse.datanode.v1.PurgeResponse\x12R\n" +
 	"\x05Usage\x12#.gatehouse.datanode.v1.UsageRequest\x1a$.gatehouse.datanode.v1.UsageResponse\x12O\n" +
-	"\x04Drop\x12\".gatehouse.datanode.v1.DropRequest\x1a#.gatehouse.datanode.v1.DropResponseB\xe4\x01\n" +
+	"\x04Drop\x12\".gatehouse.datanode.v1.DropRequest\x1a#.gatehouse.datanode.v1.DropResponse\x12U\n" +
+	"\x06Mounts\x12$.gatehouse.datanode.v1.MountsRequest\x1a%.gatehouse.datanode.v1.MountsResponseB\xe4\x01\n" +
 	"\x19com.gatehouse.datanode.v1B\x0eWorkspaceProtoZCexample.com/gatehouse/internal/rpc/gatehouse/datanode/v1;datanodev1\xa2\x02\x03GDX\xaa\x02\x15Gatehouse.Datanode.V1\xca\x02\x15Gatehouse\\Datanode\\V1\xe2\x02!Gatehouse\\Datanode\\V1\\GPBMetadata\xea\x02\x17Gatehouse::Datanode::V1b\beditionsp\xe9\a"
 
-var file_gatehouse_datanode_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_gatehouse_datanode_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_gatehouse_datanode_v1_workspace_proto_goTypes = []any{
 	(*Workspace)(nil),             // 0: gatehouse.datanode.v1.Workspace
 	(*Entry)(nil),                 // 1: gatehouse.datanode.v1.Entry
@@ -4827,71 +5072,78 @@ var file_gatehouse_datanode_v1_workspace_proto_goTypes = []any{
 	(*UsageResponse)(nil),         // 31: gatehouse.datanode.v1.UsageResponse
 	(*DropRequest)(nil),           // 32: gatehouse.datanode.v1.DropRequest
 	(*DropResponse)(nil),          // 33: gatehouse.datanode.v1.DropResponse
-	(*timestamppb.Timestamp)(nil), // 34: google.protobuf.Timestamp
+	(*MountsRequest)(nil),         // 34: gatehouse.datanode.v1.MountsRequest
+	(*MountsResponse)(nil),        // 35: gatehouse.datanode.v1.MountsResponse
+	(*Mount)(nil),                 // 36: gatehouse.datanode.v1.Mount
+	(*timestamppb.Timestamp)(nil), // 37: google.protobuf.Timestamp
+	(*PathRule)(nil),              // 38: gatehouse.datanode.v1.PathRule
 }
 var file_gatehouse_datanode_v1_workspace_proto_depIdxs = []int32{
-	34, // 0: gatehouse.datanode.v1.Entry.modified_at:type_name -> google.protobuf.Timestamp
+	37, // 0: gatehouse.datanode.v1.Entry.modified_at:type_name -> google.protobuf.Timestamp
 	0,  // 1: gatehouse.datanode.v1.ListRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
 	1,  // 2: gatehouse.datanode.v1.ListResponse.entries:type_name -> gatehouse.datanode.v1.Entry
 	0,  // 3: gatehouse.datanode.v1.StatRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
 	1,  // 4: gatehouse.datanode.v1.StatResponse.entry:type_name -> gatehouse.datanode.v1.Entry
 	0,  // 5: gatehouse.datanode.v1.SearchRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	8,  // 6: gatehouse.datanode.v1.SearchResponse.matches:type_name -> gatehouse.datanode.v1.Match
-	0,  // 7: gatehouse.datanode.v1.ReadRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	1,  // 8: gatehouse.datanode.v1.ReadResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	12, // 9: gatehouse.datanode.v1.WriteRequest.start:type_name -> gatehouse.datanode.v1.WriteStart
-	0,  // 10: gatehouse.datanode.v1.WriteStart.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	1,  // 11: gatehouse.datanode.v1.WriteResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	0,  // 12: gatehouse.datanode.v1.PatchRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	15, // 13: gatehouse.datanode.v1.PatchRequest.replacements:type_name -> gatehouse.datanode.v1.Replacement
-	1,  // 14: gatehouse.datanode.v1.PatchResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	0,  // 15: gatehouse.datanode.v1.MakeDirectoryRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	1,  // 16: gatehouse.datanode.v1.MakeDirectoryResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	0,  // 17: gatehouse.datanode.v1.MoveRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	1,  // 18: gatehouse.datanode.v1.MoveResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	0,  // 19: gatehouse.datanode.v1.DeleteRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	34, // 20: gatehouse.datanode.v1.TrashEntry.deleted_at:type_name -> google.protobuf.Timestamp
-	0,  // 21: gatehouse.datanode.v1.ListTrashRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	23, // 22: gatehouse.datanode.v1.ListTrashResponse.entries:type_name -> gatehouse.datanode.v1.TrashEntry
-	0,  // 23: gatehouse.datanode.v1.RestoreRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	1,  // 24: gatehouse.datanode.v1.RestoreResponse.entry:type_name -> gatehouse.datanode.v1.Entry
-	0,  // 25: gatehouse.datanode.v1.PurgeRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	34, // 26: gatehouse.datanode.v1.PurgeRequest.older_than:type_name -> google.protobuf.Timestamp
-	0,  // 27: gatehouse.datanode.v1.UsageRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	0,  // 28: gatehouse.datanode.v1.DropRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
-	2,  // 29: gatehouse.datanode.v1.WorkspaceService.List:input_type -> gatehouse.datanode.v1.ListRequest
-	4,  // 30: gatehouse.datanode.v1.WorkspaceService.Stat:input_type -> gatehouse.datanode.v1.StatRequest
-	6,  // 31: gatehouse.datanode.v1.WorkspaceService.Search:input_type -> gatehouse.datanode.v1.SearchRequest
-	9,  // 32: gatehouse.datanode.v1.WorkspaceService.Read:input_type -> gatehouse.datanode.v1.ReadRequest
-	11, // 33: gatehouse.datanode.v1.WorkspaceService.Write:input_type -> gatehouse.datanode.v1.WriteRequest
-	14, // 34: gatehouse.datanode.v1.WorkspaceService.Patch:input_type -> gatehouse.datanode.v1.PatchRequest
-	17, // 35: gatehouse.datanode.v1.WorkspaceService.MakeDirectory:input_type -> gatehouse.datanode.v1.MakeDirectoryRequest
-	19, // 36: gatehouse.datanode.v1.WorkspaceService.Move:input_type -> gatehouse.datanode.v1.MoveRequest
-	21, // 37: gatehouse.datanode.v1.WorkspaceService.Delete:input_type -> gatehouse.datanode.v1.DeleteRequest
-	24, // 38: gatehouse.datanode.v1.WorkspaceService.ListTrash:input_type -> gatehouse.datanode.v1.ListTrashRequest
-	26, // 39: gatehouse.datanode.v1.WorkspaceService.Restore:input_type -> gatehouse.datanode.v1.RestoreRequest
-	28, // 40: gatehouse.datanode.v1.WorkspaceService.Purge:input_type -> gatehouse.datanode.v1.PurgeRequest
-	30, // 41: gatehouse.datanode.v1.WorkspaceService.Usage:input_type -> gatehouse.datanode.v1.UsageRequest
-	32, // 42: gatehouse.datanode.v1.WorkspaceService.Drop:input_type -> gatehouse.datanode.v1.DropRequest
-	3,  // 43: gatehouse.datanode.v1.WorkspaceService.List:output_type -> gatehouse.datanode.v1.ListResponse
-	5,  // 44: gatehouse.datanode.v1.WorkspaceService.Stat:output_type -> gatehouse.datanode.v1.StatResponse
-	7,  // 45: gatehouse.datanode.v1.WorkspaceService.Search:output_type -> gatehouse.datanode.v1.SearchResponse
-	10, // 46: gatehouse.datanode.v1.WorkspaceService.Read:output_type -> gatehouse.datanode.v1.ReadResponse
-	13, // 47: gatehouse.datanode.v1.WorkspaceService.Write:output_type -> gatehouse.datanode.v1.WriteResponse
-	16, // 48: gatehouse.datanode.v1.WorkspaceService.Patch:output_type -> gatehouse.datanode.v1.PatchResponse
-	18, // 49: gatehouse.datanode.v1.WorkspaceService.MakeDirectory:output_type -> gatehouse.datanode.v1.MakeDirectoryResponse
-	20, // 50: gatehouse.datanode.v1.WorkspaceService.Move:output_type -> gatehouse.datanode.v1.MoveResponse
-	22, // 51: gatehouse.datanode.v1.WorkspaceService.Delete:output_type -> gatehouse.datanode.v1.DeleteResponse
-	25, // 52: gatehouse.datanode.v1.WorkspaceService.ListTrash:output_type -> gatehouse.datanode.v1.ListTrashResponse
-	27, // 53: gatehouse.datanode.v1.WorkspaceService.Restore:output_type -> gatehouse.datanode.v1.RestoreResponse
-	29, // 54: gatehouse.datanode.v1.WorkspaceService.Purge:output_type -> gatehouse.datanode.v1.PurgeResponse
-	31, // 55: gatehouse.datanode.v1.WorkspaceService.Usage:output_type -> gatehouse.datanode.v1.UsageResponse
-	33, // 56: gatehouse.datanode.v1.WorkspaceService.Drop:output_type -> gatehouse.datanode.v1.DropResponse
-	43, // [43:57] is the sub-list for method output_type
-	29, // [29:43] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	38, // 6: gatehouse.datanode.v1.SearchRequest.visible:type_name -> gatehouse.datanode.v1.PathRule
+	8,  // 7: gatehouse.datanode.v1.SearchResponse.matches:type_name -> gatehouse.datanode.v1.Match
+	0,  // 8: gatehouse.datanode.v1.ReadRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	1,  // 9: gatehouse.datanode.v1.ReadResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	12, // 10: gatehouse.datanode.v1.WriteRequest.start:type_name -> gatehouse.datanode.v1.WriteStart
+	0,  // 11: gatehouse.datanode.v1.WriteStart.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	1,  // 12: gatehouse.datanode.v1.WriteResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	0,  // 13: gatehouse.datanode.v1.PatchRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	15, // 14: gatehouse.datanode.v1.PatchRequest.replacements:type_name -> gatehouse.datanode.v1.Replacement
+	1,  // 15: gatehouse.datanode.v1.PatchResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	0,  // 16: gatehouse.datanode.v1.MakeDirectoryRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	1,  // 17: gatehouse.datanode.v1.MakeDirectoryResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	0,  // 18: gatehouse.datanode.v1.MoveRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	1,  // 19: gatehouse.datanode.v1.MoveResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	0,  // 20: gatehouse.datanode.v1.DeleteRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	37, // 21: gatehouse.datanode.v1.TrashEntry.deleted_at:type_name -> google.protobuf.Timestamp
+	0,  // 22: gatehouse.datanode.v1.ListTrashRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	23, // 23: gatehouse.datanode.v1.ListTrashResponse.entries:type_name -> gatehouse.datanode.v1.TrashEntry
+	0,  // 24: gatehouse.datanode.v1.RestoreRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	1,  // 25: gatehouse.datanode.v1.RestoreResponse.entry:type_name -> gatehouse.datanode.v1.Entry
+	0,  // 26: gatehouse.datanode.v1.PurgeRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	37, // 27: gatehouse.datanode.v1.PurgeRequest.older_than:type_name -> google.protobuf.Timestamp
+	0,  // 28: gatehouse.datanode.v1.UsageRequest.workspace:type_name -> gatehouse.datanode.v1.Workspace
+	36, // 29: gatehouse.datanode.v1.MountsResponse.mounts:type_name -> gatehouse.datanode.v1.Mount
+	2,  // 30: gatehouse.datanode.v1.WorkspaceService.List:input_type -> gatehouse.datanode.v1.ListRequest
+	4,  // 31: gatehouse.datanode.v1.WorkspaceService.Stat:input_type -> gatehouse.datanode.v1.StatRequest
+	6,  // 32: gatehouse.datanode.v1.WorkspaceService.Search:input_type -> gatehouse.datanode.v1.SearchRequest
+	9,  // 33: gatehouse.datanode.v1.WorkspaceService.Read:input_type -> gatehouse.datanode.v1.ReadRequest
+	11, // 34: gatehouse.datanode.v1.WorkspaceService.Write:input_type -> gatehouse.datanode.v1.WriteRequest
+	14, // 35: gatehouse.datanode.v1.WorkspaceService.Patch:input_type -> gatehouse.datanode.v1.PatchRequest
+	17, // 36: gatehouse.datanode.v1.WorkspaceService.MakeDirectory:input_type -> gatehouse.datanode.v1.MakeDirectoryRequest
+	19, // 37: gatehouse.datanode.v1.WorkspaceService.Move:input_type -> gatehouse.datanode.v1.MoveRequest
+	21, // 38: gatehouse.datanode.v1.WorkspaceService.Delete:input_type -> gatehouse.datanode.v1.DeleteRequest
+	24, // 39: gatehouse.datanode.v1.WorkspaceService.ListTrash:input_type -> gatehouse.datanode.v1.ListTrashRequest
+	26, // 40: gatehouse.datanode.v1.WorkspaceService.Restore:input_type -> gatehouse.datanode.v1.RestoreRequest
+	28, // 41: gatehouse.datanode.v1.WorkspaceService.Purge:input_type -> gatehouse.datanode.v1.PurgeRequest
+	30, // 42: gatehouse.datanode.v1.WorkspaceService.Usage:input_type -> gatehouse.datanode.v1.UsageRequest
+	32, // 43: gatehouse.datanode.v1.WorkspaceService.Drop:input_type -> gatehouse.datanode.v1.DropRequest
+	34, // 44: gatehouse.datanode.v1.WorkspaceService.Mounts:input_type -> gatehouse.datanode.v1.MountsRequest
+	3,  // 45: gatehouse.datanode.v1.WorkspaceService.List:output_type -> gatehouse.datanode.v1.ListResponse
+	5,  // 46: gatehouse.datanode.v1.WorkspaceService.Stat:output_type -> gatehouse.datanode.v1.StatResponse
+	7,  // 47: gatehouse.datanode.v1.WorkspaceService.Search:output_type -> gatehouse.datanode.v1.SearchResponse
+	10, // 48: gatehouse.datanode.v1.WorkspaceService.Read:output_type -> gatehouse.datanode.v1.ReadResponse
+	13, // 49: gatehouse.datanode.v1.WorkspaceService.Write:output_type -> gatehouse.datanode.v1.WriteResponse
+	16, // 50: gatehouse.datanode.v1.WorkspaceService.Patch:output_type -> gatehouse.datanode.v1.PatchResponse
+	18, // 51: gatehouse.datanode.v1.WorkspaceService.MakeDirectory:output_type -> gatehouse.datanode.v1.MakeDirectoryResponse
+	20, // 52: gatehouse.datanode.v1.WorkspaceService.Move:output_type -> gatehouse.datanode.v1.MoveResponse
+	22, // 53: gatehouse.datanode.v1.WorkspaceService.Delete:output_type -> gatehouse.datanode.v1.DeleteResponse
+	25, // 54: gatehouse.datanode.v1.WorkspaceService.ListTrash:output_type -> gatehouse.datanode.v1.ListTrashResponse
+	27, // 55: gatehouse.datanode.v1.WorkspaceService.Restore:output_type -> gatehouse.datanode.v1.RestoreResponse
+	29, // 56: gatehouse.datanode.v1.WorkspaceService.Purge:output_type -> gatehouse.datanode.v1.PurgeResponse
+	31, // 57: gatehouse.datanode.v1.WorkspaceService.Usage:output_type -> gatehouse.datanode.v1.UsageResponse
+	33, // 58: gatehouse.datanode.v1.WorkspaceService.Drop:output_type -> gatehouse.datanode.v1.DropResponse
+	35, // 59: gatehouse.datanode.v1.WorkspaceService.Mounts:output_type -> gatehouse.datanode.v1.MountsResponse
+	45, // [45:60] is the sub-list for method output_type
+	30, // [30:45] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_gatehouse_datanode_v1_workspace_proto_init() }
@@ -4899,6 +5151,7 @@ func file_gatehouse_datanode_v1_workspace_proto_init() {
 	if File_gatehouse_datanode_v1_workspace_proto != nil {
 		return
 	}
+	file_gatehouse_datanode_v1_paths_proto_init()
 	file_gatehouse_datanode_v1_workspace_proto_msgTypes[10].OneofWrappers = []any{
 		(*readResponse_Entry)(nil),
 		(*readResponse_Data)(nil),
@@ -4922,7 +5175,7 @@ func file_gatehouse_datanode_v1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gatehouse_datanode_v1_workspace_proto_rawDesc), len(file_gatehouse_datanode_v1_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

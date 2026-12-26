@@ -24,6 +24,7 @@ import (
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/mcpserver"
+	"example.com/gatehouse/internal/pathspec"
 	"example.com/gatehouse/internal/snapshot"
 )
 
@@ -259,6 +260,10 @@ func (everything) Decide(*core.Principal, *authz.Query) authz.Decision { return 
 
 func (everything) Explain(*core.Principal, *authz.Query) authz.Explanation {
 	return authz.Explanation{}
+}
+
+func (everything) Values(*core.Principal, *authz.Query, string, core.ConfirmMode) pathspec.Rules {
+	return nil
 }
 func (everything) Version() int64 { return 1 }
 func (everything) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {

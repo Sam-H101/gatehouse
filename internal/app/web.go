@@ -20,6 +20,7 @@ import (
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/oauthas"
 	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/ui"
@@ -34,10 +35,12 @@ type web struct {
 	reg       prometheus.Registerer
 	waiting   *approvals.DB
 	crossSite func(http.Handler) http.Handler
+	invoker   invoke.Invoker
 }
 
 // services are the administration, for the pages and for the REST API.
 type services struct {
+	guard   *admin.Guard
 	access  *access.Service
 	ops     *adminops.Service
 	clients *adminclients.Service
@@ -45,16 +48,16 @@ type services struct {
 
 func (g *gateway) services(w web) (s services, err error) {
 	c := w.c
-	guard := &admin.Guard{Pool: g.pool, Snapshots: g.holder, Audit: g.audit, Fresh: c.Auth.FreshSignIn, CatchUp: g.holder.CatchUp, Log: g.log}
+	s.guard = &admin.Guard{Pool: g.pool, Snapshots: g.holder, Audit: g.audit, Fresh: c.Auth.FreshSignIn, CatchUp: g.holder.CatchUp, Log: g.log}
 	if s.ops, err = adminops.New(adminops.Options{
-		Guard: guard, Config: c, Approvals: w.waiting, Keys: g.keys, Stream: g.streamer, Peers: g.peerStates,
+		Guard: s.guard, Config: c, Approvals: w.waiting, Keys: g.keys, Stream: g.streamer, Peers: g.peerStates,
 	}); err != nil {
 		return s, err
 	}
-	if s.access, err = access.New(access.Options{Guard: guard, Sessions: g.sessions, Events: s.ops, TokenMax: c.Auth.APITokenMax}); err != nil {
+	if s.access, err = access.New(access.Options{Guard: s.guard, Sessions: g.sessions, Events: s.ops, TokenMax: c.Auth.APITokenMax}); err != nil {
 		return s, err
 	}
-	s.clients, err = adminclients.New(guard, c)
+	s.clients, err = adminclients.New(s.guard, c)
 	return s, err
 }
 
@@ -105,14 +108,15 @@ func (g *gateway) handler(w web) (http.Handler, error) {
 	handle, done := t.named(signInRoutes)
 	g.signIn.Routes(handle)
 	done()
-	if err := g.pages(t, w, s, resource.Address()); err != nil {
+	offered := api.Services{
+		People: s.access, Policy: s.access, Explainer: s.access, Tokens: s.access, Account: s.access, AuditLog: s.ops, Decisions: s.ops, System: s.ops,
+		Clients: s.clients,
+	}
+	if err := g.pages(t, w, s, &offered, resource.Address()); err != nil {
 		return nil, err
 	}
 	rest, err := api.New(api.Options{
-		Services: api.Services{
-			People: s.access, Policy: s.access, Explainer: s.access, Tokens: s.access, Account: s.access, AuditLog: s.ops, Decisions: s.ops, System: s.ops,
-			Clients: s.clients,
-		},
+		Services: offered,
 		Authenticate: func(h http.Handler) http.Handler {
 			return g.sessions.SessionOrToken(g.verifier)(g.settled(authn.LimitRequests(g.limits, c.Limits, nil, nil)(h)))
 		},
@@ -139,11 +143,16 @@ func (g *gateway) handler(w web) (http.Handler, error) {
 		})), nil
 }
 
-// pages adds the web interface, and the authorization server with it, which shows its pages in the same frame.
-func (g *gateway) pages(t *table, w web, s services, endpoint string) error {
+// pages adds the web interface, and the authorization server with it, which shows its pages in the same frame. The families add their services to
+// offered.
+func (g *gateway) pages(t *table, w web, s services, offered *api.Services, endpoint string) error {
 	c := w.c
+	menu := slices.Concat(opsui.Menu, accessui.Menu, clientsui.Menu)
+	for _, f := range g.families {
+		menu = append(menu, f.menu...)
+	}
 	pages, err := ui.New(ui.Options{
-		SignIn: g.signIn, Account: s.access, Menu: slices.Concat(opsui.Menu, accessui.Menu, clientsui.Menu),
+		SignIn: g.signIn, Account: s.access, Menu: menu,
 		// The start page belongs to screens that need the pages first.
 		Start: func(w http.ResponseWriter, r *http.Request, p *core.Principal) error { return g.screens.Start(w, r, p) },
 	})
@@ -180,6 +189,11 @@ func (g *gateway) pages(t *table, w web, s services, endpoint string) error {
 	g.screens.Routes(t.all(Person))
 	rights.Routes(t.all(Person))
 	programs.Routes(t.all(Person))
+	if err := serveFamilies(g.families, &serving{
+		guard: s.guard, invoker: w.invoker, others: s, rest: offered, pages: pages, fresh: g.sessions.RequireFresh, handle: t.all(Person),
+	}); err != nil {
+		return err
+	}
 
 	if !c.OAuth.Enabled {
 		return nil

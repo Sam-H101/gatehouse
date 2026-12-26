@@ -74,11 +74,16 @@ func TestDocumentHasEverything(t *testing.T) {
 			t.Errorf("%s is not in the document", op.at)
 			continue
 		}
-		if o.OperationID != op.id || o.Summary == "" || len(o.Parameters) != len(op.params) || (o.RequestBody != nil) != (op.body != nil) {
+		if o.OperationID != op.id || o.Summary == "" || len(o.Parameters) != len(op.params) || (o.RequestBody != nil) != (op.body != nil || op.content != nil) {
 			t.Errorf("%s is described wrongly", op.at)
 		}
 		if o.Responses.Status(op.status) == nil {
 			t.Errorf("%s: the document has no answer %d", op.at, op.status)
+		}
+		for _, name := range op.content {
+			if o.RequestBody == nil || o.RequestBody.Value.Content[name] == nil {
+				t.Errorf("%s: the document does not say that it takes %s", op.at, name)
+			}
 		}
 		if op.body != nil {
 			for _, m := range members(op.body) {

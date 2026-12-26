@@ -63,13 +63,14 @@ type call struct {
 	Tool      *admin.Tool // nil: the tool is gone, or the person may not see it
 	Name      string      // of the tool
 	Own       bool        // it is made for the person who looks at it
+	Actor     string
 	CanDecide bool
 	ByMe      bool
 	Address   string // of its page, for an approver; empty when nobody else has to decide
 }
 
 func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting, comment string) (ui.View, error) {
-	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, ByMe: x.DecidedBy == p.UserID}
+	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, Actor: actor(p, x), ByMe: x.DecidedBy == p.UserID}
 	c.CanDecide = x.Status == approvals.Pending && c.Own == (x.Mode == core.ConfirmUser)
 	if forOthers(p, x) {
 		c.Address = s.address(ui.ConfirmPath(x.ID))
@@ -200,19 +201,50 @@ func (c *call) state() string {
 		}
 		return "This call waits for a decision."
 	case approvals.Approved:
+		if byHand(c.Waiting) {
+			return "This call was allowed. Whoever began it on a page of Gatehouse can do it there again now, and it runs once."
+		}
 		return "This call was allowed. The app can make it now, once."
 	case approvals.Denied:
+		if byHand(c.Waiting) {
+			return "This call was denied, so it does not run."
+		}
 		return "This call was denied. The app is told so when it makes the call again."
 	case approvals.Used:
+		if byHand(c.Waiting) {
+			return "This call was allowed, and it has run."
+		}
 		return "This call was allowed, and the app has made it."
 	case approvals.Withdrawn:
 		return "This call is no longer wanted."
 	}
+	if byHand(c.Waiting) {
+		return "It is too late for a decision about this call. To be asked again, begin it on its page once more."
+	}
 	return "It is too late for a decision about this call. The app can ask again."
 }
 
-// actor is the agent as which an assistant made a call. It can be gone.
-func actor(x *admin.Waiting) string { return named(x.AgentName, "an agent that is gone") }
+// commentHint says who reads a comment. A page tells the person nothing about it.
+func commentHint(x *admin.Waiting) string {
+	if byHand(x) {
+		return "It is kept with the decision."
+	}
+	return "If you deny the call, the app is told what you write here. It is kept with the decision."
+}
+
+// byHand: a person made the call on a page of Gatehouse. No agent is part of it.
+func byHand(x *admin.Waiting) bool { return x.Agent == uuid.UUID{} }
+
+// actor is the agent as which an app made a call, or the person who made it. Both can be gone.
+func actor(p *core.Principal, x *admin.Waiting) string {
+	if !byHand(x) {
+		return named(x.AgentName, "an agent that is gone")
+	}
+	if x.User == p.UserID {
+		return "You, in the browser"
+	}
+	return named(x.UserName, "A person who is gone") + ", in the browser"
+}
 
 // owner says for whom a call is made.
 func owner(p *core.Principal, x *admin.Waiting) string {

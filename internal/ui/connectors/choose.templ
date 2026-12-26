@@ -1,0 +1,211 @@
+package connectors
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ (s *Screens) uploadPage(c *admin.Connector) {
+	if !s.Reads {
+		@ui.Notice(ui.Warn, "This installation cannot read documents") {
+			<p>
+				A document is read by the role executor, and no executor is set up (<code>internal.executor_addr</code>). Until then,
+				<a href={ newOperationPath(c.Slug) }>write operations by hand</a>.
+			</p>
+		}
+	} else {
+		@ui.PlainForm(newImportPath(c.Slug), false) {
+			@ui.InputField(ui.Field{
+				Name: documentField, Label: "Document", Type: "file", Required: true,
+				Hint: "OpenAPI 3.0, 3.1 or 3.2 as JSON or YAML, at most 4 MiB. It has to be complete: Gatehouse fetches nothing that it points to.",
+			})
+			<div class="buttons">
+				<button type="submit" formenctype="multipart/form-data">Read the document</button>
+				<a class="button quiet" href={ ui.ConnectorPath(c.Slug) }>Cancel</a>
+			</div>
+		}
+		<p class="note">Many systems offer it at an address such as /openapi.json, or in their documentation for developers. Its texts were written by others, and models will read them: look at them before you switch an operation on.</p>
+	}
+}
+
+templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
+	if len(m.Servers) > 0 {
+		<p class="note">
+			The document names
+			for i, a := range m.Servers {
+				if i == 3 {
+					and others
+				} else if i < 3 {
+					if i > 0 {
+						,
+					}
+					<code>{ ui.Visible(a) }</code>
+				}
+			}
+			as its address. Gatehouse calls <code>{ ui.Visible(c.BaseURL) }</code>, as somebody here has set it.
+		</p>
+	}
+	if n := len(m.Gone); n > 0 {
+		@ui.Notice(ui.Warn, count(n, "operation is no longer in the document", "operations are no longer in the document")) {
+			<p>The API may refuse them from now on. Nothing was done about them:</p>
+			<ul>
+				for i, slug := range m.Gone {
+					if i < 20 {
+						<li><a href={ ui.OperationPath(c.Slug, slug) }>{ slug }</a></li>
+					} else if i == 20 {
+						<li>and { count(n-20, "other", "others") }</li>
+					}
+				}
+			</ul>
+		}
+	}
+	if len(m.Operations) == 0 {
+		@ui.Empty("Nothing can be chosen", "The document has no operation that can be a tool.") {
+			@ui.ActionLink("Import another one", newImportPath(c.Slug), "upload", false)
+		}
+	} else {
+		@chooserForm(x)
+	}
+	if n := len(m.Skipped); n > 0 {
+		@ui.Fold(count(n, "operation cannot be a tool", "operations cannot be tools"), len(m.Operations) == 0) {
+			@ui.Table("Operations that cannot be tools", ui.Columns("Operation", "Why")) {
+				for i, o := range m.Skipped {
+					if i < 100 {
+						<tr>
+							@ui.MainCell() {
+								<code>{ ui.Visible(o.Method) } { ui.Visible(o.Path) }</code>
+							}
+							@ui.Cell("Why") {
+								{ sentence(ui.Visible(o.Reason)) }
+							}
+						</tr>
+					}
+				}
+			}
+			if n > 100 {
+				<p class="note">There are { count(n-100, "more", "more") }.</p>
+			}
+		}
+	}
+}
+
+templ chooserForm(x *chooser) {
+	if ui.May(ctx, core.AdminTools) {
+		@ui.DraftForm(x.Action, stepLook) {
+			@ui.Together() {
+				@ui.InputField(ui.Field{Name: "q", Label: "Search", Value: x.Search, Max: 200, OneOf: true, Hint: "Name, path or description"})
+				@ui.SelectField(ui.Field{Name: "show", Label: "Show", Value: x.Show, OneOf: true, Hint: "What is ticked stays ticked"}, x.Shows)
+			}
+			<div class="buttons">
+				@ui.StepButton(ui.Step{Do: stepLook, Text: "Search", Icon: "search"})
+				@ui.StepButton(ui.Step{Do: stepReading, Text: readingText(x)})
+				if len(x.Keys) > 0 {
+					@ui.StepButton(ui.Step{Do: stepNone, Text: "Choose none"})
+				}
+			</div>
+			<p role="status">
+				if x.note != "" {
+					{ x.note }
+				}
+				{ x.summary() }
+			</p>
+			for _, r := range x.hidden {
+				@ui.HiddenField("keys", r.Key)
+			}
+			if len(x.Rows) == 0 {
+				@ui.Empty("No operation fits", "Search for a part of the name, the path or the description.")
+			} else {
+				@chooserTable(x, true)
+			}
+			<div class="buttons">
+				@ui.StepButton(ui.Step{Do: stepDone, Text: x.Submit, Main: true})
+				<a class="button quiet" href={ x.Cancel } data-drop>Cancel</a>
+			</div>
+		}
+	} else {
+		@chooserTable(x, false)
+	}
+}
+
+func readingText(x *chooser) string {
+	if x.narrowed() {
+		return "Choose all in this list that only read"
+	}
+	return "Choose all that only read"
+}
+
+templ chooserTable(x *chooser, ticks bool) {
+	@ui.Table(x.Label, ui.Columns("Operation", "What it does", "Effect")) {
+		for _, r := range x.Rows {
+			<tr>
+				@ui.MainCell() {
+					if ticks {
+						<div class="check">
+							<input type="checkbox" name="keys" id={ "k-" + r.Key } value={ r.Key } checked?={ x.chosen(r.Key) }/>
+							<div>
+								<label for={ "k-" + r.Key }>
+									@ui.Identifier(r.Name)
+									{ " " }
+									<br/>
+									<span class="note">{ ui.Visible(r.Request) }</span>
+								</label>
+							</div>
+						</div>
+					} else {
+						@ui.Identifier(r.Name)
+						<span class="note">{ ui.Visible(r.Request) }</span>
+					}
+				}
+				@ui.Cell("What it does") {
+					if r.Title != "" {
+						<bdi>{ first(r.Title, 100) }</bdi>
+					}
+					if len(r.Text) > 0 {
+						<span class="note"><bdi>{ first(r.Text, 240) }</bdi></span>
+					} else if r.Title == "" {
+						<span class="none">Not described</span>
+					}
+					@differences(r)
+				}
+				@ui.Cell("Effect") {
+					{{ tone, text := effect(r.Mutates, r.Destructive) }}
+					@ui.Badge(tone, text)
+				}
+			</tr>
+		}
+	}
+	if x.missing > 0 {
+		<p class="note">{ count(x.missing, "more fits", "more fit") }. Search for a word to see others.</p>
+	}
+}
+
+templ differences(r row) {
+	if r.Exists && len(r.Changes) == 0 {
+		<p>
+			@ui.Badge(ui.Good, "Here already")
+		</p>
+	} else if r.Exists {
+		<p>
+			@ui.Badge(ui.Wait, "Different now")
+		</p>
+		<details>
+			<summary>{ count(len(r.Changes), "difference", "differences") }</summary>
+			<ul>
+				for _, c := range r.Changes {
+					{{ what, before, after := changed(c) }}
+					<li>
+						{ what }
+						if before != "" {
+							<p class="note">Before: <bdi>{ before }</bdi></p>
+						}
+						if after != "" {
+							<p class="note">Now: <bdi>{ after }</bdi></p>
+						}
+					</li>
+				}
+			</ul>
+			<p class="note">If you take it, its schemas are renewed. Its description and its marks stay as they are here, and it is off until you switch it on again.</p>
+		</details>
+	}
+}

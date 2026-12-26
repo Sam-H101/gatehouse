@@ -24,11 +24,11 @@ const (
 // GATEHOUSE_DATABASE_MAX_CONNS.
 //
 // Tags: range gives the smallest and the largest value, oneof the only values, required the roles that do not start without
-// the setting. planned marks a setting that this version reads and checks and does nothing with: its part is not written yet.
+// the setting.
 type Config struct {
 	// Roles that this process plays: gateway, executor, datanode, or all.
 	Roles []string `yaml:"roles"`
-	// PublicURL is the address that browsers and assistants use, without a path. https, or http on *.localhost for development, which
+	// PublicURL is the address that browsers and apps use, without a path. https, or http on *.localhost for development, which
 	// works without oauth.enabled only: an authorization server without TLS is nothing that clients accept.
 	PublicURL string `yaml:"public_url" required:"gateway"`
 	// ShutdownDelay is how long the public listener still takes new requests after the process was asked to stop. The process
@@ -200,7 +200,7 @@ type External struct {
 	AllowNetworks []netip.Prefix `yaml:"allow_networks"`
 }
 
-// OAuth configures the built-in authorization server, which gives assistants their tokens after a person has agreed. Its issuer is
+// OAuth configures the built-in authorization server, which gives apps their tokens after a person has agreed. Its issuer is
 // public_url.
 type OAuth struct {
 	// Enabled switches it on. It needs a public_url with https. Without it, clients need an API token or a token of auth.external, and the
@@ -220,7 +220,7 @@ type OAuth struct {
 	Registration bool `yaml:"dynamic_registration"`
 }
 
-// MCP is the endpoint for assistants.
+// MCP is the endpoint for apps.
 type MCP struct {
 	// Path of the endpoint below public_url.
 	Path string `yaml:"path"`
@@ -293,54 +293,20 @@ type Internal struct {
 	// CertDir holds tls.crt, tls.key and ca.crt. They are read again when they change. A process that plays several roles needs a
 	// certificate for each: cert_dir then holds one directory for every role, as `gatehouse certs` makes them.
 	CertDir string `yaml:"cert_dir" required:"executor datanode"`
-	// ExecutorAddr is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available. This
-	// version only asks the executor whether it is healthy.
+	// ExecutorAddr is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available
+	// and OpenAPI documents cannot be read.
 	ExecutorAddr string `yaml:"executor_addr"`
-	// DatanodeAddr is how the gateway reaches the datanode. Empty: workspaces and repositories are not available. This version only
-	// asks the datanode whether it is healthy.
+	// DatanodeAddr is how the gateway reaches the datanode. Empty: workspaces and repositories are not available.
 	DatanodeAddr string `yaml:"datanode_addr"`
-}
-
-// Executor runs stored code. In this version the role starts and answers the gateway, and does nothing else yet.
-type Executor struct {
-	// Slots is how many runs go on at once. One more is refused.
-	Slots int `yaml:"slots" range:"1..10000" planned:"yes"`
-	// MemoryBytes is the memory of one run.
-	MemoryBytes int64 `yaml:"memory_bytes" range:"16777216..4294967296" planned:"yes"`
-	// Steps is how many steps of computation one run may take.
-	Steps uint64 `yaml:"steps" range:"1000..1000000000000" planned:"yes"`
-	// Timeout ends a run that takes longer.
-	Timeout time.Duration `yaml:"timeout" range:"100ms..10m" planned:"yes"`
-	// MaxOutput is the size of the largest result of one run, in bytes.
-	MaxOutput int `yaml:"max_output" range:"1024..16777216" planned:"yes"`
-	// MaxCalls is how many calls of capabilities one run may make.
-	MaxCalls int `yaml:"max_calls" range:"0..100000" planned:"yes"`
-	// Worker is the path of the gatehouse-worker program.
-	Worker string `yaml:"worker" required:"executor" planned:"yes"`
-}
-
-// Datanode keeps workspaces and Git mirrors. In this version the role starts and answers the gateway, and does nothing else yet.
-type Datanode struct {
-	// DataDir is the volume for both. Only this process may use it.
-	DataDir string `yaml:"data_dir" required:"datanode" planned:"yes"`
-	// Mounts are existing shares that can become a workspace, as name: directory.
-	Mounts map[string]string `yaml:"mounts" planned:"yes"`
-	// Git is the path of the git program.
-	Git string `yaml:"git" required:"datanode" planned:"yes"`
-	// Worker is the path of the gatehouse-worker program.
-	Worker string `yaml:"worker" required:"datanode" planned:"yes"`
-	// GitTimeout ends a git query that takes longer.
-	GitTimeout time.Duration `yaml:"git_timeout" range:"1s..10m" planned:"yes"`
-	// Syncs is how many repositories are updated at once.
-	Syncs int `yaml:"syncs" range:"1..64" planned:"yes"`
-	// Queries is how many git queries run at once.
-	Queries int `yaml:"queries" range:"1..1024" planned:"yes"`
 }
 
 // Egress limits what the gateway itself connects to: connectors, client documents, providers.
 type Egress struct {
 	// Proxy is the address of an HTTP proxy that every outgoing request must use, without a password.
 	Proxy string `yaml:"proxy"`
+	// PrivateNetworks are the networks that connectors and repositories may name to reach something that is not on the public internet. Empty: none, so
+	// whoever manages the tools of a project cannot reach the services next to Gatehouse. Name what is needed, and not the network of its database.
+	PrivateNetworks []netip.Prefix `yaml:"private_networks"`
 }
 
 // Telemetry is where traces go. Metrics are always served by the admin listener.
@@ -383,7 +349,7 @@ func Default() *Config {
 		},
 		Datanode: Datanode{
 			DataDir: "/var/lib/gatehouse", Git: "/usr/bin/git", Worker: "/usr/local/bin/gatehouse-worker", GitTimeout: 10 * time.Second,
-			Syncs: 2, Queries: 32,
+			Syncs: 4, Queries: 32, Transfers: 64,
 		},
 		Telemetry: Telemetry{SampleRatio: 0.05},
 	}

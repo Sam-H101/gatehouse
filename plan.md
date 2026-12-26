@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-25 with the results of phases 0 to 3. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 4. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -10,7 +10,7 @@ Written 2026-12-24, revised 2026-12-25 with the results of phases 0 to 3. "Gateh
 | 1. Audited MCP core | OIDC sign-in, API tokens, the permission engine, the audit log, an MCP endpoint with one tool, the Compose stack and CI | L | Done, as far as one machine can show it: every "Done when" item has a passing test, listed under [phase 1](#1-audited-mcp-core). The CI workflows have not run on a server yet. |
 | 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 2](#2-web-ui-and-admin-api). |
 | 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Done, as far as one machine can show it: the official MCP libraries for three languages connect through it. See [phase 3](#3-authorization-server). |
-| 4. Built-in tools | Files, repositories and internal API connectors | L | Not started |
+| 4. Built-in tools | Files, repositories and internal API connectors | L | Done, as far as one machine can show it: every "Done when" item has a passing test. The complete tests of the datanode have not run with the version of `git` in its image. See [phase 4](#4-built-in-tools). |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Not started |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Not started |
 | 7. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
@@ -418,15 +418,16 @@ A connector is a base address, a way to authenticate, and a list of allowed oper
 imported OpenAPI document or defined by hand. Each operation becomes a tool with a schema.
 
 - Imported documents are read in the executor, not in the gateway: a valid document of 335 bytes ended the parsing process
-  in the test. Operations with recursive request bodies cannot be imported.
+  in the test. Gatehouse has a reader of its own for them, which knows the parts of OpenAPI 3.0 and 3.1 that make a tool: it reads
+  only what a chosen operation needs and counts every step. In a recursive request body, the part that repeats takes anything.
 - Schemas are limited when they are stored, and each call has a budget of schema size times input size.
 - Only the connector's host, the listed methods and the listed path templates can be called. An assistant cannot
   supply an address.
 - Credentials (header, basic, OAuth client credentials, client certificate) are added by the gateway. They are
   write-only in the UI and never appear in logs, the audit log or tool output.
 - The SSRF guard checks the resolved address at connect time, which also defeats DNS rebinding. Loopback, link-local,
-  cloud metadata and private ranges are refused unless the connector names the network it may reach. Redirects to
-  another origin are not followed. An egress proxy can be enforced; it must then refuse internal addresses itself.
+  cloud metadata and private ranges are refused unless the connector names the network it may reach, and the operator
+  has opened that network in the configuration. Redirects to another origin are not followed. An egress proxy can be enforced; it must then refuse internal addresses itself.
 - There are limits on request and response size, time and content type. A circuit breaker protects a failing API. The
   response can be reduced to listed fields.
 - Operations that change something accept an idempotency key, which is remembered for a day.
@@ -793,9 +794,7 @@ What turned out differently from the plan:
 Not shown yet:
 
 - Real programs. The three libraries are what many of them are built on, but the programs add their own behaviour. The texts that *Connect an
-  assistant* offers for some of them were not tried in them either.
-- One more scope (step-up) in the whole program, because its only tool needs none. The first tools of phase 4 change that:
-  `STEP_UP_TOOL=<name> make clients-check`.
+  app* offers for some of them were not tried in them either.
 - Registration by the client itself, client secrets and keys with a client that somebody else wrote.
 - One of the official libraries together with a real browser. `scripts/clients-check.sh` uses a program that follows the rules of browsers for
   forms, cookies and redirects, and the tests with a browser play the client.
@@ -808,6 +807,74 @@ Not shown yet:
 
 **Done when:** the path, SSRF and `git` attack corpora pass, the secret-leak test passes, and each tool family has a
 guide with an example.
+
+**Result, 2026-12-26.** All of it passes on one machine, the tests with the race detector:
+
+| Item | Shown by |
+|---|---|
+| Paths that want out of a workspace | `test/security.TestNoPathLeavesAWorkspace`: calls of an app at `/mcp` that reach a real datanode. `datanode.TestRootRefusesEscapes`, `datanode.TestRootRaces`, `datanode.TestDenyPatterns`, `tools/files.TestHiddenPathsNeverShow` for the layers |
+| Addresses inside of the network (SSRF) | `test/security.TestNoAddressInsideIsReached` for connectors, `test/security.TestNoRepositoryInsideIsReached` for Git hosts; `httpx.TestGuard`, `tools/connector.TestNameThatChanges`, `datanode.TestRelayAddresses` for the layers |
+| Attacks on `git` | `test/security.TestHostileRepository`, `test/security.TestGitBombsFromOutside`, `test/security.TestGitThatWasTakenOver`; `datanode.TestFence`, `datanode.TestHostileConfig`, `datanode.TestHostileRefs`, `datanode.TestGitBombs` for the layers |
+| No secret leaks | `test/security.TestPlantedMarkers`: marked credentials and contents are planted everywhere and every part is used. Then the logs, the audit log, traces, metrics, answers, pages and error texts are searched for them, and the arguments, environment and files of every `git` process. `test/security.TestTheSearchFindsEveryForm` shows that the search would find them |
+| A guide with an example for each family | [files.md](docs/files.md), [repositories.md](docs/repositories.md) and [connectors.md](docs/connectors.md). `test/guides` follows each of them in a browser and as an app, and reads what to enter from the guide |
+| Everything together in containers | `scripts/stack-check.sh`: a workspace, two mirrors and a connector in the Compose stack, who reaches whom, and the limits of each container |
+| One more scope for a new tool (step-up) | `scripts/clients-check.sh`: the official libraries for Go, TypeScript 2.x and Python ask the person for `files:read` when they call `files_workspaces` |
+| Rights in one project open nothing in another, and what is taken away stops within a second | `integration.TestNothingReachesIntoAnotherProject`, `integration.TestDeniedThingsLookMissing`, `integration.TestThingsTakenAwayOnAPage` |
+
+Measured on six processors of one developer machine, over mutual TLS between two roles on the same machine, with everything in the memory of the
+system (`internal/datanode/datanodetest`, `BenchmarkWorkspace` and `BenchmarkRepository`). "Twelve at once" is the time for one call when twelve
+callers keep asking:
+
+| What | One caller | Twelve at once |
+|---|---|---|
+| Workspace with 10,000 files of 1 KiB: read a file | 0.3 ms | 0.04 ms |
+| The same: list a folder of 100 files | 0.6 ms | 0.1 ms |
+| The same: search in all files | 79 ms | 15 ms |
+| The same: write a file, until it is on the disk | 3 ms | not measured |
+| Repository with 5,000 files and 2,000 commits: read a file | 23 ms | 6 ms |
+| The same: search in all files; the last 50 commits of a file; blame | 35, 14, 23 ms | 7, 4, 6 ms |
+| The same: first copy; look for news | 240 ms, 50 ms | not measured |
+
+Each question to a repository starts a `git` behind its fence, and that is most of the time: about 160 a second on these processors.
+
+A second review attacked the finished phase. It found 31 defects, a last reading of the code found one more, and all are repaired. These were the serious ones:
+
+| What was wrong | Test that holds the repair |
+|---|---|
+| A search counted what it found in files that the caller may not see, so a word could be guessed by its number of matches | `tools/files.TestHiddenMatchesDoNotCount`, `datanode.TestHiddenFilesAreNotRead` |
+| The files of a deleted workspace stayed on the disk for ever | `admin/resources.TestDeletedFilesLeaveTheDisk` |
+| Many large answers of an API at once used up the memory of the gateway | `tools/connector.TestMemoryOfAnswers`, `tools/connector.TestRoomForAnswers` |
+| Whoever may manage the tools of a project could lead a connector to the services next to Gatehouse | `httpx.TestOpened`, `tools/connector.TestOnlyOpenedNetworks`, `admin/resources.TestClosedNetworks` |
+| A `git` that was taken over could take all process ids of its container, or the limits of the datanode | `datanode.TestTooManyProcesses`, `datanode.TestTakenOverGit` |
+| A `git` that was taken over could close the directory of all workspaces for everybody, by changing its mode: Landlock does not see that | `datanode.TestFence`, `datanode.TestTakenOverGit` |
+| When an API or the datanode was busy, apps got an HTTP error for Gatehouse as a whole, and some then gave up all its tools | `mcpserver.TestErrorsOfTools` |
+| People whose role allows tools only had no way from the menu to their files | `ui/files.TestMenuForPeopleWithTools` |
+
+For these and most of the others the repair was taken out again, to see that the test then fails. For a few it was not: what the guides say, how a list of
+commits is read when a caller may see some paths only, and that leftovers on a mounted share are cleaned up by themselves.
+
+What turned out differently from the plan:
+
+- **An operator opens private networks, and a connector then names one of them.** The plan let the connector name any. The right to manage the tools of a
+  project would have been a right to reach everything in the network of the gateway.
+- **The trash has tools, and apps do not see them.** Emptying it is the one thing that nobody can undo, so the tools for it are for people in the
+  browser and for scripts that name them.
+- **A thing never changes its project.** Rights are given for projects, so moving a thing would be a change of rights that nobody has decided about.
+- **The audit log has the size of what was written into a file, and never a part of it.** Long texts are cut in the log, but even their beginning can be
+  what must not be there.
+- **What a caller asked for stays out of the logs of the process**, and out of traces. The text of an error quotes it.
+
+Not shown yet:
+
+- The complete tests of the datanode with `git` 2.56.1, which its image has. They ran with the older `git` of the test container. What parses the
+  output of `git` was tested with both, and `scripts/stack-check.sh` syncs and searches with the one of the image. One defence shows itself only in
+  `git` 2.43 or newer: that attributes in a repository are not read.
+- How fast the datanode is with repositories of several gigabytes, on slow disks, and with many callers over a real network. What was measured is small
+  and was in memory.
+- Git hosts and APIs that people use. The ones in the tests are our own, over HTTPS and SSH.
+- Mounted shares from a file server. The tests play one that ignores letter case.
+- The limits of the gateway with real load. That large answers are refused in time is shown with a few at once, and that the container has a limit is only
+  read from the Compose file.
 
 ### 5. Code storage and execution
 

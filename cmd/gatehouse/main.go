@@ -175,9 +175,6 @@ func (c *cli) configCheck(_ context.Context, args []string) error {
 			}
 		}
 	}
-	if names := cfg.WithoutEffect(); len(names) > 0 {
-		_, _ = fmt.Fprintf(c.stderr, "These settings have no effect in this version: %s.\n", strings.Join(names, ", "))
-	}
 	_, err = fmt.Fprintf(c.stderr, "The configuration is valid for the roles %s.\n", strings.Join(cfg.Roles, ", "))
 	return err
 }

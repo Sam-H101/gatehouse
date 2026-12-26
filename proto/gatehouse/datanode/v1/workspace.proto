@@ -2,15 +2,16 @@ edition = "2024";
 
 package gatehouse.datanode.v1;
 
+import "gatehouse/datanode/v1/paths.proto";
 import "google/protobuf/timestamp.proto";
 
 // WorkspaceService reads and changes files. Only the gateway may call it. The datanode has no database and no policy: the
 // gateway decided already, and it sends the limits of the workspace with every call. The datanode still refuses every path that is
 // not in its one accepted spelling, that leaves the workspace, or that a deny pattern matches.
 //
-// Errors: INVALID_ARGUMENT for a bad path or pattern, NOT_FOUND, ALREADY_EXISTS, FAILED_PRECONDITION when if_match does not fit,
-// PERMISSION_DENIED for a denied path or a read-only workspace, RESOURCE_EXHAUSTED for a quota or too many calls at once. The
-// message of an error is written for the caller and names no server path.
+// Errors: handlers return *core.Error, and internal/rpcrole carries it over. Invalid for a bad path or pattern and for a file where a folder is, NotFound, Conflict when
+// something is there already, also a folder that shall be made, or if_match does not fit, Forbidden for a denied path or a read-only workspace,
+// TooLarge for a quota, Limited for too many calls at once. The message of an error is written for the caller and names no server path.
 service WorkspaceService {
   rpc List(ListRequest) returns (ListResponse);
   rpc Stat(StatRequest) returns (StatResponse);
@@ -27,8 +28,11 @@ service WorkspaceService {
   // Purge removes trash for good: one entry, or everything older than a moment.
   rpc Purge(PurgeRequest) returns (PurgeResponse);
   rpc Usage(UsageRequest) returns (UsageResponse);
-  // Drop deletes a whole workspace that the datanode owns. It refuses mounted shares.
+  // Drop deletes the directory of a workspace that the datanode owns. It takes the id alone, because the settings of the workspace are gone already, and so it
+  // can never be about a share. One that is not there is no error, because the gateway repeats this until it has an answer.
   rpc Drop(DropRequest) returns (DropResponse);
+  // Mounts names the shares of datanode.mounts, for the form of a new workspace. It says nothing about their paths.
+  rpc Mounts(MountsRequest) returns (MountsResponse);
 }
 
 // Workspace names a workspace and carries its limits.
@@ -38,7 +42,7 @@ message Workspace {
   int64 max_bytes = 3;
   int32 max_files = 4;
   int64 max_file_size = 5;
-  repeated string deny = 6;
+  repeated string deny = 6;  // pathspec.Set
   bool read_only = 7;
 }
 
@@ -73,15 +77,16 @@ message StatResponse {
 message SearchRequest {
   Workspace workspace = 1;
   string path = 2;
-  string name_pattern = 3;  // path pattern, empty: every file
+  string name_pattern = 3;  // pathspec.Set of one pattern: "*.md" or "docs/**/*.md"; empty: every file
   string text = 4;          // empty: names only
   bool regex = 5;           // RE2
   bool ignore_case = 6;
   int32 limit = 7;
+  repeated PathRule visible = 8;
 }
 message SearchResponse {
   repeated Match matches = 1;
-  bool truncated = 2;       // a limit on results, files or bytes was reached
+  bool truncated = 2;       // a limit on results, files, bytes or time was reached. Only visible files count
   int64 bytes_scanned = 3;
 }
 message Match {
@@ -208,11 +213,20 @@ message UsageRequest {
   Workspace workspace = 1;
 }
 message UsageResponse {
-  int64 bytes = 1;
+  int64 bytes = 1;  // of everything that counts for the limit, with the trash
   int32 files = 2;
-  int64 trash_bytes = 3;
+  int64 trash_bytes = 3;  // the part of bytes that is in the trash
 }
 message DropRequest {
-  Workspace workspace = 1;
+  string workspace_id = 1;
 }
 message DropResponse {}
+
+message MountsRequest {}
+message MountsResponse {
+  repeated Mount mounts = 1;
+}
+message Mount {
+  string name = 1;
+  bool read_only = 2;  // the file system is mounted that way, or the datanode may not write there
+}

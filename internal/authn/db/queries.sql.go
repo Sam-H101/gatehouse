@@ -358,7 +358,8 @@ func (q *Queries) ForgetLeftOut(ctx context.Context, arg ForgetLeftOutParams) er
 }
 
 const formerToken = `-- name: FormerToken :one
-SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens WHERE secret_hash = $1::bytea
+SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens
+WHERE secret_hash = $1::bytea AND (revoked_at IS NOT NULL OR expires_at <= now())
 `
 
 type FormerTokenRow struct {
@@ -368,7 +369,7 @@ type FormerTokenRow struct {
 	Revoked bool
 }
 
-// An API token that works no longer, to say which one somebody still uses.
+// An API token that works no longer, to say which one somebody still uses. One that this replica has not heard of yet is none of them.
 func (q *Queries) FormerToken(ctx context.Context, hash []byte) (FormerTokenRow, error) {
 	row := q.db.QueryRow(ctx, formerToken, hash)
 	var i FormerTokenRow

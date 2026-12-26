@@ -21,7 +21,7 @@ const reference = "../../docs/configuration.md"
 
 const head = `# Configuration
 
-<!-- Generated from internal/config/config.go by: go test ./internal/config -run TestReference -update -->
+<!-- Generated from the comments in internal/config by: go test ./internal/config -run TestReference -update -->
 
 Gatehouse reads one YAML file and then environment variables, which win. Every setting has a default that is safe in production, except
 for the few that only the operator can know. Everything is checked at start, and all mistakes are reported at once. An unknown name is a
@@ -36,8 +36,6 @@ mistake too, in the file and in the environment.
   ` + "`enableServiceLinks: false`" + ` in the pods.
 - **Durations** are written like ` + "`500ms`, `30s`, `10m` or `72h`" + `. Sizes are in bytes.
 
-A setting with the words *no effect in this version* belongs to a part that is not written yet. It is read and checked, and nothing uses it.
-
 ## Examples
 
 A gateway:
@@ -45,12 +43,12 @@ A gateway:
 ` + "```yaml" + `
 %s` + "```" + `
 
-An executor. It holds no secret and knows no database. In this version it starts and answers the gateway, and does nothing else yet:
+An executor. It runs stored code and reads imported API descriptions. It holds no secret and knows no database:
 
 ` + "```yaml" + `
 %s` + "```" + `
 
-A datanode. In this version it does no more than the executor:
+A datanode. It keeps workspaces and Git mirrors on its volume and needs the programs git and gatehouse-worker, which its image has:
 
 ` + "```yaml" + `
 %s` + "```" + `
@@ -137,11 +135,19 @@ type comments struct {
 
 func readComments(t *testing.T) comments {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "config.go", nil, parser.ParseComments)
+	c := comments{map[string]string{}, map[string]string{}}
+	for _, name := range []string{"config.go", "executor.go", "datanode.go"} {
+		c.read(t, name)
+	}
+	return c
+}
+
+func (c comments) read(t *testing.T, name string) {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := comments{map[string]string{}, map[string]string{}}
 	line := func(g *ast.CommentGroup) string { return strings.Join(strings.Fields(g.Text()), " ") }
 	for _, d := range f.Decls {
 		g, ok := d.(*ast.GenDecl)
@@ -162,7 +168,6 @@ func readComments(t *testing.T) comments {
 			}
 		}
 	}
-	return c
 }
 
 func render(t *testing.T) string {
@@ -186,9 +191,6 @@ func render(t *testing.T) string {
 				t.Errorf("%s.%s has no comment", typ.Name(), sf.Name)
 			}
 			text = regexp.MustCompile(`^`+sf.Name+`\b`).ReplaceAllString(text, "`"+sf.Tag.Get("yaml")+"`")
-			if planned(sf) {
-				text = "*No effect in this version.* " + text
-			}
 			rows = append(rows, func() {
 				fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", name, initial(sf, value.Field(i)), allowed(sf), strings.ReplaceAll(text, "|", `\|`))
 			})

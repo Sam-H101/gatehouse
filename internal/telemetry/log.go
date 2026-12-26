@@ -15,6 +15,8 @@ import (
 	"uuid"
 
 	"go.opentelemetry.io/otel/trace"
+
+	"example.com/gatehouse/internal/invoke/scan"
 )
 
 // LogOptions describe the process. Empty fields are left out of the lines.
@@ -137,13 +139,24 @@ var contentWords = []string{"pwd", "body", "args", "arguments", "result", "resul
 // Last words that turn a dangerous name into a harmless one: token_id, secret_name, credential_kind.
 var harmlessWords = []string{"id", "ids", "kind", "type", "name", "hint", "status", "error"}
 
-// redact hides texts and structures with dangerous names. Numbers, flags and times pass: "tokens": 3 is a count.
+// redact hides texts and structures with dangerous names. Numbers, flags and times pass: "tokens": 3 is a count. In the texts that stay, it masks what looks
+// like a credential, such as a token that somebody has put into the path of a request or into the name of something.
 func redact(groups []string, a slog.Attr) slog.Attr {
 	switch a.Value.Kind() {
 	case slog.KindString, slog.KindAny:
 		if sensitive(a.Key) || slices.ContainsFunc(groups, sensitive) {
 			return slog.String(a.Key, redacted)
 		}
+	}
+	text := ""
+	switch v := a.Value.Any().(type) {
+	case string:
+		text = v
+	case error:
+		text = v.Error()
+	}
+	if clean, found := scan.Mask(text); found != nil {
+		return slog.String(a.Key, clean)
 	}
 	return a
 }

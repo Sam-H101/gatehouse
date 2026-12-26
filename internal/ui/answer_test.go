@@ -20,7 +20,7 @@ func TestBarePage(t *testing.T) {
 	provider := &url.URL{Scheme: "https", Host: "idp.example.com", Path: "/logout"}
 	for _, bare := range []bool{false, true} {
 		u := newUI(t, func(o *Options) {
-			o.Menu, o.Account = []Entry{{AreaWork, "Tools", ToolsPath, "tool", nil}}, account{}
+			o.Menu, o.Account = []Entry{{AreaWork, "Tools", ToolsPath, "tool", nil, ""}}, account{}
 			o.SignIn.(*world).target = provider
 		})
 		res := ask(t, u.Handle(func(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {

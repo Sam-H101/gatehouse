@@ -26,8 +26,8 @@ const (
 )
 
 // auditArgs returns the arguments as the tool wants them in the audit log. args is nil when they could not be decoded; then
-// only their hash is kept. canonical is what would run.
-func auditArgs(mode catalog.AuditArgs, args map[string]any, canonical json.RawMessage) (json.RawMessage, string) {
+// only their hash is kept. canonical is what would run. content is catalog.Tool.Content.
+func auditArgs(mode catalog.AuditArgs, content []string, args map[string]any, canonical json.RawMessage) (json.RawMessage, string) {
 	hash := func() string {
 		sum := sha256.Sum256(canonical)
 		return hex.EncodeToString(sum[:])
@@ -44,7 +44,7 @@ func auditArgs(mode catalog.AuditArgs, args map[string]any, canonical json.RawMe
 		return nil, hash()
 	}
 	// Redacted, the default, and also for a mode that nobody knows.
-	b, err := jsonv2.Marshal(redact("", args, 0), jsonv2.Deterministic(true))
+	b, err := jsonv2.Marshal(redact("", args, 0, content), jsonv2.Deterministic(true))
 	if err != nil || len(b) > auditFull {
 		return nil, hash()
 	}
@@ -52,9 +52,15 @@ func auditArgs(mode catalog.AuditArgs, args map[string]any, canonical json.RawMe
 }
 
 // redact keeps names and short plain values. It masks what stands under a name that sounds secret or looks like a credential,
-// and cuts what is long.
-func redact(name string, v any, depth int) any {
+// and cuts what is long. Of content it says how much there was.
+func redact(name string, v any, depth int, content []string) any {
 	if v != nil && secretName(name) {
+		return masked
+	}
+	if v != nil && slices.Contains(content, name) {
+		if s, ok := v.(string); ok {
+			return fmt.Sprintf("[%d bytes]", len(s))
+		}
 		return masked
 	}
 	switch v := v.(type) {
@@ -75,7 +81,7 @@ func redact(name string, v any, depth int) any {
 				out[k] = masked
 				continue
 			}
-			out[short(k, 64)] = redact(k, v[k], depth+1)
+			out[short(k, 64)] = redact(k, v[k], depth+1, content)
 		}
 		return out
 	case []any:
@@ -88,7 +94,7 @@ func redact(name string, v any, depth int) any {
 				out = append(out, fmt.Sprintf("[%d more]", len(v)-i))
 				break
 			}
-			out = append(out, redact("", e, depth+1))
+			out = append(out, redact("", e, depth+1, content))
 		}
 		return out
 	case nil, bool, int64, uint64, float64:

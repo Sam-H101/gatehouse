@@ -105,6 +105,10 @@ For people who write one, or who want to find out why theirs does not work.
 - An app with an older revision than 2026-07-28 gets no notice when its tools change, and an error with a link instead of a question when a person
   has to decide about a call. The call works when it is sent again after the decision.
 - There are no sessions. Every request stands for itself and can go to another gateway.
+- **Repeating a call that changes something.** An app can send `_meta: {"gatehouse/idempotencyKey": "…"}` with `tools/call`: 1 to 200 printable ASCII
+  characters without spaces, new for each thing that it wants done. When the connection breaks, it sends the same call with the same key again. The tool
+  runs once, and the second call gets the answer of the first. Answers are kept for a day ([`limits.idempotency_ttl`](configuration.md)). The same key with
+  other arguments is refused.
 
 **OAuth**, unless it uses an API token
 
@@ -130,8 +134,9 @@ Tokens in an address (`?access_token=`) are never accepted.
 | It connects and finds no tools | You, or the agent of the app, have no role that allows one. Both need one. *My account* shows your side |
 | A tool that you know is missing, or "unknown tool" | The same, for this tool. Gatehouse does not say that a tool exists if you may not use it |
 | 403 with `insufficient_scope`, and the app gives up | It cannot ask for more later. Remove it and connect it again, or make a token with the scope that is named |
-| "Too many requests", 429 | You reached a limit. The answer says how long to wait |
+| "Too many requests", 429 | You reached a limit of Gatehouse. The answer says how long to wait |
 | 503 | Gatehouse cannot check anything at the moment and therefore refuses everything. Wait a little and try again |
+| A tool says that an API does not answer, or that calls are paused | Something behind Gatehouse is away. The answer is a result of this one tool, with `isError`, and says when to try again. All other tools go on |
 | The app does not trust the certificate | Your organisation uses its own certificate authority. Tell the app about it, see [getting-started.md](getting-started.md#2-trust-the-certificate) |
 | The page after the sign-in cannot be opened | The program waits at an address of your computer, and nothing listens there any more. Start again from the program |
 | `400`, unsupported protocol version | The program is too old for Gatehouse |

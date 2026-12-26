@@ -162,5 +162,6 @@ ON CONFLICT (token_id) DO UPDATE SET used_at = excluded.used_at, source_ip = exc
 WHERE api_token_use.used_at < excluded.used_at;
 
 -- name: FormerToken :one
--- An API token that works no longer, to say which one somebody still uses.
-SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens WHERE secret_hash = @hash::bytea;
+-- An API token that works no longer, to say which one somebody still uses. One that this replica has not heard of yet is none of them.
+SELECT id, agent_id, user_id, (revoked_at IS NOT NULL)::boolean AS revoked FROM iam.api_tokens
+WHERE secret_hash = @hash::bytea AND (revoked_at IS NOT NULL OR expires_at <= now());

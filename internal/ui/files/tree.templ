@@ -1,0 +1,208 @@
+package files
+
+import (
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ emptyMirror(at spot) {
+	@ui.Tabs("Repository", repositoryTabs(at.Repository, at.ref, "Files"))
+	@ui.Empty("There is nothing to read yet", "The first sync has not ended. The overview says how it goes.") {
+		@ui.ActionLink("Go to the overview", ui.RepositoryPath(at.Slug), "", false)
+	}
+}
+
+// atBranch says which state a page shows, and leads to the others.
+templ atBranch(at spot, id string) {
+	<p>
+		{ "This is " }<code>{ ui.Visible(at.refName()) }</code>
+		if id != "" {
+			{ " at the commit " }<code>{ commit(id) }</code>
+		}
+		{ " (" }<a href={ branchesPath(at.Slug) }>choose another branch or tag</a>{ ")" }
+	</p>
+}
+
+templ treeBeginnings(at spot, folders []string) {
+	@ui.Tabs("Repository", repositoryTabs(at.Repository, at.ref, "Files"))
+	@atBranch(at, "")
+	<p>
+		{ "Your roles open a part of this repository: " }
+		@patterns(at.May.Paths)
+	</p>
+	if len(folders) == 0 {
+		@ui.Empty("There is no folder to begin with", "Your roles name files, and a list of a folder would say what else is there.")
+	} else {
+		@ui.Table("Folders that you can open", ui.Columns("Folder")) {
+			for _, f := range folders {
+				<tr>
+					@ui.MainCell() {
+						@ui.Icon("folder")
+						{ " " }
+						<a href={ treePath(at.Slug, at.ref, f) }><bdi>{ ui.Visible(f) }</bdi></a>
+					}
+				</tr>
+			}
+		}
+	}
+	@byPath(ui.RepositoryPath(at.Slug)+"/file", ui.Hidden{Name: "ref", Value: at.ref})
+}
+
+templ treePage(at spot, q admin.Listing, page *admin.TreePage, pages ui.Paging) {
+	@ui.Tabs("Repository", repositoryTabs(at.Repository, at.ref, "Files"))
+	@atBranch(at, page.Commit)
+	@lookFor(ui.RepositoryPath(at.Slug)+"/tree", "Search names", "Also in the folders below", q.Search, treePath(at.Slug, at.ref, at.path), ui.Hidden{Name: "ref", Value: at.ref}, ui.Hidden{Name: "path", Value: at.path})
+	@ui.List("tree", "Files") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No file fits", "Search for a part of the name, or with * such as *.go. To look into the files, use the tab Search.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("Nothing here", "This state of the repository has no files here, or none that your roles open.")
+		} else {
+			@ui.Table("Files", ui.Columns("Name", "#Size")) {
+				for _, e := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							if e.Directory {
+								@ui.Icon("folder")
+								{ " " }
+								<a href={ treePath(at.Slug, at.ref, e.Path) }><bdi>{ ui.Visible(inFolder(at.path, e.Path)) }</bdi>/</a>
+							} else {
+								@ui.Icon("file")
+								{ " " }
+								if closed[e.Kind] != "" {
+									<bdi>{ ui.Visible(inFolder(at.path, e.Path)) }</bdi>
+								} else {
+									<a href={ treeFilePath(at.Slug, at.ref, e.Path) }><bdi>{ ui.Visible(inFolder(at.path, e.Path)) }</bdi></a>
+								}
+							}
+						}
+						@ui.NumberCell("Size") {
+							if e.Directory {
+								<span class="none">Folder</span>
+							} else if closed[e.Kind] != "" {
+								<span class="none">{ closed[e.Kind] }</span>
+							} else {
+								{ size(e.Size) }
+							}
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ treeFilePage(at spot, f *admin.TreeText) {
+	@atBranch(at, f.Commit)
+	@ui.Facts() {
+		@ui.Fact("Path") {
+			@ui.Copyable(f.Path, "the path")
+		}
+		@ui.Fact("Size") {
+			{ size(f.Size) }
+		}
+	}
+	if f.LFS {
+		@ui.Notice(ui.Plain, "The content is not here") {
+			<p>The repository keeps this file in large file storage (LFS). Gatehouse has only the pointer to it, which stands below.</p>
+		}
+	}
+	if f.Binary {
+		@ui.Empty("No text", "This file holds something else than text, such as a picture or an archive.")
+	} else {
+		@content(f.Text, false, f.Cut)
+	}
+}
+
+templ searchPage(at spot, q admin.CodeSearch, found *admin.CodeMatches) {
+	@ui.Tabs("Repository", repositoryTabs(at.Repository, at.ref, "Search"))
+	@atBranch(at, foundAt(found))
+	if len(at.May.Paths) > 0 {
+		<p>
+			{ "Your roles open a part of this repository, and the search needs a folder in it: " }
+			@patterns(at.May.Paths)
+		</p>
+	}
+	<form method="get" action={ ui.RepositoryPath(at.Slug) + "/search" } class="filter" role="search">
+		if at.ref != "" {
+			@ui.HiddenField("ref", at.ref)
+		}
+		@ui.InputField(ui.Field{Name: "text", Label: "Text", Value: q.Text, Required: true, Max: 500, Code: true})
+		@ui.InputField(ui.Field{Name: "path", Label: "Below the folder", Value: q.Path, Required: len(at.May.Paths) > 0, Max: 1000, Code: true})
+		@ui.CheckboxField(ui.Field{Name: "case", Label: "Match upper and lower case"}, q.Case)
+		@ui.CheckboxField(ui.Field{Name: "regex", Label: "Regular expression"}, q.Regex)
+		<button type="submit">Search</button>
+	</form>
+	if found != nil {
+		@ui.List("matches", "Matches") {
+			if len(found.Matches) == 0 {
+				@ui.Empty("Nothing found", "Try a shorter text, or another branch.")
+			} else {
+				if found.Cut {
+					<p class="note">There are more. These are the first { strconv.Itoa(len(found.Matches)) }: name a folder or a longer text to see others.</p>
+				}
+				@ui.Table("Matches", ui.Columns("File", "#Line", "Text")) {
+					for _, m := range found.Matches {
+						<tr>
+							@ui.MainCell() {
+								<a href={ treeFilePath(at.Slug, at.ref, m.Path) }><bdi>{ ui.Visible(m.Path) }</bdi></a>
+							}
+							@ui.NumberCell("Line") {
+								{ strconv.Itoa(m.Line) }
+							}
+							@ui.Cell("Text") {
+								<code>{ first(m.Text, 200) }</code>
+							}
+						</tr>
+					}
+				}
+			}
+		}
+	}
+}
+
+func foundAt(m *admin.CodeMatches) string {
+	if m == nil {
+		return ""
+	}
+	return m.Commit
+}
+
+templ branchesPage(at spot, q admin.Listing, page *admin.RefPage, pages ui.Paging) {
+	@ui.Tabs("Repository", repositoryTabs(at.Repository, "", "Branches"))
+	@lookFor(branchesPath(at.Slug), "Search branches and tags", "The beginning of the name", q.Search, branchesPath(at.Slug))
+	@ui.List("branches", "Branches and tags") {
+		if len(page.Items) == 0 {
+			@ui.Empty("No branch or tag fits", "Search for the beginning of the name.")
+		} else {
+			@ui.Table("Branches and tags", ui.Columns("Name", "Kind", "Commit", "Of")) {
+				for _, x := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ treePath(at.Slug, x.Name, "") }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+						}
+						@ui.Cell("Kind") {
+							if x.Tag {
+								Tag
+							} else if x.Name == page.Default {
+								Default branch
+							} else {
+								Branch
+							}
+						}
+						@ui.Cell("Commit") {
+							<code>{ commit(x.Commit) }</code>
+						}
+						@ui.Cell("Of") {
+							@ui.Ago(x.CommittedAt, "Not known")
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}

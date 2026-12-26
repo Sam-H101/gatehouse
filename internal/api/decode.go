@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"mime"
@@ -44,7 +45,7 @@ const (
 var noID uuid.UUID
 
 // words are the types that have a fixed set of values.
-var words = map[reflect.Type][]string{
+var words = merged(resourceWords, connectorWords, map[reflect.Type][]string{
 	reflect.TypeFor[authz.SubjectKind](): texts(authz.UserSubject, authz.GroupSubject, authz.AgentSubject),
 	reflect.TypeFor[core.ConfirmMode]():  texts(core.ConfirmUser, core.ConfirmApproval),
 	reflect.TypeFor[core.Action]():       texts(core.Actions...),
@@ -57,6 +58,20 @@ var words = map[reflect.Type][]string{
 	reflect.TypeFor[core.Kind](): texts(
 		core.Invalid, core.Unauthenticated, core.Forbidden, core.NeedsSignIn, core.MissingScope, core.NotFound, core.Conflict,
 		core.NeedsDecision, core.Limited, core.TooLarge, core.Timeout, core.Unavailable, core.Upstream, core.Internal),
+})
+
+// merged puts the tables of the families into one.
+func merged[M ~map[K]V, K comparable, V any](parts ...M) M {
+	all := M{}
+	for _, part := range parts {
+		for k, v := range part {
+			if _, ok := all[k]; ok {
+				panic(fmt.Sprintf("api: %v is there twice", k))
+			}
+			all[k] = v
+		}
+	}
+	return all
 }
 
 func texts[T ~string](all ...T) []string {
@@ -190,6 +205,8 @@ func form(t reflect.Type) string {
 		return "a network such as 192.0.2.0/24"
 	case reflect.TypeFor[revision]():
 		return `the revision that you have read, in quotation marks: "3"`
+	case reflect.TypeFor[admin.Secret]():
+		return "a text"
 	}
 	switch t.Kind() {
 	case reflect.Pointer:
@@ -223,6 +240,13 @@ func (op *operation) decode(r *http.Request) (any, error) {
 	if err := op.outside(r, out.Elem()); err != nil {
 		return nil, err
 	}
+	if op.content != nil {
+		if err := op.contentType(r.Header.Values("Content-Type")); err != nil {
+			return nil, err
+		}
+		out.Elem().FieldByIndex(op.contentIndex).Set(reflect.ValueOf(content{r.Body, r.ContentLength}))
+		return out.Interface(), nil
+	}
 	if op.body == nil {
 		if n, _ := io.ReadFull(r.Body, make([]byte, 1)); n > 0 {
 			return nil, invalid("", "this operation takes no body")
@@ -240,9 +264,9 @@ func (op *operation) decode(r *http.Request) (any, error) {
 }
 
 func (op *operation) contentType(sent []string) error {
-	want := []string{jsonType}
-	if op.method == http.MethodPatch {
-		want = append(want, mergeType)
+	want, in := op.types(), " in UTF-8"
+	if op.content != nil {
+		in = ""
 	}
 	if len(sent) == 1 {
 		name, params, err := mime.ParseMediaType(sent[0])
@@ -251,7 +275,18 @@ func (op *operation) contentType(sent []string) error {
 			return nil
 		}
 	}
-	return &refusal{http.StatusUnsupportedMediaType, "Content-Type", "the body has to be " + strings.Join(want, " or ") + " in UTF-8"}
+	return &refusal{http.StatusUnsupportedMediaType, "Content-Type", "the body has to be " + strings.Join(want, " or ") + in}
+}
+
+// types are the media types of the body.
+func (op *operation) types() []string {
+	switch {
+	case op.content != nil:
+		return op.content
+	case op.method == http.MethodPatch:
+		return []string{jsonType, mergeType}
+	}
+	return []string{jsonType}
 }
 
 // outside reads what is not in the body.

@@ -15,9 +15,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
 
 	"example.com/gatehouse/internal/app"
 	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/core"
+	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
 )
 
 var update = flag.Bool("update", false, "write what the program does now as the approved result; read the difference before you commit it")
@@ -85,14 +88,34 @@ func TestWhoami(t *testing.T) {
 // What each role can do through the real endpoint, against the table that somebody has read and approved. Every caller is asked twice:
 // what it is shown, and what happens when it calls the tool nevertheless.
 func TestPermissionMatrix(t *testing.T) {
-	in := install(t, "")
+	in := installWithParts(t, "")
 	in.role("writer", `[{"action":"tool:call","resource":"tool/ledger_*"}]`)
 	in.role("writer-of-notes", `[{"action":"tool:call","resource":"tool/ledger_*","where":{"item":"note/*"}}]`)
 	in.role("careful", `[{"action":"tool:call","resource":"tool/**"},{"effect":"deny","action":"tool:call","resource":"tool/ledger_add"}]`)
 	in.role("asking", `[{"action":"tool:call","resource":"tool/ledger_*","confirm":"approval"}]`)
 	in.role("far-away", `[{"action":"tool:call","resource":"tool/**","networks":["198.51.100.0/24"]}]`)
 	in.role("broken", `[{"action":"tool:call","resource":"tool/**","unless":"friday"}]`)
+	in.role("reader", `[{"action":"tool:call","resource":"tool/files_read"},{"action":"tool:call","resource":"tool/repo_read"}]`)
+	in.role("one-of-each", `[{"action":"tool:call","resource":"tool/files_*","where":{"workspace":"files"}},{"action":"tool:call","resource":"tool/repo_*","where":{"repo":"shop"}},
+		{"action":"tool:call","resource":"tool/api_tickets_look"}]`)
+	in.role("some-paths", `[{"action":"tool:call","resource":"tool/files_*","where":{"path":"notes/**"}},{"action":"tool:call","resource":"tool/repo_*","where":{"path":"src/**"}},
+		{"action":"tool:call","resource":"tool/api_*","where":{"id":"4711"}}]`)
+	in.role("all-but", `[{"action":"tool:call","resource":"tool/**"},{"effect":"deny","action":"tool:call","resource":"tool/files_*","where":{"path":"notes/secret*"}},
+		{"effect":"deny","action":"tool:call","resource":"tool/repo_*","where":{"path":"src/**"}},{"effect":"deny","action":"tool:call","resource":"tool/api_tickets_book"}]`)
+	in.role("sees", `[{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"},{"action":"admin:read","resource":"**"}]`)
+	in.role("manages", `[{"action":"admin:tools","resource":"**"}]`)
 	in.exec(`INSERT INTO policy.projects (slug, name) VALUES ('other', 'Other')`)
+	x := &things{in: in}
+	drafts := onNode(x.workspace("drafts")) // of the other project, as the repository library
+	x.synced("library")
+	for _, table := range []string{"workspaces", "repositories"} {
+		in.exec(`UPDATE tools.` + table + ` SET project_id = (SELECT id FROM policy.projects WHERE slug = 'other') WHERE slug IN ('drafts', 'library')`)
+	}
+	for _, w := range []*datanodev1.Workspace{in.parts.files, drafts} {
+		x.put(w, "notes/a.md", aNote)
+		x.put(w, "notes/secret.md", aNote)
+		x.put(w, "top.md", aNote)
+	}
 	r := in.start("a")
 
 	alice, bob, gone := in.person("Alice", "member", "administrator"), in.person("Bob", "member"), in.person("Gone", "administrator")
@@ -109,6 +132,8 @@ func TestPermissionMatrix(t *testing.T) {
 		{name: "administrator", roles: []string{"administrator"}},
 		{name: "administrator-elsewhere"}, // of one project
 		{name: "administrator-files-only", roles: []string{"administrator"}, scopes: []string{"files:read"}},
+		{name: "administrator-mcp-only", roles: []string{"administrator"}, scopes: []string{"mcp"}},
+		{name: "administrator-reading-files", roles: []string{"administrator"}, scopes: []string{"mcp", "files:read"}},
 		{name: "writer", roles: []string{"writer"}},
 		{name: "writer-of-notes", roles: []string{"writer-of-notes"}},
 		{name: "careful", roles: []string{"careful"}},
@@ -116,6 +141,12 @@ func TestPermissionMatrix(t *testing.T) {
 		{name: "asking", roles: []string{"asking"}},
 		{name: "far-away", roles: []string{"far-away"}},
 		{name: "broken-and-connect", roles: []string{"broken", "connect"}},
+		{name: "reader", roles: []string{"reader"}},
+		{name: "one-of-each", roles: []string{"one-of-each"}},
+		{name: "some-paths", roles: []string{"some-paths"}},
+		{name: "all-but", roles: []string{"all-but"}},
+		{name: "sees", roles: []string{"sees"}},
+		{name: "manages", roles: []string{"manages"}},
 		{name: "nothing-for-alice", person: alice},
 		{name: "connect-for-alice", roles: []string{"connect"}, person: alice},
 		{name: "administrator-for-alice", roles: []string{"administrator"}, person: alice},
@@ -124,6 +155,9 @@ func TestPermissionMatrix(t *testing.T) {
 	}
 	tokens := map[string]*app.CreatedToken{}
 	for _, c := range callers {
+		if c.scopes == nil {
+			c.scopes = everything
+		}
 		tokens[c.name] = in.token(app.TokenRequest{Agent: c.name, Headless: c.person == "", Roles: c.roles, User: c.person, Scopes: c.scopes})
 	}
 	in.exec(`INSERT INTO policy.bindings (role_id, agent_id, project_id) SELECT r.id, $1, p.id FROM policy.roles r, policy.projects p
@@ -132,45 +166,88 @@ func TestPermissionMatrix(t *testing.T) {
 	last := in.token(app.TokenRequest{Agent: "last", Headless: true, Roles: []string{"connect"}})
 	eventually(t, "every change has arrived", 5*time.Second, func() bool { return strings.Contains(r.call(last.Text, "whoami", "{}").body, "agent last") })
 
-	calls := []struct{ head, tool, args string }{
+	type call struct{ head, tool, args string }
+	tables := [][]call{{
 		{"whoami", "whoami", `{}`},
 		{"ledger_look", "ledger_look", `{"item":"x"}`},
 		{"ledger_add x", "ledger_add", `{"item":"x"}`},
 		{"ledger_add note/x", "ledger_add", `{"item":"note/x"}`},
-	}
+	}, {
+		{"files_read top.md", "files_read", `{"workspace":"files","path":"top.md"}`},
+		{"files_read notes/a.md", "files_read", `{"workspace":"files","path":"notes/a.md"}`},
+		{"files_read notes/secret.md", "files_read", `{"workspace":"files","path":"notes/secret.md"}`},
+		{"files_read in drafts", "files_read", `{"workspace":"drafts","path":"notes/a.md"}`},
+		{"files_write", "files_write", `{"workspace":"files","path":"notes/new.md","content":"x","overwrite":true}`},
+		{"files_write in drafts", "files_write", `{"workspace":"drafts","path":"notes/new.md","content":"x","overwrite":true}`},
+	}, {
+		{"repo_read README.md", "repo_read", `{"repo":"shop","path":"README.md"}`},
+		{"repo_read src/main.go", "repo_read", `{"repo":"shop","path":"src/main.go"}`},
+		{"repo_read in library", "repo_read", `{"repo":"library","path":"README.md"}`},
+		{"api_tickets_look 1", "api_tickets_look", `{"id":"1"}`},
+		{"api_tickets_book 1", "api_tickets_book", `{"id":"1"}`},
+		{"api_tickets_book 4711", "api_tickets_book", `{"id":"4711"}`},
+	}}
 	var b strings.Builder
 	row := func(cells ...string) {
 		for i, c := range cells {
 			if i == len(cells)-1 {
 				b.WriteString(c + "\n")
 			} else {
-				fmt.Fprintf(&b, "%-32s ", c)
+				fmt.Fprintf(&b, "%-33s ", c)
 			}
 		}
 	}
-	row("caller", calls[0].head, calls[1].head, calls[2].head, calls[3].head)
-	added := 0
-	for _, c := range callers {
-		token := tokens[c.name].Text
-		list := r.ask(token, "tools/list", "").body
-		cells := []string{c.name}
-		for _, x := range calls {
-			a := r.call(token, x.tool, x.args)
-			got := outcome(t, a)
-			if got == "allowed" && x.tool == "ledger_add" {
-				added++
-			}
-			if strings.Contains(list, `"name":"`+x.tool+`"`) {
-				got += ", shown"
-			}
-			cells = append(cells, got)
+	allowed := map[string]int{}
+	for i, calls := range tables {
+		if i > 0 {
+			b.WriteString("\n")
 		}
-		row(cells...)
+		heads := []string{"caller"}
+		for _, x := range calls {
+			heads = append(heads, x.head)
+		}
+		row(heads...)
+		for _, c := range callers {
+			token := tokens[c.name].Text
+			list := r.ask(token, "tools/list", "").body
+			cells := []string{c.name}
+			for _, x := range calls {
+				before := in.written(drafts)
+				got := outcome(t, r.call(token, x.tool, x.args))
+				if got == "allowed" {
+					allowed[x.tool]++
+				}
+				if changed := before != in.written(drafts); changed != (got == "allowed" && x.tool == "files_write") {
+					t.Errorf("%s by %s: %s, and a file was changed: %t", x.head, c.name, got, changed)
+				}
+				if strings.Contains(list, `"name":"`+x.tool+`"`) {
+					got += ", shown"
+				}
+				cells = append(cells, got)
+			}
+			row(cells...)
+		}
 	}
 	approved(t, "permissions.txt", b.String())
-	if n := one[int](in, `SELECT count(*) FROM public.ledger`); n != added {
-		t.Errorf("%d calls were allowed to write, and %d rows were written", added, n)
+	if n := one[int](in, `SELECT count(*) FROM public.ledger`); n != allowed["ledger_add"] {
+		t.Errorf("%d calls were allowed to write, and %d rows were written", allowed["ledger_add"], n)
 	}
+	if n := int(in.parts.booked.Load()); n != allowed["api_tickets_book"] {
+		t.Errorf("%d calls were allowed to book, and the API was asked %d times", allowed["api_tickets_book"], n)
+	}
+}
+
+// written says when notes/new.md was written the last time in the workspace files and in another one.
+func (in *installation) written(other *datanodev1.Workspace) (when string) {
+	in.t.Helper()
+	for _, w := range []*datanodev1.Workspace{in.parts.files, other} {
+		res, err := in.parts.node.Workspaces.Stat(in.brief(), datanodev1.StatRequest_builder{Workspace: w, Path: proto.String("notes/new.md")}.Build())
+		if err != nil && !core.Is(err, core.NotFound) {
+			in.t.Fatal(err)
+		}
+		when += res.GetEntry().GetModifiedAt().AsTime().String() + " "
+	}
+	return when
 }
 
 // outcome names what became of a call, as the caller sees it.
@@ -184,7 +261,9 @@ func outcome(t *testing.T, a answer) string {
 		{401, "", "no sign-in"},
 		{403, "insufficient_scope", "scope missing"},
 		{200, "Somebody who may approve calls has to approve", "asks"},
+		{200, "not found, or not allowed with these arguments", "not found"},
 		{200, "not allowed with these arguments", "not with these arguments"},
+		{200, "This token does not have the scopes that the tool needs", "scope missing, in the text"},
 		{200, `"isError":true`, "failed"},
 		{200, `"result":`, "allowed"},
 	} {
@@ -227,6 +306,68 @@ func TestDeniedLooksUnknown(t *testing.T) {
 	}
 	if n := one[int](in, `SELECT count(*) FROM public.ledger`); n != 0 {
 		t.Errorf("%d rows were written", n)
+	}
+}
+
+// The same for the things that the tools are about: a workspace or a repository that somebody may not use, in the same project or another one, is
+// answered like one that does not exist, in every tool that has the argument.
+func TestDeniedThingsLookMissing(t *testing.T) {
+	in := installWithParts(t, "")
+	x := &things{in: in}
+	x.put(onNode(x.workspace("drafts")), "notes/a.md", aNote)
+	x.put(onNode(x.workspace("notes")), "notes/a.md", aNote)
+	x.synced("library")
+	x.synced("archive")
+	in.exec(`INSERT INTO policy.projects (slug, name) VALUES ('other', 'Other')`)
+	for _, table := range []string{"workspaces", "repositories"} {
+		in.exec(`UPDATE tools.` + table + ` SET project_id = (SELECT id FROM policy.projects WHERE slug = 'other') WHERE slug IN ('notes', 'archive')`)
+	}
+	in.role("these", `[{"action":"tool:call","resource":"tool/*","where":{"workspace":"files"}},{"action":"tool:call","resource":"tool/*","where":{"repo":"shop"}}]`)
+	x.put(in.parts.files, "notes/a.md", aNote)
+	r := in.start("a")
+	tok := in.token(app.TokenRequest{Agent: "helper", Headless: true, Scopes: everything})
+	in.exec(`INSERT INTO policy.bindings (role_id, agent_id, project_id) SELECT id, $1, $2 FROM policy.roles WHERE name = 'these'`, tok.AgentID, in.parts.project)
+	path := `"path":"notes/a.md"`
+	eventually(t, "the role has arrived", 5*time.Second, func() bool {
+		return strings.Contains(r.call(tok.Text, "files_read", `{"workspace":"files",`+path+`}`).body, "A note.")
+	})
+
+	sum := digest(aNote)
+	for tool, args := range map[string]string{
+		"files_list": "", "files_stat": path, "files_read": path, "files_search": `"query":"note"`, "files_write": `"path":"notes/b.md","content":"x"`,
+		"files_patch":          path + `,"if_match":"` + sum + `","replacements":[{"old_text":"note","new_text":"word"}]`,
+		"files_make_directory": `"path":"notes/c"`, "files_move": path + `,"to":"notes/d.md"`, "files_delete": path,
+		"files_trash": "", "files_restore": path + `,"id":"20260101T000000Z-AAAAAAAAAAAA"`, "files_purge": path + `,"id":"20260101T000000Z-AAAAAAAAAAAA"`,
+		"repo_refs": "", "repo_tree": "", "repo_read": `"path":"README.md"`, "repo_search": `"query":"shop"`, "repo_log": "", "repo_diff": `"to":"main"`, "repo_blame": `"path":"README.md"`,
+	} {
+		key, denied := "workspace", []string{"drafts", "notes"}
+		if strings.HasPrefix(tool, "repo_") {
+			key, denied = "repo", []string{"library", "archive"}
+		}
+		of := func(slug string) answer {
+			return r.call(tok.Text, tool, strings.TrimSuffix(`{"`+key+`":"`+slug+`",`+args, ",")+"}")
+		}
+		want := of("nowhere")
+		if want.status != http.StatusOK || !strings.Contains(want.body, "not found, or not allowed with these arguments") {
+			t.Errorf("%s of a thing that is not there: %d %s", tool, want.status, want.body)
+		}
+		for i, slug := range denied {
+			got := of(slug)
+			if got.status != want.status || got.body != want.body || len(got.header) != len(want.header) {
+				t.Errorf("%s of %s: %d %s\nand of a thing that is not there: %d %s", tool, slug, got.status, got.body, want.status, want.body)
+			}
+			var reason string
+			eventually(t, "the event is stored", 5*time.Second, func() bool {
+				reason = one[string](in, `SELECT coalesce(max(reason), '') FROM audit.events WHERE request_id = $1 AND decision = 'deny'`, got.header.Get("X-Request-Id"))
+				return reason != ""
+			})
+			if want := []string{"agent_condition", "no_agent_grant"}[i]; reason != want {
+				t.Errorf("%s of %s: the audit log says %q, want %q", tool, slug, reason, want)
+			}
+		}
+	}
+	if s := x.content("drafts", "notes/a.md") + x.content("notes", "notes/a.md"); s != aNote+aNote {
+		t.Errorf("a file was changed: %q", s)
 	}
 }
 

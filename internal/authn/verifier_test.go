@@ -295,7 +295,9 @@ func TestRefusedAPITokenIsNamed(t *testing.T) {
 	// Of a text that never was a token there is nothing to say, and nobody can fill the audit log with inventions.
 	b.audit.events = nil
 	good := living(snapshot.Token{Agent: helper, User: alice})
-	for name, text := range map[string]string{"unknown": NewAPIToken().Text, "typing error": good[:len(good)-1] + "x", "words": "hello", "nothing": ""} {
+	for name, text := range map[string]string{
+		"unknown": NewAPIToken().Text, "typing error": good[:len(good)-1] + "x", "words": "hello", "nothing": "", "so new that this replica does not know it": former(24*time.Hour, false),
+	} {
 		b.refused(name, text)
 	}
 	if _, err := b.check(good); err != nil || len(b.audit.events) != 0 {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/httpx"
 )
 
 // asked is what a request to the administration needs besides the pattern of its address.
@@ -24,6 +27,9 @@ type asked struct {
 	query url.Values
 	body  string     // for the REST API
 	form  url.Values // for a page, which is opened first when it can be, for the fields that nobody sees
+	file  string     // sends the form as one with a file of this name in its field content, or document
+	mixed bool       // sends the form in parts, as one with a file, without a file in it
+	kind  string     // of the body, when it is not JSON
 }
 
 func (a asked) path(t *testing.T, pattern string) string {
@@ -171,6 +177,47 @@ var examples = map[string]example{
 	"DELETE /api/v1/users/{id}/consents":        consentOf(false),
 	"GET /api/v1/users/{id}/consents":           about((*things).user),
 	"DELETE /api/v1/users/{id}/sessions":        func(x *things) asked { who := x.user(); x.session(who); return asked{vars: []string{who}} },
+	"POST /api/v1/workspaces":                   example(nil).saying(`{"slug":%q,"name":"New","project":%q}`, unused, (*things).support),
+	"DELETE /api/v1/workspaces/{slug}":          workspace,
+	"GET /api/v1/workspaces/{slug}":             workspace,
+	"PATCH /api/v1/workspaces/{slug}":           workspace.saying(`{"name":"Changed"}`),
+	"GET /api/v1/workspaces/{slug}/files":       at("files", nil),
+	"DELETE /api/v1/workspaces/{slug}/files":    at("files", ofFile),
+	"GET /api/v1/workspaces/{slug}/text":        at("files", ofFile),
+	"GET /api/v1/workspaces/{slug}/content":     at("files", ofFile),
+	"PUT /api/v1/workspaces/{slug}/content": func(*things) asked {
+		return asked{vars: []string{"files"}, query: fields("path", name()), body: "New.", kind: "application/octet-stream"}
+	},
+	"POST /api/v1/workspaces/{slug}/folders": at("files", nil).saying(`{"path":%q}`, unused),
+	"POST /api/v1/workspaces/{slug}/moves":   at("files", nil).saying(`{"from":%q,"to":%q}`, (*things).file, unused),
+	"GET /api/v1/workspaces/{slug}/trash":    at("files", nil),
+	"POST /api/v1/workspaces/{slug}/trash/{id}": func(x *things) asked {
+		id, path := x.trashed()
+		return asked{vars: []string{"files", id}, body: `{"path":"` + path + `"}`}
+	},
+	"DELETE /api/v1/workspaces/{slug}/trash/{id}":             inTrash,
+	"POST /api/v1/repositories":                               example(nil).saying(`{"slug":%q,"name":"New","project":%q,"url":"https://git.example.com/new.git"}`, unused, (*things).support),
+	"DELETE /api/v1/repositories/{slug}":                      repository,
+	"GET /api/v1/repositories/{slug}":                         repository,
+	"PATCH /api/v1/repositories/{slug}":                       repository.saying(`{"name":"Changed"}`),
+	"POST /api/v1/repositories/{slug}/syncs":                  repository,
+	"POST /api/v1/connectors":                                 example(nil).saying(`{"slug":%q,"name":"New","project":%q,"base_url":"https://api.example.com","auth":{"kind":"none"}}`, unused, (*things).support),
+	"DELETE /api/v1/connectors/{slug}":                        connector,
+	"GET /api/v1/connectors/{slug}":                           connector,
+	"PATCH /api/v1/connectors/{slug}":                         connector.saying(`{"name":"Changed"}`),
+	"PATCH /api/v1/connectors/{slug}/status":                  connector.saying(`{"active":false}`),
+	"POST /api/v1/connectors/{slug}/tests":                    connector,
+	"GET /api/v1/connectors/{slug}/operations":                connector,
+	"POST /api/v1/connectors/{slug}/operations":               connector.saying(newOperation),
+	"POST /api/v1/connectors/{slug}/switches":                 connector.saying(`{"operations":["look","book"],"on":true}`),
+	"GET /api/v1/connectors/{slug}/imports":                   connector,
+	"POST /api/v1/connectors/{slug}/imports":                  connector.saying("%s", func(*things) string { return document }),
+	"DELETE /api/v1/connectors/{slug}/operations/{operation}": operation,
+	"GET /api/v1/connectors/{slug}/operations/{operation}":    operation,
+	"PATCH /api/v1/connectors/{slug}/operations/{operation}":  operation.saying(`{"description":"Changed"}`),
+	"DELETE /api/v1/connectors/{slug}/imports/{id}":           anImport,
+	"GET /api/v1/connectors/{slug}/imports/{id}":              anImport,
+	"POST /api/v1/connectors/{slug}/imports/{id}/choices":     anImport.saying(`{"keys":["GET /tickets/{id}"]}`),
 
 	// The pages.
 	"/account/assistants/withdraw": consentOf(true),
@@ -265,16 +312,152 @@ var examples = map[string]example{
 	},
 	"/tokens/{id}/revoke": about(aKey),
 	"/tools/{name}":       func(*things) asked { return asked{vars: []string{"whoami"}} },
+
+	"/new/workspace": example(nil).filled(func(x *things, _ asked) url.Values {
+		return fields("slug", name(), "name", "New", "project", x.support(), "max_bytes", "1 GiB", "max_files", "500", "max_file_size", "10 MiB", "trash_days", "7", "deny", "**/*.pem")
+	}),
+	"/workspaces/{slug}": workspace,
+	"/workspaces/{slug}/edit": workspace.filled(func(*things, asked) url.Values {
+		return fields("name", "Changed", "max_bytes", "1 GiB", "max_files", "500", "max_file_size", "10 MiB", "trash_days", "7", "deny", "")
+	}),
+	"/workspaces/{slug}/delete":        workspace.filled(typed),
+	"/workspaces/{slug}/files":         at("files", nil),
+	"/workspaces/{slug}/file":          at("files", ofFile),
+	"/workspaces/{slug}/download":      at("files", ofFile),
+	"/workspaces/{slug}/new-file":      mixed("", at("files", nil).filled(func(*things, asked) url.Values { return fields("name", name(), "content", "New.") })),
+	"/workspaces/{slug}/edit-file":     mixed("", at("files", ofFile).filled(func(*things, asked) url.Values { return fields("sha256", digest(aNote), "content", "Changed.") })),
+	"/workspaces/{slug}/upload":        mixed("chart.png", at("files", nil).filled(func(*things, asked) url.Values { return fields("replace", "on", "content", "New.") })),
+	"/workspaces/{slug}/new-folder":    at("files", nil).filled(func(*things, asked) url.Values { return fields("name", name()) }),
+	"/workspaces/{slug}/move":          at("files", ofFile).filled(func(*things, asked) url.Values { return fields("to", name()) }),
+	"/workspaces/{slug}/delete-file":   at("files", ofFile).filled(again()),
+	"/workspaces/{slug}/trash":         at("files", nil),
+	"/workspaces/{slug}/trash/restore": at("files", ofTrashed).filled(again()),
+	"/workspaces/{slug}/trash/purge":   at("files", ofTrashed).filled(again()),
+	"/new/repository": func(x *things) asked {
+		return asked{query: fields("auth", "none"), form: fields("slug", name(), "name", "New", "project", x.support(), "url", "https://git.example.com/new.git", "sync_minutes", "15", "max_bytes", "2 GiB")}
+	},
+	"/repositories/{slug}": repository,
+	"/repositories/{slug}/edit": func(x *things) asked {
+		slug := x.newRepository()
+		return asked{vars: []string{slug}, query: fields("auth", "none"), form: fields("name", "Changed", "url", "https://git.example.com/"+slug+".git", "sync_minutes", "20", "max_bytes", "2 GiB")}
+	},
+	"/repositories/{slug}/delete":   repository.filled(typed),
+	"/repositories/{slug}/sync":     repository,
+	"/repositories/{slug}/tree":     at("shop", nil),
+	"/repositories/{slug}/file":     at("shop", func(*things) []string { return []string{"path", "README.md"} }),
+	"/repositories/{slug}/search":   at("shop", func(*things) []string { return []string{"q", "main"} }),
+	"/repositories/{slug}/branches": at("shop", nil),
+	"/new/connector": example(nil).filled(func(x *things, _ asked) url.Values {
+		return fields("slug", name(), "name", "New", "project", x.support(), "base_url", "https://api.example.com", "timeout", "15s", "request", "1024", "answer", "1024")
+	}),
+	"/connectors/{slug}": connector,
+	"/connectors/{slug}/edit": connector.filled(func(x *things, _ asked) url.Values {
+		return fields("name", "Changed", "base_url", x.in.parts.api.URL, "networks", "127.0.0.1/32", "timeout", "20s", "request", "1024", "answer", "1024")
+	}),
+	"/connectors/{slug}/sign-in": connector.filled(func(*things, asked) url.Values {
+		return fields("revision", "1", "kind", "header", "auth.header", "X-Api-Key", "credential", "a-made-up-key")
+	}),
+	"/connectors/{slug}/test": connector,
+	"/connectors/{slug}/switch": func(x *things) asked {
+		return asked{vars: []string{x.newConnector()}, query: fields("to", "on"), form: fields("do", "choose", "keys", "look")}
+	},
+	"/connectors/{slug}/enable": func(x *things) asked {
+		c := x.newConnector()
+		x.in.exec(`UPDATE tools.connectors SET status = 'disabled' WHERE slug = $1`, c)
+		return asked{vars: []string{c}}
+	},
+	"/connectors/{slug}/disable": connector,
+	"/connectors/{slug}/delete":  connector.filled(typed),
+	"/new/operation/{slug}": connector.filled(func(*things, asked) url.Values {
+		return fields("slug", "find", "description", "Finds a ticket.", "method", "GET", "path", "/find/{id}", "effect", "reads", "audit_args", "redacted", "params", `{"id":{"in":"path","name":"id"}}`,
+			"input_schema", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`)
+	}),
+	"/connectors/{slug}/operations/{operation}": operation,
+	"/connectors/{slug}/operations/{operation}/edit": operation.filled(func(*things, asked) url.Values {
+		return fields("slug", "look", "description", "Changed.", "method", "GET", "path", "/tickets/{id}", "effect", "reads", "audit_args", "redacted", "params", `{"id":{"in":"path","name":"id"}}`,
+			"input_schema", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`)
+	}),
+	"/connectors/{slug}/operations/{operation}/enable": operation,
+	"/connectors/{slug}/operations/{operation}/disable": func(x *things) asked {
+		c := x.newConnector()
+		x.in.exec(`UPDATE tools.operations SET enabled = true WHERE connector_id = (SELECT id FROM tools.connectors WHERE slug = $1)`, c)
+		if x.in.parts.knows != nil { // from then on, whoever can use the tool sees the connector
+			eventually(x.in.t, "the tool is there", 5*time.Second, func() bool { return x.in.parts.knows("api_" + c + "_look") })
+		}
+		return asked{vars: []string{c, "look"}}
+	},
+	"/connectors/{slug}/operations/{operation}/delete": operation,
+	"/new/import/{slug}": mixed("tickets.json", connector.filled(func(*things, asked) url.Values { return fields("document", document) })),
+	"/connectors/{slug}/imports/{id}": anImport.filled(func(*things, asked) url.Values {
+		return fields("do", "choose", "keys", digest("GET /tickets/{id}")[:16])
+	}),
+	"/connectors/{slug}/imports/{id}/delete": anImport,
+	"/console": func(x *things) asked {
+		return asked{query: fields("agent", x.in.parts.console, "tool", "whoami"), form: fields("do", "run", "key", newID())}
+	},
 }
 
 // elsewhere are addresses for people that have tests of their own, because they need a client with a request.
 var elsewhere = []string{"GET /oauth/authorize", "POST /oauth/consent"}
 
-// quiet are the requests that change nothing although they are no GET. An export is recorded like a change.
+// quiet are the requests that change nothing although they are no GET. In the console it is a tool that does something, and here one that only answers.
+// An export is recorded like a change.
 var (
-	quiet  = []string{"POST /api/v1/simulations", "POST /simulator"}
+	quiet  = []string{"POST /api/v1/simulations", "POST /simulator", "POST /console"}
 	export = []string{"POST /audit/export", "GET /api/v1/audit/export"}
 )
+
+// mixed sends the form of an example as one with files is sent.
+func mixed(file string, e example) example {
+	return func(x *things) asked {
+		a := e(x)
+		a.mixed, a.file = true, file
+		return a
+	}
+}
+
+// inParts encodes a form as a browser does it: the token first and the content last, because Gatehouse reads what is long only when it knows the rest.
+func inParts(t *testing.T, s staff, form url.Values, file string) (kind, body string) {
+	t.Helper()
+	var b strings.Builder
+	m := multipart.NewWriter(&b)
+	long := func(name string) bool { return name == "content" || name == "document" }
+	put := func(name, value string) {
+		create := m.CreateFormField
+		if long(name) && file != "" {
+			create = func(name string) (io.Writer, error) { return m.CreateFormFile(name, file) }
+		}
+		w, err := create(name)
+		if err == nil {
+			_, err = io.WriteString(w, value)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(httpx.FormTokenField, httpx.FormToken(s.cookie))
+	names := slices.Sorted(maps.Keys(form))
+	slices.SortStableFunc(names, func(a, b string) int {
+		switch {
+		case long(a) == long(b):
+			return 0
+		case long(a):
+			return 1
+		}
+		return -1
+	})
+	for _, name := range names {
+		for _, v := range form[name] {
+			if name != httpx.FormTokenField {
+				put(name, v)
+			}
+		}
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return m.FormDataContentType(), b.String()
+}
 
 var hiddenField = regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)"`)
 
@@ -285,7 +468,11 @@ func (r *replica) open(s, helper staff, method, pattern string, a asked) answer 
 	t.Helper()
 	to := a.path(t, pattern)
 	if api, ok := strings.CutPrefix(to, "/api/v1"); ok {
-		return r.rest(s, method, api, a.body)
+		kind := a.kind
+		if kind == "" && a.body != "" {
+			kind = "application/json"
+		}
+		return r.sends(s, method, "/api/v1"+api, kind, a.body)
 	}
 	if method == http.MethodGet {
 		return r.sends(s, method, to, "", "")
@@ -307,6 +494,10 @@ func (r *replica) open(s, helper staff, method, pattern string, a asked) answer 
 			}
 		}
 	}
+	if a.mixed {
+		kind, body := inParts(t, s, form, a.file)
+		return r.sends(s, method, to, kind, body)
+	}
 	return r.form(s, to, form)
 }
 
@@ -317,18 +508,18 @@ func words(page string) string { return html.UnescapeString(tag.ReplaceAllString
 
 // became says in a word what became of a request.
 func became(a answer) string {
-	var problem struct{ Code string }
+	var problem struct{ Kind string }
 	_ = json.Unmarshal([]byte(a.body), &problem)
 	to := a.header.Get("Location")
 	switch {
 	case a.status == http.StatusSeeOther && strings.HasPrefix(to, "/auth/login?again=1"), a.status == http.StatusForbidden &&
-		(problem.Code == "needs_sign_in" || strings.Contains(a.body, "/auth/login?again=1")):
+		(problem.Kind == "needs_sign_in" || strings.Contains(a.body, "/auth/login?again=1")):
 		return "again"
 	case a.status == http.StatusUnauthorized, a.status == http.StatusSeeOther && strings.HasPrefix(to, "/?return="):
 		return "sign-in"
 	case a.status/100 == 2, a.status == http.StatusSeeOther:
 		return "yes"
-	case a.status == http.StatusForbidden && problem.Code == "missing_scope":
+	case a.status == http.StatusForbidden && problem.Kind == "missing_scope":
 		return "scope"
 	case a.status == http.StatusForbidden:
 		return "no"
@@ -348,12 +539,15 @@ func became(a answer) string {
 //	sign-in  a page, which knows no tokens
 //	absent   as if there were nothing, or there is nothing for this caller
 func TestAdministrationMatrix(t *testing.T) {
-	in := install(t, "")
+	in := installWithParts(t, "")
 	for role, action := range map[string]string{
-		"access": "admin:access", "clients": "admin:clients", "tokens": "admin:tokens", "approver": "admin:approvals", "maintainer": "admin:maintenance",
+		"access": "admin:access", "clients": "admin:clients", "tokens": "admin:tokens", "approver": "admin:approvals", "maintainer": "admin:maintenance", "tools": "admin:tools",
 	} {
 		in.role(role, `[{"action":"`+action+`","resource":"**"},{"action":"tool:call","resource":"tool/whoami"}]`)
 	}
+	in.role("worker", `[{"action":"tool:call","resource":"tool/whoami"},{"action":"tool:call","resource":"tool/files_*"},{"action":"tool:call","resource":"tool/repo_*"},
+		{"action":"tool:call","resource":"tool/api_*"}]`)
+	in.role("looker", `[{"action":"tool:call","resource":"tool/whoami"},{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"}]`)
 	in.role("other-auditor", `[{"action":"audit:read","resource":"**"}]`)
 	r := in.start("a")
 	nobody := in.token(app.TokenRequest{Agent: "nobody", Headless: true})
@@ -367,7 +561,7 @@ func TestAdministrationMatrix(t *testing.T) {
 	}
 	helper := in.token(app.TokenRequest{Agent: "script", Headless: true, Roles: []string{"administrator"}})
 	callers = append(callers, staff{name: "their-token", person: callers[0].person, token: r.adminToken(callers[0], helper.AgentID.String())})
-	for _, role := range []string{"auditor", "access", "clients", "tokens", "approver", "maintainer", "member"} {
+	for _, role := range []string{"auditor", "access", "clients", "tokens", "approver", "maintainer", "tools", "worker", "looker", "member"} {
 		callers = append(callers, in.staff(role, in.person(role, role), 0))
 	}
 	somebody := in.person("Of a project")
@@ -376,6 +570,7 @@ func TestAdministrationMatrix(t *testing.T) {
 	callers = append(callers, in.staff("project-auditor", somebody, 0), in.staff("no-role", in.person("Nobody"), 0))
 	last := callers[len(callers)-1]
 	eventually(t, "the policy has arrived", 5*time.Second, func() bool { return r.rest(last, http.MethodGet, "/me", "").status != http.StatusServiceUnavailable })
+	r.prepare(callers[0])
 
 	type try struct {
 		pattern, caller, became string
@@ -437,7 +632,7 @@ func TestAdministrationMatrix(t *testing.T) {
 				WHERE f.action = e.action AND f.logged_at < e.logged_at AND f.person_id IS NOT DISTINCT FROM e.person_id AND f.agent_id IS NOT DISTINCT FROM e.agent_id
 				AND f.detail::jsonb #- '{asked,from}' #- '{asked,to}' = e.detail::jsonb #- '{asked,from}' #- '{asked,to}'))`, id)
 	}
-	trails, both := map[string]string{}, regexp.MustCompile(`^([a-z_.]+) started, [a-z_.]+ ok$`)
+	trails, both := map[string]string{}, regexp.MustCompile(`^([a-z_.:]+) started, [a-z_.:]+ ok$`)
 	eventually(t, "the log is complete", 10*time.Second, func() bool {
 		return one[int](in, `SELECT count(*) FROM audit.events s WHERE s.status = 'started' AND NOT EXISTS
 			(SELECT 1 FROM audit.events e WHERE e.request_id = s.request_id AND e.action = s.action AND e.status <> 'started')`) == 0

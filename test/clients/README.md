@@ -6,14 +6,15 @@ afterwards. It takes about a minute and a half once the images are built.
 
 ```bash
 bash scripts/clients-check.sh
-STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # a tool that needs no arguments and a scope besides "mcp"
+STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # another tool than files_workspaces for the step with one more scope
 ```
 
 1. An administrator signs in, makes the agent `assistant`, and approves the clients through the REST API.
 2. A client that nobody approved is refused, and the administrator finds it in the list of requests. A person who presses *Refuse* gives nothing.
 3. The official conformance suite runs its two scenarios for authorization servers: the metadata, and one whole authorization code flow.
 4. All clients run side by side: they connect, list the tools, call `whoami`, wait until the access token has ended and call it again without the
-   person. With `STEP_UP_TOOL` they then call a tool that needs one more scope, and the person allows that too.
+   person. Then they call `files_workspaces`, which needs one more scope, and the person allows that too. `STEP_UP_TOOL` names another tool that needs
+   no arguments and a scope besides `mcp`. When it is empty, this step is left out.
 5. The administrator blocks a client, and it is refused.
 
 `dist/clients-check/logs` has what each client printed, with everything that it sent to the authorization server except for secrets, and the log of the

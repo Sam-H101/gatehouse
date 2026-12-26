@@ -1,5 +1,5 @@
 roles	`roles` that this process plays: gateway, executor, datanode, or all.
-public_url	`public_url` is the address that browsers and assistants use, without a path. https, or http on *.localhost for development, which works without oauth.enabled only: an authorization server without TLS is nothing that clients accept.
+public_url	`public_url` is the address that browsers and apps use, without a path. https, or http on *.localhost for development, which works without oauth.enabled only: an authorization server without TLS is nothing that clients accept.
 shutdown_delay	`shutdown_delay` is how long the public listener still takes new requests after the process was asked to stop. The process reports itself as not ready at once, and load balancers need this time to notice.
 shutdown_grace	`shutdown_grace` is how long running calls may go on after the process was asked to stop, shutdown_delay included. It must be longer than shutdown_delay, mcp.confirm_wait and mcp.call_timeout together. The orchestrator must wait 20 seconds longer than this before it kills the process, so that the audit log is complete.
 log_level	`log_level` is the least important kind of line that is logged.
@@ -81,23 +81,26 @@ audit.stream	`stream` sends events and checkpoints somewhere else as well: empty
 audit.stream_networks	`stream_networks` are private address ranges in which the receiver of the stream may live.
 internal.listen	`listen` is where executor and datanode accept calls.
 internal.cert_dir	`cert_dir` holds tls.crt, tls.key and ca.crt. They are read again when they change. A process that plays several roles needs a certificate for each: cert_dir then holds one directory for every role, as `gatehouse certs` makes them.
-internal.executor_addr	`executor_addr` is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available. This version only asks the executor whether it is healthy.
-internal.datanode_addr	`datanode_addr` is how the gateway reaches the datanode. Empty: workspaces and repositories are not available. This version only asks the datanode whether it is healthy.
-executor.slots	*No effect in this version.* `slots` is how many runs go on at once. One more is refused.
-executor.memory_bytes	*No effect in this version.* `memory_bytes` is the memory of one run.
-executor.steps	*No effect in this version.* `steps` is how many steps of computation one run may take.
-executor.timeout	*No effect in this version.* `timeout` ends a run that takes longer.
-executor.max_output	*No effect in this version.* `max_output` is the size of the largest result of one run, in bytes.
-executor.max_calls	*No effect in this version.* `max_calls` is how many calls of capabilities one run may make.
-executor.worker	*No effect in this version.* `worker` is the path of the gatehouse-worker program.
-datanode.data_dir	*No effect in this version.* `data_dir` is the volume for both. Only this process may use it.
-datanode.mounts	*No effect in this version.* `mounts` are existing shares that can become a workspace, as name: directory.
-datanode.git	*No effect in this version.* `git` is the path of the git program.
-datanode.worker	*No effect in this version.* `worker` is the path of the gatehouse-worker program.
-datanode.git_timeout	*No effect in this version.* `git_timeout` ends a git query that takes longer.
-datanode.syncs	*No effect in this version.* `syncs` is how many repositories are updated at once.
-datanode.queries	*No effect in this version.* `queries` is how many git queries run at once.
+internal.executor_addr	`executor_addr` is how the gateway reaches the executor, host:port or dns:///host:port. Empty: stored code is not available and OpenAPI documents cannot be read.
+internal.datanode_addr	`datanode_addr` is how the gateway reaches the datanode. Empty: workspaces and repositories are not available.
+executor.slots	`slots` is how many runs go on at once. One more is refused, and the gateway asks the next replica. A document takes the places of as many runs as have 512 MiB together, or all of them when there are fewer.
+executor.memory_bytes	`memory_bytes` is the memory of one run.
+executor.steps	`steps` is how many steps of computation one run may take. It stops honest programs that never end; the limits on time and memory are those that hold.
+executor.timeout	`timeout` ends a run that takes longer, with the time that it waits for its calls.
+executor.max_output	`max_output` is the size of the largest result of one run, in bytes.
+executor.max_calls	`max_calls` is how many calls of functions from outside one run may make.
+executor.worker	`worker` is the path of the gatehouse-worker program.
+executor.manifest_keys	`manifest_keys` are the public keys whose signature a published version of stored code needs, each as id:base64. They are set here and not asked of the gateway, so that whoever takes over a gateway cannot add one of their own. Without any, only drafts can be tried out. To change the key: add the new one here on every executor and restart them, let the gateway sign with it, and remove the old one when no published version has its signature any more.
+datanode.data_dir	`data_dir` is the volume for both. Only this process may use it.
+datanode.mounts	`mounts` are existing shares that can become a workspace, as name: directory.
+datanode.git	`git` is the path of the git program.
+datanode.worker	`worker` is the path of the gatehouse-worker program.
+datanode.git_timeout	`git_timeout` ends a git query that takes longer.
+datanode.syncs	`syncs` is how many repositories are updated at once. Those of one project get a part of the places only, so that its slow Git hosts do not stop the others. The same holds for queries about one repository, and for transfers of one workspace.
+datanode.queries	`queries` is how many git queries run at once.
+datanode.transfers	`transfers` is how many files of workspaces are read or written at once. Searches have places of their own, one less than there are processors.
 egress.proxy	`proxy` is the address of an HTTP proxy that every outgoing request must use, without a password.
+egress.private_networks	`private_networks` are the networks that connectors and repositories may name to reach something that is not on the public internet. Empty: none, so whoever manages the tools of a project cannot reach the services next to Gatehouse. Name what is needed, and not the network of its database.
 telemetry.otlp	`otlp` is the host:port of a collector that speaks OTLP over gRPC. Empty: no traces.
 telemetry.otlp_plain	`otlp_plain` sends traces without TLS.
 telemetry.sample_ratio	`sample_ratio` is the share of the calls that are traced. All roles need the same value, or traces have holes.

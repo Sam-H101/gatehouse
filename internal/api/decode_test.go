@@ -228,11 +228,19 @@ func TestEveryAddressIsStrict(t *testing.T) {
 					t.Errorf("the test sends %s", name)
 				}
 			}
-			if op.body == nil {
+			if op.body == nil && op.content == nil {
 				rec := w.send(op.method, address, `{}`, c.header...)
 				if rec.Code != http.StatusBadRequest || !strings.Contains(problemOf(t, rec.Body.Bytes()).Detail, "no body") {
 					t.Errorf("a body that nobody reads: %d %s", rec.Code, rec.Body)
 				}
+			}
+			if op.content != nil {
+				headers := slices.Clone(c.header)
+				if i := slices.Index(headers, "Content-Type"); i >= 0 {
+					headers = slices.Delete(headers, i, i+2)
+				}
+				headers = append(headers, "Content-Type", "application/x-www-form-urlencoded") // what a page of another site can send
+				w.refused(t, http.StatusUnsupportedMediaType, "Content-Type", op.method, address, "a=b", headers...)
 			}
 		})
 	}
@@ -427,6 +435,9 @@ func FuzzRequest(f *testing.F) {
 			last, _, _ = strings.Cut(last, "/")
 			f.Add(uint8(i), last, query, body)
 		}
+		if ops[i].content != nil {
+			f.Add(uint8(i), "crm", "path=a", "\x00")
+		}
 	}
 	f.Add(uint8(3), id1, "a=%zz", "{\"name\":\"\\ud800\"}")
 	f.Add(uint8(7), id1, "limit=1&limit=2", `{"name":"x","name":"y"}`)
@@ -460,8 +471,12 @@ func FuzzRequest(f *testing.F) {
 				t.Fatalf("%s took %q, which the document forbids: %v", op.at, body, err)
 			}
 		}
-		if err := fmt.Sprint(asked); strings.Contains(err, "00000000-0000-0000-0000-000000000000") || strings.Contains(err, "\x00") {
-			t.Fatalf("%s asked %s", op.at, err)
+		all := fmt.Sprint(asked)
+		if op.content != nil {
+			all = strings.Replace(all, body, "", 1) // a file may have any bytes, and whoever reads it judges them
+		}
+		if strings.Contains(all, "00000000-0000-0000-0000-000000000000") || strings.Contains(all, "\x00") {
+			t.Fatalf("%s asked %s", op.at, all)
 		}
 	})
 }

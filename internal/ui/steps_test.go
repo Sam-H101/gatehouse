@@ -85,7 +85,7 @@ func TestStepsEscape(t *testing.T) {
 func TestMay(t *testing.T) {
 	asked := 0
 	in := func(known bool, may ...string) context.Context {
-		return context.WithValue(t.Context(), sceneKey{}, scene{now: now, may: func() ([]string, bool) { asked++; return may, known }})
+		return context.WithValue(t.Context(), sceneKey{}, scene{now: now, may: func() rights { asked++; return rights{actions: may, known: known} }})
 	}
 	for name, x := range map[string]struct {
 		ctx  context.Context

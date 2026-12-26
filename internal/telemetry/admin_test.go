@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -86,6 +87,34 @@ func TestReadiness(t *testing.T) {
 	}
 	if code, _ := get(a, "GET", "/healthz"); code != 200 {
 		t.Error("a process that drains is still alive")
+	}
+}
+
+// A role that does a part of its work stays ready, says which part is missing, and logs why.
+func TestPartlyReady(t *testing.T) {
+	var b bytes.Buffer
+	var state atomic.Int32
+	a := NewAdmin(AdminOptions{Metrics: NewRegistry(""), Log: slog.New(slog.NewTextHandler(&b, nil)), Checks: []Check{{"datanode", func(context.Context) error {
+		return []error{nil, fmt.Errorf("wrapped: %w", &Partly{Text: "repositories are not served", Err: errors.New("no fence at 192.0.2.7")}), errors.New("no volume")}[state.Load()]
+	}}}})
+	for _, c := range []struct {
+		state int32
+		code  int
+		body  string
+	}{
+		{1, 200, "datanode: partly ok: repositories are not served\n"},
+		{1, 200, "datanode: partly ok: repositories are not served\n"},
+		{0, 200, "datanode: ok\n"},
+		{2, 503, "datanode: failed\n"},
+		{1, 200, "datanode: partly ok: repositories are not served\n"},
+	} {
+		state.Store(c.state)
+		if code, body := get(a, "GET", "/readyz"); code != c.code || body != c.body {
+			t.Errorf("%d: %d %q", c.state, code, body)
+		}
+	}
+	if log := b.String(); strings.Count(log, "ready in part") != 2 || !strings.Contains(log, "192.0.2.7") || strings.Count(log, "not ready") != 1 {
+		t.Errorf("one line per change, with the reason: %s", log)
 	}
 }
 

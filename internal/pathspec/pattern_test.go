@@ -1,4 +1,4 @@
-package authz
+package pathspec
 
 import (
 	"strings"
@@ -69,7 +69,7 @@ func TestPatternMatches(t *testing.T) {
 		{"**", "caf\u00e9/\u65e5\u672c", true},
 		{"secrets/**", "secrets/../secrets/x", false},
 	} {
-		p, err := CompilePattern(c.pattern)
+		p, err := Compile(c.pattern)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +86,7 @@ func TestInvalidPatternsAndNames(t *testing.T) {
 		"**/a/**/a/**/a/**/a/**": "more than 4", "a\x00": "control", "a\u0085": "control", "*a*b*c*d*e": "more than 4 *", "a\xff": "UTF-8",
 		strings.Repeat("a", 1025): "longer", strings.Repeat("a/", 32) + "a": "more than 32",
 	} {
-		if _, err := CompilePattern(bad); err == nil || !strings.Contains(err.Error(), says) {
+		if _, err := Compile(bad); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("pattern %.40q: %v, want something about %q", bad, err, says)
 		}
 	}
@@ -111,7 +111,7 @@ func TestWorstPatternIsFast(t *testing.T) {
 	for _, s := range []string{
 		"**/a/**/a/**/a/**/b", "**/" + strings.Repeat("*a*a*a*/", 15) + "*b", "**/*" + strings.Repeat("a", 14) + "b*" + strings.Repeat("a", 14) + "b*",
 	} {
-		p, err := CompilePattern(s)
+		p, err := Compile(s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,14 +132,14 @@ func FuzzPattern(f *testing.F) {
 	f.Add("*aa*a", "aaaa")
 	f.Fuzz(func(t *testing.T, pat, name string) {
 		// As it comes: nothing may panic, and what is refused must match nothing.
-		if p, err := CompilePattern(pat); err == nil {
+		if p, err := Compile(pat); err == nil {
 			if got := p.Match(name); got && !ValidName(name) || ValidName(name) && len(pat)+len(name) < 40 && got != reference(pat, name) {
 				t.Fatalf("%q covers %q: %v", pat, name, got)
 			}
 		}
 		// Folded into a tiny alphabet, so that matches are frequent.
 		pat, name = fold(pat, "ab/**"), fold(name, "ab/ab")
-		p, err := CompilePattern(pat)
+		p, err := Compile(pat)
 		if err != nil || !ValidName(name) {
 			return
 		}
@@ -160,14 +160,14 @@ func fold(s, alphabet string) string {
 // Whoever reads a message about a pattern finds it there as they entered it.
 func TestPatternIsQuotedAsEntered(t *testing.T) {
 	for entered, want := range map[string]string{
-		`tool\files/`:                     `the pattern "tool\files/" has an empty part`,
-		`/"Übersicht"`:                    `the pattern "/"Übersicht"" has an empty part`,
-		"a\u202e/":                        `the pattern "a\u202e/" has an empty part`,
-		"a\x00":                           `the pattern "a\x00" contains a control character`,
-		"a\xff":                           `the pattern "a\xff" is not valid UTF-8`,
-		strings.Repeat("ü", maxNameBytes): `the pattern "` + strings.Repeat("ü", 16) + `..." is longer than`,
+		`tool\files/`:                 `the pattern "tool\files/" has an empty part`,
+		`/"Übersicht"`:                `the pattern "/"Übersicht"" has an empty part`,
+		"a\u202e/":                    `the pattern "a\u202e/" has an empty part`,
+		"a\x00":                       `the pattern "a\x00" contains a control character`,
+		"a\xff":                       `the pattern "a\xff" is not valid UTF-8`,
+		strings.Repeat("ü", MaxBytes): `the pattern "` + strings.Repeat("ü", 16) + `..." is longer than`,
 	} {
-		if _, err := CompilePattern(entered); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := Compile(entered); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", entered, err)
 		}
 	}

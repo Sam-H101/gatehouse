@@ -41,9 +41,12 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 front of it that reads the body (for early refusals) can only refuse, and it never grants anything.
 
 **Errors.** Only `*core.Error` values carry text to a client. Everything else becomes "internal error" and is logged with the
-request id. An object the caller may not see is answered exactly like one that does not exist.
+request id. An object the caller may not see is answered exactly like one that does not exist. `Message` is for everybody. `Advice` says in names of
+tools what an app can do next, so only the MCP endpoint and the tool console show it.
 
-**Logs** never contain arguments, results, tokens, credentials or bodies. Log ids, names of tools, kinds of errors.
+**Logs** never contain arguments, results, tokens, credentials or bodies. Log ids, names of tools, kinds of errors. The text of a `*core.Error` is for
+the caller and can quote what they asked for, so a log gets `core.ForLog(err)`: the causes, without that text. Spans have the code of an error only. The
+log goes through `invoke/scan` as a last net, which masks known forms of credentials.
 
 **Immutable snapshots.** Policy, catalogue, users, agents and clients are read from one `snapshot.Snapshot`. A request loads it once
 and uses it to the end. Changes come through `ops.state` (triggers count them), `LISTEN/NOTIFY` and a poll every second. A replica that
@@ -106,10 +109,12 @@ call: clients look for new replicas only when a connection ends.
 **Secrets** are sealed with `secrets.Box` under a label that names their place. Nothing returns one through the UI or the API.
 
 **Outgoing requests** of the gateway use the guarded client of `httpx`. It checks the address at the moment of connecting, refuses private,
-loopback, link-local and other special ranges unless the object names them, and never follows a redirect to another origin.
+loopback, link-local and other special ranges unless the object names them, and never follows a redirect to another origin. An object can name only
+what the operator has opened (`egress.private_networks`): the right to manage the tools of a project is no right to reach the services next to Gatehouse.
 
 **Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
-caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it.
+caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it, and
+`tools/connector` does so for each answer of an API (`httpx.Budget`).
 The web pages and the REST API share `limits.requests_per_minute` for each person or agent, and `authn.AtOnce`: 10 places for the requests that one
 caller has running. A page waits a moment for its place, because a browser opens many tabs at once; the API refuses at once. The authorization
 server limits sources and clients, and takes only a part of the database connections. So do the readers of the audit log (`audit.Gate`): a search over
@@ -128,16 +133,30 @@ database, and the log has a warning above one second.
   arguments and they are part of tool names. Creating one with a taken name says so, which tells its creator that the name exists.
 - MCP tool names use `a-z`, `0-9` and `_`, at most 64 characters: `files_read`, `repo_search`, `api_<connector>_<operation>`,
   `<collection>_<item>` for stored tools.
-- Policy resources are paths: `tool/<name>`, `workspace/<slug>/<path>`, `repo/<slug>/<path>`, `connector/<slug>`,
-  `code/<collection>/<item>`, `audit`, `account`, and for administration `users/<id>`, `groups/<id>`, `agents/<slug>`, `roles/<name>`,
+- Policy resources are paths: `tool/<name>`, `workspace/<slug>`, `repo/<slug>`, `connector/<slug>`, `code/<collection>/<item>`, `audit`,
+  `account`, and for administration `users/<id>`, `groups/<id>`, `agents/<slug>`, `roles/<name>`,
   `bindings`, `projects/<slug>`, `clients`, `tokens`, `approvals`, `settings`, `maintenance`.
 - The project of a tool call is the project of the object it is about. A binding for one project does not match other projects.
 
 ## Patterns
 
-Used for resources, argument constraints and deny lists. Names are segments joined by `/`. `*` matches within one segment. `**` stands alone
-between slashes and matches zero or more segments. Matching is on bytes and case-sensitive; there are no regular expressions and no
-escapes. A name with an empty segment, `.`, `..`, a control character or invalid UTF-8 matches nothing.
+`internal/pathspec` is the only matcher. Names are segments joined by `/`. `*` matches within one segment. `**` stands alone between slashes and
+matches zero or more segments. There are no regular expressions and no escapes. A name with an empty segment, `.`, `..`, a control character or
+invalid UTF-8 matches nothing. A pattern that could not mean what somebody hoped is an error, never a pattern that matches less.
+
+| | `Pattern` | `Set` |
+|---|---|---|
+| For | Grants: resources and constraints on arguments | Deny lists of workspaces, filters of searches |
+| Compares | Bytes, so upper and lower case differ | Without case and width, because a file system may do that too |
+| A pattern without `/` | Is about the whole name | Is about a name at any depth: `*.key` |
+| Below a match | Nothing, unless the pattern ends with `/**` | Everything |
+
+Both rules are right where they are. A grant that allows must not reach further than it says, and a list that denies must not reach less far. For
+the same reason, whoever writes a deny in a role and wants everything below a folder writes `private/**`.
+
+`pathspec.Clean` knows the one accepted spelling of a path in a workspace or a repository: normal form C, no empty, `.` or `..` parts, no control or
+invisible characters, at most 1,024 bytes and 32 parts. It refuses every other spelling and repairs none, because the policy has to see the path that
+the file system will see. `Target` of a tool calls it before the decision, and the datanode calls it again.
 
 ## Packages
 
@@ -147,9 +166,11 @@ Imports go downwards only.
 |---|---|---|
 | `core` | Principal, actions, scopes, errors | – |
 | `pgaddr` | Reads the address of a database without ever showing it | – |
-| `config`, `secrets`, `telemetry`, `schema` | Settings; sealing; logs, metrics, traces; JSON Schema validation | `core`, `pgaddr` |
+| `config`, `secrets`, `telemetry`, `schema` | Settings; sealing; logs, metrics, traces; JSON Schema validation | `core`, `pgaddr`; `telemetry` also `invoke/scan` |
+| `invoke/scan` | Known forms of credentials in texts and JSON, and how to mask them | – |
 | `store` | Schema, migrations, pool | `core`, `pgaddr` |
-| `authz`, `ratelimit`, `catalog`, `httpx` | One concern each | the above |
+| `pathspec` | The one matcher for path patterns, and the one spelling of a path | `core` |
+| `authz`, `ratelimit`, `catalog`, `httpx` | One concern each. `httpx` has the guarded dialer: `httpx.NewGuard`, `Guard.Dialer` and `httpx.NewClient` are the only way out of the process, for sign-in providers, connectors and the relay for `git` | the above |
 | `keys` | Keys that Gatehouse makes and rotates | `store`, `secrets` |
 | `audit` | The log, its checkpoints, seals, verification, retention and the event stream | `store`, `keys` |
 | `snapshot` | The immutable view and the credential feed | `authz`, `catalog`, `store` |
@@ -160,16 +181,119 @@ Imports go downwards only.
 | `oauthas/grants` | What the authorization server and `admin` both do to a grant: revoking it, client secrets, ids of clients that registered themselves | – |
 | `mcpserver` | Everything that knows MCP; besides tests the only importer of the MCP SDK | `invoke`, `approvals`, `audit`, `authn`, `keys`, `ratelimit`, `snapshot`, `telemetry` |
 | `rpc`, `tlsid` | Generated gRPC code; certificates and peer roles | `core` |
-| `datanode`, `executor`, `sandbox` | The other two roles | `rpc`, `schema`, `httpx` |
-| `tools/...` | Built-in tools and connectors as catalogue entries | `catalog`, `schema`, `rpc`, `store` |
+| `rpcrole` | What every call between two roles has: see [Between the roles](#between-the-roles) | `core`, `tlsid`, `telemetry` |
+| `gitrun`, `gitrun/fence` | Starts `git`, and the relay between it and the Git host; the fence that the worker puts around `git`. `gitrun/gittest` makes repositories and Git hosts for tests | `core`, `httpx`, `pathspec`; the fence nothing of ours |
+| `datanode` | The services of the role datanode: workspaces and mirrors. `datanode/datanodetest` starts a real one for tests | `core`, `rpc`, `rpcrole`, `gitrun`, `pathspec`, `telemetry` |
+| `sandbox`, `sandbox/worker` | Starts processes that run stored code or read documents, and talks to them; what happens inside of such a process | `core`; the worker only what it runs |
+| `executor` | The services of the role executor: runs, checks, documents | `rpc`, `rpcrole`, `sandbox`, `schema`, `config` |
+| `tools/system`, `tools/files`, `tools/repo`, `tools/connector` | Tools as catalogue entries, each with its `snapshot.Provider`. `tools/toolkit` has what those of files and repositories share: parts of a text, places in a list, the marks around content, and what a caller may see of a result | `catalog`, `schema`, `rpc`, `rpcrole`, `pathspec`, `httpx`, `secrets`, `store` |
 | `codestore` | Collections, versions, review, search | `store`, `catalog`, `keys` |
 | `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `config`, `snapshot`, `store`, `telemetry` |
 | `admin/access`, `admin/ops`, `admin/clients` | Its implementations: people, roles, tokens and the simulator; audit log, decisions and system; OAuth clients and consents | `admin`, all of the above |
+| `admin/resources`, `admin/connectors`, `admin/console` | More of them: workspaces, their files and repositories; connectors; the tool console. `admin/resources/resourcestest` has a world with both for tests | `admin`, `invoke`, all of the above |
 | `api` | REST over `admin`, and the OpenAPI document made from the same table of operations. `api/openapi.json` in the repository is a copy that a test compares | `admin`, `approvals`, `audit`, `authn`, `authz`, `config`, `httpx` |
 | `ui` | Layout, components, static files, error pages and the page before the sign-in | `admin`, `authn`, `httpx` |
 | `ui/access`, `ui/ops`, `ui/clients` | The screens: people to tokens, simulator and matrix; dashboard, audit log, approvals, tools, system and account; clients, requests, consents and the pages of the authorization server. The page where a person confirms a call is in `ui/ops` and needs no right to administer | `ui`, `admin`, the types that they show, `oauthas` (only `ui/clients`) |
+| `ui/files`, `ui/connectors`, `ui/console` | The screens of workspaces and repositories, of connectors, and of the tool console | `ui`, `admin`, the types that they show |
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
+| `cmd/gatehouse-worker` | The small program for work that could turn against whoever does it, with a file for each kind: `code.go` and `git.go` | `sandbox/worker`, `gitrun/fence` |
+| `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), and calls of a tool through the real engine and a real policy (`calls`) | what they stand for |
+
+## Between the roles
+
+`internal/rpcrole` is around every gRPC call from the gateway to the datanode or the executor.
+
+- **Who.** Mutual TLS from `tlsid`. A service names the roles that may call it, and one without a name stops the start.
+- **How long.** Every call has a deadline. One without is refused before it is sent, and the server has a limit of its own for each method.
+- **How large.** A message has 8 MiB at most. Content travels in chunks of 64 KiB, so a file is never in one message.
+- **Errors** are `*core.Error` on both sides. The kinds that a role may tell another are carried over with their text and field. What only the
+  gateway may say, such as "sign in again", becomes an internal error. Causes stay in the log of the role that found them, under the same request
+  id.
+- **A panic** ends one call.
+- **Several replicas.** A connection lives for 90 seconds, so that new replicas get work. A call goes to the replica with the fewest calls. It is
+  tried on another one only when the first said that it had not begun (`rpcrole.Busy`, `rpcrole.Elsewhere`).
+
+## Families of tools
+
+Files and repositories, connectors, and the console are families. Each brings its tools, its pages, its REST operations and its work in the
+background in files of its own, and the shared places only call them.
+
+| | Files and repositories | Connectors | Console |
+|---|---|---|---|
+| Contract | `admin/resources.go` | `admin/connectors.go` | `admin/console.go` |
+| Service | `admin/resources` | `admin/connectors` | `admin/console` |
+| Tools | `tools/files`, `tools/repo` | `tools/connector` | – |
+| REST | `api/resources.go` | `api/connectors.go` | None: whoever has a token calls the tools at `/mcp` |
+| Pages | `ui/files` | `ui/connectors` | `ui/console` |
+| Wiring | `app/files.go` | `app/connectors.go` | `app/console.go` |
+| Migrations | 0020 | 0020, 0021 | – |
+| Other role | Datanode: `datanode`, `gitrun`, `cmd/gatehouse-worker/git.go`, `app/datanode.go`, `config/datanode.go` | Executor, to read documents: `executor`, `sandbox`, `cmd/gatehouse-worker/code.go`, `app/executor.go`, `config/executor.go` | – |
+
+Files of one kind belong together: whoever changes the contract of a family changes its service, operations and pages as well, and nothing else. What a
+family adds to a shared place goes through these:
+
+- **Catalogue, menu, jobs, services and pages:** the `family` that its function in `app` returns. `family.provider` puts tools into the
+  snapshot, and reads all that a call needs from the tables, so a call asks the database nothing. `family.serve` gets the `Guard`, the engine
+  and the pages.
+- **REST:** the services in `ResourceServices` or `ConnectorServices`, and the tables beside them (`resources()`, `resourceTags`,
+  `resourceTexts`, `resourceWords`). An operation takes a file as the field `Content` and answers with one through `download`. After a change,
+  `go test ./internal/api -run TestDocumentIsUpToDate -update` writes `api/openapi.json`.
+- **Addresses and icons** are in `ui/paths.go` and `ui/static/icons.svg`, **words for the audit log** in `ui/ops/words.go`, and all of them are
+  there already.
+- **The other roles:** the `part` that `datanodePart` or `executorPart` returns, with its `rpcrole.Service` list and a check for `/readyz`.
+- **Settings:** a new one has a comment that says what it does. `config.TestSettingsAreUsed` finds one that nothing reads, and
+  `go test ./internal/config -update` writes the reference again.
+
+**Rules of the tools**
+
+- Workspaces are the argument `workspace`, repositories `repo`, and paths `path`, so that one grant fits several tools.
+- `files_workspaces`, `files_list`, `files_stat`, `files_search`, `files_read`, `files_write`, `files_patch`, `files_make_directory`, `files_move`,
+  `files_delete`, and for people in the browser `files_trash`, `files_restore`, `files_purge`, which are hidden from lists for apps. `repo_list`,
+  `repo_refs`, `repo_tree`, `repo_read`, `repo_search`, `repo_log`, `repo_diff`, `repo_blame`.
+- `Target` finds the thing by its slug in what the provider read, puts the path into its one spelling, and names the project. A thing that is not
+  there and one of another project are the same "not found".
+- `files_workspaces` and `repo_list` are about no single project (`catalog.Tool.Anywhere`): whoever may use them in some project can call them, and
+  they list only what the caller may use with a reading tool (`authz.Query.Partial`). A stored tool cannot declare them, because its declaration
+  names a workspace or a repository.
+- The top of a workspace has no path, so a grant with a constraint on `path` does not cover a list of the top.
+- A mounted share, a repository and a connector can be there while the other role is not. Then the tool says "unavailable" and which part it is.
+
+**People and files.** A person who opens a workspace in the browser, or a script that uses the REST API, reads and changes files by the same tools as
+an app, through `invoke` and with their own roles. So there is one decision, one set of limits and one line in the audit log, and a deny for a path
+holds everywhere. `workspace:read` and `repo:read` are only about seeing that the thing exists, its settings and its state. `admin:tools`
+manages things in the project of the role. An upload travels beside the arguments (`invoke.Request.Upload`), and approvals, idempotency keys and the
+audit log are bound to its size and SHA-256.
+
+**Credentials** of repositories and connectors are sealed in `tools.secrets` for the id of the row. No service returns them. An edit that sends a
+stored credential somewhere else, by another address, host key or authority, needs the credential again.
+
+**Deleting.** A workspace or repository is gone for everybody when its row is. Its files are deleted on the datanode by a job from
+`tools.removals`, which repeats until the datanode has confirmed it. A mounted share is never deleted.
+
+## Workspaces and mirrors
+
+The datanode keeps everything below `datanode.data_dir`, and a lock file there lets only one process work with it. It has no database: the gateway sends
+the limits of a workspace and the address and credential of a repository with each call.
+
+| Path | Holds |
+|---|---|
+| `workspaces/<id>/` | The files of a workspace. `.gatehouse` in it has the trash and files on their way in, and nobody sees it through a tool |
+| `repositories/<id>/mirror`, `state.json` | A bare repository with the branches and tags of the Git host, and what the last sync has found |
+
+**Workspaces.** Every path goes through one `os.Root` and `pathspec.Clean`, and no link is followed. Readers of a workspace share its lock and writers
+hold it alone, for the last step only: content is received into a temporary file first. What a workspace uses is counted when it is opened for the first
+time and then kept in memory, trash included. Lists and searches have a budget of entries, bytes and time, and say when it was used up. A list goes on
+behind the last name that it has returned, so it neither repeats nor skips an entry when files change between two pages. A mounted share is named in
+`datanode.mounts` and in the workspace. It must not contain another mount.
+
+**Mirrors.** A sync fetches into the mirror through the relay, which holds the credential, checks the address, the certificate or the host key, and
+counts the bytes. A query resolves its reference to a commit first and names only the commit to `git`. An id counts as known while a branch or a tag
+contains it. Queries run beside a sync, because `git` replaces references in one step and a repack leaves objects in place that are in use. One
+repository has one sync at a time, and `datanode.syncs` and `datanode.queries` limit all of them.
+
+**The fence.** `gatehouse-worker git` limits itself and then becomes `git`: Landlock shows it one repository, seccomp takes away what `git` does not need,
+and there are limits on memory, time and the size of files. The datanode tries this at its start and every 30 s while it does not work.
 
 ## Life of a process
 
@@ -180,7 +304,8 @@ to appear. A schema that is older than the program ends the start with a clear m
 does.
 
 **Ready** (`/readyz`) means for a gateway: started, not stopping, and the policy was checked within `database.max_stale`. For an executor or a datanode
-it means that its own certificate is valid. Trouble that all replicas share or that stops only some calls (Valkey, a sign-in provider, a peer,
+it means that its own certificate is valid and that the role can do its work: the volume is there, the worker program starts. A datanode without a safe
+`git` is ready for workspaces, and its line says `partly ok: repositories are not served`. Trouble that all replicas share or that stops only some calls (Valkey, a sign-in provider, a peer,
 the gateway's internal certificate) shows in the metrics. It must not take every replica out of the load balancer at once.
 
 **Work in the background** belongs to one group. A part that panics or returns early stops the whole process in the ordinary order, because a

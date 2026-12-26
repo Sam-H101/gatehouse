@@ -54,7 +54,11 @@ type Tool struct {
 	Idempotent  bool
 	OpenWorld   bool // reaches systems outside Gatehouse
 	Audit       AuditArgs
-	Timeout     time.Duration // 0: the configured default
+	// Content names arguments, at any depth, that are what somebody has written and not what the call is about. Redacted, the audit log has their size only.
+	Content []string
+	// Lost is the advice for an app that hears "not found": which tool lists what there is, and what is open to it.
+	Lost    string
+	Timeout time.Duration // 0: the configured default
 	// Hidden tools are not listed but can be found with tool_search (discovery mode) and called.
 	Hidden bool
 	// Version of a stored tool: its content hash, for the audit log.
@@ -65,7 +69,12 @@ type Tool struct {
 	// Target finds the object that a call is about, before the policy decides: its project, and arguments in their one accepted
 	// spelling (a cleaned path, for example). nil: the call is about Project, and the arguments stay as they are.
 	Target func(ctx context.Context, args map[string]any) (project uuid.UUID, normal map[string]any, err error)
-	Run    Handler
+	// Anywhere marks a built-in tool that lists what the caller can see, in whatever project. A grant in any project is enough to
+	// call it, so its handler has to ask the policy about each thing before it shows it. It has no Target.
+	Anywhere bool
+	// TakesUpload: the content can come beside the arguments, as Call.Upload. An MCP client never sends one, so it is optional.
+	TakesUpload bool
+	Run         Handler
 }
 
 // Validator checks arguments against a JSON Schema and fills in defaults.
@@ -82,6 +91,7 @@ type Call struct {
 	Principal *core.Principal
 	Args      map[string]any  // validated, with defaults, normalised by Target
 	Raw       json.RawMessage // Args encoded again, for handlers that decode into a struct
+	Upload    []byte          // content that came beside the arguments, see TakesUpload; nil: none
 	Project   uuid.UUID
 	ID        uuid.UUID // request id, also in the audit log
 	// Progress tells the client how far a long call is. Never nil.

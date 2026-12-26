@@ -18,4 +18,8 @@ type Names struct {
 	Client  *Ref              `json:"client,omitzero"`
 	Token   *Ref              `json:"token,omitzero"`
 	Until   time.Time         `json:"until,omitzero"`
+
+	Workspace  *Ref `json:"workspace,omitzero"`
+	Repository *Ref `json:"repository,omitzero"`
+	Connector  *Ref `json:"connector,omitzero"`
 }

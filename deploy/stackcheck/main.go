@@ -5,6 +5,9 @@
 //	SSL_CERT_FILE=ca.crt GATEHOUSE_TOKEN=ght_… stackcheck -url https://gatehouse.localhost:8443
 //
 // GATEHOUSE_TOKEN is a token of an assistant, which has nothing to look for in the API.
+//
+// With -git-network and -api-network, the subnets of the two networks in which the samples of the profile "tools" are, it also uses workspaces, repositories
+// and a connector. GIT_PASSWORD and API_TOKEN are the credentials of the samples, and -document is the description of the sample API.
 package main
 
 import (
@@ -29,13 +32,25 @@ func main() {
 	gateway := flag.String("url", "https://gatehouse.localhost:8443", "public address of Gatehouse")
 	who := flag.String("person", "alice@example.com", "an administrator")
 	password := flag.String("password", "password", "the password of this person, which is public in the local stack")
+	gitNetwork := flag.String("git-network", "", "subnet of the sample Git host")
+	apiNetwork := flag.String("api-network", "", "subnet of the sample API")
+	document := flag.String("document", "", "file with the OpenAPI document of the sample API")
 	flag.Parse()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	tr := &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, ForceAttemptHTTP2: true}
 	c := &checker{
 		gateway: strings.TrimRight(*gateway, "/"), who: person.Person{Name: *who, Password: *password}, assistant: os.Getenv("GATEHOUSE_TOKEN"),
 		client: tr, out: os.Stdout, patience: 10 * time.Second,
+	}
+	if *gitNetwork != "" || *apiNetwork != "" {
+		text, err := os.ReadFile(*document)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			cancel()
+			os.Exit(2)
+		}
+		c.samples = &samples{*gitNetwork, *apiNetwork, os.Getenv("GIT_PASSWORD"), os.Getenv("API_TOKEN"), text}
 	}
 	if !c.run(ctx) {
 		cancel()
@@ -50,13 +65,18 @@ type checker struct {
 	client    http.RoundTripper
 	out       io.Writer
 	patience  time.Duration // until a change has reached the gateway
+	samples   *samples      // nil without the profile "tools"
 
 	browser *person.Browser
 	form    string // the form token of the session
-	token   struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
-	}
+	token   token  // for the API
+	user    token  // for tools
+	project string
+}
+
+type token struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // run makes every check and reports whether all of them went well. Those of one group build on each other, so the first that fails ends its
@@ -67,7 +87,7 @@ func (c *checker) run(ctx context.Context) bool {
 		run  func(context.Context) error
 	}
 	good := true
-	for _, group := range [][]check{
+	groups := [][]check{
 		{{"the start page offers the sign-in and shows nothing else", c.startPage}},
 		{{"a client without a token learns where to sign in", c.challenge}},
 		{{"the authorization server describes itself, and nobody can register themselves", c.metadata}},
@@ -81,7 +101,18 @@ func (c *checker) run(ctx context.Context) bool {
 			{"the API describes itself with OpenAPI 3.1", c.document},
 			{"a revoked token stops", c.revoke},
 		},
-	} {
+	}
+	if c.samples != nil {
+		// The administrator is signed in since the last group.
+		groups = append(groups, []check{
+			{"makes a role, an agent and a token for the tools", c.makeUser},
+			{"an app writes into a workspace and finds what it wrote, and gets no file from elsewhere", c.useWorkspace},
+			{"copies of the sample repositories are made, and an app finds lines in them", c.useRepositories},
+			{"a repository that does not name its private network is not fetched", c.refuseNetwork},
+			{"the document of the sample API becomes tools, and one of them answers", c.useConnector},
+		})
+	}
+	for _, group := range groups {
 		for _, one := range group {
 			if err := one.run(ctx); err != nil {
 				fmt.Fprintf(c.out, "FAILED  %s: %v\n", one.what, err)
@@ -112,6 +143,9 @@ func (c *checker) ask(ctx context.Context, method, path, token, body string) (*a
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Accept", "application/json, text/event-stream")
+	}
+	if path == "/mcp" {
+		r.Header.Set("MCP-Protocol-Version", "2025-11-25")
 	}
 	resp, err := c.client.RoundTrip(r)
 	if err != nil {

@@ -106,8 +106,8 @@ func (x *things) consentTo(client, person string) {
 }
 
 var (
-	changing = regexp.MustCompile(`(\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-][0-9:]{5}))|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|client-[a-z2-7]{26})\b|\b(x[0-9a-f]{16})\b|(` + today + `)|("events":[1-9][0-9]*)`)
-	kinds    = []string{"", "time", "id-", "name-", "day", `"events":"some"`}
+	changing = regexp.MustCompile(`(\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-][0-9:]{5}))|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|client-[a-z2-7]{26})\b|\b(x[0-9a-f]{16})\b|(` + today + `)|("events":[1-9][0-9]*)|\b(127\.0\.0\.1:\d+)\b|\b(\d{8}T\d{6}Z-[A-Z2-7]{12})\b`)
+	kinds    = []string{"", "time", "id-", "name-", "day", `"events":"some"`, "address-", "trash-"}
 )
 
 // alike replaces what differs from run to run. The same id has the same number everywhere in s, so that what belongs together can still be seen.
@@ -131,7 +131,7 @@ func alike(s string) string {
 // What the audit log keeps of each change is what helps after a mistake or a break-in: what was there before, what somebody asked for, and what went
 // with it. Nothing else notices when a part of that disappears, so all of it is here, for somebody to read and approve.
 func TestWhatTheLogKeepsOfChanges(t *testing.T) {
-	in := install(t, "")
+	in := installWithParts(t, "")
 	r := in.start("a")
 	nobody := in.token(app.TokenRequest{Agent: "nobody", Headless: true})
 	eventually(t, "a refusal to explain", 5*time.Second, func() bool {
@@ -141,6 +141,7 @@ func TestWhatTheLogKeepsOfChanges(t *testing.T) {
 	in.token(app.TokenRequest{Agent: "script", Headless: true, Roles: []string{"administrator"}})
 	admin := in.staff("administrator", in.person("Administrator", "administrator"), 0)
 	eventually(t, "the policy has arrived", 5*time.Second, func() bool { return r.rest(admin, http.MethodGet, "/roles", "").status == http.StatusOK })
+	r.prepare(admin)
 
 	var out strings.Builder
 	change := func(head, request string, of example) {

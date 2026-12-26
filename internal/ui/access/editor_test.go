@@ -69,7 +69,7 @@ func TestEditorMakesARole(t *testing.T) {
 	).has("Can use the tool files_write", "Only when path fits docs/** or notes/**", "Only from 192.0.2.7/32", "Only on Monday and Tuesday from 08:00 to 18:00 (Europe/Berlin)",
 		"The person has to confirm each call", "At most 1\u202f000 calls a day", `value="docs-writer"`, "Writes documents.")
 	e.step("add", ok)
-	e.step("close", ok, "effect", "deny", "action", "workspace:read", "resource", "secret/**").has("Can never read the workspace secret")
+	e.step("close", ok, "effect", "deny", "action", "workspace:read", "resource", "secret/**").has("Can never see the workspace secret")
 	if c := w.changes(); len(c) > 0 {
 		t.Fatalf("stored before the end: %q", c)
 	}
@@ -414,7 +414,10 @@ func TestLiveChecks(t *testing.T) {
 	grant("effect", "deny", "action", "tool:call", "resource", "files_*", "arg", "content", "pattern", "x").has("Some of these tools have no argument content, so they are always forbidden.")
 	grant("effect", "allow", "action", "tool:call", "resource", "nothing").has("No tool has such a name at the moment.")
 	grant("effect", "allow", "action", "tool:call", "resource", "").has("Say what this is about")
-	grant("effect", "allow", "action", "workspace:read", "resource", "docs").has("but nothing that is in it", "workspace/drafts/**")
+	grant("effect", "allow", "action", "code:read", "resource", "docs").has("but nothing that is in it", "code/drafts/**")
+	seen := grant("effect", "allow", "action", "workspace:read", "resource", "docs")
+	seen.has("Can see the workspace docs", "workspace/drafts")
+	seen.hasNot("in it")
 	grant("effect", "allow", "action", "tool:call", "resource", "<img src=x>").noMarkup()
 	grant("resource", "a", "resource", "b").hasNot("Can use")
 	check := func(text string) answer { return v.get(ui.With("/check/grants", url.Values{"json": {text}})) }

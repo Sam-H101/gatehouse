@@ -221,6 +221,7 @@
   .head > :first-child { min-width: 0; }
   .lead { margin-top: 0.25rem; color: var(--muted); }
   .actions, .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .actions > .through { display: contents; } /* only a name for what is in it */
   .buttons:empty { display: none; }
   /* Two answers of the same weight: neither looks like the right one. */
   .buttons.even { display: grid; grid-template-columns: 1fr 1fr; max-width: 28rem; }
@@ -292,7 +293,7 @@
   .group > * + * { margin-top: 1rem; }
   .group > legend + .hint { margin-top: 0; }
 
-  .field > label, .field > legend, .field > div > label { font-weight: 550; }
+  .field > label, .field > legend, .field > div > label { font-weight: 550; overflow-wrap: anywhere; } /* in the console, tools name them */
   .field > label { display: block; }
   .optional { margin-left: 0.375rem; color: var(--muted); font-size: var(--small); font-weight: 400; }
   .field > .hint { margin-top: 0.125rem; }
@@ -426,6 +427,7 @@
   }
   .row-actions dialog { text-align: left; }
   td > .note, th > .note { display: block; font-weight: 400; }
+  td > a + .note:has(> a) { margin-top: 0.25rem; } /* two links, one above the other: each needs room for a finger */
   td:has(bdi, .note) { min-width: 7rem; overflow-wrap: anywhere; } /* names come from people, and some are one long word */
   @container (width >= 60rem) {
     td time { white-space: nowrap; }

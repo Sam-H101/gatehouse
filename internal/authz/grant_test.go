@@ -98,7 +98,7 @@ func TestParseGrantsRefuses(t *testing.T) {
 		{`[{` + ok + `, "effect": "deny", "limits": {"per_day": 1}}]`, "a deny cannot", "grants/0/effect"},
 		{`[{"action": "*", "resource": "**", "confirm": "user"}]`, "only tool:call can demand a confirmation, not *", "grants/0/confirm"},
 		{`[{"action": "admin:tokens", "resource": "tokens", "confirm": "approval"}]`, "only tool:call can demand a confirmation", "grants/0/confirm"},
-		{`[{"action": "workspace:write", "resource": "workspace/**", "limits": {"per_day": 1}}]`, "only tool:call can have limits", "grants/0/limits"},
+		{`[{"action": "workspace:read", "resource": "workspace/**", "limits": {"per_day": 1}}]`, "only tool:call can have limits", "grants/0/limits"},
 		{`[{"action": "*", "resource": "tool/x", "limits": {"concurrent": 1}}]`, "only tool:call can have limits, not *", "grants/0/limits"},
 		{`[{"resource": "tool/x"}]`, "action is missing", "grants/0/action"},
 		{`[{"action": "tool:run", "resource": "tool/x"}]`, `unknown action "tool:run"`, "grants/0/action"},

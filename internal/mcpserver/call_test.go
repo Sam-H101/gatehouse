@@ -159,6 +159,13 @@ func TestDiscoverAndInitialize(t *testing.T) {
 func TestErrorsOfTools(t *testing.T) {
 	limited := core.Errorf(core.Limited, "60 calls per minute are allowed")
 	limited.RetryAfter = 1500 * time.Millisecond
+	paused := core.Errorf(core.Limited, "X does not answer. Gatehouse tries it again in 10 seconds")
+	paused.RetryAfter = 10 * time.Second
+	inTool := func(e *core.Error) error {
+		in := *e
+		in.InTool = true
+		return &in
+	}
 	invalid := core.Errorf(core.Invalid, "must be a path")
 	invalid.Field = "path"
 	cause := errors.New("marker-secret: dial tcp 10.0.0.7:5432: password authentication failed") // neutral:allow a leak marker
@@ -177,6 +184,9 @@ func TestErrorsOfTools(t *testing.T) {
 		"timeout":     {err: core.Errorf(core.Timeout, "not finished in 5s"), tool: "not finished in 5s"},
 		"upstream":    {err: core.Errorf(core.Upstream, "the Git host failed").Because(cause), tool: "the Git host failed"},
 		"limited":     {err: limited, now: want{429, 429}, old: want{429, 429}, header: "2"},
+		"API limited": {err: inTool(limited), tool: "60 calls per minute are allowed. Wait 2 seconds before you repeat the call"},
+		"API paused":  {err: inTool(paused), tool: "X does not answer. Gatehouse tries it again in 10 seconds"},
+		"API away":    {err: inTool(core.Errorf(core.Unavailable, "the datanode cannot be reached").Because(cause)), tool: "the datanode cannot be reached"},
 		"unavailable": {err: core.Errorf(core.Unavailable, "x").Because(cause), now: want{503, 503}, old: want{503, 503}, header: "1"},
 		"no caller":   {err: core.Errorf(core.Unauthenticated, "revoked"), now: want{401, -32600}, old: want{401, -32600}},
 		"internal":    {err: core.Errorf(core.Internal, "internal error").Because(cause), now: want{200, -32603}, old: want{200, -32603}},

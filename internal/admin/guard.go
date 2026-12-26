@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"uuid"
@@ -82,6 +83,32 @@ func (g *Guard) May(p *core.Principal, action core.Action, resource string, proj
 // Can is May for a decision about what to show.
 func (g *Guard) Can(p *core.Principal, action core.Action, resource string, project uuid.UUID) bool {
 	return g.May(p, action, resource, project) == nil
+}
+
+// mostProjects is how many projects a form offers.
+const mostProjects = 500
+
+// Projects lists those in which the caller may do something with every resource that a pattern stands for, by slug and at most 500. It is for the forms
+// for something new.
+func (g *Guard) Projects(p *core.Principal, action core.Action, resources string) ([]Ref, error) {
+	if p == nil {
+		return nil, core.Errorf(core.Unauthenticated, "authentication is required")
+	}
+	if missing := p.MissingScopes(action.Scopes()); len(missing) > 0 { // a token must not ask what its person could do
+		return nil, &core.Error{Kind: core.MissingScope, Scopes: missing, Message: "the token does not have the scope for this"}
+	}
+	snap, err := g.Snapshots.Get()
+	if err != nil {
+		return nil, err
+	}
+	now, all, out := g.now(), []authz.Grant{{Action: string(action), Resource: resources}}, []Ref{}
+	for _, x := range snap.Projects {
+		if snap.Policy.Covers(p, all, x.ID, now) == nil {
+			out = append(out, Ref{ID: x.ID, Slug: x.Slug, Name: x.Name})
+		}
+	}
+	slices.SortFunc(out, func(a, b Ref) int { return strings.Compare(a.Slug, b.Slug) })
+	return out[:min(len(out), mostProjects)], nil
 }
 
 // Account finds out whose account the caller may read: their own. Changes of it go through Change, which asks the same.

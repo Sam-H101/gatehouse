@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 var noon = time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
@@ -704,7 +705,7 @@ func BenchmarkVisibleTools(b *testing.B) {
 }
 
 func BenchmarkWorstPattern(b *testing.B) {
-	p, err := CompilePattern("**/" + strings.Repeat("*a*a*a*/", 15) + "*b")
+	p, err := pathspec.Compile("**/" + strings.Repeat("*a*a*a*/", 15) + "*b")
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -29,6 +29,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	app.RunAsInit(cfg)
 	replica, err := os.Hostname()
 	if err != nil {
 		return err

@@ -101,9 +101,10 @@ type Action string
 const (
 	ToolCall Action = "tool:call" // resource tool/<name>. Listing a tool needs the same grant.
 
-	WorkspaceRead  Action = "workspace:read"  // workspace/<slug>/<path>, for the UI and the REST API
-	WorkspaceWrite Action = "workspace:write" //
-	RepoRead       Action = "repo:read"       // repo/<slug>/<path>
+	// Seeing that a workspace or a repository exists, its settings and its state. What is in it belongs to the tools: a person who opens a
+	// file in the browser needs the same grant as for tool/files_read.
+	WorkspaceRead Action = "workspace:read" // workspace/<slug>
+	RepoRead      Action = "repo:read"      // repo/<slug>
 
 	CodeRead    Action = "code:read"    // code/<collection>/<item>
 	CodeWrite   Action = "code:write"   // create and edit drafts, submit them for review
@@ -126,7 +127,7 @@ const (
 
 // Actions lists every action, for validation and for the role editor.
 var Actions = []Action{
-	ToolCall, WorkspaceRead, WorkspaceWrite, RepoRead, CodeRead, CodeWrite, CodeReview, CodePublish, AuditRead,
+	ToolCall, WorkspaceRead, RepoRead, CodeRead, CodeWrite, CodeReview, CodePublish, AuditRead,
 	AccountManage, AdminRead, AdminAccess, AdminClients, AdminTokens, AdminTools, AdminApprovals, AdminSettings, AdminMaintenance,
 }
 
@@ -137,8 +138,6 @@ func (a Action) Scopes() []string {
 		return nil
 	case WorkspaceRead:
 		return []string{ScopeFilesRead}
-	case WorkspaceWrite:
-		return []string{ScopeFilesWrite}
 	case RepoRead:
 		return []string{ScopeRepoRead}
 	case CodeRead:

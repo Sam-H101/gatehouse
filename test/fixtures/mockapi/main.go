@@ -32,13 +32,15 @@ func main() {
 	state := flag.String("state", "/state", "directory for the certificate that is made at the first start")
 	token := flag.String("token-file", "/run/secrets/token", "bearer token that callers need")
 	names := flag.String("names", "mock-api,mock-api.example.com,localhost,127.0.0.1", "names in the certificate")
+	overTLS := flag.String("https", tlsAddr, "where to listen for HTTPS")
+	plain := flag.String("http", plainAddr, "where to listen for plain HTTP")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	var err error
 	if flag.Arg(0) == "healthcheck" {
 		err = healthy(ctx, "http://127.0.0.1"+plainAddr+"/healthz")
 	} else {
-		err = serve(ctx, *state, *token, strings.Split(*names, ","))
+		err = serve(ctx, *state, *token, strings.Split(*names, ","), *overTLS, *plain)
 	}
 	stop()
 	if err != nil {
@@ -47,7 +49,7 @@ func main() {
 	}
 }
 
-func serve(ctx context.Context, state, tokenFile string, names []string) error {
+func serve(ctx context.Context, state, tokenFile string, names []string, overTLS, inPlain string) error {
 	b, err := os.ReadFile(tokenFile)
 	if err != nil {
 		return err
@@ -71,16 +73,18 @@ func serve(ctx context.Context, state, tokenFile string, names []string) error {
 	defer cancel(nil)
 	// The plain port opens last, so whoever reaches it finds the other one too.
 	servers := []*http.Server{
-		{Addr: tlsAddr, Handler: api, TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}},
-		{Addr: plainAddr, Handler: plain},
+		{Addr: overTLS, Handler: api, TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}},
+		{Addr: inPlain, Handler: plain},
 	}
-	for _, s := range servers {
+	at := make([]string, len(servers))
+	for i, s := range servers {
 		// Writing may take longer than the slowest answer.
 		s.ReadHeaderTimeout, s.ReadTimeout, s.WriteTimeout, s.IdleTimeout = 10*time.Second, 30*time.Second, (maxSlow+60)*time.Second, time.Minute
 		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", s.Addr)
 		if err != nil {
 			return err
 		}
+		at[i] = l.Addr().String()
 		go func() { // ends with Shutdown
 			if s.TLSConfig != nil {
 				cancel(s.ServeTLS(l, "", ""))
@@ -89,7 +93,7 @@ func serve(ctx context.Context, state, tokenFile string, names []string) error {
 			}
 		}()
 	}
-	slog.Info("serving", "https", tlsAddr, "http", plainAddr)
+	slog.Info("serving", "https", at[0], "http", at[1])
 
 	<-ctx.Done()
 	cause := context.Cause(ctx)

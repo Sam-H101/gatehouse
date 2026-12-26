@@ -1,0 +1,345 @@
+package files
+
+import (
+	"path"
+	"strings"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/ui"
+)
+
+// beginningsPage is the top for somebody whose roles name paths: they cannot list it, and here is where they can go.
+templ beginningsPage(h here, tab string, folders []string, to func(string) string) {
+	@ui.Tabs("Workspace", workspaceTabs(h.WorkspaceDetail, tab))
+	<p>
+		Your roles open a part of this workspace:
+		@patterns(h.May.Paths)
+	</p>
+	@whereToWrite(h, false)
+	if len(folders) == 0 {
+		@ui.Empty("There is no folder to begin with", "Your roles name files, and a list of a folder would say what else is there.")
+	} else {
+		@ui.Table("Folders that you can open", ui.Columns("Folder")) {
+			for _, f := range folders {
+				<tr>
+					@ui.MainCell() {
+						@ui.Icon("folder")
+						{ " " }
+						<a href={ to(f) }><bdi>{ ui.Visible(f) }</bdi></a>
+					}
+				</tr>
+			}
+		}
+	}
+	@byPath(ui.WorkspacePath(h.Slug) + "/file")
+}
+
+// byPath opens a file whose path somebody knows, where a list cannot lead to it.
+templ byPath(action string, fields ...ui.Hidden) {
+	<form method="get" action={ action } class="filter">
+		for _, f := range fields {
+			if f.Value != "" {
+				@ui.HiddenField(f.Name, f.Value)
+			}
+		}
+		@ui.InputField(ui.Field{Name: "path", Label: "Open a file by its path, such as notes/may.md", Required: true, Max: 1000, Code: true})
+		<button type="submit" class="quiet">Open</button>
+	</form>
+}
+
+// whereToWrite names the paths where somebody can write who cannot do it everywhere. canHere: they can in the folder of the page.
+templ whereToWrite(h here, canHere bool) {
+	if h.May.Write && !canHere && len(h.May.WritePaths) > 0 {
+		<p class="note">
+			You can write here:
+			@patterns(h.May.WritePaths)
+		</p>
+	}
+}
+
+templ folderActions(h here) {
+	if h.canAdd() {
+		@ui.ActionLink("Upload", uploadPath(h.Slug, h.path), "upload", true)
+		@ui.ActionLink("New text file", newFilePath(h.Slug, h.path), "file", false)
+	}
+	if h.canMake() {
+		@ui.ActionLink("New folder", newFolderPath(h.Slug, h.path), "folder", false)
+	}
+}
+
+// lookFor is a search that runs when somebody sends it. Each one is a call of a tool, so it does not follow while they type.
+templ lookFor(action, label, hint, value, clear string, fields ...ui.Hidden) {
+	<form method="get" action={ action } class="filter" role="search">
+		for _, f := range fields {
+			if f.Value != "" {
+				@ui.HiddenField(f.Name, f.Value)
+			}
+		}
+		<div class="field search">
+			<label for="look-for">{ label }</label>
+			<p class="hint" id="look-for-hint">{ hint }</p>
+			<div class="with-icon">
+				@ui.Icon("search")
+				<input id="look-for" type="search" name="q" value={ value } maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="look-for-hint"/>
+			</div>
+		</div>
+		<button type="submit" class="quiet">Search</button>
+		if value != "" {
+			<a class="button quiet" href={ clear }>Clear</a>
+		}
+	</form>
+}
+
+templ folderPage(h here, q admin.Listing, page admin.Page[admin.File], pages ui.Paging) {
+	@ui.Tabs("Workspace", workspaceTabs(h.WorkspaceDetail, "Files"))
+	@whereToWrite(h, h.canAdd())
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@lookFor(ui.WorkspacePath(h.Slug)+"/files", "Search names", "Also in the folders below", q.Search, ui.FilesPath(h.Slug, h.path), ui.Hidden{Name: "path", Value: h.path})
+	}
+	@ui.List("files", "Files") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No file fits", "Search for a part of the name, or with * such as *.md.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("Nothing here yet", emptyFolder(h.canAdd()))
+		} else {
+			@ui.Table("Files", ui.Columns("Name", "#Size", "Changed")) {
+				for _, f := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							if f.Directory {
+								@ui.Icon("folder")
+								{ " " }
+								<a href={ ui.FilesPath(h.Slug, f.Path) }><bdi>{ ui.Visible(inFolder(h.path, f.Path)) }</bdi>/</a>
+							} else {
+								@ui.Icon("file")
+								{ " " }
+								<a href={ filePath(h.Slug, f.Path) }><bdi>{ ui.Visible(inFolder(h.path, f.Path)) }</bdi></a>
+							}
+						}
+						@ui.NumberCell("Size") {
+							if f.Directory {
+								<span class="none">Folder</span>
+							} else {
+								{ size(f.Size) }
+							}
+						}
+						@ui.Cell("Changed") {
+							@ui.Ago(f.ModifiedAt, "Not known")
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+	if h.path != "" && (h.canMove() || h.canDelete()) {
+		<div class="buttons">
+			if h.canMove() {
+				@ui.ActionLink("Rename or move this folder", movePath(h.Slug, h.path), "edit", false)
+			}
+			if h.canDelete() {
+				@ui.ConfirmButton(fileDeletion(h, ""))
+			}
+		</div>
+	}
+}
+
+func emptyFolder(writes bool) string {
+	if writes {
+		return "Upload a file, or write a text file here."
+	}
+	return "Files that agents and people put here show up in this list."
+}
+
+// inFolder is the path of an entry as seen from a folder.
+func inFolder(folder, file string) string {
+	if folder == "" {
+		return file
+	}
+	return strings.TrimPrefix(file, folder+"/")
+}
+
+templ fileActions(t *text) {
+	@ui.ActionLink("Download", downloadPath(t.Slug, t.path), "download", t.locked != "" || !t.canEdit())
+	if t.canEdit() && t.locked == "" {
+		@ui.ActionLink("Edit", editFilePath(t.Slug, t.path), "edit", true)
+	}
+	if t.canMove() {
+		@ui.ActionLink("Rename or move", movePath(t.Slug, t.path), "", false)
+	}
+	if t.canDelete() {
+		@ui.ConfirmButton(fileDeletion(t.here, t.SHA256))
+	}
+}
+
+templ filePage(t *text) {
+	@ui.Facts() {
+		@ui.Fact("Path") {
+			@ui.Copyable(t.path, "the path")
+		}
+		@ui.Fact("Size") {
+			{ size(t.Size) }
+		}
+		@ui.Fact("Changed") {
+			@ui.Exact(t.ModifiedAt, "Not known")
+		}
+		@ui.Fact("SHA-256") {
+			@ui.Copyable(t.SHA256, "the SHA-256 of the content")
+		}
+	}
+	if t.masked() {
+		@ui.Notice(ui.Warn, "Something in this file looks like a credential") {
+			<p>
+				Gatehouse shows [masked: …] in its place, here, in a download and to every agent. A credential does not belong into a workspace: take it out of the file, and make a new one where it
+				comes from. This file cannot be edited here; upload a clean one in its place.
+			</p>
+		}
+	} else if t.canEdit() && t.locked != "" && !t.Binary {
+		<p class="note">This file cannot be edited here: { t.locked }. Download it, change it and upload it again.</p>
+	}
+	@content(t.Text, t.Binary, t.Cut)
+}
+
+// content shows a text of a stranger.
+templ content(text string, binary, cut bool) {
+	if binary {
+		@ui.Empty("No text", "This file holds something else than text, such as a picture or an archive. Download it to open it.")
+	} else if text == "" {
+		@ui.Empty("The file is empty", "It has a name and no content.")
+	} else {
+		if cut {
+			<p class="note">This is the beginning, { size(int64(len(text))) } of it.</p>
+		}
+		@ui.Code("Content", lines(text))
+	}
+}
+
+templ textPage(f *textForm) {
+	if f.conflict {
+		@ui.Notice(ui.Warn, "Your text is still here") {
+			<p>
+				<a href={ filePath(f.Slug, f.path) } target="_blank" rel="noopener">Look at the file as it is now</a> (in a new tab). Then load this page again and put your change into the new text.
+			</p>
+		}
+	}
+	@ui.PlainForm(textAction(f), false) {
+		if f.isNew {
+			@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 500, Code: true, Hint: inThe(f.path) + " A name with / makes folders: notes/2026/may.md"})
+		} else {
+			@ui.HiddenField("sha256", f.SHA256)
+			if f.CRLF {
+				@ui.HiddenField("lines", "crlf")
+			}
+		}
+		@ui.TextArea(ui.Field{Name: contentField, Label: "Content", Value: f.Text, Rows: 24, Code: true})
+		<div class="buttons">
+			if f.isNew {
+				<button type="submit" formenctype="multipart/form-data">Create file</button>
+				<a class="button quiet" href={ ui.FilesPath(f.Slug, f.path) }>Cancel</a>
+			} else {
+				<button type="submit" formenctype="multipart/form-data">Save</button>
+				<a class="button quiet" href={ filePath(f.Slug, f.path) }>Cancel</a>
+			}
+		</div>
+	}
+}
+
+func textAction(f *textForm) string {
+	if f.isNew {
+		return newFilePath(f.Slug, f.path)
+	}
+	return editFilePath(f.Slug, f.path)
+}
+
+func inThe(folder string) string {
+	if folder == "" {
+		return "At the top of the workspace."
+	}
+	return "In the folder " + ui.Visible(folder) + "."
+}
+
+templ uploadPage(u *uploading) {
+	@ui.PlainForm(uploadPath(u.Slug, u.path), false) {
+		@ui.CheckboxField(ui.Field{Name: "replace", Label: "Replace a file with the same name", Hint: "The old content is gone then. Without this, the upload is refused when the name is taken."}, u.replace)
+		@ui.InputField(ui.Field{Name: contentField, Label: "File", Type: "file", Required: true, Hint: inThe(u.path) + " At most " + size(u.most) + ". Agents see it at once, with the name that it has on your computer."})
+		<div class="buttons">
+			<button type="submit" formenctype="multipart/form-data">Upload</button>
+			<a class="button quiet" href={ ui.FilesPath(u.Slug, u.path) }>Cancel</a>
+		</div>
+	}
+}
+
+templ newFolderPage(h here, name string) {
+	@ui.Form(newFolderPath(h.Slug, h.path), "Make folder", ui.FilesPath(h.Slug, h.path)) {
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: name, Required: true, Max: 500, Code: true, Hint: inThe(h.path)})
+	}
+}
+
+templ movePage(h here, to string) {
+	@ui.Form(movePath(h.Slug, h.path), "Move", ui.FilesPath(h.Slug, folderOf(h.path))) {
+		@ui.InputField(ui.Field{
+			Name: "to", Label: "New path", Value: to, Required: true, Max: 1000, Code: true,
+			Hint: "From the top of the workspace, with the name at the end. It is at " + ui.Visible(h.path) + " now. Folders that are missing are made, and nothing is replaced.",
+		})
+	}
+}
+
+templ trashPage(h here, page admin.Page[admin.TrashEntry], pages ui.Paging) {
+	@ui.Tabs("Workspace", workspaceTabs(h.WorkspaceDetail, "Trash"))
+	if h.TrashDays > 0 && len(page.Items) > 0 {
+		<p class="note">What is here longer than { count(h.TrashDays, "day", "days") } is deleted for good. Until then it takes space in the workspace.</p>
+	}
+	@ui.List("trash", "Trash") {
+		if len(page.Items) == 0 {
+			@ui.Empty("The trash is empty", "What agents or people delete is kept here for a while.")
+		} else {
+			@ui.Table("Trash", ui.Columns("Name", "Was in", "#Size", "Deleted", "-Actions")) {
+				for _, e := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							if e.Directory {
+								@ui.Icon("folder")
+							} else {
+								@ui.Icon("file")
+							}
+							{ " " }
+							<bdi>{ ui.Visible(path.Base(e.Path)) }</bdi>
+						}
+						@ui.Cell("Was in") {
+							if folderOf(e.Path) == "" {
+								<span class="none">The top</span>
+							} else {
+								<bdi>{ ui.Visible(folderOf(e.Path)) }</bdi>
+							}
+						}
+						@ui.NumberCell("Size") {
+							{ size(e.Size) }
+						}
+						@ui.Cell("Deleted") {
+							@ui.Ago(e.DeletedAt, "")
+						}
+						@ui.ActionCell() {
+							<div class="actions">
+								if h.May.Restore && h.May.On.Restore.Covers(e.Path) {
+									@ui.PostButton("Bring back", ui.TrashPath(h.Slug)+"/restore", ui.Hidden{Name: "id", Value: e.ID}, ui.Hidden{Name: "path", Value: e.Path})
+								}
+								if h.May.Purge && h.May.On.Purge.Covers(e.Path) {
+									@ui.ConfirmButton(purging(h.Slug, &e))
+								}
+							</div>
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ restorePage(h here, in entryFields) {
+	@ui.Form(ui.TrashPath(h.Slug)+"/restore", "Bring back", ui.TrashPath(h.Slug)) {
+		@ui.HiddenField("id", in.ID)
+		@ui.HiddenField("path", in.Path)
+		@ui.InputField(ui.Field{Name: "to", Label: "Where to", Value: in.To, Required: true, Max: 1000, Code: true, Hint: "It was at " + ui.Visible(in.Path) + ". If something else is there now, choose another path."})
+	}
+}

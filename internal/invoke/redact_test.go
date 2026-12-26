@@ -17,7 +17,7 @@ func TestAuditArgs(t *testing.T) {
 		catalog.AuditNone: "", catalog.AuditHash: "hash", catalog.AuditFull: string(raw), catalog.AuditRedacted: `{"n":1,"password":"[masked]"}`,
 		"": `{"n":1,"password":"[masked]"}`, "misspelled": `{"n":1,"password":"[masked]"}`,
 	} {
-		got, hash := auditArgs(mode, args, raw)
+		got, hash := auditArgs(mode, nil, args, raw)
 		if want == "hash" {
 			if got != nil || len(hash) != 64 {
 				t.Errorf("%q: %s, %q", mode, got, hash)
@@ -28,12 +28,12 @@ func TestAuditArgs(t *testing.T) {
 	}
 	// What could not be decoded is not repeated either, and what is large only as a hash.
 	for _, mode := range []catalog.AuditArgs{catalog.AuditFull, catalog.AuditRedacted, catalog.AuditHash} {
-		if got, hash := auditArgs(mode, nil, json.RawMessage(`{"password":`)); got != nil || len(hash) != 64 {
+		if got, hash := auditArgs(mode, nil, nil, json.RawMessage(`{"password":`)); got != nil || len(hash) != 64 {
 			t.Errorf("%s: %s, %q", mode, got, hash)
 		}
 	}
 	big := json.RawMessage(`{"a":"` + strings.Repeat("x", auditFull) + `"}`)
-	if got, hash := auditArgs(catalog.AuditFull, map[string]any{}, big); got != nil || len(hash) != 64 {
+	if got, hash := auditArgs(catalog.AuditFull, nil, map[string]any{}, big); got != nil || len(hash) != 64 {
 		t.Errorf("%d bytes, %q", len(got), hash)
 	}
 }
@@ -55,13 +55,18 @@ func TestRedact(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := auditArgs(catalog.AuditRedacted, args, nil); string(got) != want {
+		if got, _ := auditArgs(catalog.AuditRedacted, nil, args, nil); string(got) != want {
 			t.Errorf("%s\n got %s\nwant %s", in, got, want)
 		}
 	}
+	// What somebody has written is not what the call is about, wherever it stands and however short it is.
+	args := map[string]any{"path": "a.txt", "content": "dear diary", "list": []any{map[string]any{"new_text": "me", "at": int64(3)}}, "new_text": []any{"me"}}
+	if got, _ := auditArgs(catalog.AuditRedacted, []string{"content", "new_text"}, args, nil); string(got) != `{"content":"[10 bytes]","list":[{"at":3,"new_text":"[2 bytes]"}],"new_text":"[masked]","path":"a.txt"}` {
+		t.Errorf("content: %s", got)
+	}
 	// A token that the cut would halve is still recognised.
 	half := strings.Repeat("x ", auditText/2-5) + ghToken
-	if got, _ := auditArgs(catalog.AuditRedacted, map[string]any{"a": half}, nil); strings.Contains(string(got), "ghp_") {
+	if got, _ := auditArgs(catalog.AuditRedacted, nil, map[string]any{"a": half}, nil); strings.Contains(string(got), "ghp_") {
 		t.Errorf("half a token: %s", got)
 	}
 }
@@ -72,11 +77,11 @@ func TestRedactIsBounded(t *testing.T) {
 		list[i] = strings.Repeat("y", 1000)
 		object[fmt.Sprintf("key%04d", i)] = int64(i)
 	}
-	got, _ := auditArgs(catalog.AuditRedacted, map[string]any{"list": list}, nil)
+	got, _ := auditArgs(catalog.AuditRedacted, nil, map[string]any{"list": list}, nil)
 	if len(got) > auditFull || !strings.Contains(string(got), "[4970 more]") {
 		t.Errorf("%d bytes", len(got))
 	}
-	got, _ = auditArgs(catalog.AuditRedacted, object, nil)
+	got, _ = auditArgs(catalog.AuditRedacted, nil, object, nil)
 	if !strings.Contains(string(got), `"...":"[4970 more]"`) || !strings.Contains(string(got), `"key0029":29`) || strings.Contains(string(got), "key0030") {
 		t.Errorf("%s", got)
 	}
@@ -85,7 +90,7 @@ func TestRedactIsBounded(t *testing.T) {
 	for i := range auditItems {
 		wide[fmt.Sprint(i)] = list
 	}
-	if got, hash := auditArgs(catalog.AuditRedacted, wide, json.RawMessage(`{}`)); got != nil || hash == "" {
+	if got, hash := auditArgs(catalog.AuditRedacted, nil, wide, json.RawMessage(`{}`)); got != nil || hash == "" {
 		t.Errorf("%d bytes", len(got))
 	}
 }
@@ -107,7 +112,7 @@ func FuzzRedact(f *testing.F) {
 		if err != nil {
 			return
 		}
-		got, _ := auditArgs(catalog.AuditRedacted, args, raw)
+		got, _ := auditArgs(catalog.AuditRedacted, nil, args, raw)
 		if !json.Valid(got) || len(got) > auditFull {
 			t.Fatalf("%q", got)
 		}

@@ -333,6 +333,7 @@ type SyncRequest struct {
 	xxx_hidden_RepositoryId *string                `protobuf:"bytes,1,opt,name=repository_id,json=repositoryId"`
 	xxx_hidden_Remote       *Remote                `protobuf:"bytes,2,opt,name=remote"`
 	xxx_hidden_MaxBytes     int64                  `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes"`
+	xxx_hidden_ShareKey     *string                `protobuf:"bytes,4,opt,name=share_key,json=shareKey"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -388,9 +389,19 @@ func (x *SyncRequest) GetMaxBytes() int64 {
 	return 0
 }
 
+func (x *SyncRequest) GetShareKey() string {
+	if x != nil {
+		if x.xxx_hidden_ShareKey != nil {
+			return *x.xxx_hidden_ShareKey
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *SyncRequest) SetRepositoryId(v string) {
 	x.xxx_hidden_RepositoryId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
 }
 
 func (x *SyncRequest) SetRemote(v *Remote) {
@@ -399,7 +410,12 @@ func (x *SyncRequest) SetRemote(v *Remote) {
 
 func (x *SyncRequest) SetMaxBytes(v int64) {
 	x.xxx_hidden_MaxBytes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
+}
+
+func (x *SyncRequest) SetShareKey(v string) {
+	x.xxx_hidden_ShareKey = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 4)
 }
 
 func (x *SyncRequest) HasRepositoryId() bool {
@@ -423,6 +439,13 @@ func (x *SyncRequest) HasMaxBytes() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
+func (x *SyncRequest) HasShareKey() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
 func (x *SyncRequest) ClearRepositoryId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_RepositoryId = nil
@@ -437,12 +460,20 @@ func (x *SyncRequest) ClearMaxBytes() {
 	x.xxx_hidden_MaxBytes = 0
 }
 
+func (x *SyncRequest) ClearShareKey() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_ShareKey = nil
+}
+
 type SyncRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	RepositoryId *string
 	Remote       *Remote
 	MaxBytes     *int64
+	// Syncs with the same key share a part of the places for syncs. The gateway names the project, so that slow Git hosts of one project leave places for the
+	// others.
+	ShareKey *string
 }
 
 func (b0 SyncRequest_builder) Build() *SyncRequest {
@@ -450,13 +481,17 @@ func (b0 SyncRequest_builder) Build() *SyncRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.RepositoryId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
 		x.xxx_hidden_RepositoryId = b.RepositoryId
 	}
 	x.xxx_hidden_Remote = b.Remote
 	if b.MaxBytes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
 		x.xxx_hidden_MaxBytes = *b.MaxBytes
+	}
+	if b.ShareKey != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 4)
+		x.xxx_hidden_ShareKey = b.ShareKey
 	}
 	return m0
 }
@@ -2399,6 +2434,8 @@ type GrepRequest struct {
 	xxx_hidden_Paths        []string               `protobuf:"bytes,6,rep,name=paths"`
 	xxx_hidden_Limit        int32                  `protobuf:"varint,7,opt,name=limit"`
 	xxx_hidden_ContextLines int32                  `protobuf:"varint,8,opt,name=context_lines,json=contextLines"`
+	xxx_hidden_NamePatterns []string               `protobuf:"bytes,9,rep,name=name_patterns,json=namePatterns"`
+	xxx_hidden_Visible      *[]*PathRule           `protobuf:"bytes,10,rep,name=visible"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -2495,29 +2532,45 @@ func (x *GrepRequest) GetContextLines() int32 {
 	return 0
 }
 
+func (x *GrepRequest) GetNamePatterns() []string {
+	if x != nil {
+		return x.xxx_hidden_NamePatterns
+	}
+	return nil
+}
+
+func (x *GrepRequest) GetVisible() []*PathRule {
+	if x != nil {
+		if x.xxx_hidden_Visible != nil {
+			return *x.xxx_hidden_Visible
+		}
+	}
+	return nil
+}
+
 func (x *GrepRequest) SetRepositoryId(v string) {
 	x.xxx_hidden_RepositoryId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 10)
 }
 
 func (x *GrepRequest) SetRef(v string) {
 	x.xxx_hidden_Ref = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 10)
 }
 
 func (x *GrepRequest) SetPattern(v string) {
 	x.xxx_hidden_Pattern = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 10)
 }
 
 func (x *GrepRequest) SetRegex(v bool) {
 	x.xxx_hidden_Regex = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 10)
 }
 
 func (x *GrepRequest) SetIgnoreCase(v bool) {
 	x.xxx_hidden_IgnoreCase = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 10)
 }
 
 func (x *GrepRequest) SetPaths(v []string) {
@@ -2526,12 +2579,20 @@ func (x *GrepRequest) SetPaths(v []string) {
 
 func (x *GrepRequest) SetLimit(v int32) {
 	x.xxx_hidden_Limit = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 10)
 }
 
 func (x *GrepRequest) SetContextLines(v int32) {
 	x.xxx_hidden_ContextLines = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 10)
+}
+
+func (x *GrepRequest) SetNamePatterns(v []string) {
+	x.xxx_hidden_NamePatterns = v
+}
+
+func (x *GrepRequest) SetVisible(v []*PathRule) {
+	x.xxx_hidden_Visible = &v
 }
 
 func (x *GrepRequest) HasRepositoryId() bool {
@@ -2629,6 +2690,8 @@ type GrepRequest_builder struct {
 	Paths        []string
 	Limit        *int32
 	ContextLines *int32
+	NamePatterns []string
+	Visible      []*PathRule
 }
 
 func (b0 GrepRequest_builder) Build() *GrepRequest {
@@ -2636,34 +2699,36 @@ func (b0 GrepRequest_builder) Build() *GrepRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.RepositoryId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 10)
 		x.xxx_hidden_RepositoryId = b.RepositoryId
 	}
 	if b.Ref != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 10)
 		x.xxx_hidden_Ref = b.Ref
 	}
 	if b.Pattern != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 10)
 		x.xxx_hidden_Pattern = b.Pattern
 	}
 	if b.Regex != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 10)
 		x.xxx_hidden_Regex = *b.Regex
 	}
 	if b.IgnoreCase != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 10)
 		x.xxx_hidden_IgnoreCase = *b.IgnoreCase
 	}
 	x.xxx_hidden_Paths = b.Paths
 	if b.Limit != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 10)
 		x.xxx_hidden_Limit = *b.Limit
 	}
 	if b.ContextLines != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 10)
 		x.xxx_hidden_ContextLines = *b.ContextLines
 	}
+	x.xxx_hidden_NamePatterns = b.NamePatterns
+	x.xxx_hidden_Visible = &b.Visible
 	return m0
 }
 
@@ -2999,6 +3064,7 @@ type LogRequest struct {
 	xxx_hidden_Path         *string                `protobuf:"bytes,3,opt,name=path"`
 	xxx_hidden_Limit        int32                  `protobuf:"varint,4,opt,name=limit"`
 	xxx_hidden_Cursor       *string                `protobuf:"bytes,5,opt,name=cursor"`
+	xxx_hidden_Visible      *[]*PathRule           `protobuf:"bytes,6,rep,name=visible"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -3077,29 +3143,42 @@ func (x *LogRequest) GetCursor() string {
 	return ""
 }
 
+func (x *LogRequest) GetVisible() []*PathRule {
+	if x != nil {
+		if x.xxx_hidden_Visible != nil {
+			return *x.xxx_hidden_Visible
+		}
+	}
+	return nil
+}
+
 func (x *LogRequest) SetRepositoryId(v string) {
 	x.xxx_hidden_RepositoryId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *LogRequest) SetRef(v string) {
 	x.xxx_hidden_Ref = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
 func (x *LogRequest) SetPath(v string) {
 	x.xxx_hidden_Path = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *LogRequest) SetLimit(v int32) {
 	x.xxx_hidden_Limit = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 6)
 }
 
 func (x *LogRequest) SetCursor(v string) {
 	x.xxx_hidden_Cursor = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *LogRequest) SetVisible(v []*PathRule) {
+	x.xxx_hidden_Visible = &v
 }
 
 func (x *LogRequest) HasRepositoryId() bool {
@@ -3170,6 +3249,7 @@ type LogRequest_builder struct {
 	Path         *string
 	Limit        *int32
 	Cursor       *string
+	Visible      []*PathRule
 }
 
 func (b0 LogRequest_builder) Build() *LogRequest {
@@ -3177,25 +3257,26 @@ func (b0 LogRequest_builder) Build() *LogRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.RepositoryId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_RepositoryId = b.RepositoryId
 	}
 	if b.Ref != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
 		x.xxx_hidden_Ref = b.Ref
 	}
 	if b.Path != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_Path = b.Path
 	}
 	if b.Limit != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 6)
 		x.xxx_hidden_Limit = *b.Limit
 	}
 	if b.Cursor != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
 		x.xxx_hidden_Cursor = b.Cursor
 	}
+	x.xxx_hidden_Visible = &b.Visible
 	return m0
 }
 
@@ -3300,6 +3381,7 @@ type DiffRequest struct {
 	xxx_hidden_To           *string                `protobuf:"bytes,3,opt,name=to"`
 	xxx_hidden_Paths        []string               `protobuf:"bytes,4,rep,name=paths"`
 	xxx_hidden_MaxBytes     int64                  `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes"`
+	xxx_hidden_Visible      *[]*PathRule           `protobuf:"bytes,6,rep,name=visible"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -3375,19 +3457,28 @@ func (x *DiffRequest) GetMaxBytes() int64 {
 	return 0
 }
 
+func (x *DiffRequest) GetVisible() []*PathRule {
+	if x != nil {
+		if x.xxx_hidden_Visible != nil {
+			return *x.xxx_hidden_Visible
+		}
+	}
+	return nil
+}
+
 func (x *DiffRequest) SetRepositoryId(v string) {
 	x.xxx_hidden_RepositoryId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *DiffRequest) SetFrom(v string) {
 	x.xxx_hidden_From = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
 func (x *DiffRequest) SetTo(v string) {
 	x.xxx_hidden_To = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *DiffRequest) SetPaths(v []string) {
@@ -3396,7 +3487,11 @@ func (x *DiffRequest) SetPaths(v []string) {
 
 func (x *DiffRequest) SetMaxBytes(v int64) {
 	x.xxx_hidden_MaxBytes = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *DiffRequest) SetVisible(v []*PathRule) {
+	x.xxx_hidden_Visible = &v
 }
 
 func (x *DiffRequest) HasRepositoryId() bool {
@@ -3455,6 +3550,7 @@ type DiffRequest_builder struct {
 	To           *string
 	Paths        []string
 	MaxBytes     *int64
+	Visible      []*PathRule
 }
 
 func (b0 DiffRequest_builder) Build() *DiffRequest {
@@ -3462,22 +3558,23 @@ func (b0 DiffRequest_builder) Build() *DiffRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.RepositoryId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_RepositoryId = b.RepositoryId
 	}
 	if b.From != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
 		x.xxx_hidden_From = b.From
 	}
 	if b.To != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_To = b.To
 	}
 	x.xxx_hidden_Paths = b.Paths
 	if b.MaxBytes != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
 		x.xxx_hidden_MaxBytes = *b.MaxBytes
 	}
+	x.xxx_hidden_Visible = &b.Visible
 	return m0
 }
 
@@ -4450,7 +4547,7 @@ var File_gatehouse_datanode_v1_repository_proto protoreflect.FileDescriptor
 
 const file_gatehouse_datanode_v1_repository_proto_rawDesc = "" +
 	"\n" +
-	"&gatehouse/datanode/v1/repository.proto\x12\x15gatehouse.datanode.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdd\x01\n" +
+	"&gatehouse/datanode/v1/repository.proto\x12\x15gatehouse.datanode.v1\x1a!gatehouse/datanode/v1/paths.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdd\x01\n" +
 	"\x06Remote\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12\x1f\n" +
@@ -4458,11 +4555,12 @@ const file_gatehouse_datanode_v1_repository_proto_rawDesc = "" +
 	"\x0fssh_private_key\x18\x04 \x01(\tB\x03\x80\x01\x01R\rsshPrivateKey\x12\x19\n" +
 	"\bhost_key\x18\x05 \x01(\tR\ahostKey\x12\x15\n" +
 	"\x06ca_pem\x18\x06 \x01(\tR\x05caPem\x12%\n" +
-	"\x0eallow_networks\x18\a \x03(\tR\rallowNetworks\"\x86\x01\n" +
+	"\x0eallow_networks\x18\a \x03(\tR\rallowNetworks\"\xa3\x01\n" +
 	"\vSyncRequest\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x125\n" +
 	"\x06remote\x18\x02 \x01(\v2\x1d.gatehouse.datanode.v1.RemoteR\x06remote\x12\x1b\n" +
-	"\tmax_bytes\x18\x03 \x01(\x03R\bmaxBytes\"|\n" +
+	"\tmax_bytes\x18\x03 \x01(\x03R\bmaxBytes\x12\x1b\n" +
+	"\tshare_key\x18\x04 \x01(\tR\bshareKey\"|\n" +
 	"\fSyncResponse\x12\x1f\n" +
 	"\vdefault_ref\x18\x01 \x01(\tR\n" +
 	"defaultRef\x12\x1d\n" +
@@ -4533,7 +4631,7 @@ const file_gatehouse_datanode_v1_repository_proto_rawDesc = "" +
 	"\x04blob\x18\x02 \x01(\tR\x04blob\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\x12\x1f\n" +
 	"\vlfs_pointer\x18\x04 \x01(\bR\n" +
-	"lfsPointer\"\xe6\x01\n" +
+	"lfsPointer\"\xc6\x02\n" +
 	"\vGrepRequest\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x18\n" +
@@ -4543,7 +4641,10 @@ const file_gatehouse_datanode_v1_repository_proto_rawDesc = "" +
 	"ignoreCase\x12\x14\n" +
 	"\x05paths\x18\x06 \x03(\tR\x05paths\x12\x14\n" +
 	"\x05limit\x18\a \x01(\x05R\x05limit\x12#\n" +
-	"\rcontext_lines\x18\b \x01(\x05R\fcontextLines\"\x80\x01\n" +
+	"\rcontext_lines\x18\b \x01(\x05R\fcontextLines\x12#\n" +
+	"\rname_patterns\x18\t \x03(\tR\fnamePatterns\x129\n" +
+	"\avisible\x18\n" +
+	" \x03(\v2\x1f.gatehouse.datanode.v1.PathRuleR\avisible\"\x80\x01\n" +
 	"\fGrepResponse\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12:\n" +
 	"\amatches\x18\x02 \x03(\v2 .gatehouse.datanode.v1.GrepMatchR\amatches\x12\x1c\n" +
@@ -4554,24 +4655,26 @@ const file_gatehouse_datanode_v1_repository_proto_rawDesc = "" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1d\n" +
 	"\n" +
 	"is_context\x18\x04 \x01(\bR\tisContext\x12\x19\n" +
-	"\btext_cut\x18\x05 \x01(\bR\atextCut\"\x85\x01\n" +
+	"\btext_cut\x18\x05 \x01(\bR\atextCut\"\xc0\x01\n" +
 	"\n" +
 	"LogRequest\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\x05 \x01(\tR\x06cursor\"g\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x129\n" +
+	"\avisible\x18\x06 \x03(\v2\x1f.gatehouse.datanode.v1.PathRuleR\avisible\"g\n" +
 	"\vLogResponse\x127\n" +
 	"\acommits\x18\x01 \x03(\v2\x1d.gatehouse.datanode.v1.CommitR\acommits\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"\x89\x01\n" +
+	"nextCursor\"\xc4\x01\n" +
 	"\vDiffRequest\x12#\n" +
 	"\rrepository_id\x18\x01 \x01(\tR\frepositoryId\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x03 \x01(\tR\x02to\x12\x14\n" +
 	"\x05paths\x18\x04 \x03(\tR\x05paths\x12\x1b\n" +
-	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\"\xb5\x01\n" +
+	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\x129\n" +
+	"\avisible\x18\x06 \x03(\v2\x1f.gatehouse.datanode.v1.PathRuleR\avisible\"\xb5\x01\n" +
 	"\fDiffResponse\x12\x1f\n" +
 	"\vfrom_commit\x18\x01 \x01(\tR\n" +
 	"fromCommit\x12\x1b\n" +
@@ -4649,6 +4752,7 @@ var file_gatehouse_datanode_v1_repository_proto_goTypes = []any{
 	(*RemoveResponse)(nil),        // 26: gatehouse.datanode.v1.RemoveResponse
 	nil,                           // 27: gatehouse.datanode.v1.BlameResponse.CommitsEntry
 	(*timestamppb.Timestamp)(nil), // 28: google.protobuf.Timestamp
+	(*PathRule)(nil),              // 29: gatehouse.datanode.v1.PathRule
 }
 var file_gatehouse_datanode_v1_repository_proto_depIdxs = []int32{
 	1,  // 0: gatehouse.datanode.v1.SyncRequest.remote:type_name -> gatehouse.datanode.v1.Remote
@@ -4659,35 +4763,38 @@ var file_gatehouse_datanode_v1_repository_proto_depIdxs = []int32{
 	10, // 5: gatehouse.datanode.v1.TreeResponse.entries:type_name -> gatehouse.datanode.v1.TreeEntry
 	0,  // 6: gatehouse.datanode.v1.TreeEntry.kind:type_name -> gatehouse.datanode.v1.TreeEntry.Kind
 	13, // 7: gatehouse.datanode.v1.ReadFileResponse.info:type_name -> gatehouse.datanode.v1.FileInfo
-	16, // 8: gatehouse.datanode.v1.GrepResponse.matches:type_name -> gatehouse.datanode.v1.GrepMatch
-	4,  // 9: gatehouse.datanode.v1.LogResponse.commits:type_name -> gatehouse.datanode.v1.Commit
-	21, // 10: gatehouse.datanode.v1.DiffResponse.files:type_name -> gatehouse.datanode.v1.DiffFile
-	24, // 11: gatehouse.datanode.v1.BlameResponse.lines:type_name -> gatehouse.datanode.v1.BlameLine
-	27, // 12: gatehouse.datanode.v1.BlameResponse.commits:type_name -> gatehouse.datanode.v1.BlameResponse.CommitsEntry
-	4,  // 13: gatehouse.datanode.v1.BlameResponse.CommitsEntry.value:type_name -> gatehouse.datanode.v1.Commit
-	2,  // 14: gatehouse.datanode.v1.RepositoryService.Sync:input_type -> gatehouse.datanode.v1.SyncRequest
-	5,  // 15: gatehouse.datanode.v1.RepositoryService.Refs:input_type -> gatehouse.datanode.v1.RefsRequest
-	8,  // 16: gatehouse.datanode.v1.RepositoryService.Tree:input_type -> gatehouse.datanode.v1.TreeRequest
-	11, // 17: gatehouse.datanode.v1.RepositoryService.ReadFile:input_type -> gatehouse.datanode.v1.ReadFileRequest
-	14, // 18: gatehouse.datanode.v1.RepositoryService.Grep:input_type -> gatehouse.datanode.v1.GrepRequest
-	17, // 19: gatehouse.datanode.v1.RepositoryService.Log:input_type -> gatehouse.datanode.v1.LogRequest
-	19, // 20: gatehouse.datanode.v1.RepositoryService.Diff:input_type -> gatehouse.datanode.v1.DiffRequest
-	22, // 21: gatehouse.datanode.v1.RepositoryService.Blame:input_type -> gatehouse.datanode.v1.BlameRequest
-	25, // 22: gatehouse.datanode.v1.RepositoryService.Remove:input_type -> gatehouse.datanode.v1.RemoveRequest
-	3,  // 23: gatehouse.datanode.v1.RepositoryService.Sync:output_type -> gatehouse.datanode.v1.SyncResponse
-	6,  // 24: gatehouse.datanode.v1.RepositoryService.Refs:output_type -> gatehouse.datanode.v1.RefsResponse
-	9,  // 25: gatehouse.datanode.v1.RepositoryService.Tree:output_type -> gatehouse.datanode.v1.TreeResponse
-	12, // 26: gatehouse.datanode.v1.RepositoryService.ReadFile:output_type -> gatehouse.datanode.v1.ReadFileResponse
-	15, // 27: gatehouse.datanode.v1.RepositoryService.Grep:output_type -> gatehouse.datanode.v1.GrepResponse
-	18, // 28: gatehouse.datanode.v1.RepositoryService.Log:output_type -> gatehouse.datanode.v1.LogResponse
-	20, // 29: gatehouse.datanode.v1.RepositoryService.Diff:output_type -> gatehouse.datanode.v1.DiffResponse
-	23, // 30: gatehouse.datanode.v1.RepositoryService.Blame:output_type -> gatehouse.datanode.v1.BlameResponse
-	26, // 31: gatehouse.datanode.v1.RepositoryService.Remove:output_type -> gatehouse.datanode.v1.RemoveResponse
-	23, // [23:32] is the sub-list for method output_type
-	14, // [14:23] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	29, // 8: gatehouse.datanode.v1.GrepRequest.visible:type_name -> gatehouse.datanode.v1.PathRule
+	16, // 9: gatehouse.datanode.v1.GrepResponse.matches:type_name -> gatehouse.datanode.v1.GrepMatch
+	29, // 10: gatehouse.datanode.v1.LogRequest.visible:type_name -> gatehouse.datanode.v1.PathRule
+	4,  // 11: gatehouse.datanode.v1.LogResponse.commits:type_name -> gatehouse.datanode.v1.Commit
+	29, // 12: gatehouse.datanode.v1.DiffRequest.visible:type_name -> gatehouse.datanode.v1.PathRule
+	21, // 13: gatehouse.datanode.v1.DiffResponse.files:type_name -> gatehouse.datanode.v1.DiffFile
+	24, // 14: gatehouse.datanode.v1.BlameResponse.lines:type_name -> gatehouse.datanode.v1.BlameLine
+	27, // 15: gatehouse.datanode.v1.BlameResponse.commits:type_name -> gatehouse.datanode.v1.BlameResponse.CommitsEntry
+	4,  // 16: gatehouse.datanode.v1.BlameResponse.CommitsEntry.value:type_name -> gatehouse.datanode.v1.Commit
+	2,  // 17: gatehouse.datanode.v1.RepositoryService.Sync:input_type -> gatehouse.datanode.v1.SyncRequest
+	5,  // 18: gatehouse.datanode.v1.RepositoryService.Refs:input_type -> gatehouse.datanode.v1.RefsRequest
+	8,  // 19: gatehouse.datanode.v1.RepositoryService.Tree:input_type -> gatehouse.datanode.v1.TreeRequest
+	11, // 20: gatehouse.datanode.v1.RepositoryService.ReadFile:input_type -> gatehouse.datanode.v1.ReadFileRequest
+	14, // 21: gatehouse.datanode.v1.RepositoryService.Grep:input_type -> gatehouse.datanode.v1.GrepRequest
+	17, // 22: gatehouse.datanode.v1.RepositoryService.Log:input_type -> gatehouse.datanode.v1.LogRequest
+	19, // 23: gatehouse.datanode.v1.RepositoryService.Diff:input_type -> gatehouse.datanode.v1.DiffRequest
+	22, // 24: gatehouse.datanode.v1.RepositoryService.Blame:input_type -> gatehouse.datanode.v1.BlameRequest
+	25, // 25: gatehouse.datanode.v1.RepositoryService.Remove:input_type -> gatehouse.datanode.v1.RemoveRequest
+	3,  // 26: gatehouse.datanode.v1.RepositoryService.Sync:output_type -> gatehouse.datanode.v1.SyncResponse
+	6,  // 27: gatehouse.datanode.v1.RepositoryService.Refs:output_type -> gatehouse.datanode.v1.RefsResponse
+	9,  // 28: gatehouse.datanode.v1.RepositoryService.Tree:output_type -> gatehouse.datanode.v1.TreeResponse
+	12, // 29: gatehouse.datanode.v1.RepositoryService.ReadFile:output_type -> gatehouse.datanode.v1.ReadFileResponse
+	15, // 30: gatehouse.datanode.v1.RepositoryService.Grep:output_type -> gatehouse.datanode.v1.GrepResponse
+	18, // 31: gatehouse.datanode.v1.RepositoryService.Log:output_type -> gatehouse.datanode.v1.LogResponse
+	20, // 32: gatehouse.datanode.v1.RepositoryService.Diff:output_type -> gatehouse.datanode.v1.DiffResponse
+	23, // 33: gatehouse.datanode.v1.RepositoryService.Blame:output_type -> gatehouse.datanode.v1.BlameResponse
+	26, // 34: gatehouse.datanode.v1.RepositoryService.Remove:output_type -> gatehouse.datanode.v1.RemoveResponse
+	26, // [26:35] is the sub-list for method output_type
+	17, // [17:26] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_gatehouse_datanode_v1_repository_proto_init() }
@@ -4695,6 +4802,7 @@ func file_gatehouse_datanode_v1_repository_proto_init() {
 	if File_gatehouse_datanode_v1_repository_proto != nil {
 		return
 	}
+	file_gatehouse_datanode_v1_paths_proto_init()
 	file_gatehouse_datanode_v1_repository_proto_msgTypes[11].OneofWrappers = []any{
 		(*readFileResponse_Info)(nil),
 		(*readFileResponse_Data)(nil),

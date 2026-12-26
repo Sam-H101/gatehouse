@@ -61,18 +61,45 @@ check "and through the second gateway" assistant gateway-2
 changed() { GATEHOUSE_TOKEN=${GATEHOUSE_TOKEN%?????}AAAAA assistant gateway; }
 check "a changed token is refused" refused changed
 
-# What everybody may see, the sign-in, and the REST API with a token. It prints its own lines.
-if ! docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -e SSL_CERT_FILE=/dist/stack-check-ca.crt -v "$PWD/dist:/dist:ro" "$image" \
-  /dist/stack-check-programs/stackcheck -url "https://gatehouse.localhost:$GATEHOUSE_PORT"; then status=1; fi
+# What everybody may see, the sign-in, the REST API with a token, and the tools for files, repositories and the sample API. It prints its own lines.
+subnet() { docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${project}_$1"; }
+GIT_PASSWORD=$(cat "$GATEHOUSE_SECRETS/git/password")
+API_TOKEN=$(cat "$GATEHOUSE_SECRETS/mock-api/token")
+export GIT_PASSWORD API_TOKEN
+if ! docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -e GIT_PASSWORD -e API_TOKEN -e SSL_CERT_FILE=/dist/stack-check-ca.crt \
+  -v "$PWD/dist:/dist:ro" -v "$PWD/test/fixtures/mockapi/openapi.yaml:/openapi.yaml:ro" "$image" \
+  /dist/stack-check-programs/stackcheck -url "https://gatehouse.localhost:$GATEHOUSE_PORT" \
+  -git-network "$(subnet repositories)" -api-network "$(subnet apis)" -document /openapi.yaml; then status=1; fi
 check "the audit log can be verified" gatehouse audit verify
 
-executor=$(stack ps -q executor)
-valkey=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(stack ps -q valkey)")
-reach() { docker run --rm --network "container:$executor" "$image" timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2"; }
-check "the executor reaches the gateway" reach gateway 9090 # without this the next lines would prove nothing
-check "the executor does not reach Valkey by its address" refused reach "$valkey" 6379
-check "the executor does not know the database" refused reach postgres 5432
-check "the executor does not reach the internet" refused reach 1.1.1.1 443
+# Who reaches whom, seen from inside the networks of a service. The first line of each shows that the others prove something.
+address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(stack ps -q "$1")" | cut -d ' ' -f 1; }
+valkey=$(address valkey)
+reach() { docker run --rm --network "container:$(stack ps -q "$1")" "$image" timeout 5 bash -c "exec 3<>/dev/tcp/$2/$3"; }
+check "the executor reaches the gateway" reach executor gateway 9090
+check "the executor does not reach Valkey by its address" refused reach executor "$valkey" 6379
+check "the executor does not know the database" refused reach executor postgres 5432
+check "the executor does not know the datanode" refused reach executor datanode 7443
+check "the executor does not reach the internet" refused reach executor 1.1.1.1 443
+check "the datanode reaches the sample Git host" reach datanode git 8443
+check "the datanode does not reach Valkey by its address" refused reach datanode "$valkey" 6379
+check "the datanode does not know the database" refused reach datanode postgres 5432
+check "the datanode does not know the sample API" refused reach datanode mock-api 8443
+check "the sample Git host does not know the gateway" refused reach git gateway 9090
+check "the sample API does not reach the internet" refused reach mock-api 1.1.1.1 443
+
+# The limits of the Compose file count, and process 1 is the one that cleans up behind the others.
+limited() { # service, memory in MiB, processes
+  local id got
+  id=$(stack ps -q "$1")
+  got=$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.PidsLimit}} {{.HostConfig.Init}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' "$id")
+  [ "$got" = "$(($2 << 20)) $(($2 << 20)) $3 true true [ALL]" ] &&
+    [ "$(docker run --rm --pid "container:$id" "$image" cat /proc/1/comm)" = docker-init ]
+}
+check "the executor has limits, a read-only root and no capabilities" limited executor 2304 1000
+check "so has the datanode" limited datanode 2048 1000
+check "so has the sample Git host" limited git 512 200
+check "so has the sample API" limited mock-api 256 100
 
 check "a second start changes nothing" stack up -d --wait
 exit "$status"

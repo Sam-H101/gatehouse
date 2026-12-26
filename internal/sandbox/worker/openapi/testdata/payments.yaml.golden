@@ -1,0 +1,31 @@
+title "Payments"
+servers ["https://api.payments.example.com"]
+
+POST /v1/customers/{customer}/charges = post_customers_customer_charges, mutates
+  summary     ""
+  description "<p>Creates a charge.</p>\nNot available here: _method."
+  input       {"type":"object","properties":{"customer":{"type":"string","maxLength":5000},"amount":{"type":"integer","description":"In cents."},"expand":{"type":"array","items":{"type":"string","maxLength":5000}},"metadata":{"type":"object","additionalProperties":{"type":"string"}},"source":{"anyOf":[{"type":"object","properties":{"token":{"type":"string"}}},{"type":"string"}]}},"required":["customer","amount"],"additionalProperties":false}
+  params      {"customer":{"in":"path","name":"customer"},"amount":{"in":"body","name":"amount","media":"application/x-www-form-urlencoded"},"expand":{"in":"body","name":"expand","style":"deep","media":"application/x-www-form-urlencoded"},"metadata":{"in":"body","name":"metadata","style":"deep","media":"application/x-www-form-urlencoded"},"source":{"in":"body","name":"source","style":"deep","media":"application/x-www-form-urlencoded"}}
+  output      {"type":"object","properties":{"id":{"type":["string","null"]}}}
+
+GET /v1/customers/{customer}/charges = get_customers_customer_charges
+  summary     ""
+  description "GET /v1/customers/{customer}/charges of Payments."
+  input       {"type":"object","properties":{"customer":{"type":"string"},"created":{"anyOf":[{"type":"object","properties":{"gt":{"type":"integer"},"lt":{"type":"integer"}}},{"type":"integer"}]},"ids":{"type":"array","items":{"type":"string"}}},"required":["customer"],"additionalProperties":false}
+  params      {"customer":{"in":"path","name":"customer"},"created":{"in":"query","name":"created","style":"deep"},"ids":{"in":"query","name":"ids[]","style":"repeat"}}
+  output      
+
+POST /v1/customers/{customer}/sources/{id}/detach = detach, mutates
+  summary     ""
+  description "POST /v1/customers/{customer}/sources/{id}/detach of Payments."
+  input       {"type":"object","properties":{"customer":{"type":"string"},"id":{"type":"string"},"body":{"type":"string"}},"required":["customer","id"],"additionalProperties":false}
+  params      {"customer":{"in":"path","name":"customer"},"id":{"in":"path","name":"id"},"body":{"in":"body","media":"text/plain"}}
+  output      
+
+POST /v1/tokens/revoke_all = post_v1_tokens_revoke_all, mutates, destructive
+  summary     ""
+  description "POST /v1/tokens/revoke_all of Payments."
+  input       {"type":"object","properties":{},"additionalProperties":false}
+  params      {}
+  output      
+

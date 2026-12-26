@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -96,7 +97,14 @@ func (s *Server) callError(ctx context.Context, p *core.Principal, req *mcp.Call
 		}
 		return failure("This token does not have the scopes that the tool needs: " + strings.Join(e.Scopes, " ") +
 			". It cannot get more by itself: somebody has to issue a new token."), nil
-	case core.Unauthenticated, core.Limited, core.Unavailable:
+	case core.Limited, core.Unavailable:
+		if e.InTool {
+			// An API or the datanode is busy or away. With an HTTP status, clients would take Gatehouse for the one that is, and some give up the
+			// session with all its tools.
+			return failure(later(e)), nil
+		}
+		return nil, err
+	case core.Unauthenticated:
 		return nil, err
 	case core.Internal:
 		if ctx.Err() == nil {
@@ -119,6 +127,15 @@ func (s *Server) offers(p *core.Principal, name string) bool {
 	}
 	_, ok := slices.BinarySearch(snap.Policy.VisibleTools(p, s.d.Now()), name)
 	return ok
+}
+
+// later adds to an error when the same call can go well, unless the text says it already.
+func later(e *core.Error) string {
+	text := explain(e)
+	if e.RetryAfter <= 0 || strings.Contains(text, " second") {
+		return text
+	}
+	return fmt.Sprintf("%s. Wait %d seconds before you repeat the call", strings.TrimSuffix(text, "."), int(math.Ceil(e.RetryAfter.Seconds())))
 }
 
 // failure is a result that tells the model what went wrong.

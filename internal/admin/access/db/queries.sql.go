@@ -14,36 +14,6 @@ import (
 	"uuid"
 )
 
-const activeAgents = `-- name: ActiveAgents :many
-SELECT id, slug, name FROM iam.agents WHERE status = 'active' ORDER BY slug LIMIT $1
-`
-
-type ActiveAgentsRow struct {
-	ID   uuid.UUID
-	Slug string
-	Name string
-}
-
-func (q *Queries) ActiveAgents(ctx context.Context, maxRows int32) ([]ActiveAgentsRow, error) {
-	rows, err := q.db.Query(ctx, activeAgents, maxRows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ActiveAgentsRow{}
-	for rows.Next() {
-		var i ActiveAgentsRow
-		if err := rows.Scan(&i.ID, &i.Slug, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const addMember = `-- name: AddMember :execrows
 INSERT INTO iam.memberships (group_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
 `

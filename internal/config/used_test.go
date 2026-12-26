@@ -102,29 +102,21 @@ func eachField(f func(name, section, typ string, sf reflect.StructField)) {
 	visit(reflect.TypeFor[Config](), "", "")
 }
 
-// The reference must not promise anything that this version does not do. A setting that nobody reads is marked, and the mark goes when
-// the code comes.
-func TestSettingsAreUsedOrMarked(t *testing.T) {
+// The reference must not promise anything that this version does not do.
+func TestSettingsAreUsed(t *testing.T) {
 	u := readUses(t, func(string) bool { return true })
-	marked := 0
 	eachField(func(name, section, typ string, sf reflect.StructField) {
 		used := u.reads(section, typ, sf.Name)
-		if name == "secrets.master_keys" {
-			used = u.chains["Secrets.Keys"] // the only setting that a method of this package reads for the others
+		switch name { // these are read by a method of this package for the others
+		case "secrets.master_keys":
+			used = u.chains["Secrets.Keys"]
+		case "executor.manifest_keys":
+			used = u.chains["Executor.Verifiers"]
 		}
-		if planned(sf) {
-			marked++
-		}
-		switch {
-		case !used && !planned(sf):
-			t.Errorf("nothing outside this package reads %s: mark it with planned:\"yes\", or the reference promises something that does not happen", name)
-		case used && planned(sf):
-			t.Errorf("%s is used now: remove its mark", name)
+		if !used {
+			t.Errorf("nothing outside this package reads %s, so the reference promises something that does not happen", name)
 		}
 	})
-	if marked == 0 {
-		t.Log("nothing is marked any more: the tag planned and this test can go")
-	}
 }
 
 // A gateway does nothing with these settings, only a command that somebody has to run. Whoever sets one of them must learn that.
@@ -145,21 +137,5 @@ func TestSettingsOfCommandsNameTheCommand(t *testing.T) {
 	})
 	if found < 2 { // those of the archive
 		t.Errorf("only %d settings of commands were found", found)
-	}
-}
-
-func TestWithoutEffect(t *testing.T) {
-	if got := Default().WithoutEffect(); len(got) != 0 {
-		t.Errorf("defaults: %v", got)
-	}
-	c, err := Load("", []string{
-		"GATEHOUSE_ROLES=datanode", "GATEHOUSE_INTERNAL_CERT_DIR=/run/certs", "GATEHOUSE_DATANODE_MOUNTS=a=/srv/a", "GATEHOUSE_EXECUTOR_SLOTS=3",
-		"GATEHOUSE_OAUTH_REFRESH_IDLE=24h", "GATEHOUSE_EXECUTOR_TIMEOUT=20s", "GATEHOUSE_LOG_LEVEL=debug", "GATEHOUSE_DATANODE_GIT=/usr/bin/git",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := c.WithoutEffect(), []string{"executor.slots", "executor.timeout", "datanode.mounts"}; !slices.Equal(got, want) {
-		t.Errorf("%v, want %v", got, want)
 	}
 }

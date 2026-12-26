@@ -69,6 +69,8 @@ func TestClient(t *testing.T) {
 				g := startWith(t, newWorld(), proto, func(d *Deps) { d.Resources, d.Prompts, d.PageSize = things, things, 2 })
 				limited := core.Errorf(core.Limited, "slow down")
 				g.handle("files_read", func(context.Context, invoke.Request) (*catalog.Result, error) { return nil, limited })
+				paused := &core.Error{Kind: core.Limited, Message: "Tickets does not answer at the moment", RetryAfter: 10 * time.Second, InTool: true}
+				g.handle("api_tickets_get", func(context.Context, invoke.Request) (*catalog.Result, error) { return nil, paused })
 				ctx := t.Context()
 				cs := g.connect("tok-weak", v, nil)
 				if got := cs.InitializeResult().ProtocolVersion; got != v {
@@ -121,6 +123,13 @@ func TestClient(t *testing.T) {
 					if r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "whoami"}); err != nil || toolText(r) != "whoami ran for alice" {
 						t.Fatalf("after %q: %v", name, err)
 					}
+				}
+				// An API that is away is the business of one tool: the model reads about it, and the client notices nothing.
+				if r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "api_tickets_get"}); err != nil || !r.IsError || !strings.Contains(toolText(r), "Wait 10 seconds") {
+					t.Errorf("an API that is away: %v %v", r, err)
+				}
+				if r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "whoami"}); err != nil || toolText(r) != "whoami ran for alice" {
+					t.Errorf("after an API that is away: %v", err)
 				}
 				if _, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "code://a/zzz@1"}); err == nil {
 					t.Error("an unknown resource was read")

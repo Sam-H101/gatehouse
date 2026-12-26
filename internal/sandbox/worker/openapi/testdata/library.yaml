@@ -1,0 +1,81 @@
+openapi: 3.1.0
+info:
+  title: Library
+  version: "2"
+servers:
+  - url: /library
+  - url: ftp://files.example.com
+x-common: &paging
+  limit: &limit
+    name: limit
+    in: query
+    description: How many books one page has.
+    schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+paths:
+  /books:
+    summary: The books
+    parameters:
+      - *limit
+    get:
+      operationId: list-books
+      description: |
+        Lists the books of the library.
+
+
+        Pages have a cursor.   Unknown filters are ignored.
+      parameters:
+        - {name: cursor, in: query, schema: {type: [string, "null"]}}
+        - {name: limit, in: query, description: At most this many., schema: {type: integer, exclusiveMinimum: 0}}
+        - {name: author, in: query, style: pipeDelimited, explode: false, schema: {type: array, items: {type: string}}}
+      responses:
+        200:
+          description: A page
+          content:
+            application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Book"}}}
+    post:
+      operationId: add-book
+      requestBody:
+        content:
+          application/vnd.library+json:
+            schema: {$ref: "#/components/schemas/Book"}
+      responses:
+        default: {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Book"}}}}
+  /books/{isbn}/copies/{copy}:
+    get:
+      responses: {200: {description: ok}}
+    query:
+      operationId: searchCopies
+  /books/{isbn}/lend:
+    post:
+      operationId: lendBook
+      parameters:
+        - {name: isbn, in: path, required: true, schema: {type: string}}
+        - {name: until, in: query, required: true, content: {application/json: {schema: {type: object, properties: {day: {type: string, format: date}}}}}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {type: object, required: [card], properties: {card: {type: string}}}
+                - {type: object, required: [guest], properties: {guest: {const: true}}}
+  /elsewhere:
+    get:
+      operationId: elsewhere
+      servers: [{url: "https://other.example.com"}]
+webhooks:
+  returned:
+    post: {operationId: returned}
+components:
+  schemas:
+    Named: {type: object, required: [title], properties: {title: {type: string, minLength: 1}}}
+    Book:
+      allOf:
+        - {$ref: "#/components/schemas/Named"}
+        - type: object
+          properties:
+            year: {type: integer, enum: [1999, 2000]}
+            language: {type: string, enum: [en, de, no]}
+            tags: {type: array, uniqueItems: true, items: {type: string}, maxItems: 10}
+            shelf: {anyOf: [{type: string}, {type: "null"}]}
+            extra: {type: object, additionalProperties: {type: string}}

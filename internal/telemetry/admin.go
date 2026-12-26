@@ -37,6 +37,17 @@ type Check struct {
 	Run  func(ctx context.Context) error
 }
 
+// Partly is what a Check returns when a part of the role does not work and the rest does, such as repositories without the workspaces beside them. The
+// role stays ready, or the rest would be gone too. /readyz shows Text, which must hold no secret, and the reason is logged.
+type Partly struct {
+	Text string
+	Err  error
+}
+
+func (p *Partly) Error() string { return p.Text + ": " + p.Err.Error() }
+
+func (p *Partly) Unwrap() error { return p.Err }
+
 // AdminOptions configure the admin listener.
 type AdminOptions struct {
 	Metrics prometheus.Gatherer
@@ -55,12 +66,12 @@ type Admin struct {
 	draining atomic.Bool
 	flight   singleflight.Group
 
-	mu     sync.Mutex
-	failed map[string]bool // for logging changes only
+	mu      sync.Mutex
+	trouble map[string]string // for logging changes only: "", "part" or "all"
 }
 
 func NewAdmin(o AdminOptions) *Admin {
-	a := &Admin{mux: http.NewServeMux(), log: o.Log, checks: o.Checks, timeout: o.Timeout, failed: map[string]bool{}}
+	a := &Admin{mux: http.NewServeMux(), log: o.Log, checks: o.Checks, timeout: o.Timeout, trouble: map[string]string{}}
 	if a.log == nil {
 		a.log = slog.New(slog.DiscardHandler)
 	}
@@ -114,10 +125,14 @@ func (a *Admin) ready(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() == nil { // otherwise the prober went away, which says nothing about the check
 			a.note(c.Name, err)
 		}
-		if err != nil {
+		var partly *Partly
+		switch {
+		case errors.As(err, &partly):
+			fmt.Fprintf(&body, "%s: partly ok: %s\n", c.Name, partly.Text)
+		case err != nil:
 			status = http.StatusServiceUnavailable
 			fmt.Fprintf(&body, "%s: failed\n", c.Name)
-		} else {
+		default:
 			fmt.Fprintf(&body, "%s: ok\n", c.Name)
 		}
 	}
@@ -138,17 +153,29 @@ func (a *Admin) run(ctx context.Context, c Check) (err error) {
 	return c.Run(ctx)
 }
 
-// note logs when a check starts to fail and when it works again, not every probe.
+// note logs when the state of a check changes, not every probe.
 func (a *Admin) note(name string, err error) {
+	partly, isPart := errors.AsType[*Partly](err)
+	now := ""
+	if isPart {
+		now = "part"
+	} else if err != nil {
+		now = "all"
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	switch {
-	case err != nil && !a.failed[name]:
-		a.log.Warn("not ready", "check", name, "error", err)
-	case err == nil && a.failed[name]:
-		a.log.Info("ready again", "check", name)
+	if now == a.trouble[name] {
+		return
 	}
-	a.failed[name] = err != nil
+	a.trouble[name] = now
+	switch now {
+	case "":
+		a.log.Info("ready again", "check", name)
+	case "part":
+		a.log.Warn("ready in part", "check", name, "missing", partly.Text, "error", partly.Err)
+	default:
+		a.log.Warn("not ready", "check", name, "error", err)
+	}
 }
 
 func answer(w http.ResponseWriter, status int, text string) {

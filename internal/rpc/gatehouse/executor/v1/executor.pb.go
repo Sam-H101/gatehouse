@@ -275,8 +275,9 @@ type Program_builder struct {
 
 	Source  *string
 	Modules map[string]string
-	// SHA-256 over the canonical manifest, its Ed25519 signature and the id of the key. The executor verifies it with the public keys
-	// it was configured with, so a program that was changed in the database does not run.
+	// The manifest as it is stored, its Ed25519 signature and the id of the key. The manifest has the hashes of the source and of every module, and
+	// the capabilities. The executor verifies all of it with the public keys that it was configured with, so a program that was changed in the
+	// database does not run. internal/executor/manifest makes and reads both.
 	Manifest        []byte
 	Signature       []byte
 	KeyId           *string
@@ -311,6 +312,7 @@ func (b0 Program_builder) Build() *Program {
 	return m0
 }
 
+// Limits of zero are those of the executor's settings. Higher ones than those are lowered to them.
 type Limits struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_TimeoutMs   int64                  `protobuf:"varint,1,opt,name=timeout_ms,json=timeoutMs"`
@@ -2254,6 +2256,8 @@ type Operation struct {
 	xxx_hidden_InputSchema  []byte                 `protobuf:"bytes,6,opt,name=input_schema,json=inputSchema"`
 	xxx_hidden_OutputSchema []byte                 `protobuf:"bytes,7,opt,name=output_schema,json=outputSchema"`
 	xxx_hidden_Params       []byte                 `protobuf:"bytes,8,opt,name=params"`
+	xxx_hidden_Mutates      bool                   `protobuf:"varint,9,opt,name=mutates"`
+	xxx_hidden_Destructive  bool                   `protobuf:"varint,10,opt,name=destructive"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -2356,29 +2360,43 @@ func (x *Operation) GetParams() []byte {
 	return nil
 }
 
+func (x *Operation) GetMutates() bool {
+	if x != nil {
+		return x.xxx_hidden_Mutates
+	}
+	return false
+}
+
+func (x *Operation) GetDestructive() bool {
+	if x != nil {
+		return x.xxx_hidden_Destructive
+	}
+	return false
+}
+
 func (x *Operation) SetId(v string) {
 	x.xxx_hidden_Id = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 10)
 }
 
 func (x *Operation) SetMethod(v string) {
 	x.xxx_hidden_Method = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 10)
 }
 
 func (x *Operation) SetPath(v string) {
 	x.xxx_hidden_Path = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 10)
 }
 
 func (x *Operation) SetSummary(v string) {
 	x.xxx_hidden_Summary = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 10)
 }
 
 func (x *Operation) SetDescription(v string) {
 	x.xxx_hidden_Description = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 10)
 }
 
 func (x *Operation) SetInputSchema(v []byte) {
@@ -2386,7 +2404,7 @@ func (x *Operation) SetInputSchema(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_InputSchema = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 10)
 }
 
 func (x *Operation) SetOutputSchema(v []byte) {
@@ -2394,7 +2412,7 @@ func (x *Operation) SetOutputSchema(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_OutputSchema = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 10)
 }
 
 func (x *Operation) SetParams(v []byte) {
@@ -2402,7 +2420,17 @@ func (x *Operation) SetParams(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Params = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 10)
+}
+
+func (x *Operation) SetMutates(v bool) {
+	x.xxx_hidden_Mutates = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 10)
+}
+
+func (x *Operation) SetDestructive(v bool) {
+	x.xxx_hidden_Destructive = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 10)
 }
 
 func (x *Operation) HasId() bool {
@@ -2461,6 +2489,20 @@ func (x *Operation) HasParams() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
 }
 
+func (x *Operation) HasMutates() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 8)
+}
+
+func (x *Operation) HasDestructive() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+}
+
 func (x *Operation) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = nil
@@ -2501,17 +2543,45 @@ func (x *Operation) ClearParams() {
 	x.xxx_hidden_Params = nil
 }
 
+func (x *Operation) ClearMutates() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 8)
+	x.xxx_hidden_Mutates = false
+}
+
+func (x *Operation) ClearDestructive() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	x.xxx_hidden_Destructive = false
+}
+
 type Operation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Id           *string
-	Method       *string
-	Path         *string
-	Summary      *string
-	Description  *string
-	InputSchema  []byte
+	Id          *string
+	Method      *string
+	Path        *string
+	Summary     *string
+	Description *string
+	InputSchema []byte
+	// Of the answer, when that is a JSON object; otherwise empty. It is loose on purpose, without required names and ranges: APIs leave out fields and
+	// send null where their document says something else, and such an answer is still a good one.
 	OutputSchema []byte
-	Params       []byte
+	// Where each argument goes, as in tools.operations.params: an object with one place for each property of input_schema.
+	//   {"id":    {"in": "path", "name": "id"},
+	//    "tag":   {"in": "query", "name": "tag[]", "style": "repeat"},
+	//    "trace": {"in": "header", "name": "X-Trace"},
+	//    "email": {"in": "body", "name": "email"}}
+	// in     path, query, header or body.
+	// name   What the API calls it. A body without a name is the whole body. Otherwise the body is an object of all arguments that go there, and is
+	//        sent as {} when a call has none of them.
+	// style  How a list or an object is written. repeat: name=a&name=b. comma, space, pipe: the values with that character between them. deep, for an
+	//        object: name[key]=value, further down name[key][other]=value, and the place in a list is its key: name[0]=value. spread, for an
+	//        object: key=value for each member. json: one value of JSON text. An argument that can be both is written as if it had no style
+	//        when it is a plain value.
+	// media  The content type of the body, the same for all that go there. Without it, application/json. Others are application/...+json,
+	//        application/x-www-form-urlencoded with the styles of a query, and text/plain for a whole body that is a text.
+	Params      []byte
+	Mutates     *bool
+	Destructive *bool
 }
 
 func (b0 Operation_builder) Build() *Operation {
@@ -2519,36 +2589,44 @@ func (b0 Operation_builder) Build() *Operation {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 10)
 		x.xxx_hidden_Id = b.Id
 	}
 	if b.Method != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 10)
 		x.xxx_hidden_Method = b.Method
 	}
 	if b.Path != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 10)
 		x.xxx_hidden_Path = b.Path
 	}
 	if b.Summary != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 10)
 		x.xxx_hidden_Summary = b.Summary
 	}
 	if b.Description != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 10)
 		x.xxx_hidden_Description = b.Description
 	}
 	if b.InputSchema != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 10)
 		x.xxx_hidden_InputSchema = b.InputSchema
 	}
 	if b.OutputSchema != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 10)
 		x.xxx_hidden_OutputSchema = b.OutputSchema
 	}
 	if b.Params != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 10)
 		x.xxx_hidden_Params = b.Params
+	}
+	if b.Mutates != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 10)
+		x.xxx_hidden_Mutates = *b.Mutates
+	}
+	if b.Destructive != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 10)
+		x.xxx_hidden_Destructive = *b.Destructive
 	}
 	return m0
 }
@@ -2778,7 +2856,7 @@ const file_gatehouse_executor_v1_executor_proto_rawDesc = "" +
 	"\n" +
 	"operations\x18\x03 \x03(\v2 .gatehouse.executor.v1.OperationR\n" +
 	"operations\x12A\n" +
-	"\askipped\x18\x04 \x03(\v2'.gatehouse.executor.v1.SkippedOperationR\askipped\"\xe3\x01\n" +
+	"\askipped\x18\x04 \x03(\v2'.gatehouse.executor.v1.SkippedOperationR\askipped\"\x9f\x02\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12\x12\n" +
@@ -2787,7 +2865,10 @@ const file_gatehouse_executor_v1_executor_proto_rawDesc = "" +
 	"\vdescription\x18\x05 \x01(\tR\vdescription\x12!\n" +
 	"\finput_schema\x18\x06 \x01(\fR\vinputSchema\x12#\n" +
 	"\routput_schema\x18\a \x01(\fR\foutputSchema\x12\x16\n" +
-	"\x06params\x18\b \x01(\fR\x06params\"V\n" +
+	"\x06params\x18\b \x01(\fR\x06params\x12\x18\n" +
+	"\amutates\x18\t \x01(\bR\amutates\x12 \n" +
+	"\vdestructive\x18\n" +
+	" \x01(\bR\vdestructive\"V\n" +
 	"\x10SkippedOperation\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +

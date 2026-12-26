@@ -1,0 +1,308 @@
+package files
+
+import (
+	"strconv"
+
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ repositoryList(stores bool, q admin.Listing, page admin.Page[admin.Repository], pages ui.Paging) {
+	if !stores {
+		@noStore("Repositories")
+	}
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@ui.Filter(ui.FilterBar{List: "repositories", Path: ui.RepositoriesPath, Search: q.Search, Label: "Search repositories", Hint: "Name or short name"})
+	}
+	@ui.List("repositories", "Repositories") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No repository fits", "Search for a part of the name or of the short name.")
+		} else if len(page.Items) == 0 && ui.May(ctx, core.AdminTools) {
+			@ui.Empty("No repositories yet", "Add a Git repository, and agents can read and search its code. They cannot change it.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No repository for you yet", "Whoever manages roles can give you one that allows a repository.")
+		} else {
+			@ui.Table("Repositories", ui.Columns("Repository", "What it has", "Project", "State", "As of")) {
+				for _, x := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.RepositoryPath(x.Slug) }><bdi>{ ui.Visible(x.Name) }</bdi></a>
+							<span class="note"><code>{ x.Slug }</code></span>
+						}
+						@ui.Cell("What it has") {
+							if x.Description == "" {
+								<span class="none">Nobody has said</span>
+							} else {
+								<bdi>{ first(x.Description, 140) }</bdi>
+							}
+						}
+						@ui.Cell("Project") {
+							<bdi>{ ui.Visible(x.Project.Name) }</bdi>
+						}
+						@ui.Cell("State") {
+							@syncBadge(&x.Sync)
+						}
+						@ui.Cell("As of") {
+							@ui.Ago(x.Sync.SucceededAt, "Never")
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ syncBadge(y *admin.RepositorySync) {
+	{{ tone, text := state(y) }}
+	@ui.Badge(tone, text)
+}
+
+templ repositoryActions(x *admin.Repository) {
+	// syncPart brings this one along, because there are files as soon as the first sync has ended.
+	<span id="mirror-files" class="through">
+		if x.May.Browse && !x.Sync.SucceededAt.IsZero() {
+			@ui.ActionLink("Open files", treePath(x.Slug, "", ""), "folder", true)
+		}
+	</span>
+	if x.May.Manage {
+		@ui.ActionLink("Edit", ui.RepositoryPath(x.Slug)+"/edit", "edit", false)
+		@ui.ConfirmButton(repositoryDeletion(x))
+	}
+}
+
+templ repositoryPage(x *admin.Repository) {
+	@ui.Tabs("Repository", repositoryTabs(x, "", "Overview"))
+	@syncPart(x)
+	@ui.Facts() {
+		@ui.Fact("Project") {
+			@projectName(x.Project)
+		}
+		if x.May.Browse {
+			@ui.Fact("Your rights") {
+				You can read and search it.
+				if len(x.May.Paths) > 0 {
+					<p class="note">
+						{ "Your roles name these paths: " }
+						@patterns(x.May.Paths)
+					</p>
+				}
+			}
+		}
+		if x.May.Settings {
+			@ui.Fact("Address") {
+				<code>{ ui.Visible(x.URL) }</code>
+			}
+			@ui.Fact("Signs in with") {
+				switch x.Auth {
+					case admin.RepositoryBasic:
+						The user name <code>{ ui.Visible(x.Username) }</code> and a stored token
+					case admin.RepositoryKey:
+						An SSH key, as <code>{ ui.Visible(x.Username) }</code>
+					default:
+						Nothing: the repository is public
+				}
+			}
+			if len(x.Networks) > 0 {
+				@ui.Fact("Private networks") {
+					@patterns(networkNames(x))
+				}
+			}
+			if x.CA != "" {
+				@ui.Fact("Certificates") {
+					It also trusts those that were entered for it.
+				}
+			}
+			@ui.Fact("Gets what is new") {
+				{ sentence(every(x.SyncMinutes)) }
+			}
+			@ui.Fact("Largest mirror") {
+				{ size(x.MaxBytes) }
+			}
+			@ui.Fact("Last change of the settings") {
+				@ui.Ago(x.UpdatedAt, "")
+				@lastChange(x.UpdatedBy)
+			}
+		}
+	}
+	if x.May.Manage {
+		@ui.Section("Who can use it", "") {
+			<p>
+				Roles decide. An agent gets to the code with a role in the project <bdi>{ ui.Visible(x.Project.Name) }</bdi> that allows <code>tool:call</code>{ " for tools such as " }<code>tool/repo_*</code>. The agent and the person that it works for both need one.
+				if !x.May.Browse {
+					You manage this repository, and none of your roles opens its files.
+				}
+			</p>
+			if ui.May(ctx, ui.SeeAccess...) {
+				<p><a href={ ui.RolesPath }>Go to the roles</a></p>
+			}
+		}
+	}
+}
+
+func networkNames(x *admin.Repository) []string {
+	f := repositoryForm{repositoryFields: repositoryFields{Networks: x.Networks}}
+	return f.networks()
+}
+
+// syncPart says how the mirror is. While something happens it asks again by itself, so whoever has just added a repository sees whether it works.
+templ syncPart(x *admin.Repository) {
+	<section id="sync" class="list" aria-label="State of the mirror" tabindex="-1">
+		if moves(&x.Sync) {
+			<div hx-get={ ui.RepositoryPath(x.Slug) } hx-trigger="every 3s" hx-target="#sync" hx-select="#sync" hx-select-oob="#mirror-files" hx-swap="outerHTML" hx-push-url="false" data-poll>
+				@syncState(x)
+				<p class="needs-no-script"><a href={ ui.RepositoryPath(x.Slug) }>Look again</a></p>
+			</div>
+		} else {
+			@syncState(x)
+		}
+	</section>
+}
+
+templ syncState(x *admin.Repository) {
+	{{ y := &x.Sync }}
+	{{ tone, text := state(y) }}
+	@ui.Notice(tone, text) {
+		switch y.State {
+			case admin.SyncRunning:
+				<p>Gatehouse talks to the Git host. A large repository can take some minutes the first time.</p>
+				<p>
+					{ "It began " }
+					@ui.Ago(y.StartedAt, "a moment ago")
+				</p>
+			case admin.SyncWaiting:
+				<p>It begins as soon as it has a place. A few repositories are synced at the same time, and those of one project share a part of the places.</p>
+			case admin.SyncFailed:
+				if y.Error != "" {
+					<p>{ sentence(ui.Visible(y.Error)) }</p>
+				} else {
+					<p>Whoever manages the repository can see why.</p>
+				}
+				if x.May.Settings {
+					<p>{ "It failed " + times(y.Failures) + ". After each failure, Gatehouse waits longer." }</p>
+					@next("Next try: ", y)
+				}
+			case admin.SyncOK:
+				if x.May.Settings {
+					@next("Next look at the Git host: ", y)
+				}
+			default:
+				<p>There is nothing to read yet.</p>
+		}
+		if !y.SucceededAt.IsZero() {
+			<p>
+				{ "Agents read the state of " }
+				@ui.Exact(y.SucceededAt, "")
+			</p>
+			<p>
+				if y.DefaultRef == "" {
+					{ count(y.Refs, "branch or tag", "branches and tags") + ", " + size(y.Bytes) }
+				} else {
+					{ count(y.Refs, "branch or tag", "branches and tags") + ", " + size(y.Bytes) + ", default branch " }<code>{ ui.Visible(y.DefaultRef) }</code>
+				}
+			</p>
+			if old(x, ui.Clock(ctx)) {
+				<p class="note warn">This is older than it should be.</p>
+			}
+		}
+		if x.May.Sync && !moves(y) {
+			<div class="buttons">
+				@ui.PostButton("Sync now", syncPath(x.Slug))
+			</div>
+		}
+	}
+}
+
+templ next(what string, y *admin.RepositorySync) {
+	<p>
+		{ what }
+		@ui.Ago(y.NextAt, "soon")
+	</p>
+}
+
+func times(n int) string {
+	if n <= 1 {
+		return "once"
+	}
+	return strconv.Itoa(n) + " times in a row"
+}
+
+templ repositorySettings(f repositoryForm, submit, cancel string) {
+	@ui.Tabs("Ways to sign in at the Git host", f.tabs())
+	@ui.Form(f.action(), submit, cancel) {
+		if f.now != nil {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 200, Hint: "People and models see it: Web shop."})
+		if f.now == nil {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 63, Code: true,
+				Hint: "Small letters, digits and hyphens, such as shop. Agents and roles name the repository with it. It never changes.",
+			})
+			@ui.ProjectField("The roles of this project count for the repository. It never changes.", f.Project, f.none, ui.PickPath(pickRepositoryProjects))
+		}
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: f.Description, Rows: 2, Max: 2000, Hint: "What the code does. Models read it to find the right repository."})
+		if f.Auth == admin.RepositoryKey {
+			@ui.InputField(ui.Field{Name: "url", Label: "Address", Value: f.URL, Required: true, Max: 2000, Code: true, Hint: "Such as ssh://git@git.example.com/team/shop.git, with a slash behind the name of the host."})
+			@ui.TextArea(ui.Field{
+				Name: "host_key", Label: "Key of the Git host", Value: f.HostKey, Required: true, Rows: 3, Code: true,
+				Hint: "So nobody can pretend to be the host. It looks like ssh-ed25519 AAAA…, and the documentation of the host shows it. ssh-keyscan prints it as well: compare it with what the host says.",
+			})
+		} else {
+			@ui.InputField(ui.Field{Name: "url", Label: "Address", Value: f.URL, Required: true, Max: 2000, Code: true, Type: "url", Hint: "https://git.example.com/team/shop.git, without a name or a password in it."})
+		}
+		if f.Auth != admin.RepositoryPublic {
+			@credentialFields(f)
+		}
+		if f.now != nil && f.now.HasCredential && f.Auth == admin.RepositoryPublic {
+			@ui.Notice(ui.Warn, "The stored credential is forgotten") {
+				<p>To use it again, somebody has to enter it again.</p>
+			}
+		}
+		@ui.ManyField(ui.Field{
+			Name: "networks", Label: "Private networks that it may reach", Code: true,
+			Hint: "Only for a Git host inside of your own network. Without them, Gatehouse reaches public addresses only. Name the smallest one, such as 192.0.2.10/32. Whoever runs Gatehouse has to have opened it.",
+		}, f.networks())
+		if f.Auth != admin.RepositoryKey {
+			@ui.Fold("Certificates of the Git host", f.CA != "") {
+				@ui.TextArea(ui.Field{
+					Name: "ca", Label: "Certificates to trust", Value: f.CA, Rows: 6, Code: true,
+					Hint: "For a host with a certificate of your own authority: the certificate of that authority, as text that begins with BEGIN CERTIFICATE.",
+				})
+			}
+		}
+		@ui.Group("Limits", "A person can ask for a sync at any time. One that needs more room than the mirror may have is stopped.") {
+			@ui.InputField(ui.Field{Name: "sync_minutes", Label: "Minutes between syncs", Value: number(f.SyncMinutes), Required: true, Type: "number", Hint: "15 fits for most."})
+			@ui.InputField(ui.Field{Name: "max_bytes", Label: "Largest mirror", Value: f.MaxBytes, Required: true, Max: 30, Hint: "Such as 2 GiB."})
+		}
+	}
+}
+
+// credentialFields never show what is stored. The name is also that of a field of the type password, so our script does not keep in the browser what
+// somebody has entered: it leaves out every field with such a name.
+templ credentialFields(f repositoryForm) {
+	if f.Auth == admin.RepositoryKey {
+		<input type="password" name="credential" hidden autocomplete="off" disabled/>
+		@ui.TextArea(ui.Field{
+			Name: "credential", Label: "Private key", Rows: 6, Code: true, Required: !f.kept(),
+			Hint: keep(f, "The whole text, from BEGIN to END, without a passphrase. Make a key for this repository only, and let it only read. It is stored encrypted and never shown again."),
+		})
+	} else {
+		@ui.InputField(ui.Field{
+			Name: "username", Label: "User name", Value: f.Username, Required: true, Max: 200, Code: true,
+			Hint: "What the Git host wants beside a token: oauth2 for GitLab, x-access-token for GitHub, or the name of the account.",
+		})
+		@ui.InputField(ui.Field{
+			Name: "credential", Label: "Access token", Type: "password", Code: true, Required: !f.kept(),
+			Hint: keep(f, "A token that may only read this repository. It is stored encrypted and never shown again."),
+		})
+	}
+}
+
+func keep(f repositoryForm, hint string) string {
+	if !f.kept() {
+		return hint
+	}
+	return "Leave it empty to keep the stored one. After a change of the address, the user name, the key of the host, the networks or the certificates, enter it again: so nobody can have it sent to another place who does not know it."
+}

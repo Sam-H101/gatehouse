@@ -7,9 +7,11 @@ package gatehouse.executor.v1;
 // decides on it like on a direct call.
 service ExecutorService {
   // Run starts with one start message. Then the executor sends calls and the gateway answers each with a result, until the executor
-  // sends done. RESOURCE_EXHAUSTED before any other message means that no slot is free: try another replica.
+  // sends done. Without a free slot the call ends with rpcrole.Busy before any other message, and the gateway tries another replica
+  // (rpcrole.Elsewhere). After the first message of the executor, a run is never repeated.
   rpc Run(stream RunRequest) returns (stream RunResponse);
-  // Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway.
+  // Check compiles without running. Compiling hostile source can take down a process, so it never happens in the gateway. Check and
+  // ImportOpenAPI wait for a free slot like a run, and answer rpcrole.Busy when there is none.
   rpc Check(CheckRequest) returns (CheckResponse);
   // ImportOpenAPI reads a document and returns its operations with JSON Schemas. Parsers of such documents have crashed before,
   // so this runs in a child process, too.
@@ -19,14 +21,16 @@ service ExecutorService {
 message Program {
   string source = 1;                // must define main(input)
   map<string, string> modules = 2;  // load() name: source
-  // SHA-256 over the canonical manifest, its Ed25519 signature and the id of the key. The executor verifies it with the public keys
-  // it was configured with, so a program that was changed in the database does not run.
+  // The manifest as it is stored, its Ed25519 signature and the id of the key. The manifest has the hashes of the source and of every module, and
+  // the capabilities. The executor verifies all of it with the public keys that it was configured with, so a program that was changed in the
+  // database does not run. internal/executor/manifest makes and reads both.
   bytes manifest = 3;
   bytes signature = 4;
   string key_id = 5;
   bool unsigned_test_run = 6;  // a draft that its author tries out; the gateway answers its calls with recorded or mock results
 }
 
+// Limits of zero are those of the executor's settings. Higher ones than those are lowered to them.
 message Limits {
   int64 timeout_ms = 1;
   uint64 steps = 2;
@@ -65,7 +69,7 @@ message RunResponse {
 message Call {
   uint32 id = 1;  // counts up from 1
   string function = 2;
-  bytes args_json = 3;
+  bytes args_json = 3;  // [[positional arguments], {named arguments}]; bytes are {"$bytes": "base64"}, here and in the answer
 }
 message Done {
   Outcome outcome = 1;
@@ -118,14 +122,32 @@ message ImportOpenAPIResponse {
   repeated SkippedOperation skipped = 4;
 }
 message Operation {
-  string id = 1;
+  string id = 1;  // fits tools.operations.slug, and no other operation of the answer has it
   string method = 2;
   string path = 3;
   string summary = 4;
   string description = 5;
-  bytes input_schema = 6;   // JSON Schema 2020-12, type object
-  bytes output_schema = 7;  // may be empty
-  bytes params = 8;         // JSON: where each argument goes, as in tools.operations.params
+  bytes input_schema = 6;   // JSON Schema 2020-12: a plain object without references, which internal/schema has compiled once
+  // Of the answer, when that is a JSON object; otherwise empty. It is loose on purpose, without required names and ranges: APIs leave out fields and
+  // send null where their document says something else, and such an answer is still a good one.
+  bytes output_schema = 7;
+  // Where each argument goes, as in tools.operations.params: an object with one place for each property of input_schema.
+  //   {"id":    {"in": "path", "name": "id"},
+  //    "tag":   {"in": "query", "name": "tag[]", "style": "repeat"},
+  //    "trace": {"in": "header", "name": "X-Trace"},
+  //    "email": {"in": "body", "name": "email"}}
+  // in     path, query, header or body.
+  // name   What the API calls it. A body without a name is the whole body. Otherwise the body is an object of all arguments that go there, and is
+  //        sent as {} when a call has none of them.
+  // style  How a list or an object is written. repeat: name=a&name=b. comma, space, pipe: the values with that character between them. deep, for an
+  //        object: name[key]=value, further down name[key][other]=value, and the place in a list is its key: name[0]=value. spread, for an
+  //        object: key=value for each member. json: one value of JSON text. An argument that can be both is written as if it had no style
+  //        when it is a plain value.
+  // media  The content type of the body, the same for all that go there. Without it, application/json. Others are application/...+json,
+  //        application/x-www-form-urlencoded with the styles of a query, and text/plain for a whole body that is a text.
+  bytes params = 8;
+  bool mutates = 9;       // every method but GET and HEAD
+  bool destructive = 10;  // DELETE, or its name says that it deletes something. A proposal, like the texts
 }
 message SkippedOperation {
   string method = 1;

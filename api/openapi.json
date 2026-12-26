@@ -937,6 +937,331 @@
         ],
         "type": "object"
       },
+      "Connector": {
+        "properties": {
+          "active": {
+            "description": "Switched off, the connector has no tools.",
+            "type": "boolean"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/ConnectorAuth"
+          },
+          "base_url": {
+            "description": "Where the API is. It is missing for somebody who may only use the tools, like the other settings.",
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the API, as PEM text.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "drafts": {
+            "description": "How many operations are switched off.",
+            "type": "integer"
+          },
+          "has_credential": {
+            "description": "Whether a credential is stored. It is never shown.",
+            "type": "boolean"
+          },
+          "health": {
+            "$ref": "#/components/schemas/ConnectorHealth",
+            "description": "How the API answers the calls of the Gatehouse process that gave this answer. It is missing before the first call."
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "max_request": {
+            "description": "The largest body of a request, in bytes.",
+            "type": "integer"
+          },
+          "max_response": {
+            "description": "The largest answer, in bytes.",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that the connector may connect to.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "operations": {
+            "description": "How many operations are tools. For somebody who may only use the tools, how many they can use.",
+            "type": "integer"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "description": "Short name, part of the names of the tools. It never changes.",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "How long a call may take, in milliseconds.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "project",
+          "auth",
+          "has_credential",
+          "networks",
+          "timeout_ms",
+          "max_request",
+          "max_response",
+          "active",
+          "operations",
+          "drafts",
+          "created_at",
+          "updated_at",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "ConnectorAuth": {
+        "properties": {
+          "client_id": {
+            "description": "For oauth. The credential is the client secret.",
+            "type": "string"
+          },
+          "header": {
+            "description": "For header: its name, such as Authorization.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "none, a header, a user name with a password (basic), OAuth client credentials, or a client certificate.",
+            "enum": [
+              "none",
+              "header",
+              "basic",
+              "oauth",
+              "certificate"
+            ],
+            "type": "string"
+          },
+          "prefix": {
+            "description": "For header: what stands before the credential, such as `Bearer ` with a space at the end.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "For oauth.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token_url": {
+            "description": "For oauth: where Gatehouse gets its tokens.",
+            "type": "string"
+          },
+          "username": {
+            "description": "For basic.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ConnectorChange": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/ConnectorAuth",
+            "description": "How Gatehouse signs in at the API, as a whole. A change needs the credential again. The kind none forgets the stored one."
+          },
+          "base_url": {
+            "description": "Where the API is. A change needs the credential again.",
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the API, as PEM text. A change needs the credential again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credential": {
+            "description": "A new credential. Without it, the stored one stays.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "description": {
+            "description": "What the API is for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_request": {
+            "description": "The largest body of a request, in bytes.",
+            "maximum": 16777216,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "max_response": {
+            "description": "The largest answer, in bytes, after it was unpacked.",
+            "maximum": 16777216,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name for people. Models read it in answers and errors.",
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that the connector may connect to. The new list replaces the old one. A change needs the credential again.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeout_ms": {
+            "description": "How long a call may take, in milliseconds.",
+            "maximum": 120000,
+            "minimum": 100,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ConnectorHealth": {
+        "properties": {
+          "failures": {
+            "description": "How many calls failed in a row.",
+            "type": "integer"
+          },
+          "retry_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "working; failing: the last calls failed; paused: calls end at once until retry_at; trying: one call finds out whether the API is back.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "failures"
+        ],
+        "type": "object"
+      },
+      "ConnectorOperationChange": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_args": {
+            "description": "What the audit log keeps of the arguments: none, hash, redacted or full.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the operation does and when to use it. A model decides with it.",
+            "type": "string"
+          },
+          "destructive": {
+            "description": "The operation deletes or overwrites something. This includes mutates.",
+            "type": "boolean"
+          },
+          "input_schema": {
+            "description": "JSON Schema of the arguments. Only of an operation that was written by hand."
+          },
+          "keep_fields": {
+            "description": "JSON pointers of what a model gets of the answer. The new list replaces the old one, and an empty one keeps all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "method": {
+            "description": "Only of an operation that was written by hand.",
+            "type": "string"
+          },
+          "mutates": {
+            "description": "The operation changes something at the API.",
+            "type": "boolean"
+          },
+          "output_schema": {
+            "description": "JSON Schema of the answer. Only of an operation that was written by hand."
+          },
+          "params": {
+            "description": "Where each argument goes. Of an imported operation only the member slashes of arguments in the path counts, which allows values with a slash."
+          },
+          "path": {
+            "description": "Only of an operation that was written by hand.",
+            "type": "string"
+          },
+          "slug": {
+            "description": "Last part of the name of the tool. It can change only while the operation is off.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Name for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ConnectorPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Connector"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ConnectorStatusChange": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "False takes all tools of the connector away at once, and keeps its settings and operations.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "Consent": {
         "properties": {
           "agent": {
@@ -1330,6 +1655,89 @@
         ],
         "type": "object"
       },
+      "File": {
+        "properties": {
+          "directory": {
+            "type": "boolean"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The hash of the content, in hexadecimal digits. Lists do not have it.",
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "modified_at"
+        ],
+        "type": "object"
+      },
+      "FilePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/File"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "FileText": {
+        "properties": {
+          "binary": {
+            "description": "The content is no text in UTF-8.",
+            "type": "boolean"
+          },
+          "cut": {
+            "description": "The file has more than this answer.",
+            "type": "boolean"
+          },
+          "directory": {
+            "type": "boolean"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The hash of the content, in hexadecimal digits. Lists do not have it.",
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "text": {
+            "description": "The beginning of the content. It is missing for a binary file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "modified_at"
+        ],
+        "type": "object"
+      },
       "Grant": {
         "additionalProperties": false,
         "properties": {
@@ -1590,6 +1998,141 @@
         "required": [
           "issuer",
           "subject"
+        ],
+        "type": "object"
+      },
+      "Import": {
+        "properties": {
+          "connector": {
+            "description": "The slug of the connector.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "gone": {
+            "description": "Slugs of imported operations that this document does not have. Nothing happens to them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/ImportOperation"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "description": "What the document says. Nothing uses it: the address of a connector is what a person wrote.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sha256": {
+            "description": "The hash of the document, in hexadecimal digits.",
+            "type": "string"
+          },
+          "skipped": {
+            "description": "What was in the document and cannot be a tool.",
+            "items": {
+              "$ref": "#/components/schemas/SkippedOperation"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connector",
+          "servers",
+          "sha256",
+          "operations",
+          "skipped",
+          "gone",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ImportList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Import"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ImportOperation": {
+        "properties": {
+          "changes": {
+            "description": "What is different in this document, for an operation that exists.",
+            "items": {
+              "$ref": "#/components/schemas/OperationChange"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Text from the document. Read it before a model does.",
+            "type": "string"
+          },
+          "destructive": {
+            "type": "boolean"
+          },
+          "exists": {
+            "description": "The connector has this operation already.",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "The name of the operation when you choose it.",
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "mutates": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "slug": {
+            "description": "The slug that it gets, or has already.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "slug",
+          "method",
+          "path",
+          "mutates",
+          "destructive",
+          "exists"
         ],
         "type": "object"
       },
@@ -1948,6 +2491,200 @@
         ],
         "type": "object"
       },
+      "NewConnector": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/ConnectorAuth",
+            "description": "How Gatehouse signs in at the API."
+          },
+          "base_url": {
+            "description": "Where the API is: https://api.example.com/v1. The paths of the operations are added to it. http:// works only inside the networks named here.",
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the API, as PEM text, when they are not the public ones.",
+            "type": "string"
+          },
+          "credential": {
+            "description": "The token, password, client secret, or certificate with its key. It is stored sealed and never shown.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "description": {
+            "description": "What the API is for.",
+            "type": "string"
+          },
+          "max_request": {
+            "default": 1048576,
+            "description": "The largest body of a request, in bytes.",
+            "maximum": 16777216,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "max_response": {
+            "default": 1048576,
+            "description": "The largest answer, in bytes, after it was unpacked.",
+            "maximum": 16777216,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name for people. Models read it in answers and errors.",
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that the connector may connect to. Without them it reaches public addresses only.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "description": "Id of the project that the connector and its tools belong to. It never changes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "slug": {
+            "description": "Short name, part of the names of the tools: small letters and digits, at most 24. It never changes.",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "default": 15000,
+            "description": "How long a call may take, in milliseconds.",
+            "maximum": 120000,
+            "minimum": 100,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "project",
+          "base_url",
+          "auth"
+        ],
+        "type": "object"
+      },
+      "NewConnectorChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "keys": {
+            "description": "The keys of 1 to 200 operations of the import, such as GET /customers/{id}.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
+      "NewConnectorOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_args": {
+            "default": "redacted",
+            "description": "What the audit log keeps of the arguments: none, hash, redacted or full.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the operation does and when to use it. A model decides with it.",
+            "type": "string"
+          },
+          "destructive": {
+            "default": false,
+            "description": "The operation deletes or overwrites something. This includes mutates.",
+            "type": "boolean"
+          },
+          "input_schema": {
+            "description": "JSON Schema of the arguments: an object with properties, with additionalProperties false, and without oneOf, anyOf, allOf or $ref at the top."
+          },
+          "keep_fields": {
+            "description": "JSON pointers of what a model gets of the answer, such as /name. In lists they count for each entry. Without them, all of it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "method": {
+            "description": "GET, HEAD, POST, PUT, PATCH or DELETE.",
+            "type": "string"
+          },
+          "mutates": {
+            "default": false,
+            "description": "The operation changes something at the API. Say it also when only the name of a POST lets you guess it: a call of an operation without this mark can be repeated.",
+            "type": "boolean"
+          },
+          "output_schema": {
+            "description": "JSON Schema of the answer. An answer that does not fit is passed on all the same, and counted in a metric."
+          },
+          "params": {
+            "description": "Where each argument goes: an object with a place such as {\"in\": \"path\", \"name\": \"id\"} for every property of input_schema. in is path, query, header or body."
+          },
+          "path": {
+            "description": "Below the address of the connector, with the names of arguments in braces: /customers/{id}.",
+            "type": "string"
+          },
+          "slug": {
+            "description": "Last part of the name of the tool: small letters, digits and underscores, at most 35.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Name for people. Without it, the slug.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "description",
+          "method",
+          "path",
+          "input_schema",
+          "params"
+        ],
+        "type": "object"
+      },
+      "NewConnectorSwitch": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "description": "True makes tools of them, false makes drafts of them again.",
+            "type": "boolean"
+          },
+          "operations": {
+            "description": "Slugs of 1 to 200 operations. If one is not there, nothing changes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations",
+          "on"
+        ],
+        "type": "object"
+      },
+      "NewFolder": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "The path of the new folder. Folders above it that are missing are made, too.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "NewGroup": {
         "additionalProperties": false,
         "properties": {
@@ -1962,6 +2699,24 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "NewMove": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "The path of a file or a folder.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The new path. Nothing may be there.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
         ],
         "type": "object"
       },
@@ -1985,6 +2740,103 @@
           "slug",
           "name"
         ],
+        "type": "object"
+      },
+      "NewRepository": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "default": "none",
+            "description": "How Gatehouse signs in at the Git host.",
+            "enum": [
+              "none",
+              "basic",
+              "ssh_key"
+            ],
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the host, as PEM text, when they are not the public ones.",
+            "type": "string"
+          },
+          "credential": {
+            "description": "The password or access token for basic, the private key for ssh_key. It is stored sealed and never shown. Reading is all it has to allow.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "description": {
+            "description": "What the repository has. Models read it.",
+            "type": "string"
+          },
+          "host_key": {
+            "description": "For ssh: the key of the host, as ssh-keyscan prints it, without the name. Several keys stand on lines of their own.",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 2147483648,
+            "description": "The largest mirror, in bytes.",
+            "minimum": 1048576,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that this repository may connect to. Without them it reaches public addresses only.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "description": "Id of the project that the repository belongs to. It never changes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "slug": {
+            "description": "Short name, which tools and roles use: small letters, digits and hyphens. It never changes.",
+            "type": "string"
+          },
+          "sync_minutes": {
+            "default": 15,
+            "description": "How often the mirror gets what is new.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "url": {
+            "description": "https://git.example.com/team/shop.git or ssh://git@git.example.com/team/shop.git, without a password in it.",
+            "type": "string"
+          },
+          "username": {
+            "description": "For basic.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "project",
+          "url"
+        ],
+        "type": "object"
+      },
+      "NewRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Where the entry was, as the list shows it. It is needed when your roles name paths.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Another path to bring it back to. Without it, it goes back to where it was. Nothing may be there.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "NewRole": {
@@ -2091,6 +2943,74 @@
         ],
         "type": "object"
       },
+      "NewWorkspace": {
+        "additionalProperties": false,
+        "properties": {
+          "deny": {
+            "description": "Patterns of paths that nobody can read or write, such as **/*.pem. Without the member, usual names of keys; an empty list denies nothing.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "What the workspace is for. Models read it.",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 1073741824,
+            "description": "How much all files may hold together with the trash, in bytes.",
+            "minimum": 1048576,
+            "type": "integer"
+          },
+          "max_file_size": {
+            "default": 10485760,
+            "description": "The largest file, in bytes.",
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "max_files": {
+            "default": 10000,
+            "description": "How many files there may be.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mount": {
+            "description": "The name of a share, see GET /mounts. Without it, the workspace gets an empty folder of its own. It never changes.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Id of the project that the workspace belongs to. It never changes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "read_only": {
+            "default": false,
+            "description": "Nobody can change a file.",
+            "type": "boolean"
+          },
+          "slug": {
+            "description": "Short name, which tools and roles use: small letters, digits and hyphens. It never changes.",
+            "type": "string"
+          },
+          "trash_days": {
+            "default": 30,
+            "description": "How long a deleted file stays in the trash.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "project"
+        ],
+        "type": "object"
+      },
       "Notice": {
         "properties": {
           "code": {
@@ -2108,6 +3028,178 @@
           "level",
           "code",
           "text"
+        ],
+        "type": "object"
+      },
+      "Operation": {
+        "properties": {
+          "audit_args": {
+            "description": "What the audit log keeps of the arguments: none, hash, redacted or full.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What a model reads.",
+            "type": "string"
+          },
+          "destructive": {
+            "description": "The operation deletes or overwrites something.",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "imported": {
+            "description": "It comes from a document. Otherwise somebody wrote it by hand.",
+            "type": "boolean"
+          },
+          "input_schema": {
+            "description": "JSON Schema of the arguments."
+          },
+          "keep_fields": {
+            "description": "JSON pointers of what a model gets of the answer. Empty: all of it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "method": {
+            "type": "string"
+          },
+          "mutates": {
+            "description": "The operation changes something at the API.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it is a tool.",
+            "type": "boolean"
+          },
+          "output_schema": {
+            "description": "JSON Schema of the answer."
+          },
+          "params": {
+            "description": "Where each argument goes in the request."
+          },
+          "path": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "description": "The name of the tool, when the operation is on.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "tool",
+          "description",
+          "method",
+          "path",
+          "input_schema",
+          "params",
+          "keep_fields",
+          "mutates",
+          "destructive",
+          "audit_args",
+          "on",
+          "imported",
+          "updated_at",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "OperationChange": {
+        "properties": {
+          "after": {
+            "description": "Empty for what is gone.",
+            "type": "string"
+          },
+          "before": {
+            "description": "Empty for what was not there.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the argument.",
+            "type": "string"
+          },
+          "what": {
+            "description": "description, argument or answer.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what"
+        ],
+        "type": "object"
+      },
+      "OperationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OperationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Probe": {
+        "properties": {
+          "problem": {
+            "description": "What a person can do about it.",
+            "type": "string"
+          },
+          "reached": {
+            "description": "Whether anything answered at the address.",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "The status of the answer.",
+            "type": "integer"
+          },
+          "took_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reached",
+          "took_ms"
         ],
         "type": "object"
       },
@@ -2250,7 +3342,6 @@
             "enum": [
               "tool:call",
               "workspace:read",
-              "workspace:write",
               "repo:read",
               "code:read",
               "code:write",
@@ -2360,6 +3451,298 @@
           "version",
           "started_at",
           "seen_at"
+        ],
+        "type": "object"
+      },
+      "Repository": {
+        "properties": {
+          "auth": {
+            "description": "How Gatehouse signs in at the Git host: not at all, with a user name and a password or token, or with an SSH key.",
+            "enum": [
+              "none",
+              "basic",
+              "ssh_key"
+            ],
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the host, as PEM text.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "has_credential": {
+            "description": "Whether a credential is stored. It is never shown.",
+            "type": "boolean"
+          },
+          "host_key": {
+            "description": "The keys of an SSH host.",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "max_bytes": {
+            "description": "The largest mirror, in bytes.",
+            "type": "integer"
+          },
+          "may": {
+            "$ref": "#/components/schemas/RepositoryRights",
+            "description": "What you can do here."
+          },
+          "name": {
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that this repository may connect to.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "description": "Short name, which tools and roles use. It never changes.",
+            "type": "string"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/RepositorySync"
+          },
+          "sync_minutes": {
+            "description": "How often the mirror gets what is new.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "url": {
+            "description": "Where the repository is. It is missing for somebody who may only use the tools, like the other settings.",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "project",
+          "has_credential",
+          "networks",
+          "sync_minutes",
+          "max_bytes",
+          "sync",
+          "may",
+          "created_at",
+          "updated_at",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "RepositoryChange": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "description": "How Gatehouse signs in. A change needs the credential again. The value none forgets the stored one.",
+            "enum": [
+              "none",
+              "basic",
+              "ssh_key"
+            ],
+            "type": "string"
+          },
+          "ca": {
+            "description": "Certificates of the authorities of the host, as PEM text. A change needs the credential again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credential": {
+            "description": "A new credential. Without it, the stored one stays.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "description": {
+            "description": "What the repository has. Models read it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host_key": {
+            "description": "For ssh: the key of the host. A change needs the credential again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_bytes": {
+            "description": "The largest mirror, in bytes.",
+            "minimum": 1048576,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "networks": {
+            "description": "Private networks that this repository may connect to. The new list replaces the old one. A change needs the credential again.",
+            "items": {
+              "examples": [
+                "192.0.2.0/24",
+                "2001:db8::/32"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sync_minutes": {
+            "description": "How often the mirror gets what is new.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "url": {
+            "description": "Where the repository is. A change needs the credential again.",
+            "type": "string"
+          },
+          "username": {
+            "description": "For basic. A change needs the credential again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RepositoryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Repository"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "RepositoryRights": {
+        "properties": {
+          "browse": {
+            "description": "Read the content.",
+            "type": "boolean"
+          },
+          "manage": {
+            "description": "Change the settings, and delete the repository.",
+            "type": "boolean"
+          },
+          "paths": {
+            "description": "The paths that your roles name, when they do not allow the whole repository.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "description": "See the settings, and why a sync has failed.",
+            "type": "boolean"
+          },
+          "sync": {
+            "description": "Ask for a sync.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "settings",
+          "manage",
+          "sync",
+          "browse"
+        ],
+        "type": "object"
+      },
+      "RepositorySync": {
+        "properties": {
+          "bytes": {
+            "description": "The size of the mirror.",
+            "type": "integer"
+          },
+          "default_ref": {
+            "description": "The default branch.",
+            "type": "string"
+          },
+          "error": {
+            "description": "Why the last one failed, and what to do about it.",
+            "type": "string"
+          },
+          "failures": {
+            "description": "How many failed in a row. After each one, the next try waits longer.",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "next_at": {
+            "description": "When the next one is due.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "refs": {
+            "description": "How many branches and tags there are.",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "description": "never: there was no sync yet; waiting: one begins soon; running; ok; failed: the mirror still has what the last good one brought.",
+            "enum": [
+              "never",
+              "waiting",
+              "running",
+              "ok",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "succeeded_at": {
+            "description": "The end of the last good one: how old the content can be.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "refs",
+          "bytes"
         ],
         "type": "object"
       },
@@ -2528,10 +3911,6 @@
             "description": "Such as database.max_conns.",
             "type": "string"
           },
-          "planned": {
-            "description": "This version does nothing with it.",
-            "type": "boolean"
-          },
           "value": {
             "description": "[secret] for a secret that is set, empty for what is not set.",
             "type": "string"
@@ -2540,8 +3919,7 @@
         "required": [
           "name",
           "value",
-          "changed",
-          "planned"
+          "changed"
         ],
         "type": "object"
       },
@@ -2556,6 +3934,26 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "SkippedOperation": {
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it cannot be a tool.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "reason"
         ],
         "type": "object"
       },
@@ -2595,6 +3993,20 @@
           "role",
           "grant",
           "matched"
+        ],
+        "type": "object"
+      },
+      "StringList": {
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2794,6 +4206,72 @@
         ],
         "type": "object"
       },
+      "TrashEntry": {
+        "properties": {
+          "deleted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "directory": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Where it was.",
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "size",
+          "deleted_at"
+        ],
+        "type": "object"
+      },
+      "TrashEntryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrashEntry"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Usage": {
+        "properties": {
+          "bytes": {
+            "description": "All files with the trash.",
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "trash_bytes": {
+            "description": "The trash alone.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "trash_bytes",
+          "files"
+        ],
+        "type": "object"
+      },
       "User": {
         "properties": {
           "active": {
@@ -2981,6 +4459,317 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "Workspace": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deny": {
+            "description": "Patterns of paths that nobody can read or write.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "max_bytes": {
+            "description": "How much all files may hold together with the trash. It is 0 for somebody who may not see the settings, like the other limits.",
+            "type": "integer"
+          },
+          "max_file_size": {
+            "description": "The largest file, in bytes.",
+            "type": "integer"
+          },
+          "max_files": {
+            "type": "integer"
+          },
+          "mount": {
+            "description": "The share that has the files. Without it, they are in a folder of their own.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "read_only": {
+            "description": "Nobody can change a file.",
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "description": "Short name, which tools and roles use. It never changes.",
+            "type": "string"
+          },
+          "trash_days": {
+            "description": "How long a deleted file stays in the trash.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "project",
+          "max_bytes",
+          "max_files",
+          "max_file_size",
+          "deny",
+          "read_only",
+          "trash_days",
+          "created_at",
+          "updated_at",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "WorkspaceChange": {
+        "additionalProperties": false,
+        "properties": {
+          "deny": {
+            "description": "Patterns of paths that nobody can read or write. The new list replaces the old one. A pattern that is taken out opens files to everybody with a role for them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "What the workspace is for. Models read it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_bytes": {
+            "description": "How much all files may hold together with the trash, in bytes. Less than there is now only stops new files.",
+            "minimum": 1048576,
+            "type": "integer"
+          },
+          "max_file_size": {
+            "description": "The largest file, in bytes.",
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "max_files": {
+            "description": "How many files there may be.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "Nobody can change a file.",
+            "type": "boolean"
+          },
+          "trash_days": {
+            "description": "How long a deleted file stays in the trash.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "WorkspaceDetail": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deny": {
+            "description": "Patterns of paths that nobody can read or write.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "max_bytes": {
+            "description": "How much all files may hold together with the trash. It is 0 for somebody who may not see the settings, like the other limits.",
+            "type": "integer"
+          },
+          "max_file_size": {
+            "description": "The largest file, in bytes.",
+            "type": "integer"
+          },
+          "max_files": {
+            "type": "integer"
+          },
+          "may": {
+            "$ref": "#/components/schemas/WorkspaceRights",
+            "description": "What you can do here. A tool can still refuse one path."
+          },
+          "mount": {
+            "description": "The share that has the files. Without it, they are in a folder of their own.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why the files cannot be reached now.",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "read_only": {
+            "description": "Nobody can change a file.",
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "description": "Short name, which tools and roles use. It never changes.",
+            "type": "string"
+          },
+          "trash_days": {
+            "description": "How long a deleted file stays in the trash.",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage",
+            "description": "What the workspace holds. It is missing when `problem` is there."
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "project",
+          "max_bytes",
+          "max_files",
+          "max_file_size",
+          "deny",
+          "read_only",
+          "trash_days",
+          "created_at",
+          "updated_at",
+          "revision",
+          "may"
+        ],
+        "type": "object"
+      },
+      "WorkspacePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Workspace"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WorkspaceRights": {
+        "properties": {
+          "browse": {
+            "description": "List folders and read files.",
+            "type": "boolean"
+          },
+          "delete": {
+            "description": "Move files to the trash.",
+            "type": "boolean"
+          },
+          "make_folder": {
+            "description": "Make folders.",
+            "type": "boolean"
+          },
+          "manage": {
+            "description": "Change the settings, and delete the workspace.",
+            "type": "boolean"
+          },
+          "move": {
+            "description": "Move and rename files and folders.",
+            "type": "boolean"
+          },
+          "paths": {
+            "description": "The paths that your roles name, when they do not allow the whole workspace.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purge": {
+            "description": "Delete for good what is in the trash.",
+            "type": "boolean"
+          },
+          "restore": {
+            "description": "Bring files back from the trash.",
+            "type": "boolean"
+          },
+          "settings": {
+            "description": "See the settings. Without it they are missing in this answer.",
+            "type": "boolean"
+          },
+          "trash": {
+            "description": "See the trash.",
+            "type": "boolean"
+          },
+          "write": {
+            "description": "Upload files and change their content.",
+            "type": "boolean"
+          },
+          "write_paths": {
+            "description": "The same for writing: the paths that your roles name, when you cannot write everywhere.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "settings",
+          "manage",
+          "browse",
+          "write",
+          "make_folder",
+          "move",
+          "delete",
+          "trash",
+          "restore",
+          "purge"
         ],
         "type": "object"
       }
@@ -4879,6 +6668,1335 @@
         ]
       }
     },
+    "/connectors": {
+      "get": {
+        "operationId": "connectors",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only connectors of the project with this id.",
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorPage"
+                }
+              }
+            },
+            "description": "A page of the connectors that you may see."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List connectors",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "post": {
+        "description": "It has no operations yet. Import a document or write them by hand, and then switch them on.",
+        "operationId": "createConnector",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "crm",
+                "name": "Customers",
+                "project": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7",
+                "base_url": "https://crm.example.com/v1",
+                "auth": {
+                  "kind": "header",
+                  "header": "Authorization",
+                  "prefix": "Bearer "
+                },
+                "credential": "the-token-of-the-api"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewConnector"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connector"
+                }
+              }
+            },
+            "description": "The new connector.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Create a connector",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}": {
+      "delete": {
+        "description": "Its operations, imports and credential go with it. Roles that name its tools stay, and count again for a connector that gets the same slug.",
+        "operationId": "deleteConnector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a connector",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "get": {
+        "operationId": "connector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connector"
+                }
+              }
+            },
+            "description": "The connector."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read a connector",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "patch": {
+        "description": "When a credential is stored, a change of base_url, auth, ca or networks needs `credential` again. Otherwise somebody who does not know it could have it sent to another address.",
+        "operationId": "updateConnector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "timeout_ms": 30000
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "timeout_ms": 30000
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connector"
+                }
+              }
+            },
+            "description": "The connector as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change a connector",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/imports": {
+      "get": {
+        "operationId": "connectorImports",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportList"
+                }
+              }
+            },
+            "description": "The documents from which operations can still be chosen, the newest first and without their operations. At most ten are kept, each for a day."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the imports of a connector",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "post": {
+        "description": "Send the document itself, version 3.0, 3.1 or 3.2, as JSON or YAML. Nothing becomes a tool by this: choose operations from the answer, and switch them on. Everything that the document points to has to be in it, because Gatehouse fetches nothing.",
+        "operationId": "importConnectorDocument",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {},
+            "application/yaml": {}
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            },
+            "description": "The operations that can be chosen, and those that cannot, with the reason.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Import an OpenAPI document",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/imports/{id}": {
+      "delete": {
+        "description": "The operations that were chosen from it stay.",
+        "operationId": "deleteConnectorImport",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the import, as the list shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Forget an import",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "get": {
+        "operationId": "connectorImport",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the import, as the list shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            },
+            "description": "What can be chosen from the document, and for operations that the connector has already, what would change."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read an import",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/imports/{id}/choices": {
+      "post": {
+        "description": "New ones are off until you switch them on. One that exists gets its new schemas and keeps its name, description and marks. It is switched off when its schemas changed, until somebody has looked at it.",
+        "operationId": "chooseConnectorOperations",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the import, as the list shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "keys": [
+                  "GET /customers",
+                  "GET /customers/{id}"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewConnectorChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationList"
+                }
+              }
+            },
+            "description": "The operations that were made or renewed."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Choose operations from an import",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/operations": {
+      "get": {
+        "operationId": "connectorOperations",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationPage"
+                }
+              }
+            },
+            "description": "A page of operations, on and off."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the operations of a connector",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "post": {
+        "description": "It is off until you switch it on.",
+        "operationId": "createConnectorOperation",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "get_customer",
+                "description": "Read a customer by number.",
+                "method": "GET",
+                "path": "/customers/{id}",
+                "input_schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                "params": {
+                  "id": {
+                    "in": "path",
+                    "name": "id"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewConnectorOperation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The new operation.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Write an operation by hand",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/operations/{operation}": {
+      "delete": {
+        "description": "The tool is gone at once.",
+        "operationId": "deleteConnectorOperation",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the operation, as the list shows it.",
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete an operation",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "get": {
+        "operationId": "connectorOperation",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the operation, as the list shows it.",
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The operation."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read an operation",
+        "tags": [
+          "Connectors"
+        ]
+      },
+      "patch": {
+        "description": "The method, the path and the schemas of an imported operation come from its document: import a new one to change them.",
+        "operationId": "updateConnectorOperation",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the operation, as the list shows it.",
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "description": "Read a customer by number. Use list_customers to find the number."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorOperationChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "description": "Read a customer by number. Use list_customers to find the number."
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorOperationChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The operation as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change an operation",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/status": {
+      "patch": {
+        "operationId": "switchConnector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "active": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorStatusChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "active": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorStatusChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Switch a connector on or off",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/switches": {
+      "post": {
+        "description": "An operation that is on is the tool `api_<connector>_<operation>`. Who may use it is up to the roles.",
+        "operationId": "switchConnectorOperations",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "operations": [
+                  "get_customer",
+                  "list_customers"
+                ],
+                "on": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewConnectorSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Switch operations on or off",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/tests": {
+      "post": {
+        "description": "Gatehouse sends one GET to the address of the connector and signs in with the stored credential. The answer of the API is not shown. One test of a connector runs at a time, and you have a few in a minute.",
+        "operationId": "testConnector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Probe"
+                }
+              }
+            },
+            "description": "Whether the API was reached, and otherwise what a person can do about it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Test the connection of a connector",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
     "/dashboard": {
       "get": {
         "operationId": "dashboard",
@@ -6124,6 +9242,49 @@
         ]
       }
     },
+    "/mounts": {
+      "get": {
+        "description": "Whoever runs the server makes them available. This needs `admin:tools` in some project.",
+        "operationId": "mounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StringList"
+                }
+              }
+            },
+            "description": "The names of the shares."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the shares for new workspaces",
+        "tags": [
+          "Workspaces"
+        ]
+      }
+    },
     "/projects": {
       "get": {
         "operationId": "projects",
@@ -6456,6 +9617,408 @@
         "summary": "Change a project",
         "tags": [
           "Projects"
+        ]
+      }
+    },
+    "/repositories": {
+      "get": {
+        "operationId": "repositories",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only repositories of the project with this id.",
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryPage"
+                }
+              }
+            },
+            "description": "A page of the repositories that you may see, with the state of their mirrors."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List repositories",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "post": {
+        "description": "The first sync begins at once. Read the repository a little later to see whether the address and the credential work.",
+        "operationId": "createRepository",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "shop",
+                "name": "Shop",
+                "project": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7",
+                "url": "https://git.example.com/team/shop.git",
+                "auth": "basic",
+                "username": "gatehouse",
+                "credential": "the-access-token"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewRepository"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repository"
+                }
+              }
+            },
+            "description": "The new repository.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Add a repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/repositories/{slug}": {
+      "delete": {
+        "description": "This deletes the mirror and the stored credential. Nothing happens at the Git host.",
+        "operationId": "deleteRepository",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a repository",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "get": {
+        "operationId": "repository",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repository"
+                }
+              }
+            },
+            "description": "The repository with the state of its mirror, and what you can do with it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read a repository",
+        "tags": [
+          "Repositories"
+        ]
+      },
+      "patch": {
+        "description": "When a credential is stored, a change of url, auth, username, host_key, ca or networks needs `credential` again. Otherwise somebody who does not know it could have it sent to another address.",
+        "operationId": "updateRepository",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "sync_minutes": 60
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "sync_minutes": 60
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Repository"
+                }
+              }
+            },
+            "description": "The repository as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change a repository",
+        "tags": [
+          "Repositories"
+        ]
+      }
+    },
+    "/repositories/{slug}/syncs": {
+      "post": {
+        "description": "The answer does not wait for it. This needs `admin:tools` or `admin:maintenance` for `repo/<slug>`.",
+        "operationId": "syncRepository",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Ask for a sync now",
+        "tags": [
+          "Repositories"
         ]
       }
     },
@@ -7738,6 +11301,1128 @@
           "People"
         ]
       }
+    },
+    "/workspaces": {
+      "get": {
+        "operationId": "workspaces",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only workspaces of the project with this id.",
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacePage"
+                }
+              }
+            },
+            "description": "A page of the workspaces that you may see."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List workspaces",
+        "tags": [
+          "Workspaces"
+        ]
+      },
+      "post": {
+        "description": "Nobody can use it before a role allows the tools `files_*` for `workspace/<slug>`.",
+        "operationId": "createWorkspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "reports",
+                "name": "Reports",
+                "description": "Monthly reports as Markdown",
+                "project": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7",
+                "max_file_size": 1048576
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            },
+            "description": "The new workspace.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Create a workspace",
+        "tags": [
+          "Workspaces"
+        ]
+      }
+    },
+    "/workspaces/{slug}": {
+      "delete": {
+        "description": "Its files and its trash are deleted for good a little later. The files of a share stay where they are.",
+        "operationId": "deleteWorkspace",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a workspace",
+        "tags": [
+          "Workspaces"
+        ]
+      },
+      "get": {
+        "operationId": "workspace",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceDetail"
+                }
+              }
+            },
+            "description": "The workspace with what it holds, and what you can do with it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read a workspace",
+        "tags": [
+          "Workspaces"
+        ]
+      },
+      "patch": {
+        "operationId": "updateWorkspace",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "read_only": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "read_only": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            },
+            "description": "The workspace as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change a workspace",
+        "tags": [
+          "Workspaces"
+        ]
+      }
+    },
+    "/workspaces/{slug}/content": {
+      "get": {
+        "description": "If the file changes while it is sent, the connection ends early.",
+        "operationId": "downloadFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path in the workspace, with /: reports/2026/summary.md.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The content."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Download a file",
+        "tags": [
+          "Files"
+        ]
+      },
+      "put": {
+        "description": "Send the content as it is. A new file needs nothing else. To replace one, send the hash of the content that you have read, and nobody else's change is lost.",
+        "operationId": "uploadFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path in the workspace, with /: reports/2026/summary.md.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The SHA-256 of the content that you replace, in hexadecimal digits. If the file has another one, the answer is 409.",
+            "in": "query",
+            "name": "sha256",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With true, whatever is there is replaced.",
+            "in": "query",
+            "name": "replace",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {}
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            },
+            "description": "The file as it is now, with its new hash."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Upload a file",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/files": {
+      "delete": {
+        "description": "It goes to the trash, with everything in it.",
+        "operationId": "deleteFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path in the workspace, with /: reports/2026/summary.md.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The SHA-256 of the content that you have read. If the file has another one, nothing is deleted.",
+            "in": "query",
+            "name": "sha256",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a file or a folder",
+        "tags": [
+          "Files"
+        ]
+      },
+      "get": {
+        "description": "With `search`, the answer has every file below the folder whose name contains the text.",
+        "operationId": "files",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The folder. Without it, the top of the workspace.",
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePage"
+                }
+              }
+            },
+            "description": "A page of files and folders. Paths that your roles do not allow are left out."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List a folder",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/folders": {
+      "post": {
+        "operationId": "makeFolder",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "path": "reports/2026"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            },
+            "description": "The folder."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Make a folder",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/moves": {
+      "post": {
+        "operationId": "moveFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "from": "drafts/summary.md",
+                "to": "reports/2026/summary.md"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            },
+            "description": "The file at its new path."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Move or rename a file or a folder",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/text": {
+      "get": {
+        "operationId": "fileText",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The path in the workspace, with /: reports/2026/summary.md.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileText"
+                }
+              }
+            },
+            "description": "The file with its hash and, when it is a text, its beginning."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read the beginning of a file",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/trash": {
+      "get": {
+        "operationId": "trash",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only what was below this folder. It is needed when your roles name paths.",
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashEntryPage"
+                }
+              }
+            },
+            "description": "A page of what was deleted, the newest first."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the trash",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
+    "/workspaces/{slug}/trash/{id}": {
+      "delete": {
+        "operationId": "purgeFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the entry, as the list of the trash shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where the entry was, as the list shows it. It is needed when your roles name paths.",
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete something in the trash for good",
+        "tags": [
+          "Files"
+        ]
+      },
+      "post": {
+        "operationId": "restoreFile",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the entry, as the list of the trash shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "path": "reports/2026/summary.md"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            },
+            "description": "The file or folder where it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Bring something back from the trash",
+        "tags": [
+          "Files"
+        ]
+      }
     }
   },
   "security": [
@@ -7802,6 +12487,22 @@
     {
       "description": "Programs that people sign in with. Reading needs `admin:read` or `admin:clients`, changing `admin:clients`. A client acts as the agent that it is linked to.",
       "name": "OAuth clients"
+    },
+    {
+      "description": "Folders with files for the tools `files_*`. Changing needs the action `admin:tools` for `workspace/<slug>` in the project of the workspace, and `admin:read` is enough to read. Whoever may use one of the tools sees the workspace without its settings. What somebody may not see is 404, like what is not there.",
+      "name": "Workspaces"
+    },
+    {
+      "description": "The files of a workspace. Every operation is a call of the tool with the same purpose, with its rules, limits and entry in the audit log: a role has to allow the tool (`tool:call`), and a token needs the scope `files:read` or `files:write` besides `admin`. When a role demands a confirmation, the answer is 403 with the address where a person confirms; send the same request again after that. Credentials that Gatehouse recognises in a file are replaced by `[masked: ...]`.",
+      "name": "Files"
+    },
+    {
+      "description": "Mirrors of Git repositories for the tools `repo_*`. Changing needs the action `admin:tools` for `repo/<slug>` in the project of the repository, and `admin:read` is enough to read. With `admin:maintenance` somebody can ask for a sync. Whoever may use one of the tools sees the repository without its settings. What somebody may not see is 404, like what is not there. The content is there for the tools and not here. No answer holds a credential.",
+      "name": "Repositories"
+    },
+    {
+      "description": "Internal APIs whose chosen operations are tools, `api_<connector>_<operation>`. Changing needs the action `admin:tools` for `connector/<slug>` in the project of the connector, and `admin:read` is enough to read. Whoever may use one of the tools sees the connector without its settings. What somebody may not see is 404, like what is not there. No answer holds a credential.",
+      "name": "Connectors"
     }
   ]
 }

@@ -18,6 +18,7 @@ import (
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/telemetry"
+	"example.com/gatehouse/internal/testutil/testworker"
 	"example.com/gatehouse/internal/tools/system"
 )
 
@@ -33,7 +34,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	testworker.Main(m, &worker, false)
 }
 
 type addresses struct{ Public, Admin string }

@@ -3,6 +3,8 @@ package ui
 import (
 	"strconv"
 	"time"
+
+	"example.com/gatehouse/internal/core"
 )
 
 // Form is a form of ours, with its token. The children are the fields. submit says what the button does, and cancel leads back.
@@ -285,6 +287,20 @@ templ Closed() {
 	<div class="closed">
 		{ children... }
 	</div>
+}
+
+// ProjectField chooses the project that a new thing belongs to. Without any project, nobody could go on, so it says where they come from.
+templ ProjectField(hint string, p Picked, none bool, search string) {
+	@PickField(Field{Name: "project", Label: "Project", Required: true, Hint: hint}, p, search)
+	if none && May(ctx, core.AdminAccess) {
+		@Notice(Wait, "There is no project yet") {
+			<p>Make one first: <a href={ NewPath("project") }>New project</a>. Then come back to this page.</p>
+		}
+	} else if none {
+		@Notice(Wait, "There is no project that you can choose") {
+			<p>Somebody who may give access has to make one, or give you the right to manage tools in one.</p>
+		}
+	}
 }
 
 // PickField finds one of many: a person, an agent, a role, a project. The search runs on the server, at an address that UI.Choices answers.

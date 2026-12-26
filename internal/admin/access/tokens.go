@@ -66,7 +66,7 @@ func (s *Service) tokensOf() (func(*db.TokensRow) admin.Token, error) {
 // usable is how many tools an API token with these scopes can use at the moment.
 func (s *Service) usable(snap *snapshot.Snapshot, user, agent uuid.UUID, scopes []string) int {
 	p := &core.Principal{UserID: user, AgentID: agent, AgentOnly: user == uuid.UUID{}, Credential: core.APIToken, Scopes: scopes}
-	return len(snap.Policy.VisibleTools(p, s.now()))
+	return len(snap.Listed(p, s.now()))
 }
 
 // Tokens lists the tokens of everybody, the newest first.
@@ -445,25 +445,25 @@ func (s *Service) MyTokens(ctx context.Context, p *core.Principal, f admin.Token
 
 // AgentsForMe lists the agents that the caller can make a token for: with a person behind it, an agent can do no more than that person. Those
 // that have no tool in common with the caller come last.
-func (s *Service) AgentsForMe(ctx context.Context, p *core.Principal) ([]admin.MyAgent, error) {
+func (s *Service) AgentsForMe(_ context.Context, p *core.Principal) ([]admin.MyAgent, error) {
 	user, err := s.guard.Account(p)
 	if err != nil {
 		return nil, err
-	}
-	rows, err := s.q.ActiveAgents(ctx, mostShown)
-	if err != nil {
-		return nil, fmt.Errorf("list agents: %w", err)
 	}
 	snap, err := s.snapshot()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]admin.MyAgent, len(rows))
-	for i, r := range rows {
-		out[i] = admin.MyAgent{Ref: admin.Ref(r), Tools: s.usable(snap, user, r.ID, core.TokenScopes)}
+	out := []admin.MyAgent{}
+	for _, a := range snap.Agents {
+		if a.Active {
+			out = append(out, admin.MyAgent{Ref: admin.Ref{ID: a.ID, Slug: a.Slug, Name: a.Name}, Tools: s.usable(snap, user, a.ID, core.TokenScopes)})
+		}
 	}
-	slices.SortStableFunc(out, func(a, b admin.MyAgent) int { return cmp.Compare(min(b.Tools, 1), min(a.Tools, 1)) })
-	return out, nil
+	slices.SortFunc(out, func(a, b admin.MyAgent) int {
+		return cmp.Or(cmp.Compare(min(b.Tools, 1), min(a.Tools, 1)), strings.Compare(a.Slug, b.Slug))
+	})
+	return out[:min(len(out), mostShown)], nil
 }
 
 // CreateMyToken makes a token with which an agent acts for the caller.

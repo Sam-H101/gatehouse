@@ -1,0 +1,44 @@
+openapi: 3.0.0
+info: {title: Payments, version: 2026-01-02}
+servers: [{url: 'https://api.payments.example.com/'}]
+paths:
+  /v1/customers/{customer}/charges:
+    post:
+      operationId: PostCustomersCustomerCharges
+      description: <p>Creates a charge.</p>
+      parameters:
+        - {in: path, name: customer, required: true, schema: {maxLength: 5000, type: string}, style: simple}
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            encoding:
+              expand: {explode: true, style: deepObject}
+              metadata: {explode: true, style: deepObject}
+              source: {explode: true, style: deepObject}
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount: {type: integer, description: In cents.}
+                expand: {type: array, items: {type: string, maxLength: 5000}}
+                metadata: {type: object, additionalProperties: {type: string}}
+                source: {anyOf: [{type: object, properties: {token: {type: string}}}, {type: string}]}
+                _method: {type: string}
+      responses: {'200': {description: ok, content: {application/json: {schema: {type: object, properties: {id: {type: string}}}}}}}
+    get:
+      operationId: GetCustomersCustomerCharges
+      parameters:
+        - {in: path, name: customer, required: true, schema: {type: string}}
+        - in: query
+          name: created
+          style: deepObject
+          explode: true
+          schema: {anyOf: [{type: object, properties: {gt: {type: integer}, lt: {type: integer}}}, {type: integer}]}
+        - {in: query, name: 'ids[]', schema: {type: array, items: {type: string}}}
+      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {}}}}}
+      responses: {'200': {description: ok}}
+  /v1/customers/{customer}/sources/{id}/detach:
+    post: {operationId: detach, requestBody: {content: {text/plain: {schema: {type: string}}}}}
+  /v1/tokens/revoke_all:
+    post: {}

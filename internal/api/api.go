@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -28,10 +29,13 @@ const Prefix = "/api/v1"
 const (
 	normalWait = 30 * time.Second // for one request, unless its operation says something else
 	normalBody = 64 << 10
-	bodyWait   = 10 * time.Second // to receive a body
+	bodyWait   = 10 * time.Second // to receive a body, in the same way
 )
 
-// Services are the parts of the service layer. All are required.
+// Services are the parts of the service layer. All are required. A family of tools has its services, its operations and everything else that
+// belongs to them in one file of its own: resources.go and connectors.go.
+//
+// The tool console (admin.Console) is left out on purpose: whoever has a token calls the tools themselves at /mcp.
 type Services struct {
 	People    admin.People
 	Policy    admin.Policy
@@ -45,6 +49,20 @@ type Services struct {
 	Decisions admin.Decisions
 	System    admin.System
 	Clients   admin.Clients
+	ResourceServices
+	ConnectorServices
+}
+
+// parts lists every service, also those that come with a family.
+func (s *Services) parts() iter.Seq2[string, reflect.Value] {
+	return func(yield func(string, reflect.Value) bool) {
+		v := reflect.ValueOf(s).Elem()
+		for _, f := range reflect.VisibleFields(v.Type()) {
+			if !f.Anonymous && !yield(f.Name, v.FieldByIndex(f.Index)) {
+				return
+			}
+		}
+	}
 }
 
 // Options is what the API needs. Everything is required.
@@ -75,9 +93,9 @@ func build(o Options, ops []operation) (*API, error) {
 	if o.AtOnce == nil {
 		return nil, errors.New("api: nobody counts the requests that run")
 	}
-	for f, v := range reflect.ValueOf(o.Services).Fields() {
+	for name, v := range o.parts() {
 		if v.IsNil() {
-			return nil, fmt.Errorf("api: the service %s is missing", f.Name)
+			return nil, fmt.Errorf("api: the service %s is missing", name)
 		}
 	}
 	if err := check(ops); err != nil {
@@ -108,13 +126,13 @@ func (a *API) Document() []byte { return slices.Clone(a.document) }
 func (a *API) Routes(handle func(pattern string, h http.Handler)) {
 	for i := range a.ops {
 		op := &a.ops[i]
-		handle(op.method+" "+Prefix+op.path, a.guard(op.maxBody, func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, op) }))
+		handle(op.method+" "+Prefix+op.path, a.guard(op.maxBody, op.bodyWithin, func(w http.ResponseWriter, r *http.Request) { a.serve(w, r, op) }))
 	}
-	handle("GET "+Prefix+documentPath, a.guard(normalBody, func(w http.ResponseWriter, _ *http.Request) {
+	handle("GET "+Prefix+documentPath, a.guard(normalBody, bodyWait, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(a.document)
 	}))
-	handle(Prefix+"/", a.guard(normalBody, func(w http.ResponseWriter, r *http.Request) {
+	handle(Prefix+"/", a.guard(normalBody, bodyWait, func(w http.ResponseWriter, r *http.Request) {
 		if h, pattern := a.paths.Handler(r); pattern != "" {
 			h.ServeHTTP(w, r)
 			return
@@ -132,8 +150,8 @@ func notAllowed(methods []string) http.Handler {
 }
 
 // guard is around everything below Prefix, also around what is not there.
-func (a *API) guard(maxBody int64, h http.HandlerFunc) http.Handler {
-	inner := a.o.Authenticate(known(httpx.LimitBody(maxBody, bodyWait)(httpx.CrossSite(sessionOf, nil)(h))))
+func (a *API) guard(maxBody int64, within time.Duration, h http.HandlerFunc) http.Handler {
+	inner := a.o.Authenticate(known(httpx.LimitBody(maxBody, within)(httpx.CrossSite(sessionOf, nil)(h))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store") // answers hold names, addresses and, once, the text of a token
 		inner.ServeHTTP(w, r)
@@ -162,7 +180,7 @@ func sessionOf(r *http.Request) string {
 }
 
 func (a *API) serve(w http.ResponseWriter, r *http.Request, op *operation) {
-	if op.stream != nil && r.Method == http.MethodHead { // all the work, for an answer that nobody sees
+	if (op.stream != nil || op.download != nil) && r.Method == http.MethodHead { // all the work, for an answer that nobody sees
 		notAllowed([]string{http.MethodGet}).ServeHTTP(w, r)
 		return
 	}
@@ -182,10 +200,26 @@ func (a *API) serve(w http.ResponseWriter, r *http.Request, op *operation) {
 	defer cancel()
 	c := caller{&a.o.Services, p}
 	if op.stream != nil {
-		out := &lines{w: w}
+		out := &late{w: w, header: func(h http.Header) { h.Set("Content-Type", streamType) }}
 		if err := op.stream(ctx, c, in, out); err != nil {
 			out.broken(r, renamed(inTime(ctx, r, err)))
 		}
+		return
+	}
+	if op.download != nil {
+		out := &late{w: w}
+		err := op.download(ctx, c, in, func(name string) io.Writer {
+			out.header = func(h http.Header) { httpx.Attachment(h, name) }
+			return out
+		})
+		if err == nil && out.header == nil {
+			err = fmt.Errorf("api: %s returned nothing", op.calls)
+		}
+		if err != nil {
+			out.broken(r, renamed(inTime(ctx, r, err)))
+			return
+		}
+		_, _ = out.Write(nil) // an empty file has headers, too
 		return
 	}
 	out, err := op.run(ctx, c, in)
@@ -233,21 +267,23 @@ func inTime(ctx context.Context, r *http.Request, err error) error {
 	return core.Errorf(core.Timeout, "%s", text).Because(err)
 }
 
-// lines is the body of a stream. The header is sent with the first bytes, so that an error before them is an ordinary answer.
-type lines struct {
+// late is the body of an answer that is written bit by bit. Its header is sent with the first bytes, so that an error before them is an
+// ordinary answer.
+type late struct {
 	w       http.ResponseWriter
+	header  func(http.Header)
 	started bool
 }
 
-func (l *lines) Write(b []byte) (int, error) {
+func (l *late) Write(b []byte) (int, error) {
 	if !l.started {
 		l.started = true
-		l.w.Header().Set("Content-Type", streamType)
+		l.header(l.w.Header())
 	}
 	return l.w.Write(b)
 }
 
-func (l *lines) broken(r *http.Request, err error) {
+func (l *late) broken(r *http.Request, err error) {
 	if !l.started {
 		httpx.WriteError(l.w, r, err)
 		return
@@ -256,7 +292,7 @@ func (l *lines) broken(r *http.Request, err error) {
 	if r.Context().Err() != nil {
 		level = slog.LevelDebug // the client hung up
 	}
-	httpx.Logger(r.Context()).Log(r.Context(), level, "a stream ended early", "error", httpx.ErrorText(err))
+	httpx.Logger(r.Context()).Log(r.Context(), level, "a stream ended early", "error", httpx.ErrorText(core.ForLog(err)))
 	panic(http.ErrAbortHandler) // the client must see a broken answer and not a short one
 }
 
@@ -294,5 +330,3 @@ func requestID(r *http.Request) string {
 	}
 	return ""
 }
-
-var _ io.Writer = (*lines)(nil)

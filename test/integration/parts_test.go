@@ -1,0 +1,324 @@
+package integration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/datanode/datanodetest"
+	"example.com/gatehouse/internal/gitrun/gittest"
+	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
+	"example.com/gatehouse/internal/tlsid"
+)
+
+// worker is the program for stored code, documents and git, built for these tests.
+var worker string
+
+// parts are the other roles beside the gateways of an installation, and what they work with: files, a repository and an API. The names are the same in every
+// test: the workspace files, the repository shop and the connector tickets, all in the project support.
+type parts struct {
+	node    *datanodetest.Node
+	host    *gittest.Host
+	api     *httptest.Server
+	project string // ids
+	files   *datanodev1.Workspace
+	shop    string
+	commit  string // the newest one of shop
+	read    string // an import, see prepare
+	console string // an agent that everybody can try tools with
+	booked  atomic.Int32
+	knows   func(tool string) bool // whether the replica has heard of it, see prepare
+}
+
+// document is what the API says about itself.
+const document = `{"openapi":"3.1.0","info":{"title":"Tickets","version":"1"},"paths":{
+	"/tickets/{id}":{"get":{"operationId":"getTicket","summary":"Read a ticket.","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"It"}}}},
+	"/tickets":{"post":{"operationId":"createTicket","summary":"Write a ticket.","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"title":{"type":"string"}}}}}},"responses":{"201":{"description":"It"}}}}}}`
+
+// installWithParts starts a datanode and an executor for an installation, before its first gateway starts. The executor is a whole process of the program as well.
+// The datanode has only its services, because the role itself takes no git that is older than the one in our image.
+func installWithParts(t *testing.T, extra string) *installation {
+	t.Helper()
+	in := install(t, extra)
+	p := &parts{}
+	in.parts = p
+	dir := filepath.Dir(in.file)
+	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{tlsid.Gateway, tlsid.Datanode, tlsid.Executor}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	p.node = datanodetest.StartWith(t, worker, dir, nil)
+	f, err := os.OpenFile(in.file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(f, "\ninternal: {cert_dir: %s, datanode_addr: %q, executor_addr: %q}\negress: {private_networks: [\"127.0.0.0/8\", \"::1/128\"]}\n", filepath.Join(dir, tlsid.Gateway), p.node.Addr, executor(t, dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	p.api = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			p.booked.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"asked":%q}`, r.Method+" "+r.URL.RequestURI())
+	}))
+	t.Cleanup(p.api.Close)
+	p.project = one[string](in, `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`)
+	x := &things{in: in}
+	p.files = onNode(x.workspace("files"))
+
+	r := gittest.New(t)
+	first := r.Commit(r.Files(map[string]string{"README.md": "# Shop\n", "src/main.go": "package main\n"}), "Begin")
+	p.commit = r.Commit(r.Files(map[string]string{"README.md": "# Shop\n", "src/main.go": "package main\n\nfunc main() {}\n"}), "Do something", first)
+	r.Ref("refs/heads/main", p.commit)
+	p.host = gittest.HTTPS(t, r, nil)
+	p.shop = x.synced("shop")
+	x.connector("tickets")
+	agent, slug := x.agent(false)
+	in.exec(`INSERT INTO policy.bindings (role_id, agent_id) SELECT id, $1 FROM policy.roles WHERE name = 'connect'`, agent)
+	p.console = slug
+	in.exec(`UPDATE tools.operations SET enabled = true`)
+	return in
+}
+
+// brief is for calls between roles, which need a deadline.
+func (in *installation) brief() context.Context {
+	ctx, cancel := context.WithTimeout(in.t.Context(), time.Minute)
+	in.t.Cleanup(cancel)
+	return ctx
+}
+
+// executor runs the role as the program does and returns its address.
+func executor(t *testing.T, dir string) string {
+	t.Helper()
+	file := filepath.Join(dir, "executor.yaml")
+	if err := os.WriteFile(file, fmt.Appendf(nil, `
+roles: [executor]
+shutdown_delay: 0s
+http: {admin_listen: "127.0.0.1:0"}
+internal: {listen: "127.0.0.1:0", cert_dir: %s}
+executor: {worker: %s, slots: 4}
+`, filepath.Join(dir, tlsid.Executor), worker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := app.New(t.Context(), app.Options{Config: cfg, Version: "test", Log: slog.New(slog.DiscardHandler), Replica: "executor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- a.Run(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-ended; err != nil {
+			t.Errorf("the executor ended with %v", err)
+		}
+	})
+	return a.InternalAddr().String()
+}
+
+// prepare reads the document of the API through the program, with the executor. What the things need of it is copied from there.
+func (r *replica) prepare(s staff) {
+	r.in.t.Helper()
+	a := r.rest(s, http.MethodPost, "/connectors/tickets/imports", document)
+	var made struct{ ID string }
+	if err := json.Unmarshal([]byte(a.body), &made); err != nil || made.ID == "" {
+		r.in.t.Fatalf("no import: %d %s", a.status, a.body)
+	}
+	r.in.parts.read = made.ID
+	r.in.parts.knows = func(tool string) bool { return r.rest(s, http.MethodGet, "/tools/"+tool, "").status == http.StatusOK }
+	eventually(r.in.t, "the workspace is there", 5*time.Second, func() bool { return r.rest(s, http.MethodGet, "/workspaces/files/files", "").status == http.StatusOK })
+}
+
+// ---- Things of the new kinds ----
+
+func (x *things) support() string { return x.in.parts.project }
+
+// workspace makes one with this short name and returns its id.
+func (x *things) workspace(slug string) string {
+	return x.add(`INSERT INTO tools.workspaces (project_id, slug, name) VALUES ($1, $2, $2)`, x.support(), slug)
+}
+
+func (x *things) newWorkspace() string { slug := name(); x.workspace(slug); return slug }
+
+// repository makes one that nobody syncs, and returns its id.
+func (x *things) repository(slug string) string {
+	x.in.t.Helper()
+	id := x.add(`INSERT INTO tools.repositories (project_id, slug, name, url) VALUES ($1, $2, $2, $3)`, x.support(), slug, "https://git.example.com/"+slug+".git")
+	x.in.exec(`INSERT INTO tools.repository_sync (repository_id, next_at, finished_at, succeeded_at, default_ref, size_bytes, refs)
+		VALUES ($1, now() + interval '1 day', now(), now(), 'main', 1024, 1)`, id)
+	return id
+}
+
+func (x *things) newRepository() string { slug := name(); x.repository(slug); return slug }
+
+// synced is a repository with a copy of what the Git host has.
+func (x *things) synced(slug string) string {
+	x.in.t.Helper()
+	id, p := x.repository(slug), x.in.parts
+	if _, err := p.node.Repositories.Sync(x.in.brief(), datanodev1.SyncRequest_builder{
+		RepositoryId: &id, MaxBytes: new(int64(1 << 30)), Remote: datanodev1.Remote_builder{
+			Url: &p.host.URL, Username: proto.String(gittest.User), Password: proto.String(gittest.Password), CaPem: &p.host.CA, AllowNetworks: gittest.Networks,
+		}.Build(),
+	}.Build()); err != nil {
+		x.in.t.Fatal(err)
+	}
+	return id
+}
+
+// connector makes one with two operations that are off, look and book, and returns its id.
+func (x *things) connector(slug string) string {
+	x.in.t.Helper()
+	p := x.in.parts
+	id := x.add(`INSERT INTO tools.connectors (project_id, slug, name, base_url, ca_pem, allow_networks) VALUES ($1, $2, $2, $3, $4, '{127.0.0.1/32}')`, p.project, slug, p.api.URL,
+		authorityOf(p.api))
+	for op, method := range map[string]string{"look": "GET", "book": "POST"} {
+		x.in.exec(`INSERT INTO tools.operations (connector_id, slug, description, method, path, input_schema, params, mutates) VALUES ($1, $2, 'For the tests.', $3, '/tickets/{id}',
+			'{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"}}}', '{"id":{"in":"path","name":"id"}}', $4)`, id, op, method, method != "GET")
+	}
+	return id
+}
+
+func (x *things) newConnector() string { slug := name(); x.connector(slug); return slug }
+
+func authorityOf(s *httptest.Server) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))
+}
+
+// imported is a document that was read for a new connector.
+func (x *things) imported() (connector, id string) {
+	connector = name()
+	return connector, x.add(`INSERT INTO tools.imports (connector_id, title, servers, sha256, operations, skipped, expires_at)
+		SELECT $1, title, servers, sha256, operations, skipped, expires_at FROM tools.imports WHERE id = $2`, x.connector(connector), x.in.parts.read)
+}
+
+const aNote = "A note.\n"
+
+func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
+
+// file writes one into the workspace files and returns its path.
+func (x *things) file() string { return x.put(x.in.parts.files, "notes/"+name()+".md", aNote) }
+
+// onNode is a workspace as the gateway describes it to the datanode.
+func onNode(id string) *datanodev1.Workspace {
+	return datanodev1.Workspace_builder{Id: &id, MaxBytes: new(int64(1 << 30)), MaxFiles: new(int32(10000)), MaxFileSize: new(int64(10 << 20))}.Build()
+}
+
+// put writes a new file past every right.
+func (x *things) put(workspace *datanodev1.Workspace, path, content string) string {
+	t := x.in.t
+	t.Helper()
+	s, err := x.in.parts.node.Workspaces.Write(x.in.brief())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Send(datanodev1.WriteRequest_builder{Start: datanodev1.WriteStart_builder{
+		Workspace: workspace, Path: &path, CreateOnly: proto.Bool(true), MakeParents: proto.Bool(true),
+	}.Build()}.Build())
+	_ = s.Send(datanodev1.WriteRequest_builder{Data: []byte(content)}.Build())
+	if _, err := s.CloseAndRecv(); err != nil { // says what a Send could not
+		t.Fatal(err)
+	}
+	return path
+}
+
+// content is what a file has, past every right.
+func (x *things) content(workspace, path string) string {
+	t := x.in.t
+	t.Helper()
+	s, err := x.in.parts.node.Workspaces.Read(x.in.brief(), datanodev1.ReadRequest_builder{
+		Workspace: onNode(one[string](x.in, `SELECT id::text FROM tools.workspaces WHERE slug = $1`, workspace)), Path: &path,
+	}.Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b []byte
+	for {
+		m, err := s.Recv()
+		if errors.Is(err, io.EOF) {
+			return string(b)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = append(b, m.GetData()...)
+	}
+}
+
+// trashed is a file in the trash: its id there, and where it was.
+func (x *things) trashed() (id, path string) {
+	x.in.t.Helper()
+	path = x.file()
+	res, err := x.in.parts.node.Workspaces.Delete(x.in.brief(), datanodev1.DeleteRequest_builder{Workspace: x.in.parts.files, Path: &path}.Build())
+	if err != nil {
+		x.in.t.Fatal(err)
+	}
+	return res.GetTrashId(), path
+}
+
+// ---- Examples ----
+
+// at is an example for something in the workspace files or the repository shop.
+func at(slug string, query func(x *things) []string) example {
+	return func(x *things) asked {
+		a := asked{vars: []string{slug}}
+		if query != nil {
+			a.query = fields(query(x)...)
+		}
+		return a
+	}
+}
+
+func ofFile(x *things) []string    { return []string{"path", x.file()} }
+func ofTrashed(x *things) []string { id, path := x.trashed(); return []string{"id", id, "path", path} }
+
+var (
+	workspace  = about((*things).newWorkspace)
+	repository = about((*things).newRepository)
+	connector  = about((*things).newConnector)
+	operation  = example(func(x *things) asked { return asked{vars: []string{x.newConnector(), "look"}} })
+	anImport   = example(func(x *things) asked { c, id := x.imported(); return asked{vars: []string{c, id}} })
+	inTrash    = example(func(x *things) asked {
+		id, path := x.trashed()
+		return asked{vars: []string{"files", id}, query: fields("path", path)}
+	})
+)
+
+const newOperation = `{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","params":{"id":{"in":"path","name":"id"}},
+	"input_schema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}`
+
+// again sends what the address says in the form as well, as the pages do it.
+func again(more ...string) func(x *things, a asked) url.Values {
+	return func(_ *things, a asked) url.Values {
+		v := fields(more...)
+		for k, s := range a.query {
+			v[k] = s
+		}
+		return v
+	}
+}

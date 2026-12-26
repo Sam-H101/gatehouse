@@ -13,7 +13,8 @@ fi
 docker run --rm -v gatehouse-gocache:/cache "$image" sh -c \
   "[ -w /cache/mod ] && [ \"\$(stat -c %u /cache/mod)\" = $(id -u) ] || { mkdir -p /cache/mod /cache/build && chown $(id -u):$(id -g) /cache /cache/mod /cache/build; }"
 
-args=(--rm --init -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false -e GOTOOLCHAIN=local
+# Some tests attack the sandbox. Without a limit, one that finds a hole can take every process id of the host and everything on it down.
+args=(--rm --init --pids-limit 16384 -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false -e GOTOOLCHAIN=local
   -e GOMODCACHE=/cache/mod -e GOCACHE=/cache/build -v gatehouse-gocache:/cache -v "$root":/src -w "/src/${GO_DIR:-}")
 if docker network inspect gatehouse-test >/dev/null 2>&1; then
   args+=(--network gatehouse-test --env-file "$root/test/services/test.env")

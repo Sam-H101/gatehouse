@@ -568,6 +568,18 @@ func TestCallPage(t *testing.T) {
 		v.get(path(109)).is(200, says).hasNot(`name="decision"`)
 	}
 
+	// A call from a page of Gatehouse has no app and no agent. Nothing on its page speaks of them.
+	for status, says := range map[approvals.Status]string{
+		approvals.Pending: "It is kept with the decision.", approvals.Approved: "can do it there again now, and it runs once", approvals.Denied: "so it does not run", approvals.Used: "it has run",
+		approvals.Expired: "begin it on its page once more",
+	} {
+		_, v := start(t, byHand(status))
+		v.get(path(109)).is(200, says, "Made by You, in the browser").not("that is gone", "Acts as", "Works for", "The app", "the app")
+		v.get(path(108)).is(200, says, "Made by Bob Example, in the browser").not("that is gone", "The app", "the app")
+	}
+	_, v = start(t, byHand(approvals.Pending))
+	v.get("/approvals").is(200, "You, in the browser").not("that is gone")
+
 	// Somebody who approves sees a confirmation of somebody else at most, and cannot decide about it.
 	_, v = start(t, func(w *world) { w.waiting[1].Mode, w.waiting[1].User = core.ConfirmApproval, bob; w.may = nil })
 	v.get(path(108)).is(404)
@@ -575,6 +587,16 @@ func TestCallPage(t *testing.T) {
 	_, v = start(t, func(w *world) { w.tools = nil; w.waiting[0].AgentName, w.waiting[1].UserName = "", "" })
 	v.get(path(109)).is(200, "files_delete", "Acts as an agent that is gone").not("Effect", "Delete a file")
 	v.get(path(108)).is(200, "A person who is gone")
+}
+
+// byHand turns the first two calls into ones that people have begun on pages of Gatehouse.
+func byHand(status approvals.Status) func(*world) {
+	return func(w *world) {
+		for i := range 2 {
+			x := &w.waiting[i]
+			x.Agent, x.AgentName, x.Client, x.ClientName, x.Status = uuid.UUID{}, "", "", "", status
+		}
+	}
 }
 
 // What a person allows is what they read. A character that hides or reorders text shows itself, in the arguments and in every name.
@@ -695,7 +717,7 @@ func TestTools(t *testing.T) {
 	v.get("/tools/run_report").is(200, "Runs the monthly report.", "Stored code that people here have published", "Text without a fixed form.")
 	v.get("/tools/nothing").is(404)
 	_, v = start(t, asMember)
-	v.get("/tools/files_read").is(200).not("Look further").hasNot("/matrix", `href="/audit`)
+	v.get("/tools/files_read").is(200, "Look further Try it in the tool console").hasNot("/matrix", `href="/audit`)
 }
 
 func TestAuditFilters(t *testing.T) {
@@ -961,15 +983,17 @@ func TestSystemOpensForWhoeverSeesIt(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
+	var all string
 	_, v := start(t, func(w *world) {
-		w.settings = append(w.settings, config.Setting{Name: "database.password", Value: "[secret]", Changed: true}, config.Setting{Name: "future.thing", Value: "1", Planned: true})
+		w.settings = append(w.settings, config.Setting{Name: "database.password", Value: "[secret]", Changed: true})
+		all = fmt.Sprintf("%d settings", len(w.settings))
 	})
-	v.get("/system/settings").is(200, "93 settings", "database.max_conns 40 Changed. The default is 20", "public_url https://gatehouse.example.com Set here, empty by default", "auth.issuers[0].name Example login Set here", "Set, and never shown",
-		"It has no effect in this version.", "Not set", "Sign-in and tokens")
-	v.get("/system/settings?changed=on").is(200, "database.max_conns", "8 of 93 settings").not("database.poll", "Telemetry")
+	v.get("/system/settings").is(200, all, "database.max_conns 40 Changed. The default is 20", "public_url https://gatehouse.example.com Set here, empty by default", "auth.issuers[0].name Example login Set here", "Set, and never shown",
+		"Not set", "Sign-in and tokens")
+	v.get("/system/settings?changed=on").is(200, "database.max_conns", "8 of "+all).not("database.poll", "Telemetry")
 	v.get("/system/settings?q=CONNECTION+pool").is(200, "database.max_conns").not("http.listen")
-	v.get("/system/settings?q=40&changed=on").is(200, "1 of 93 settings")
-	v.get("/system/settings?q=nothing+like+this").is(200, "No setting fits", "0 of 93 settings")
+	v.get("/system/settings?q=40&changed=on").is(200, "1 of "+all)
+	v.get("/system/settings?q=nothing+like+this").is(200, "No setting fits", "0 of "+all)
 }
 
 func TestKeys(t *testing.T) {

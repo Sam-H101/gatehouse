@@ -49,6 +49,18 @@ func (b *Tab) Screens(name string) {
 	}
 }
 
+// Check looks at the page as it is, without a picture: nothing is wider than the page, nothing is there for nobody, and axe-core finds no fault.
+func (b *Tab) Check(name string) {
+	b.t.Helper()
+	b.locate("calm", "", "")
+	b.settle()
+	b.findings(name, "wide")
+	b.findings(name, "unsaid")
+	for _, x := range few(b.Axe()) {
+		b.t.Errorf("%s: %s", name, x)
+	}
+}
+
 func (b *Tab) findings(at, what string) {
 	b.t.Helper()
 	v, err := b.look(what, "", "")

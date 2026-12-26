@@ -111,7 +111,7 @@ func TestConsentPage(t *testing.T) {
 	}
 
 	// The policy is asked for the person, the agent of the client and the scopes that the client wants, and not for what the session may do.
-	who := p.asked
+	who := p.last.Load().who
 	if who == nil || who.UserID != alice || who.AgentID != helper.ID || who.ClientID != published || who.Credential != core.AccessToken || !slices.Equal(who.Scopes, []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite}) {
 		t.Errorf("asked about %+v", who)
 	}

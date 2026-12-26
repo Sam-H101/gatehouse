@@ -11,7 +11,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -167,9 +166,9 @@ func (s *Server) protocolError(ctx context.Context, method string, err error) er
 // explain is the text of an error for the caller.
 func explain(e *core.Error) string {
 	if e.Field != "" && !strings.HasPrefix(e.Message, e.Field) {
-		return e.Field + ": " + e.Message
+		return e.Field + ": " + e.Told()
 	}
-	return e.Message
+	return e.Told()
 }
 
 func (s *Server) challenge(reason string, scopes []string) string {
@@ -262,41 +261,9 @@ func (s *Server) crowding(next http.Handler) http.Handler {
 // the tools make of them needs a small multiple of it on top. One caller gets an eighth, or one body of the largest size.
 const bodyMemory = 128 << 20
 
-// budget counts memory that is set aside, before it is used.
-type budget struct {
-	total, share int64
-
-	mu   sync.Mutex
-	used int64
-	by   map[string]int64
-}
-
-func newBudget(largest int64) *budget {
-	total := max(bodyMemory, 4*largest)
-	return &budget{total: total, share: max(total/8, largest), by: map[string]int64{}}
-}
-
-func (b *budget) take(who string, n int64) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	switch {
-	case b.by[who]+n > b.share:
-		return &core.Error{Kind: core.Limited, Message: "too many large requests at once", RetryAfter: time.Second}
-	case b.used+n > b.total:
-		return &core.Error{Kind: core.Unavailable, Message: "too many large requests are being worked on, try again shortly", RetryAfter: time.Second}
-	}
-	b.used += n
-	b.by[who] += n
-	return nil
-}
-
-func (b *budget) free(who string, n int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.used -= n
-	if b.by[who] -= n; b.by[who] <= 0 {
-		delete(b.by, who)
-	}
+func bodyShares(largest int64) (total, share int64) {
+	total = max(bodyMemory, 4*largest)
+	return total, max(total/8, largest)
 }
 
 func (s *Server) limit(req mcp.Request) time.Duration {

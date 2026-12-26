@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,9 +31,10 @@ type about struct {
 	answer  string // what the answer holds
 	example string // a body that works
 
-	fails   []core.Kind   // besides those that every operation can have
-	within  time.Duration // default normalWait
-	maxBody int64         // default normalBody
+	fails      []core.Kind   // besides those that every operation can have
+	within     time.Duration // default normalWait
+	maxBody    int64         // default normalBody
+	bodyWithin time.Duration // default bodyWait
 }
 
 // operation is a line of the table.
@@ -41,9 +43,10 @@ type operation struct {
 	method, path string
 	input
 	status   int
-	out      reflect.Type // nil: 204, or a stream
+	out      reflect.Type // nil: 204, a stream or a file
 	run      func(ctx context.Context, c caller, in any) (any, error)
 	stream   func(ctx context.Context, c caller, in any, w io.Writer) error
+	download func(ctx context.Context, c caller, in any, begin func(name string) io.Writer) error
 	location func(out any) string // for 201, below Prefix
 }
 
@@ -84,6 +87,17 @@ func stream[In any](a about, do func(ctx context.Context, c caller, in *In, w io
 	return op
 }
 
+// download makes an operation that answers with a file. do calls begin when it knows that there is one, and then writes the content to what it
+// got. An error after the first byte breaks the connection.
+func download[In any](a about, do func(ctx context.Context, c caller, in *In, begin func(name string) io.Writer) error) operation {
+	op := newOperation[In](a)
+	op.status = http.StatusOK
+	op.download = func(ctx context.Context, c caller, in any, begin func(string) io.Writer) error {
+		return do(ctx, c, in.(*In), begin)
+	}
+	return op
+}
+
 func newOperation[In any](a about) operation {
 	op := operation{about: a, input: newInput(reflect.TypeFor[In]())}
 	op.method, op.path, _ = strings.Cut(a.at, " ")
@@ -96,6 +110,9 @@ func newOperation[In any](a about) operation {
 	}
 	if op.maxBody == 0 {
 		op.maxBody = normalBody
+	}
+	if op.bodyWithin == 0 {
+		op.bodyWithin = bodyWait
 	}
 	return op
 }
@@ -118,7 +135,7 @@ func (op *operation) kinds() []core.Kind {
 	if op.changes() {
 		out = append(out, core.NeedsSignIn)
 	}
-	if op.body != nil {
+	if op.body != nil || op.content != nil {
 		out = append(out, core.TooLarge)
 	}
 	return append(out, op.fails...)
@@ -148,7 +165,7 @@ func check(ops []operation) error {
 		if !slices.ContainsFunc(tags, func(t tag) bool { return t.name == op.tag }) {
 			wrong("unknown tag %q", op.tag)
 		}
-		if op.summary == "" || (op.answer == "") != (op.out == nil && op.stream == nil) {
+		if op.summary == "" || (op.answer == "") != (op.out == nil && op.stream == nil && op.download == nil) {
 			wrong("the summary or the text about the answer is missing")
 		}
 		if op.err != nil {
@@ -159,6 +176,9 @@ func check(ops []operation) error {
 		}
 		if (op.body != nil) != (op.example != "") {
 			wrong("a body needs an example")
+		}
+		if op.content != nil && (op.body != nil || op.method != http.MethodPut && op.method != http.MethodPost || op.maxBody == normalBody || op.within <= op.bodyWithin) {
+			wrong("content needs PUT or POST, a size of its own, and more time than its body may take")
 		}
 		var inPath, declared []string
 		for _, m := range wildcard.FindAllStringSubmatch(op.path, -1) {
@@ -198,14 +218,24 @@ type param struct {
 }
 
 // input is what an operation takes: a struct whose fields say with a tag where they come from, `path:"id"`, `query:"limit"` or
-// `header:"If-Match"`, and a field Body.
+// `header:"If-Match"`, and a field Body for JSON or a field Content for a file.
 type input struct {
 	in        reflect.Type
 	params    []param
 	bodyIndex []int
 	body      reflect.Type // nil: the operation takes none
 	required  []string     // members of the body
+	content   []string     // the media types of a field Content; nil: there is none
 	err       error
+
+	contentIndex []int
+}
+
+// content is a body that is a file and no JSON. The operation has it as the field Content, and reads it itself: it is not in memory. A tag names
+// the media types, `types:"application/json application/yaml"`; without one it is application/octet-stream.
+type content struct {
+	io.Reader
+	size int64 // that the caller announced; -1: unknown
 }
 
 func newInput(t reflect.Type) input {
@@ -221,6 +251,10 @@ func newInput(t reflect.Type) input {
 					in.required = append(in.required, m.name)
 				}
 			}
+			continue
+		}
+		if f.Name == "Content" && f.Type == reflect.TypeFor[content]() {
+			in.contentIndex, in.content = f.Index, strings.Fields(cmp.Or(f.Tag.Get("types"), "application/octet-stream"))
 			continue
 		}
 		p := param{index: f.Index, typ: f.Type, text: f.Tag.Get("doc"), def: f.Tag.Get("default")}

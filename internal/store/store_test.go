@@ -287,3 +287,44 @@ func TestOriginOfOlderBindings(t *testing.T) {
 		t.Errorf("marked: %s; clients: %s", marked, clients)
 	}
 }
+
+// Roles can name an action that is gone. The migration takes it out and leaves everything else as it was, in its order.
+func TestActionThatIsGone(t *testing.T) {
+	db := testdb.New(t)
+	exec(t, db, `INSERT INTO policy.roles (name, grants) VALUES
+		('mixed', '[{"action": "tool:call", "resource": "tool/a"}, {"action": "workspace:write", "resource": "workspace/**"}, {"action": "repo:read", "resource": "repo/**"}]'),
+		('only',  '[{"effect": "deny", "action": "workspace:write", "resource": "workspace/**"}]'),
+		('other', '[{"action": "workspace:read", "resource": "workspace/**"}]')`)
+	text, err := fs.ReadFile(store.Migrations(), "0020_resources.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(string(text), "UPDATE policy.roles")
+	if i < 0 {
+		t.Fatal("0020 does not change roles")
+	}
+	exec(t, db, string(text[i:]))
+	var got string
+	if err := db.Pool.QueryRow(t.Context(), `SELECT string_agg(name || ' ' || (SELECT coalesce(string_agg(g ->> 'action', ','), 'nothing') FROM jsonb_array_elements(grants) AS g), '; ' ORDER BY name)
+		FROM policy.roles WHERE NOT built_in`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "mixed tool:call,repo:read; only nothing; other workspace:read"; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// What a model reads about an operation is text of somebody else until a person has looked at it.
+func TestNewOperationIsNoTool(t *testing.T) {
+	db := testdb.New(t)
+	exec(t, db, `INSERT INTO policy.projects (slug, name) VALUES ('shop', 'Shop')`)
+	exec(t, db, `INSERT INTO tools.connectors (project_id, slug, name, base_url) SELECT id, 'crm', 'CRM', 'https://crm.example.com' FROM policy.projects WHERE slug = 'shop'`)
+	var on bool
+	if err := db.Pool.QueryRow(t.Context(), `INSERT INTO tools.operations (connector_id, slug, description, method, path, input_schema, params, mutates)
+		SELECT id, 'find', 'Finds.', 'GET', '/customers', '{}', '{}', false FROM tools.connectors RETURNING enabled`).Scan(&on); err != nil {
+		t.Fatal(err)
+	}
+	if on {
+		t.Error("an operation is a tool before anybody has said so")
+	}
+}

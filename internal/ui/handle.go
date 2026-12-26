@@ -161,7 +161,7 @@ func logFailure(r *http.Request, e *core.Error, err error) {
 		log.DebugContext(r.Context(), "the browser went away")
 		return
 	}
-	log.LogAttrs(r.Context(), slog.LevelError, "a page failed", slog.String("kind", string(e.Kind)), slog.String("error", httpx.ErrorText(err)))
+	log.LogAttrs(r.Context(), slog.LevelError, "a page failed", slog.String("kind", string(e.Kind)), slog.String("error", httpx.ErrorText(core.ForLog(err))))
 }
 
 func retryAfter(w http.ResponseWriter, e *core.Error) {

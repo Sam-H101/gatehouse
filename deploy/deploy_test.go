@@ -27,6 +27,10 @@ type service struct {
 	PullPolicy  string            `yaml:"pull_policy"`
 	User        string            `yaml:"user"`
 	Command     any               `yaml:"command"`
+	Init        bool              `yaml:"init"`
+	Memory      string            `yaml:"mem_limit"`
+	Swap        string            `yaml:"memswap_limit"`
+	Processes   int               `yaml:"pids_limit"`
 	Environment map[string]string `yaml:"environment"`
 	Profiles    []string          `yaml:"profiles"`
 	Restart     string            `yaml:"restart"`
@@ -133,6 +137,48 @@ func TestServicesAreLockedDown(t *testing.T) {
 			if strings.Contains(v, "docker.sock") {
 				t.Errorf("%s: whoever has the socket of Docker is root on the host", name)
 			}
+		}
+	}
+}
+
+// What the profile "tools" adds works on what strangers send: stored code, repositories, files. It must not take the memory or the processes of the machine,
+// and something has to clean up after the processes that it leaves behind.
+func TestToolsHaveLimits(t *testing.T) {
+	c := compose(t)
+	limited := 0
+	for name, s := range c.Services {
+		if !slices.Contains(s.Profiles, "tools") {
+			continue
+		}
+		limited++
+		if s.Memory == "" || s.Swap != s.Memory || s.Processes < 1 || s.Processes > 1000 || !s.Init {
+			t.Errorf("%s: %q of memory, %q with swap, %d processes, init %v", name, s.Memory, s.Swap, s.Processes, s.Init)
+		}
+	}
+	if limited != 4 {
+		t.Errorf("the profile has %d services, and docs/getting-started.md names 4", limited)
+	}
+	// The gateway holds uploads and the answers of APIs. The collector of Go has to know the limit, or the kernel ends the process first.
+	for _, name := range []string{"gateway", "gateway-2"} {
+		if s := c.Services[name]; s.Memory == "" || s.Swap != s.Memory || s.Processes < 1 || s.Environment["GOMEMLIMIT"] == "" {
+			t.Errorf("%s: %q of memory, %q with swap, %d processes, GOMEMLIMIT %q", name, s.Memory, s.Swap, s.Processes, s.Environment["GOMEMLIMIT"])
+		}
+	}
+	// Each of them meets the gateway or the datanode in a network of its own, and nobody else.
+	for name, want := range map[string][]string{"datanode": {"datanode", "repositories"}, "git": {"repositories"}, "mock-api": {"apis"}} {
+		if n := c.Services[name].joined(); !slices.Equal(n, want) {
+			t.Errorf("%s joins %v, want %v", name, n, want)
+		}
+	}
+	for network, want := range map[string][]string{"repositories": {"datanode", "git"}, "apis": {"gateway", "gateway-2", "mock-api"}, "datanode": {"datanode", "gateway", "gateway-2"}} {
+		var got []string
+		for name, s := range c.Services {
+			if slices.Contains(s.joined(), network) {
+				got = append(got, name)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("the network %s has %v, want %v", network, got, want)
 		}
 	}
 }

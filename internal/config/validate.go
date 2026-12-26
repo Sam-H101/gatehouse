@@ -282,6 +282,7 @@ var (
 		"api", "auth", "check", "confirm", "oauth", "static",
 		"account", "agents", "approvals", "audit", "bindings", "clients", "groups", "matrix", "new", "people", "pick", "projects", "roles", "simulator",
 		"system", "tokens", "tools",
+		"connectors", "console", "repositories", "workspaces",
 	}
 )
 
@@ -298,6 +299,7 @@ func (c *Config) checkCalls(p *problems) {
 			p.add("egress.proxy", "must be an address such as http://proxy.example.com:3128 without a path or a password")
 		}
 	}
+	checkPrefixes(p, "egress.private_networks", c.Egress.PrivateNetworks)
 	if s := c.Telemetry.OTLP; s != "" {
 		_, _, err := hostPort(s, false)
 		p.check("telemetry.otlp", err)
@@ -344,6 +346,9 @@ func (c *Config) checkRoles(p *problems) {
 		if f[1] != "" {
 			p.check(f[0], absolute(f[1]))
 		}
+	}
+	if _, err := c.Executor.Verifiers(); err != nil {
+		p.check("executor.manifest_keys", err)
 	}
 	data := c.Datanode.DataDir + "/"
 	for name, dir := range c.Datanode.Mounts {

@@ -305,6 +305,11 @@ func TestAccount(t *testing.T) {
 	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "robot:3 helper:0" {
 		t.Errorf("with a role: %v, %v", got, err)
 	}
+	w.exec(`INSERT INTO iam.agents (slug, name) SELECT 'a' || n, 'Many' FROM generate_series(1, 600) n`)
+	if got, err := w.AgentsForMe(ctx, p); err != nil || len(got) != 500 || agents(got[0]) != "robot:3" || agents(got[1]) != "a1:0" {
+		t.Errorf("behind many others: %d, %v", len(got), err)
+	}
+	w.exec(`DELETE FROM iam.agents WHERE name = 'Many'`)
 	for scopes, want := range map[string]int{core.ScopeFilesRead: 1, core.ScopeRepoRead: 0, core.ScopeFilesRead + " " + core.ScopeFilesWrite: 2} {
 		made, err := w.CreateMyToken(ctx, p, admin.NewToken{Name: "for " + scopes, Agent: robot, Scopes: strings.Fields(scopes), Life: time.Hour})
 		if err != nil || made.Tools == nil || *made.Tools != want {

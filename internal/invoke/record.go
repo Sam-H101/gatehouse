@@ -66,14 +66,15 @@ func (c *call) auditArgs() {
 		return
 	}
 	c.noted = true
-	mode, sent := catalog.AuditHash, c.raw
+	mode, sent := catalog.AuditHash, c.bound
+	var content []string
 	if c.audited != nil {
-		mode = c.audited.Audit
+		mode, content = c.audited.Audit, c.audited.Content
 	}
 	if sent == nil {
 		sent = c.r.Args
 	}
-	c.argsDetail, c.argsSHA = auditArgs(mode, c.args, sent)
+	c.argsDetail, c.argsSHA = auditArgs(mode, content, c.whole, sent)
 }
 
 // finish writes the end of the call into the audit log, also when the client is gone, and then counts it. When the log does
@@ -150,7 +151,7 @@ func (c *call) event(status audit.Status, failure *core.Error) audit.Event {
 	e := audit.Event{
 		OccurredAt: now, RequestID: c.r.ID, TraceID: c.r.TraceID, Project: c.project, Action: string(core.ToolCall),
 		Tool: name, Resource: "tool/" + name, Decision: decision, Reason: string(cmp.Or(c.reason, reason(authz.Allowed))),
-		Status: status, BytesIn: len(c.r.Args), BytesOut: c.out.size, Duration: max(0, now.Sub(c.start)),
+		Status: status, BytesIn: len(c.r.Args) + len(c.r.Upload), BytesOut: c.out.size, Duration: max(0, now.Sub(c.start)),
 		Concludes: c.begun,
 	}
 	if c.snap != nil {

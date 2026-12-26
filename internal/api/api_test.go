@@ -26,7 +26,7 @@ import (
 
 func TestNewNeedsEverything(t *testing.T) {
 	s := &services{t: t}
-	whole := Services{s, s, s, s, s, s, s, s, s}
+	whole := whole(s)
 	if _, err := New(Options{Services: whole}); err == nil {
 		t.Error("nobody authenticates")
 	}

@@ -121,7 +121,7 @@ func (h *Holder) loadSnapshot(ctx context.Context, tx pgx.Tx, q *db.Queries, ver
 	s.Catalog = cat
 	for _, t := range cat.All() {
 		src.Tools = append(src.Tools, authz.Tool{
-			Name: t.Name, Project: t.Project, Scopes: t.Scopes, Global: t.Project == core.NoProject && t.Target == nil,
+			Name: t.Name, Project: t.Project, Scopes: t.Scopes, Global: t.Project == core.NoProject && t.Target == nil && !t.Anywhere,
 		})
 	}
 	policy, err := authz.Compile(src)

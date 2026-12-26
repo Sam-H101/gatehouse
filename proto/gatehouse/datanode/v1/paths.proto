@@ -1,0 +1,14 @@
+edition = "2024";
+
+package gatehouse.datanode.v1;
+
+// PathRule says for which paths one party may see something: the person who calls, or the agent. The gateway makes it from their grants, so that a search
+// leaves out what they may not see before it reads and counts. A filter behind the search would come too late: how many results are missing, how long
+// the search takes and at which limit it ends would speak about hidden files.
+//
+// A path is visible when every rule of a request allows it. A request without a rule sees everything.
+message PathRule {
+  bool any = 1;               // every path
+  repeated string allow = 2;  // pathspec.Pattern; these, when any is false
+  repeated string deny = 3;   // pathspec.Pattern; but never these
+}

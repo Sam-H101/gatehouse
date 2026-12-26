@@ -35,10 +35,15 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // RepositoryService queries bare mirrors and updates them. Only the gateway may call it. Queries never contact the Git host. A ref
-// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it.
+// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it. Paths have the one spelling of
+// pathspec.Clean, and errors are those of WorkspaceService; NotFound says whether the mirror, the ref or the path is missing, and Upstream is a
+// failure of the Git host. A Git host in a network that the remote does not allow is Forbidden: that is about the settings of the
+// repository and says nothing about the rights of a caller.
+//
+// A name in a repository that pathspec.Clean would not take cannot be asked for. Tree and Grep leave it out, and Diff has it in quotes.
 type RepositoryServiceClient interface {
 	// Sync updates a mirror, or makes it. The credential lives in memory for the time of the call and reaches neither a git process
-	// nor the disk. One sync per repository runs at a time; a second call gets ABORTED.
+	// nor the disk. One sync per repository runs at a time; a second call gets a Conflict.
 	Sync(ctx context.Context, in *SyncRequest, opts ...grpc.CallOption) (*SyncResponse, error)
 	Refs(ctx context.Context, in *RefsRequest, opts ...grpc.CallOption) (*RefsResponse, error)
 	Tree(ctx context.Context, in *TreeRequest, opts ...grpc.CallOption) (*TreeResponse, error)
@@ -47,7 +52,7 @@ type RepositoryServiceClient interface {
 	Log(ctx context.Context, in *LogRequest, opts ...grpc.CallOption) (*LogResponse, error)
 	Diff(ctx context.Context, in *DiffRequest, opts ...grpc.CallOption) (*DiffResponse, error)
 	Blame(ctx context.Context, in *BlameRequest, opts ...grpc.CallOption) (*BlameResponse, error)
-	// Remove deletes the mirror.
+	// Remove deletes the mirror. One that is not there is no error.
 	Remove(ctx context.Context, in *RemoveRequest, opts ...grpc.CallOption) (*RemoveResponse, error)
 }
 
@@ -163,10 +168,15 @@ func (c *repositoryServiceClient) Remove(ctx context.Context, in *RemoveRequest,
 // for forward compatibility.
 //
 // RepositoryService queries bare mirrors and updates them. Only the gateway may call it. Queries never contact the Git host. A ref
-// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it.
+// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it. Paths have the one spelling of
+// pathspec.Clean, and errors are those of WorkspaceService; NotFound says whether the mirror, the ref or the path is missing, and Upstream is a
+// failure of the Git host. A Git host in a network that the remote does not allow is Forbidden: that is about the settings of the
+// repository and says nothing about the rights of a caller.
+//
+// A name in a repository that pathspec.Clean would not take cannot be asked for. Tree and Grep leave it out, and Diff has it in quotes.
 type RepositoryServiceServer interface {
 	// Sync updates a mirror, or makes it. The credential lives in memory for the time of the call and reaches neither a git process
-	// nor the disk. One sync per repository runs at a time; a second call gets ABORTED.
+	// nor the disk. One sync per repository runs at a time; a second call gets a Conflict.
 	Sync(context.Context, *SyncRequest) (*SyncResponse, error)
 	Refs(context.Context, *RefsRequest) (*RefsResponse, error)
 	Tree(context.Context, *TreeRequest) (*TreeResponse, error)
@@ -175,7 +185,7 @@ type RepositoryServiceServer interface {
 	Log(context.Context, *LogRequest) (*LogResponse, error)
 	Diff(context.Context, *DiffRequest) (*DiffResponse, error)
 	Blame(context.Context, *BlameRequest) (*BlameResponse, error)
-	// Remove deletes the mirror.
+	// Remove deletes the mirror. One that is not there is no error.
 	Remove(context.Context, *RemoveRequest) (*RemoveResponse, error)
 	mustEmbedUnimplementedRepositoryServiceServer()
 }

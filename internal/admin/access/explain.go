@@ -20,6 +20,7 @@ import (
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 	"example.com/gatehouse/internal/snapshot"
 )
 
@@ -69,7 +70,7 @@ func (s *Service) Simulate(ctx context.Context, p *core.Principal, q admin.Quest
 	if !slices.Contains(core.Actions, q.Action) {
 		return nil, invalid("action", "there is no such action")
 	}
-	if !authz.ValidName(q.Resource) {
+	if !pathspec.ValidName(q.Resource) {
 		return nil, invalid("resource", "must be a name such as tool/files_read, without wildcards")
 	}
 	for _, scope := range q.Scopes {
@@ -176,7 +177,7 @@ func (s *Service) answer(snap *snapshot.Snapshot, q *admin.Question, x *authz.Qu
 		out.Text = "It is allowed once somebody has approved the call."
 	}
 	for _, step := range e.Steps[:min(len(e.Steps), mostSteps)] {
-		out.Steps = append(out.Steps, admin.Step(step))
+		out.Steps = append(out.Steps, admin.Step{Side: step.Side, Via: step.Via, Role: step.Role, Grant: step.Grant, Matched: step.Matched, Why: step.Why})
 	}
 	return out
 }
@@ -202,7 +203,7 @@ func (s *Service) WhyDenied(ctx context.Context, p *core.Principal, event uuid.U
 	if detail.Needed != "" {
 		x.Action = detail.Needed
 	}
-	if !slices.Contains(core.Actions, x.Action) || !authz.ValidName(x.Resource) || q.User == (uuid.UUID{}) && q.Agent == (uuid.UUID{}) {
+	if !slices.Contains(core.Actions, x.Action) || !pathspec.ValidName(x.Resource) || q.User == (uuid.UUID{}) && q.Agent == (uuid.UUID{}) {
 		return nil, false, core.Errorf(core.Invalid, "the policy did not decide about this event")
 	}
 	snap, err := s.snapshot()

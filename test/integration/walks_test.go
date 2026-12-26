@@ -154,6 +154,9 @@ func TestNobodyRaisesTheirRights(t *testing.T) {
 		`{"action":"admin:tokens","resource":"**"}`,
 		`{"action":"admin:approvals","resource":"**"}`,
 		`{"action":"audit:read","resource":"**"}`,
+		`{"action":"admin:tools","resource":"workspace/*"}`,
+		`{"action":"workspace:read","resource":"workspace/**"}`,
+		`{"action":"repo:read","resource":"repo/handbook"}`,
 		`{"action":"*","resource":"**"}`,
 		`{"effect":"deny","action":"tool:call","resource":"tool/ledger_add"}`,
 		`{"effect":"deny","action":"tool:call","resource":"tool/**"}`,
@@ -177,6 +180,9 @@ func TestNobodyRaisesTheirRights(t *testing.T) {
 			probes = append(probes, probe{"tool:call", "tool/ledger_look", "x", project}, probe{"tool:call", "tool/whoami", "", project})
 			for _, a := range []string{"admin:access", "admin:clients", "admin:tokens", "admin:approvals", "admin:maintenance", "audit:read"} {
 				probes = append(probes, probe{a, "x", "", project})
+			}
+			for _, x := range [][2]string{{"admin:tools", "workspace/drafts"}, {"admin:tools", "connector/tickets"}, {"workspace:read", "workspace/drafts"}, {"repo:read", "repo/handbook"}} {
+				probes = append(probes, probe{x[0], x[1], "", project})
 			}
 		}
 		times := []time.Time{time.Now(), time.Now().Add(3 * time.Hour)}
@@ -301,7 +307,7 @@ func (in *installation) scene(boss string) (mallory, friend string) {
 			{"action":"account:manage","resource":"account"},{"action":"tool:call","resource":"tool/ledger_look"},
 			{"action":"tool:call","resource":"tool/ledger_add","where":{"item":"secret/*"}}]`},
 		{"for-an-hour", `[{"action":"tool:call","resource":"tool/ledger_add","where":{"item":"note/*"}}]`},
-		{"strong", `[{"action":"tool:call","resource":"tool/**"}]`},
+		{"strong", `[{"action":"tool:call","resource":"tool/**"},{"action":"admin:tools","resource":"**"},{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"}]`},
 		{"reader", `[{"action":"tool:call","resource":"tool/ledger_look"}]`},
 		{"no-adding", `[{"effect":"deny","action":"tool:call","resource":"tool/ledger_add"}]`},
 		{"no-secrets", `[{"effect":"deny","action":"tool:call","resource":"tool/ledger_add","where":{"item":"secret/*"}}]`},

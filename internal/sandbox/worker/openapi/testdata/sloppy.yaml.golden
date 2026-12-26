@@ -1,0 +1,48 @@
+title ""
+servers []
+
+GET /things = list_things
+  summary     ""
+  description "GET /things of the API."
+  input       {"type":"object","properties":{},"additionalProperties":false}
+  params      {}
+  output      
+
+HEAD /things = list_things_2
+  summary     ""
+  description "HEAD /things of the API."
+  input       {"type":"object","properties":{},"additionalProperties":false}
+  params      {}
+  output      
+
+PATCH /things = patch_things, mutates
+  summary     ""
+  description "PATCH /things of the API.\nNot available here: Host, token, _method, the body, nested."
+  input       {"type":"object","properties":{"x_trace_id":{"type":"integer"}},"additionalProperties":false}
+  params      {"x_trace_id":{"in":"header","name":"x-trace-id"}}
+  output      
+
+GET /files/{path}{ext} = adjacent
+  summary     ""
+  description "GET /files/{path}{ext} of the API."
+  input       {"type":"object","properties":{"path":{"type":"string"},"ext":{"type":"string"}},"required":["path","ext"],"additionalProperties":false}
+  params      {"path":{"in":"path","name":"path"},"ext":{"in":"path","name":"ext"}}
+  output      
+
+GET /files//{path} = empty_part
+  summary     ""
+  description "GET /files//{path} of the API."
+  input       {"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}
+  params      {"path":{"in":"path","name":"path"}}
+  output      
+
+left out: GET /things/{id}: it refers to "#/components/parameters/Missing", and there is nothing
+left out: POST /things: it refers to "bodies.yaml#/Thing", which is outside of the document: join the files first
+left out: PUT /things: "#/components/schemas/Loop" refers to itself
+left out: TRACE /things: TRACE is about the connection and does nothing that a tool could use
+left out: GET /files/../secret: its path leads somewhere else
+left out: GET /files/{a: the braces in its path do not fit together
+left out: GET /files?download=1: its path has characters that do not belong there
+left out: GET things: its path does not begin with a slash
+left out:  /null: it is not described
+left out: GET /nothing: it is not described

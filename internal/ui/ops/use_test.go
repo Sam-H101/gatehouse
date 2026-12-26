@@ -309,17 +309,19 @@ func TestScreensReplaceAKey(t *testing.T) {
 
 func TestScreensSettingsAreFound(t *testing.T) {
 	t.Parallel()
-	_, b := visit(t, newWorld(time.Now()))
+	w := newWorld(time.Now())
+	all := fmt.Sprintf(" of %d settings", len(w.settings))
+	_, b := visit(t, w)
 	b.Open("/system/settings")
 	b.See("http.listen", "database.max_conns")
 	b.Fill("Search settings", "connection pool")
 	b.Miss("http.listen")
-	b.See("database.max_conns", "of 91 settings")
+	b.See("database.max_conns", all)
 	b.Fill("Search settings", "")
 	b.Click("Only what was changed")
-	b.See("7 of 91 settings")
+	b.See("7" + all)
 	b.Reload()
-	b.See("7 of 91 settings")
+	b.See("7" + all)
 }
 
 // The same without scripts.

@@ -31,6 +31,7 @@ import (
 
 	"example.com/gatehouse/internal/app"
 	"example.com/gatehouse/internal/config"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/testutil/testdb"
 	"example.com/gatehouse/internal/tlsid"
@@ -49,6 +50,7 @@ type installation struct {
 	file   string // configuration
 	roots  *x509.CertPool
 	change func(*config.Config)
+	parts  *parts // see installWithParts
 }
 
 func service(t *testing.T, name string) string {
@@ -167,7 +169,10 @@ func (in *installation) role(name, grants string) {
 	in.exec(`INSERT INTO policy.roles (name, grants) VALUES ($1, $2)`, name, grants)
 }
 
-// token makes an agent, when there is none with that name, and an API token with every scope.
+// everything is what a token can be used for, apart from the administration.
+var everything = []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite, core.ScopeRepoRead, core.ScopeAPICall}
+
+// token makes an agent, when there is none with that name, and an API token, which has the scope mcp unless the request says something else.
 func (in *installation) token(r app.TokenRequest) *app.CreatedToken {
 	in.t.Helper()
 	r.CreateAgent, r.Name = true, "test"

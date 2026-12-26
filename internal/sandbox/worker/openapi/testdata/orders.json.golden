@@ -1,0 +1,33 @@
+title "Orders"
+servers ["https://eu.orders.example.com/api"]
+
+GET /v1/orders = order_controller_find_all_orders
+  summary     "Find all orders"
+  description "Find all orders."
+  input       {"type":"object","properties":{"status":{"type":"array","items":{"type":"string","enum":["OPEN","SHIPPED","CANCELLED"]}},"page":{"type":"integer","minimum":0,"description":"Default: 0."},"size":{"type":"integer","maximum":100,"description":"Default: 20."},"accept_language":{"type":"string"}},"additionalProperties":false}
+  params      {"status":{"in":"query","name":"status","style":"repeat"},"page":{"in":"query","name":"page"},"size":{"in":"query","name":"size"},"accept_language":{"in":"header","name":"Accept-Language"}}
+  output      {"type":"object","properties":{"content":{"type":["array","null"],"items":{"type":["object","null"],"properties":{"id":{"type":["string","null"],"format":"uuid"},"status":{"type":["string","null"]},"lines":{"type":["array","null"],"items":{"type":["object","null"],"properties":{"sku":{"type":["string","null"]},"quantity":{"type":["integer","null"]},"note":{"type":["string","null"]}}}},"customer":{"type":["object","null"],"properties":{"name":{"type":["string","null"]},"referredBy":{"type":["object","null"],"description":"Another Customer, in the form that is described above."}}}}}},"totalElements":{"type":["integer","null"]}}}
+
+POST /v1/orders = order_controller_create_order, mutates
+  summary     ""
+  description "POST /v1/orders of Orders."
+  input       {"type":"object","properties":{"lines":{"type":"array","items":{"type":"object","properties":{"sku":{"type":"string","pattern":"^[A-Z]{3}-\\d{4}$","examples":["ABC-1234"]},"quantity":{"type":"integer","exclusiveMinimum":0},"note":{"type":["string","null"]}},"required":["sku","quantity"]},"minItems":1},"customer":{"type":"object","properties":{"name":{"type":"string"},"referredBy":{"type":"object","description":"Another Customer, in the form that is described above."}}},"delivery":{"type":"string","format":"date"}},"required":["lines"],"additionalProperties":false}
+  params      {"lines":{"in":"body","name":"lines"},"customer":{"in":"body","name":"customer"},"delivery":{"in":"body","name":"delivery"}}
+  output      {"type":"object","properties":{"id":{"type":["string","null"],"format":"uuid"},"status":{"type":["string","null"]},"lines":{"type":["array","null"],"items":{"type":["object","null"],"properties":{"sku":{"type":["string","null"]},"quantity":{"type":["integer","null"]},"note":{"type":["string","null"]}}}},"customer":{"type":["object","null"],"properties":{"name":{"type":["string","null"]},"referredBy":{"type":["object","null"],"description":"Another Customer, in the form that is described above."}}}}}
+
+GET /v1/orders/{orderId} = order_controller_get_order
+  summary     ""
+  description "Deprecated. GET /v1/orders/{orderId} of Orders."
+  input       {"type":"object","properties":{"orderId":{"type":"string","format":"uuid"}},"required":["orderId"],"additionalProperties":false}
+  params      {"orderId":{"in":"path","name":"orderId"}}
+  output      {"type":"object","properties":{"id":{"type":["string","null"],"format":"uuid"},"status":{"type":["string","null"]},"lines":{"type":["array","null"],"items":{"type":["object","null"],"properties":{"sku":{"type":["string","null"]},"quantity":{"type":["integer","null"]},"note":{"type":["string","null"]}}}},"customer":{"type":["object","null"],"properties":{"name":{"type":["string","null"]},"referredBy":{"type":["object","null"],"description":"Another Customer, in the form that is described above."}}}}}
+
+DELETE /v1/orders/{orderId} = order_controller_cancel_order, mutates, destructive
+  summary     ""
+  description "DELETE /v1/orders/{orderId} of Orders."
+  input       {"type":"object","properties":{"orderId":{"type":"string","format":"uuid"}},"required":["orderId"],"additionalProperties":false}
+  params      {"orderId":{"in":"path","name":"orderId"}}
+  output      
+
+left out: POST /v1/orders/{orderId}/invoice: it takes files in a form (multipart/form-data), and a tool can send JSON, plain forms and text
+left out: GET /v1/session: it needs the parameter "SESSION", which is a cookie

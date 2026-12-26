@@ -1,0 +1,442 @@
+package connectors
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+templ listActions() {
+	if ui.May(ctx, core.AdminTools) {
+		@ui.ActionLink("New connector", ui.NewPath("connector"), "plus", true)
+	}
+}
+
+templ connectorList(q admin.Listing, page admin.Page[admin.Connector], pages ui.Paging) {
+	if len(page.Items) > 0 || q.Search != "" || q.After != "" {
+		@ui.Filter(ui.FilterBar{List: "connectors", Path: ui.ConnectorsPath, Search: q.Search, Label: "Search connectors", Hint: "Name or short name"})
+	}
+	@ui.List("connectors", "Connectors") {
+		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
+			@ui.Empty("No connector fits", "Search for a part of the name or of the short name.")
+		} else if len(page.Items) == 0 {
+			@ui.Empty("No connectors yet", "A connector turns chosen operations of an internal system, such as a ticket system, into tools for apps.")
+		} else {
+			@ui.Table("Connectors", ui.Columns("Connector", "Project", "State", "#Tools", "#Off")) {
+				for _, c := range page.Items {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.ConnectorPath(c.Slug) }><bdi>{ ui.Visible(c.Name) }</bdi></a>
+							<span class="note"><code>{ c.Slug }</code></span>
+						}
+						@ui.Cell("Project") {
+							<bdi>{ ui.Visible(c.Project.Name) }</bdi>
+						}
+						@ui.Cell("State") {
+							@state(&c)
+						}
+						@ui.NumberCell("Tools") {
+							{ ui.Number(c.Operations) }
+						}
+						@ui.NumberCell("Off") {
+							{ ui.Number(c.Drafts) }
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+// state is one badge: that somebody has switched it off, or how the API answers.
+templ state(c *admin.Connector) {
+	if !c.Active {
+		@ui.Badge(ui.Off, "Switched off")
+	} else if c.Health != nil && c.Health.State != admin.HealthWorking {
+		{{ tone, text := health(c.Health) }}
+		@ui.Badge(tone, text)
+	} else {
+		@ui.Badge(ui.Good, "Switched on")
+	}
+}
+
+templ connectorActions(x shown) {
+	if x.whole() && ui.May(ctx, core.AdminTools) {
+		@ui.ActionLink("Test", testPath(x.Slug), "", false)
+		@ui.ActionLink("Edit", ui.ConnectorPath(x.Slug)+"/edit", "edit", false)
+		if x.Active {
+			@ui.ConfirmButton(switching(x.Connector, false))
+		} else {
+			@ui.ConfirmButton(switching(x.Connector, true))
+		}
+		@ui.ConfirmButton(deletion(x.Connector))
+	}
+}
+
+templ connectorPage(x shown) {
+	if !x.Active {
+		@ui.Notice(ui.Warn, "This connector is switched off") {
+			<p>None of its operations is a tool at the moment.</p>
+		}
+	}
+	if h := x.Health; h != nil && x.Active && h.State != admin.HealthWorking {
+		{{ tone, text := health(h) }}
+		@ui.Notice(tone, text) {
+			if h.State == admin.HealthPaused {
+				<p>
+					{ count(h.Failures, "call", "calls") } failed in a row, so Gatehouse leaves the API alone. The next try is at{ " " }
+					@ui.Exact(h.RetryAt, "")
+				</p>
+				<p>
+					Then one call finds out whether it is back. A test does the same at once.
+				</p>
+			} else if h.State == admin.HealthFailing {
+				<p>After a few more, calls are paused for a moment. A test says what is wrong.</p>
+			} else {
+				<p>Other calls are refused until it has an answer.</p>
+			}
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Project") {
+			if ui.May(ctx, ui.SeeAccess...) {
+				<a href={ ui.ProjectPath(x.Project.Slug) }><bdi>{ ui.Visible(x.Project.Name) }</bdi></a>
+			} else {
+				<bdi>{ ui.Visible(x.Project.Name) }</bdi>
+			}
+		}
+		if x.whole() {
+			@ui.Fact("Address") {
+				<code>{ ui.Visible(x.BaseURL) }</code>
+			}
+			@ui.Fact("Reaches") {
+				if len(x.Networks) == 0 {
+					Public addresses only
+				} else {
+					Public addresses, and these private networks:
+					for i, n := range x.Networks {
+						if i > 0 {
+							,
+						}
+						<code>{ n.String() }</code>
+					}
+				}
+				if x.CA != "" {
+					<p class="note">It also trusts the certificates that were entered for it.</p>
+				}
+			}
+			@ui.Fact("Signs in with") {
+				@howItSignsIn(x.Connector)
+			}
+			@ui.Fact("Answers") {
+				{{ tone, text := health(x.Health) }}
+				@ui.Badge(tone, text)
+				<p class="note">This is what the gateway that shows this page has seen. Each gateway counts for itself.</p>
+			}
+			@ui.Fact("Limits of a call") {
+				{ span(x.TimeoutMS) }, a request of { size(x.MaxRequest) } and an answer of { size(x.MaxResponse) }
+			}
+			@ui.Fact("Last change") {
+				@ui.Ago(x.UpdatedAt, "")
+				if x.UpdatedBy != nil {
+					{ " by " }<bdi>{ ui.Visible(x.UpdatedBy.Name) }</bdi>
+				}
+			}
+		}
+	}
+	@operations(x)
+	if x.whole() && ui.May(ctx, core.AdminTools, core.AdminRead) {
+		@imports(x)
+	}
+}
+
+templ howItSignsIn(c *admin.Connector) {
+	switch c.Auth.Kind {
+		case admin.ConnectorHeader:
+			A token in the header <code>{ c.Auth.Header }</code>
+		case admin.ConnectorBasic:
+			The user name <code>{ ui.Visible(c.Auth.Username) }</code> and a password
+		case admin.ConnectorOAuth:
+			OAuth, as <code>{ ui.Visible(c.Auth.ClientID) }</code> at <code>{ ui.Visible(c.Auth.TokenURL) }</code>
+		case admin.ConnectorCertificate:
+			A certificate of its own
+		default:
+			Nothing: the API lets everybody in
+	}
+	if ui.May(ctx, core.AdminTools) {
+		<p>
+			<a href={ signInPath(c.Slug) }>
+				if c.HasCredential {
+					Change the sign-in or replace the credential
+				} else {
+					Set up the sign-in
+				}
+			</a>
+		</p>
+	}
+}
+
+// operationActions are the ways to more operations, and to those that are there.
+templ operationActions(x shown) {
+	if x.whole() && ui.May(ctx, core.AdminTools) {
+		<div class="buttons">
+			@ui.ActionLink("Import a document", newImportPath(x.Slug), "upload", x.empty())
+			@ui.ActionLink("Write one by hand", newOperationPath(x.Slug), "plus", false)
+			if x.Drafts > 0 {
+				@ui.ActionLink("Switch some on", ui.With(switchPath(x.Slug), url.Values{"to": {"on"}}), "", false)
+			}
+			if x.Operations > 0 {
+				@ui.ActionLink("Switch some off", ui.With(switchPath(x.Slug), url.Values{"to": {"off"}}), "", false)
+			}
+		</div>
+	}
+}
+
+templ operations(x shown) {
+	@ui.Section("Operations", "One that is on is a tool. Who may use it is up to the roles.") {
+		if x.empty() && x.whole() {
+			@ui.Empty("No operations yet", "Import the OpenAPI document of the API and choose from it, or write an operation by hand.") {
+				@operationActions(x)
+			}
+		} else {
+			@operationActions(x)
+			@ui.Filter(ui.FilterBar{List: "operations", Path: ui.ConnectorPath(x.Slug), Search: x.q.Search, Label: "Search operations", Hint: "Short name, title or path"})
+			@ui.List("operations", "Operations") {
+				if len(x.page.Items) == 0 {
+					@ui.Empty("No operation fits", "Search for a part of the short name, the title or the path.")
+				} else {
+					@ui.Table("Operations", ui.Columns("Operation", "What it does", "Effect", "State")) {
+						for _, o := range x.page.Items {
+							@operationRow(x.Slug, &o)
+						}
+					}
+					@ui.Pager(x.pages)
+				}
+			}
+		}
+	}
+}
+
+templ operationRow(connector string, o *admin.Operation) {
+	{{ tone, text := effect(o.Mutates, o.Destructive) }}
+	<tr>
+		@ui.MainCell() {
+			<a href={ ui.OperationPath(connector, o.Slug) }>
+				@ui.Identifier(o.Slug)
+			</a>
+			if o.Path != "" {
+				<span class="note">{ o.Method } { ui.Visible(o.Path) }</span>
+			}
+		}
+		@ui.Cell("What it does") {
+			if o.Title != "" {
+				<bdi>{ first(o.Title, 100) }</bdi>
+				<span class="note">{ first(o.Description, 140) }</span>
+			} else {
+				{ first(o.Description, 140) }
+			}
+		}
+		@ui.Cell("Effect") {
+			@ui.Badge(tone, text)
+		}
+		@ui.Cell("State") {
+			@onOff(o.On)
+		}
+	</tr>
+}
+
+templ onOff(on bool) {
+	if on {
+		@ui.Badge(ui.Good, "On")
+	} else {
+		@ui.Badge(ui.Off, "Off")
+	}
+}
+
+templ imports(x shown) {
+	if len(x.imports) > 0 {
+		@ui.Section("Imported documents", "Operations can be chosen from a document for a day. Then it is forgotten, and the operations stay.") {
+			@ui.Table("Imported documents", ui.Columns("Document", "Imported", "-Actions")) {
+				for _, m := range x.imports {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.ImportPath(x.Slug, m.ID) }><bdi>{ titleOf(&m) }</bdi></a>
+						}
+						@ui.Cell("Imported") {
+							@ui.Ago(m.CreatedAt, "")
+							if m.CreatedBy != nil {
+								<span class="note">by <bdi>{ ui.Visible(m.CreatedBy.Name) }</bdi></span>
+							}
+						}
+						@ui.ActionCell() {
+							if ui.May(ctx, core.AdminTools) {
+								@ui.ConfirmButton(dropping(x.Slug, &m))
+							}
+						}
+					</tr>
+				}
+			}
+		}
+	}
+}
+
+templ settingsForm(f connectorForm, action, submit, cancel string) {
+	@ui.Form(action, submit, cancel) {
+		if f.now != nil {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		}
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 200, Hint: "People see it, and models read it in answers: Ticket system."})
+		if f.now == nil {
+			@ui.InputField(ui.Field{
+				Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 24, Code: true,
+				Hint: "Small letters and digits. Every tool begins with it, such as api_tickets_get_ticket. It never changes.",
+			})
+			@ui.ProjectField("The connector and its tools belong to it. It never changes.", f.Project, f.none, ui.PickPath(pickProjects))
+		}
+		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: f.Description, Rows: 2, Max: 4000, Hint: "What the system is, for whoever gives roles."})
+		@ui.InputField(ui.Field{
+			Name: "base_url", Label: "Address of the API", Value: f.BaseURL, Required: true, Max: 2048, Code: true, Type: "url",
+			Hint: "The paths of the operations are added to it: https://tickets.example.com/api/v1",
+		})
+		@ui.ManyField(ui.Field{
+			Name: "networks", Label: "Private networks that it may reach", Code: true,
+			Hint: "Without them it reaches public addresses only. Name the smallest network that has the API, such as 192.0.2.10/32. Whoever runs Gatehouse has to have opened it.",
+		}, f.networks())
+		if f.now != nil && f.now.HasCredential {
+			@ui.Group("When it goes somewhere else", "After a change of the address, the networks or the certificates, enter the credential again. So nobody can have it sent to another place who does not know it.") {
+				@credentialField(f.now.Auth.Kind, false)
+			}
+		}
+		@ui.Fold("Certificates of the API", f.CA != "") {
+			@ui.TextArea(ui.Field{
+				Name: "ca", Label: "Certificates to trust", Value: f.CA, Rows: 6, Code: true,
+				Hint: "For an API with a certificate of your own authority: the certificate of that authority, as text that begins with BEGIN CERTIFICATE.",
+			})
+		}
+		@ui.Fold("Limits", f.limited()) {
+			@ui.InputField(ui.Field{Name: "timeout", Label: "Time for a call", Value: f.Timeout.String(), Hint: "Such as 15s or 1m30s. At most 2m."})
+			@ui.InputField(ui.Field{Name: "request", Label: "Largest request, in KiB", Value: strconv.Itoa(f.Request), Type: "number"})
+			@ui.InputField(ui.Field{Name: "answer", Label: "Largest answer, in KiB", Value: strconv.Itoa(f.Answer), Type: "number", Hint: "A larger answer is refused. Fields that an operation does not keep count as well."})
+		}
+	}
+}
+
+// credentialField never shows what is stored. Its name is also that of a field of the type password, so our script does not keep what somebody has
+// entered in the browser: it leaves out every field with such a name.
+templ credentialField(kind admin.ConnectorAuthKind, needed bool) {
+	if kind == admin.ConnectorCertificate {
+		<input type="password" name="credential" hidden autocomplete="off"/>
+		@ui.TextArea(ui.Field{
+			Name: "credential", Label: credentialName[kind], Rows: 8, Code: true, Required: needed,
+			Hint: "Both as text, one after the other: BEGIN CERTIFICATE and BEGIN PRIVATE KEY. The key must not have a password.",
+		})
+	} else {
+		@ui.InputField(ui.Field{Name: "credential", Label: credentialName[kind], Type: "password", Required: needed, Code: true, Hint: "It is stored encrypted and never shown again."})
+	}
+}
+
+var credentialName = map[admin.ConnectorAuthKind]string{
+	admin.ConnectorHeader: "Token or key", admin.ConnectorBasic: "Password", admin.ConnectorOAuth: "Client secret", admin.ConnectorCertificate: "Certificate and private key",
+}
+
+func (f *connectorForm) limited() bool {
+	return f.Timeout != defaultTimeout || f.Request != defaultSize || f.Answer != defaultSize
+}
+
+func signInTabs(f signInForm) []ui.Tab {
+	out := make([]ui.Tab, len(signInKinds))
+	for i, k := range signInKinds {
+		out[i] = ui.Tab{Text: signsIn[k], Path: ui.With(signInPath(f.now.Slug), url.Values{"kind": {string(k)}}), Current: k == f.Kind}
+	}
+	return out
+}
+
+templ signInPage(f signInForm) {
+	@ui.Tabs("Ways to sign in", signInTabs(f))
+	if f.now.HasCredential {
+		<p>
+			At the moment: { strings.ToLower(signsIn[f.now.Auth.Kind][:1]) + signsIn[f.now.Auth.Kind][1:] }. A credential is stored. Whatever you change here, enter it again.
+		</p>
+	}
+	@ui.Form(f.action(), "Save", ui.ConnectorPath(f.now.Slug)) {
+		@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		@ui.HiddenField("kind", string(f.Kind))
+		switch f.Kind {
+			case admin.ConnectorHeader:
+				@ui.InputField(ui.Field{Name: "auth.header", Label: "Header", Value: f.Header, Required: true, Max: 200, Code: true, List: "headers", Hint: "The documentation of the API names it."})
+				@ui.Suggestions("headers", []ui.Option{{Value: "Authorization"}, {Value: "X-Api-Key"}, {Value: "Private-Token"}})
+				@ui.InputField(ui.Field{
+					Name: "auth.prefix", Label: "Word before the token", Value: f.Prefix, Max: 200, Code: true, List: "words",
+					Hint: "Most APIs want Bearer with the header Authorization. Leave it empty if the token stands alone.",
+				})
+				@ui.Suggestions("words", []ui.Option{{Value: "Bearer"}, {Value: "Token"}, {Value: "ApiKey"}})
+			case admin.ConnectorBasic:
+				@ui.InputField(ui.Field{Name: "auth.username", Label: "User name", Value: f.Username, Required: true, Max: 200, Code: true})
+			case admin.ConnectorOAuth:
+				<p>Gatehouse gets a token of its own with the flow “client credentials”, and a new one before it ends.</p>
+				@ui.InputField(ui.Field{Name: "auth.token_url", Label: "Address for tokens", Value: f.TokenURL, Required: true, Max: 2048, Code: true, Type: "url", Hint: "Such as https://login.example.com/oauth/token"})
+				@ui.InputField(ui.Field{Name: "auth.client_id", Label: "Client ID", Value: f.ClientID, Required: true, Max: 200, Code: true})
+				@ui.ManyField(ui.Field{Name: "auth.scopes", Label: "Scopes", Code: true, Hint: "Only if the API needs them."}, f.Scopes)
+			case admin.ConnectorCertificate:
+				<p>Gatehouse shows the certificate while the connection begins. The address of the API has to begin with https://.</p>
+			default:
+				<p>Gatehouse sends no credential. Choose this only for an API that lets everybody in who reaches it.</p>
+				if f.now.HasCredential {
+					@ui.Notice(ui.Warn, "The stored credential is forgotten") {
+						<p>To use it again, somebody has to enter it again.</p>
+					}
+				}
+		}
+		if f.Kind != admin.ConnectorPublic {
+			@credentialField(f.Kind, true)
+		}
+	}
+}
+
+templ testPage(c *admin.Connector, result *admin.Probe) {
+	if result != nil {
+		<div role="status" tabindex="-1" data-focus>
+			if result.Problem == "" {
+				@ui.Notice(ui.Good, "The API answered") {
+					<p>It took { ui.Number(result.TookMS) } ms, and the answer had the status { strconv.Itoa(result.Status) }.</p>
+				}
+			} else if result.Reached {
+				@ui.Notice(ui.Warn, "Something answered, but it does not work yet") {
+					<p>{ sentence(ui.Visible(result.Problem)) }</p>
+					if result.Status != 0 {
+						<p class="note">The answer had the status { strconv.Itoa(result.Status) }.</p>
+					}
+				}
+			} else {
+				@ui.Notice(ui.Bad, "The API was not reached") {
+					<p>{ sentence(ui.Visible(result.Problem)) }</p>
+				}
+			}
+		</div>
+	}
+	<p>
+		Gatehouse sends one GET to <code>{ ui.Visible(c.BaseURL) }</code>
+		if c.HasCredential {
+			with the stored credential
+		}
+		and says what came of it. It does not show the answer.
+	</p>
+	@ui.Form(testPath(c.Slug), testButton(result), "") {
+	}
+	<ul>
+		<li><a href={ ui.ConnectorPath(c.Slug) }>Go on to the operations</a></li>
+		<li><a href={ signInPath(c.Slug) }>Change the sign-in</a></li>
+		<li><a href={ ui.ConnectorPath(c.Slug) + "/edit" }>Change the address or the networks</a></li>
+	</ul>
+}
+
+func testButton(result *admin.Probe) string {
+	if result != nil {
+		return "Test again"
+	}
+	return "Test the connection"
+}

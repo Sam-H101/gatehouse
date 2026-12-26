@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/pathspec"
 )
 
 // bitset is a set of positions in the sorted list of tools.
@@ -170,7 +171,7 @@ func (p *Policy) addTools() error {
 	p.open = make(bitset, p.words)
 	for i := range p.tools {
 		t := &p.tools[i]
-		if _, ok := p.toolIdx["tool/"+t.Name]; ok || !ValidName("tool/"+t.Name) {
+		if _, ok := p.toolIdx["tool/"+t.Name]; ok || !pathspec.ValidName("tool/"+t.Name) {
 			return fmt.Errorf("the tool name %q is not valid or appears twice", t.Name)
 		}
 		p.toolIdx["tool/"+t.Name] = i
@@ -237,9 +238,9 @@ func (p *Policy) addGrants(r *role, id uuid.UUID, grants []Grant, covers map[str
 		if g.actions&actionBits[core.ToolCall] == 0 {
 			continue
 		}
-		if g.tools = covers[g.res.raw]; g.tools == nil {
+		if g.tools = covers[g.res.String()]; g.tools == nil {
 			g.tools = p.cover(g.res)
-			covers[g.res.raw] = g.tools
+			covers[g.res.String()] = g.tools
 		}
 		r.any.or(g.tools)
 		switch {
@@ -253,17 +254,17 @@ func (p *Policy) addGrants(r *role, id uuid.UUID, grants []Grant, covers map[str
 	return nil
 }
 
-func (p *Policy) cover(res *Pattern) bitset {
+func (p *Policy) cover(res *pathspec.Pattern) bitset {
 	b := make(bitset, p.words)
 	// Everything that matches begins with the text before the first star, and equal beginnings are neighbours in a sorted list. For
 	// "tool/x/**" that text is "tool/x", because ** also stands for nothing.
-	prefix, wild, _ := strings.Cut(res.raw, "*")
+	prefix, wild, _ := strings.Cut(res.String(), "*")
 	if strings.HasPrefix(wild, "*") {
 		prefix = strings.TrimSuffix(prefix, "/")
 	}
 	first, _ := slices.BinarySearch(p.resources, prefix)
 	for i := first; i < len(p.resources) && strings.HasPrefix(p.resources[i], prefix); i++ {
-		if res.match(p.resources[i]) {
+		if res.MatchValid(p.resources[i]) {
 			b.add(i)
 		}
 	}
@@ -324,6 +325,7 @@ type question struct {
 	now     int64
 	at      time.Time
 	ip      netip.Addr
+	open    string // an argument that no condition is asked about, see Values
 }
 
 func (p *Policy) question(pr *core.Principal, q *Query) question {
@@ -409,7 +411,7 @@ func (p *Policy) ask(s *subject, x *question) (v verdict) {
 					return verdict{denied: true}
 				}
 				if !v.denied {
-					f, _ := g.check(x.q.Args, x.ip, x.at)
+					f, _ := g.check(x)
 					v.denied = f == holds
 				}
 				continue
@@ -418,7 +420,7 @@ func (p *Policy) ask(s *subject, x *question) (v verdict) {
 			if v.denied || v.best != nil && !g.milder(v.best) {
 				continue
 			}
-			if f, _ := g.check(x.q.Args, x.ip, x.at); f == holds {
+			if f, _ := g.check(x); f == holds {
 				v.best = g
 			}
 		}
@@ -434,7 +436,7 @@ func (c *grant) names(x *question) bool {
 	if x.tool >= 0 {
 		return c.tools.has(x.tool)
 	}
-	return c.res.match(x.q.Resource)
+	return c.res.MatchValid(x.q.Resource)
 }
 
 // milder reports whether c demands less of the caller than o: first the confirmation counts, then the limits.
@@ -463,14 +465,59 @@ func strictness(m core.ConfirmMode) int {
 
 // Decide answers q for pr. It takes no lock, and it allocates only for limits and missing scopes.
 func (p *Policy) Decide(pr *core.Principal, q *Query) Decision {
-	d := Decision{PolicyVersion: p.version}
 	x := p.question(pr, q)
+	if !q.Anywhere {
+		return p.decide(pr, &x)
+	}
+	x.project = everywhere
+	best := p.decide(pr, &x)
+	user, agent, why := p.sides(pr, x.now)
+	if why != Allowed || best.Allowed && best.Confirm == core.ConfirmNone {
+		return best
+	}
+	// Only a project that a binding of the caller names can change the answer. The bindings are sorted by project.
+	for _, s := range [...]*subject{user, agent} {
+		if s == nil {
+			continue
+		}
+		for i, b := range s.bounds {
+			if b.project == everywhere || i > 0 && b.project == s.bounds[i-1].project {
+				continue
+			}
+			x.project = b.project
+			if d := p.decide(pr, &x); d.closer(&best) {
+				best = d
+			}
+		}
+	}
+	return best
+}
+
+// closer reports whether d is nearer to a call that runs than o. For the answer to a question about any project.
+func (d *Decision) closer(o *Decision) bool {
+	rank := func(d *Decision) int {
+		switch {
+		case d.Allowed:
+			return 6 - strictness(d.Confirm)
+		case len(d.MissingScopes) > 0:
+			return 2
+		case d.Visible:
+			return 1
+		}
+		return 0
+	}
+	return rank(d) > rank(o)
+}
+
+func (p *Policy) decide(pr *core.Principal, x *question) Decision {
+	d := Decision{PolicyVersion: p.version}
+	q := x.q
 	user, agent, why := p.sides(pr, x.now)
 	if why != Allowed {
 		d.Reason = why
 		return d
 	}
-	if !ValidName(q.Resource) {
+	if !pathspec.ValidName(q.Resource) {
 		d.Reason = InvalidResource
 		return d
 	}
@@ -483,7 +530,7 @@ func (p *Policy) Decide(pr *core.Principal, q *Query) Decision {
 		if side.s == nil {
 			continue
 		}
-		v := p.ask(side.s, &x)
+		v := p.ask(side.s, x)
 		d.Visible = d.Visible && v.visible
 		if d.Reason != Allowed { // the person's reason comes first; the agent only counts for Visible
 			continue
@@ -520,6 +567,63 @@ func (p *Policy) Decide(pr *core.Principal, q *Query) Decision {
 		}
 	}
 	return d
+}
+
+// Values implements Authorizer.
+func (p *Policy) Values(pr *core.Principal, q *Query, arg string, most core.ConfirmMode) pathspec.Rules {
+	x := p.question(pr, q)
+	x.open = arg
+	user, agent, why := p.sides(pr, x.now)
+	if why != Allowed || !pathspec.ValidName(q.Resource) || len(pr.MissingScopes(q.Scopes)) > 0 {
+		return pathspec.Nothing()
+	}
+	var out pathspec.Rules
+	for _, s := range [...]*subject{user, agent} {
+		if s == nil {
+			continue
+		}
+		r, ok := p.rule(s, &x, strictness(most))
+		if !ok {
+			return pathspec.Nothing()
+		}
+		if !r.Any || len(r.Deny) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// rule is ask for every value of the open argument at once. ok is false when a deny holds whatever the value is.
+func (p *Policy) rule(s *subject, x *question, most int) (out pathspec.Rule, ok bool) {
+	for i := range s.bounds {
+		b := &s.bounds[i]
+		if b.project != everywhere && b.project != x.project || x.now >= b.expires {
+			continue
+		}
+		for _, g := range p.roles[b.role].grants {
+			if !g.names(x) || !g.deny && strictness(g.src.Confirm) > most {
+				continue
+			}
+			if f, _ := g.check(x); f != holds {
+				continue
+			}
+			i := slices.IndexFunc(g.where, func(c cond) bool { return c.arg == x.open })
+			switch {
+			case g.deny && i < 0:
+				return pathspec.Rule{}, false
+			case g.deny:
+				out.Deny = append(out.Deny, g.where[i].pats...)
+			case i < 0:
+				out.Any = true
+			default:
+				out.Allow = append(out.Allow, g.where[i].pats...)
+			}
+		}
+	}
+	if out.Any {
+		out.Allow = nil
+	}
+	return out, true
 }
 
 // VisibleTools returns the tools for which some call could be allowed, sorted by name: for a tool whose project depends on the

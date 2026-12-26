@@ -43,7 +43,7 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 			method, path = http.MethodPost, x.Pattern
 		}
 		path = strings.NewReplacer(
-			"{$}", "", "{file}", "app.css", "{id}", newID(), "{user}", newID(), "{slug}", "nothing", "{name}", "nothing", "{purpose}", "session",
+			"{$}", "", "{file}", "app.css", "{id}", newID(), "{user}", newID(), "{slug}", "nothing", "{name}", "nothing", "{purpose}", "session", "{operation}", "nothing",
 		).Replace(path)
 		if strings.Contains(path, "{") {
 			t.Fatalf("teach this test an example for %s", x.Pattern)

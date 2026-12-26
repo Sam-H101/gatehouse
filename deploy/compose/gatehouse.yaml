@@ -28,6 +28,10 @@ auth:
 oauth:
   enabled: true
   dynamic_registration: false
+egress:
+  # What a connector or a repository may name. The samples of the profile "tools" have addresses from Docker's pools too. In production, open only what is
+  # needed: whoever manages the tools of a project can reach everything in here.
+  private_networks: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] # neutral:allow private ranges that Docker picks from
 internal:
   cert_dir: /certs/gateway
   # These two run with the profile "tools" only. Without it, the dashboard says that they have not answered.

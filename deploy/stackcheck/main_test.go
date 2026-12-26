@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -21,8 +22,17 @@ const (
 
 // fake answers as a good installation does. A test changes one answer, by method and path.
 type fake struct {
-	change  map[string]http.HandlerFunc
-	revoked bool
+	change   map[string]http.HandlerFunc
+	revoked  bool
+	samples  *samples
+	networks []string // of the last thing that was made
+	tokens   int
+}
+
+func readAll(r *http.Request) ([]byte, error) { // and leaves it for whoever comes next
+	b, err := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	return b, err
 }
 
 func problem(w http.ResponseWriter, status int, kind string) {
@@ -65,6 +75,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "s", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	case "POST /mcp":
+		if r.Header.Get("Authorization") != "" {
+			tools(w, r)
+			return
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+address+`/.well-known/oauth-protected-resource/mcp"`)
 		problem(w, http.StatusUnauthorized, "unauthenticated")
 	case "GET /.well-known/oauth-protected-resource/mcp":
@@ -103,6 +117,9 @@ func (f *fake) api(w http.ResponseWriter, r *http.Request, path string, session 
 		problem(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
+	if f.samples != nil && f.resources(w, r, path) {
+		return
+	}
 	switch r.Method + " " + path {
 	case "GET /clients":
 		say(`{"items":[]}`)(w, r)
@@ -120,6 +137,10 @@ func (f *fake) api(w http.ResponseWriter, r *http.Request, path string, session 
 		w.WriteHeader(http.StatusCreated)
 	case "POST /tokens":
 		w.WriteHeader(http.StatusCreated)
+		if f.tokens++; f.tokens > 1 {
+			say(`{"id":"t2","text":"`+user+`"}`)(w, r)
+			return
+		}
 		say(`{"id":"t1","text":"`+reader+`"}`)(w, r)
 	case "DELETE /tokens/t1":
 		f.revoked = true
@@ -143,7 +164,7 @@ func (f *fake) look(t *testing.T) (bool, string) {
 	defer server.Close()
 	var out strings.Builder
 	c := &checker{
-		gateway: address, who: person.Person{Name: "alice", Password: "x"}, assistant: assistant, out: &out, patience: 300 * time.Millisecond,
+		gateway: address, who: person.Person{Name: "alice", Password: "x"}, assistant: assistant, out: &out, patience: 300 * time.Millisecond, samples: f.samples,
 		client: here(strings.TrimPrefix(server.URL, "http://")),
 	}
 	return c.run(t.Context()), out.String()

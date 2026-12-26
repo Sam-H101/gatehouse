@@ -157,6 +157,16 @@ func (f Field) pick(ctx context.Context) templ.Attributes {
 // pickAtMost is how many things a PickField offers at once. Further down nobody reads.
 const pickAtMost = 20
 
+// Only is what a new form begins with where a project has to be chosen: the one there is. With several, the person chooses. none: there is none to choose,
+// see ProjectField.
+func Only(ctx context.Context, p *core.Principal, find Search) (x Picked, none bool, err error) {
+	list, err := find(ctx, p, "")
+	if err != nil || len(list) != 1 {
+		return Picked{}, err == nil && len(list) == 0, err
+	}
+	return Picked{ID: list[0].ID, Text: list[0].Text}, false, nil
+}
+
 // Choices answers the search of a PickField.
 //
 //	handle("GET "+ui.PickPath("people"), s.ui.Choices(s.findPeople))

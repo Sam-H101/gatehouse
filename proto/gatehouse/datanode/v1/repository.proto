@@ -2,13 +2,19 @@ edition = "2024";
 
 package gatehouse.datanode.v1;
 
+import "gatehouse/datanode/v1/paths.proto";
 import "google/protobuf/timestamp.proto";
 
 // RepositoryService queries bare mirrors and updates them. Only the gateway may call it. Queries never contact the Git host. A ref
-// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it.
+// from a caller is looked up in the list of refs and becomes a full object id before any git command sees it. Paths have the one spelling of
+// pathspec.Clean, and errors are those of WorkspaceService; NotFound says whether the mirror, the ref or the path is missing, and Upstream is a
+// failure of the Git host. A Git host in a network that the remote does not allow is Forbidden: that is about the settings of the
+// repository and says nothing about the rights of a caller.
+//
+// A name in a repository that pathspec.Clean would not take cannot be asked for. Tree and Grep leave it out, and Diff has it in quotes.
 service RepositoryService {
   // Sync updates a mirror, or makes it. The credential lives in memory for the time of the call and reaches neither a git process
-  // nor the disk. One sync per repository runs at a time; a second call gets ABORTED.
+  // nor the disk. One sync per repository runs at a time; a second call gets a Conflict.
   rpc Sync(SyncRequest) returns (SyncResponse);
   rpc Refs(RefsRequest) returns (RefsResponse);
   rpc Tree(TreeRequest) returns (TreeResponse);
@@ -17,7 +23,7 @@ service RepositoryService {
   rpc Log(LogRequest) returns (LogResponse);
   rpc Diff(DiffRequest) returns (DiffResponse);
   rpc Blame(BlameRequest) returns (BlameResponse);
-  // Remove deletes the mirror.
+  // Remove deletes the mirror. One that is not there is no error.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
 }
 
@@ -35,6 +41,9 @@ message SyncRequest {
   string repository_id = 1;
   Remote remote = 2;
   int64 max_bytes = 3;  // of the mirror on disk
+  // Syncs with the same key share a part of the places for syncs. The gateway names the project, so that slow Git hosts of one project leave places for the
+  // others.
+  string share_key = 4;
 }
 message SyncResponse {
   string default_ref = 1;  // "refs/heads/main", empty for an empty repository
@@ -126,6 +135,8 @@ message GrepRequest {
   repeated string paths = 6;    // literal files or directories
   int32 limit = 7;
   int32 context_lines = 8;
+  repeated string name_patterns = 9;  // pathspec.Set; empty: every file
+  repeated PathRule visible = 10;
 }
 message GrepResponse {
   string commit = 1;
@@ -146,9 +157,10 @@ message LogRequest {
   string path = 3;
   int32 limit = 4;
   string cursor = 5;
+  repeated PathRule visible = 6;  // commits that changed nothing visible are left out
 }
 message LogResponse {
-  repeated Commit commits = 1;
+  repeated Commit commits = 1;  // can be fewer than the limit although there are more, when many were left out
   string next_cursor = 2;
 }
 
@@ -156,15 +168,16 @@ message DiffRequest {
   string repository_id = 1;
   string from = 2;  // empty: the first parent of to
   string to = 3;
-  repeated string paths = 4;
+  repeated string paths = 4;  // at most 100; empty: everything
   int64 max_bytes = 5;
+  repeated PathRule visible = 6;  // other files are left out, and nothing in the answer says so
 }
 message DiffResponse {
   string from_commit = 1;
   string to_commit = 2;
   string diff = 3;
-  repeated DiffFile files = 4;
-  bool truncated = 5;
+  repeated DiffFile files = 4;  // at most 2,000
+  bool truncated = 5;           // there are more files, or the diff goes on
 }
 message DiffFile {
   string path = 1;
@@ -184,7 +197,7 @@ message BlameRequest {
 message BlameResponse {
   string commit = 1;
   repeated BlameLine lines = 2;
-  map<string, Commit> commits = 3;
+  map<string, Commit> commits = 3;  // by id, without parents and body
 }
 message BlameLine {
   int32 line = 1;
