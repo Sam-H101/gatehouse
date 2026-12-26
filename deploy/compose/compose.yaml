@@ -5,7 +5,7 @@
 # Then open https://gatehouse.localhost:8443 and sign in as alice@example.com with the password "password". See
 # docs/getting-started.md. Production runs on Kubernetes; nothing here is meant to be reachable from another machine.
 #
-# Profiles: "tools" adds the executor, the datanode, a Git host and a sample API. "ha" adds a second gateway. "telemetry" adds
+# Profiles: "tools" adds the executor with its keys, the datanode, a Git host and a sample API. "ha" adds a second gateway. "telemetry" adds
 # dashboards and traces; start it with GATEHOUSE_OTLP=collector:4317, so that the gateway sends its traces.
 #
 # Needs Docker Engine 28 and Compose 2.24, or newer.
@@ -157,21 +157,43 @@ services:
     profiles: [ha]
     ports: ["127.0.0.1:${GATEHOUSE_PORT_2:-8444}:${GATEHOUSE_PORT:-8443}"]
 
-  # Runs stored code. It has no secrets, and its only network leads to the gateway: see "executor" below.
+  # Runs once and writes the public keys of published code for the executor, but only while it has none. After that a person changes the file: see
+  # docs/code.md, "The signing key". It reads what a gateway has, because the keys are in the database, sealed with the master key. No gateway can
+  # write into the folder, so whoever takes one over later cannot add a key.
+  code-keys:
+    <<: [*hardened, *gatehouse]
+    command: [code, keys, --to, /keys/manifest-keys]
+    profiles: [tools]
+    init: true
+    restart: "no"
+    environment: {GATEHOUSE_DATABASE_URL: "file:/run/secrets/database-url", GATEHOUSE_SECRETS_MASTER_KEYS: "file:/run/secrets/master-keys"}
+    networks: [data]
+    volumes: ["${GATEHOUSE_SECRETS:-./secrets}/gateway:/run/secrets:ro", "${GATEHOUSE_SECRETS:-./secrets}/executor:/keys"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 100
+    depends_on: {migrate: {condition: service_completed_successfully}}
+
+  # Runs stored code. It has no secrets, only public keys, and its only network leads to the gateway: see "executor" below.
   executor:
     <<: [*hardened, *gatehouse]
     profiles: [tools]
     init: true
-    environment: {GATEHOUSE_ROLES: executor, GATEHOUSE_INTERNAL_CERT_DIR: /certs/executor}
+    environment:
+      GATEHOUSE_ROLES: executor
+      GATEHOUSE_INTERNAL_CERT_DIR: /certs/executor
+      GATEHOUSE_EXECUTOR_MANIFEST_KEYS: file:/run/secrets/manifest-keys
     networks: [executor]
-    volumes: ["executor-tls:/certs/executor:ro"]
+    volumes: ["executor-tls:/certs/executor:ro", "${GATEHOUSE_SECRETS:-./secrets}/executor:/run/secrets:ro"]
     # 256 MiB and 80 MiB for each of the 25 slots. At its limit the kernel would end all runs, not only the greedy one.
     mem_limit: 2304m
     memswap_limit: 2304m
     pids_limit: 1000
     healthcheck: *healthcheck
     stop_grace_period: 2m
-    depends_on: {certs: {condition: service_completed_successfully}}
+    depends_on:
+      certs: {condition: service_completed_successfully}
+      code-keys: {condition: service_completed_successfully}
 
   # Workspaces and Git mirrors. It refuses to serve repositories when the kernel has no Landlock.
   datanode:

@@ -25,6 +25,11 @@ func Pretty(raw json.RawMessage) string {
 // characters without a shape of their own are written as escapes. Put it into a <bdi>, so that its direction ends where it ends.
 func Visible(s string) string { return escapeHidden(s, false) }
 
+// seen reports whether a character shows itself.
+func seen(r rune) bool {
+	return unicode.IsPrint(r) && !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) && r != '\u2800'
+}
+
 func escapeHidden(s string, lines bool) string {
 	var b strings.Builder
 	for s != "" {
@@ -32,7 +37,7 @@ func escapeHidden(s string, lines bool) string {
 		switch {
 		case r == utf8.RuneError && n == 1:
 			fmt.Fprintf(&b, `\x%02x`, s[0])
-		case r == '\n' && lines || unicode.IsPrint(r) && !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) && r != '\u2800':
+		case r == '\n' && lines || seen(r):
 			b.WriteRune(r)
 		case r > 0xffff:
 			hi, lo := utf16.EncodeRune(r)

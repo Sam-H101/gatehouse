@@ -11,8 +11,8 @@ import (
 
 // named are the parts of an address behind which the name or the number of something stands.
 var named = []string{
-	"agents", "audit", "bindings", "clients", "connectors", "event", "groups", "import", "imports", "operation", "operations", "people", "projects",
-	"repositories", "roles", "sessions", "tokens", "workspaces",
+	"agents", "audit", "bindings", "clients", "code", "connectors", "event", "groups", "import", "imports", "item", "items", "operation", "operations", "people",
+	"projects", "repositories", "roles", "sessions", "test", "tests", "tokens", "versions", "workspaces",
 }
 
 // shape is an address without the names of things in it, so that the pages of two workspaces are one page.
@@ -22,6 +22,9 @@ func shape(u *url.URL) string {
 		if slices.Contains(named, parts[i-1]) && u.Path != "/clients/requests" && !strings.HasPrefix(u.Path, "/audit/export") {
 			parts[i] = "*"
 		}
+	}
+	if len(parts) == 4 && parts[1] == "test" { // /new/test/{collection}/{item}
+		parts[3] = "*"
 	}
 	var names []string
 	for name := range u.Query() {

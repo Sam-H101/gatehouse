@@ -70,14 +70,14 @@ type (
 		Description string `json:"description,omitzero" doc:"What the agent is for."`
 		Active      *bool  `json:"active,omitzero" default:"true" doc:"Whether the agent may use Gatehouse."`
 		Headless    bool   `json:"headless,omitzero" default:"false" doc:"The agent may act without a person, with its own roles only."`
-		Discovery   bool   `json:"discovery,omitzero" default:"false" doc:"The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list."`
+		Discovery   bool   `json:"discovery,omitzero" default:"false" doc:"The agent searches for tools with tool_search, and its list has none of connectors and stored code. Its roles have to allow the three tools of the search, as the role connect does. Without them, it gets the whole list."`
 	}
 	agentChange struct {
 		Name        *string           `json:"name,omitzero" doc:"Name for people."`
 		Description clearable[string] `json:"description,omitzero" doc:"What the agent is for."`
 		Active      *bool             `json:"active,omitzero" doc:"Whether the agent may use Gatehouse."`
 		Headless    *bool             `json:"headless,omitzero" doc:"The agent may act without a person, with its own roles only."`
-		Discovery   *bool             `json:"discovery,omitzero" doc:"The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list."`
+		Discovery   *bool             `json:"discovery,omitzero" doc:"The agent searches for tools with tool_search, and its list has none of connectors and stored code. Its roles have to allow the three tools of the search, as the role connect does. Without them, it gets the whole list."`
 	}
 	newProject struct {
 		Slug        string `json:"slug" doc:"Short name for addresses and policies. It never changes."`

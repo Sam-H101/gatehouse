@@ -67,15 +67,23 @@ func TestDiscoveryNeedsTheSearch(t *testing.T) {
 	list := func(token string) string {
 		return strings.Join(names(g.send(msg(v2026, "tools/list", "").as(token))), " ")
 	}
-	g.replace(append(tools(), &catalog.Tool{Name: "tool_search", Family: catalog.System, InputSchema: schema(""), Scopes: []string{core.ScopeMCP}}))
+	all := tools()
+	for _, name := range discovery {
+		all = append(all, &catalog.Tool{Name: name, Family: catalog.System, InputSchema: schema(""), Scopes: []string{core.ScopeMCP}})
+	}
+	g.replace(all)
 	if got := list("tok-search"); !strings.Contains(got, "report_weekly") {
 		t.Errorf("it may not use the search, and gets %s", got)
 	}
 	g.grant("alice", "api_tickets_get", "files_read", "report_weekly", "tool_search", "whoami")
-	if got := list("tok-search"); got != "files_read tool_search whoami" {
+	if got := list("tok-search"); got != "api_tickets_get files_read report_weekly whoami" {
+		t.Errorf("it finds tools and cannot call them, and gets %s", got)
+	}
+	g.grant("alice", "api_tickets_get", "files_read", "report_weekly", "tool_describe", "tool_invoke", "tool_search", "whoami")
+	if got := list("tok-search"); got != "files_read tool_describe tool_invoke tool_search whoami" {
 		t.Errorf("with the search it gets %s", got)
 	}
-	if got := list("tok-alice"); got != "api_tickets_get files_read report_weekly tool_search whoami" {
+	if got := list("tok-alice"); got != "api_tickets_get files_read report_weekly whoami" {
 		t.Errorf("everybody else gets %s", got)
 	}
 }
@@ -98,6 +106,27 @@ func TestToolPages(t *testing.T) {
 	r := g.send(msg(v2026, "tools/list", `"cursor":"`+first.Result.NextCursor+`"`).as("tok-bob"))
 	if got := strings.Join(names(r), " "); got != "files_read whoami" || r.Result.NextCursor != "" {
 		t.Errorf("bob with alice's cursor: %s", got)
+	}
+}
+
+// A page ends when it is large, and not only when it is long. A tool that is larger than a page has one of its own.
+func TestLargeToolsAreOnMorePages(t *testing.T) {
+	g := start(t, nil)
+	large := func(name string, bytes int) *catalog.Tool {
+		return &catalog.Tool{Name: name, InputSchema: schema(`"a":{"type":"string","description":"` + strings.Repeat("x", bytes) + `"}`)}
+	}
+	g.replace([]*catalog.Tool{large("api_tickets_get", 600<<10), large("files_read", 300<<10), large("files_write", 300<<10), large("report_weekly", 2<<20), large("whoami", 1)})
+	g.grant("alice", "api_tickets_get", "files_read", "files_write", "report_weekly", "whoami")
+	var pages []string
+	for cursor, n := "", 0; n < 10; n++ {
+		r := g.send(msg(v2026, "tools/list", `"cursor":"`+cursor+`"`))
+		pages = append(pages, strings.Join(names(r), " "))
+		if cursor = r.Result.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if got := strings.Join(pages, " | "); got != "api_tickets_get files_read | files_write | report_weekly | whoami" {
+		t.Errorf("the pages are %s", got)
 	}
 }
 
@@ -467,6 +496,12 @@ func TestDeadline(t *testing.T) {
 	w.cat.Get("whoami").Timeout = time.Minute
 	if got := g.s.limit(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "whoami", RequestState: "x"}}); got != time.Minute+callGrace+300*time.Millisecond {
 		t.Errorf("limit of a slow tool that waits for a person: %v", got)
+	}
+	// Through tool_invoke a tool has the time that it always has.
+	for args, want := range map[string]time.Duration{`{"tool":"whoami"}`: time.Minute, `{"tool":"nothing"}`: 100 * time.Millisecond, `{"tool":5}`: 100 * time.Millisecond, ``: 100 * time.Millisecond} {
+		if got := g.s.limit(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: catalog.InvokeTool, Arguments: json.RawMessage(args)}}); got != want+callGrace {
+			t.Errorf("limit of tool_invoke with %s: %v", args, got)
+		}
 	}
 }
 

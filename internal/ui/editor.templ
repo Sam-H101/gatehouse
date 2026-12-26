@@ -1,0 +1,37 @@
+package ui
+
+import "strconv"
+
+// CodeField is a TextArea for code. Where EditorFiles is on the page, our script puts an editor in its place, with colours, numbers of lines and faults
+// at their lines. A form always sends the text of the textarea, so it works in the same way without the editor, and everybody can switch it off.
+//
+//	@ui.CodeField(ui.Field{Name: "code", Label: "Program", Value: in.Code, Rows: 20}, ui.Starlark, faults)
+//	@ui.EditorFiles()
+templ CodeField(f Field, language Language, faults []LineFault) {
+	{{ f.Code = true }}
+	<div class="field source" data-editor={ string(language) } data-faults={ lineFaults(faults) }>
+		@label(f)
+		<p class="hint" id={ f.id() + "-keys" } data-keys hidden>
+			Press Enter to write in the editor. Inside, Tab indents, and Escape leads out of it again: then Tab goes on to the next field.
+		</p>
+		<textarea rows={ strconv.Itoa(f.rows()) } { f.common(ctx)... }>{ "\n" + f.Value }</textarea>
+		<button type="button" class="quiet small" data-plain hidden>Use a plain text field</button>
+	</div>
+}
+
+// FaultLink begins the text of a LineFault: "Line 7: ". The link leads to that line in the CodeField.
+templ FaultLink(field string, x LineFault) {
+	<a href={ templ.SafeURL("#" + fieldID(field)) } data-line={ strconv.Itoa(x.Line) } data-column={ strconv.Itoa(x.Column) }>{ x.place() }</a>{ ": " }
+}
+
+// EditorFiles loads the editor. A page with CodeFields has it once, at its end.
+templ EditorFiles() {
+	<link rel="stylesheet" href={ asset("ace.css") } integrity={ pinned["ace.css"] }/>
+	<link rel="stylesheet" href={ asset("editor.css") }/>
+	<script src={ asset("ace.js") } integrity={ pinned["ace.js"] } defer></script>
+	<script src={ asset("mode-python.js") } integrity={ pinned["mode-python.js"] } defer></script>
+	<script src={ asset("mode-json.js") } integrity={ pinned["mode-json.js"] } defer></script>
+	<script src={ asset("mode-markdown.js") } integrity={ pinned["mode-markdown.js"] } defer></script>
+	<script src={ asset("ext-searchbox.js") } integrity={ pinned["ext-searchbox.js"] } defer></script>
+	<script src={ asset("editor.js") } defer></script>
+}

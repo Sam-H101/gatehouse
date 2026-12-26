@@ -45,7 +45,7 @@ func (r *replica) sends(s staff, method, path, kind, body string) answer {
 	if strings.HasPrefix(path, "/api/") {
 		h.Set("Accept", "application/json")
 	}
-	if method == http.MethodPatch { // most things in these tests are new and have their first revision; only roles want to hear it
+	if method == http.MethodPatch || method == http.MethodDelete && strings.Contains(path, "/versions/") { // most things in these tests are new and have their first revision; only roles want to hear it
 		h.Set("If-Match", `"`+cmp.Or(s.revision, "1")+`"`)
 	}
 	if kind != "" {

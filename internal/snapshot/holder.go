@@ -157,6 +157,27 @@ func (h *Holder) GrantRevoked(id string) bool {
 	return ok
 }
 
+// Valid reports whether the credential of a principal still counts, for a call that began a while ago. It knows API tokens, and the grants and clients of
+// the built-in authorization server. An access token that has only expired since is no reason to stop: nobody has taken anything away. A browser session
+// is looked up for each request and not here, and a server that is not ours tells nobody what it has taken back. The person and the agent are a matter of
+// the policy.
+func (h *Holder) Valid(p *core.Principal) bool {
+	s := h.cur.Load()
+	if s == nil {
+		return false
+	}
+	switch p.Credential {
+	case core.APIToken:
+		_, known := s.creds.hashes[p.CredentialID]
+		return known && p.ExpiresAt.After(h.o.Now()) // the end of these is strict everywhere
+	case core.AccessToken:
+		_, revoked := s.creds.revoked[p.GrantID]
+		c := s.snap.Clients[ClientKey{ClientID: p.ClientID}]
+		return !revoked && c.Approved && c.Agent == p.AgentID
+	}
+	return true
+}
+
 // Subscribe implements Source. f is called by the goroutine that also refreshes, so a slow f delays the next check, and for too
 // long makes this replica refuse calls. After cancel returned, one call that had already begun may still be running.
 func (h *Holder) Subscribe(f func()) (cancel func()) {

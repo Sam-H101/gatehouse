@@ -85,10 +85,11 @@ type rendered struct {
 type renderedTool struct {
 	tool   *mcp.Tool
 	legacy *mcp.Tool // for revisions before 2026-07-28
+	size   int       // bytes of its JSON
 	digest uint64
 	hidden bool
 	// generated tools come from connectors and stored code. There can be hundreds of them, so an agent in discovery mode does
-	// not get them listed: it finds them with searchTool.
+	// not get them listed: it finds them with catalog.SearchTool.
 	generated bool
 }
 
@@ -146,7 +147,7 @@ func renderTool(t *catalog.Tool) *renderedTool {
 		return nil
 	}
 	return &renderedTool{
-		tool: out, legacy: legacy, digest: maphash.Bytes(digestSeed, b), hidden: t.Hidden,
+		tool: out, legacy: legacy, size: len(b), digest: maphash.Bytes(digestSeed, b), hidden: t.Hidden,
 		generated: t.Family == catalog.API || t.Family == catalog.Stored,
 	}
 }
@@ -189,10 +190,11 @@ func describesObject(schema json.RawMessage) bool {
 	return json.Unmarshal(schema, &s) == nil && string(s["type"]) == `"object"`
 }
 
-// searchTool finds tools that are not in the list.
-const searchTool = "tool_search"
+// discovery are the tools that an agent has for finding others. Whoever gets the whole list has no use for them, and a model would only be led astray.
+var discovery = []string{catalog.SearchTool, catalog.DescribeTool, catalog.InvokeTool}
 
-// visible returns what the caller may list now, sorted by name.
+// visible returns what the caller may list now, sorted by name. An agent in discovery mode gets the built-in tools and the search, and finds those of
+// connectors and stored code with it. Every other one gets all of them, without the search.
 func (s *Server) visible(p *core.Principal) ([]*renderedTool, error) {
 	snap, err := s.d.Snapshots.Get()
 	if err != nil {
@@ -201,10 +203,10 @@ func (s *Server) visible(p *core.Principal) ([]*renderedTool, error) {
 	all := s.render(snap.Catalog).tools
 	names := snap.Policy.VisibleTools(p, s.d.Now())
 	// Without the search, tools that are not listed could not be found at all.
-	search := p.DiscoveryMode && all[searchTool] != nil && slices.Contains(names, searchTool)
+	search := p.DiscoveryMode && !slices.ContainsFunc(discovery, func(n string) bool { return all[n] == nil || !slices.Contains(names, n) })
 	out := make([]*renderedTool, 0, len(names))
 	for _, n := range names {
-		if t := all[n]; t != nil && !t.hidden && (!search || !t.generated) {
+		if t := all[n]; t != nil && !t.hidden && (search && !t.generated || !search && !slices.Contains(discovery, n)) {
 			out = append(out, t)
 		}
 	}
@@ -230,10 +232,10 @@ func (s *Server) listTools(p *core.Principal, cursor string, modern bool) (*mcp.
 		}
 		from = i
 	}
-	page := tools[from:]
-	res := &mcp.ListToolsResult{Cacheable: s.cacheable(), Tools: make([]*mcp.Tool, 0, min(len(page), s.d.PageSize))}
-	if len(page) > s.d.PageSize {
-		page = page[:s.d.PageSize]
+	page := tools[from:min(len(tools), from+s.d.PageSize)]
+	page = page[:fitting(page, func(t *renderedTool) int { return t.size })]
+	res := &mcp.ListToolsResult{Cacheable: s.cacheable(), Tools: make([]*mcp.Tool, 0, len(page))}
+	if from+len(page) < len(tools) {
 		res.NextCursor = sealCursor(page[len(page)-1].tool.Name)
 	}
 	for _, t := range page {
@@ -244,6 +246,27 @@ func (s *Server) listTools(p *core.Principal, cursor string, modern bool) (*mcp.
 		}
 	}
 	return res, nil
+}
+
+// maxList is the most that one page of a list has, in bytes of JSON. A tool can have a schema of many KiB, and a count alone would let some hundred
+// of them make an answer that apps do not read.
+const maxList = 1 << 20
+
+// fitting says how many of these entries go onto one page: at least one, so that a list comes to an end whatever is in it.
+func fitting[T any](list []T, size func(T) int) int {
+	total := 0
+	for i, x := range list {
+		if total += size(x); total > maxList && i > 0 {
+			return i
+		}
+	}
+	return len(list)
+}
+
+// sizeOf is the size of an entry in JSON. One that cannot be written fails with the answer.
+func sizeOf[T any](x T) int {
+	b, _ := json.Marshal(x)
+	return len(b)
 }
 
 const (

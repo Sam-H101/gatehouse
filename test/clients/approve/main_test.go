@@ -131,6 +131,49 @@ func TestApprove(t *testing.T) {
 	}
 }
 
+func TestStoreAndDiscovery(t *testing.T) {
+	const version = "/api/v1/collections/desk/items/greet/versions/1"
+	answers := map[string]string{
+		"POST /api/v1/projects":               `{"id":"p1"}`,
+		"POST /api/v1/collections":            `{}`,
+		"POST /api/v1/collections/desk/items": `{}`,
+		"GET " + version:                      `{"revision":4}`,
+		"POST " + version + "/steps":          `{"done":true}`,
+		"PATCH /api/v1/agents/assistant":      `{}`,
+	}
+	a := newAPI(t, answers)
+	who := a.administrator(t)
+	if err := who.store(t.Context(), "desk_greet"); err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	for _, call := range a.calls {
+		if s, ok := strings.CutPrefix(call, "POST "+version+"/steps "); ok {
+			var b struct {
+				Step     string `json:"step"`
+				Revision int    `json:"revision"`
+			}
+			if err := json.Unmarshal([]byte(s), &b); err != nil || b.Revision != 4 {
+				t.Errorf("%s: %v", s, err)
+			}
+			steps = append(steps, b.Step)
+		}
+	}
+	if !slices.Equal(steps, []string{"submit", "publish"}) {
+		t.Errorf("the steps are %q", steps)
+	}
+	if err := who.discovery(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if last := a.calls[len(a.calls)-1]; last != `PATCH /api/v1/agents/assistant {"discovery":true}` {
+		t.Error(last)
+	}
+	answers["POST "+version+"/steps"] = `{"done":false,"problems":[{"message":"the executor would not run it"}]}`
+	if err := who.store(t.Context(), "desk_greet"); err == nil || !strings.Contains(err.Error(), "would not run it") {
+		t.Errorf("a tool that was not published: %v", err)
+	}
+}
+
 func TestRequestedAndBlock(t *testing.T) {
 	const id = "https://clients.example.com/go.json"
 	a := newAPI(t, map[string]string{

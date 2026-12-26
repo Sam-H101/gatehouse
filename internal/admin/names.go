@@ -22,4 +22,6 @@ type Names struct {
 	Workspace  *Ref `json:"workspace,omitzero"`
 	Repository *Ref `json:"repository,omitzero"`
 	Connector  *Ref `json:"connector,omitzero"`
+	Collection *Ref `json:"collection,omitzero"`
+	Item       *Ref `json:"item,omitzero"`
 }

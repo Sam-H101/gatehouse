@@ -162,6 +162,7 @@ func TestEveryAddressIsStrict(t *testing.T) {
 	}
 	wrong["c1"], wrong["repo"], wrong["whoami"], wrong["tool:call"], wrong["c"], wrong["r"] = wrong["ali"], wrong["ali"], wrong["ali"], wrong["ali"], wrong["ali"], wrong["ali"]
 	wrong[id2], wrong["2"], wrong["200"], wrong["2026-12-24T12:00:00+01:00"] = wrong[id1], wrong["10"], wrong["10"], wrong["2026-12-01T00:00:00Z"]
+	maps.Copy(wrong, codeWrong)
 	for _, word := range []string{"deny", "refused", "agent", "approval"} {
 		wrong[word] = []string{"zz", "Deny", "deny,allow", "\x00"}
 	}

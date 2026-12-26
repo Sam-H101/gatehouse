@@ -63,6 +63,14 @@ if [[ "$rules" != "user default off"* || "$rules" != *"user gatehouse on #$hash 
 fi
 write valkey/users.acl "$rules"
 
+# The public keys of published code, for the executor. The service "code-keys" writes them while the file is empty, and it runs as another user, so only then
+# everybody may write. The closed folder protects it on the host. Keys of a database that is gone are of no use.
+mkdir -p executor
+[ -d "$database/18" ] || rm -f executor/manifest-keys
+[ -s executor/manifest-keys ] && mode=0644 || mode=0666
+touch executor/manifest-keys
+chmod "$mode" executor/manifest-keys
+
 chmod 0755 -- */
 # Not every shared file system knows owners. There the files belong to the person who started the stack anyway.
 chown -R "$owner" . 2>/dev/null || echo "The owner of the secrets folder could not be set." >&2

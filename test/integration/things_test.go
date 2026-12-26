@@ -10,12 +10,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/codestore"
 	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
+	"example.com/gatehouse/internal/testutil/codetest"
 )
 
 // What somebody does to a workspace, a repository or a connector on a page counts on every replica within a second: the tools are gone, or say no.
@@ -73,6 +76,21 @@ func TestThingsTakenAwayOnAPage(t *testing.T) {
 			slug := name()
 			x.synced(slug)
 			return taken{"repo_read", `{"repo":"` + slug + `","path":"README.md"}`, "/repositories/{slug}/delete", asked{vars: []string{slug}, form: fields("typed", slug)}}
+		}},
+		{"a stored tool", "unknown tool", 400, func() taken {
+			v := x.version(codestore.Published)
+			return taken{v[0] + "_greet", `{"name":"Ada"}`, "/code/{collection}/items/{item}/versions/{number}/steps/{step}", asked{vars: append(v, "revoke"), form: fields("comment", "It greets the wrong people.")}}
+		}},
+		{"the module of a stored tool", "unknown tool", 400, func() taken {
+			slug := name()
+			text := codestore.ModuleCode{Load: codestore.Load{Module: slug + "/words", Version: 1}, Code: "def shout(x):\n    return x.upper()\n"}
+			in.parts.code.Add(t, codetest.Version{Path: text.Module, Kind: codestore.Module, Code: text.Code})
+			s := greets()
+			s.Loads = []codestore.Load{text.Load}
+			in.parts.code.Add(t, codetest.Version{
+				Path: slug + "/greet", Spec: s, Code: "load('" + text.Module + "', 'shout')\ndef main(input):\n    return shout(input['name'])\n", Modules: []codestore.ModuleCode{text},
+			})
+			return taken{slug + "_greet", `{"name":"Ada"}`, "/code/{collection}/items/{item}/versions/{number}/steps/{step}", asked{vars: []string{slug, "words", "1", "revoke"}, form: fields("comment", "It is too loud.")}}
 		}},
 		{"a connector that is switched off", "unknown tool", 400, func() taken {
 			slug := working()
@@ -152,12 +170,13 @@ func TestThingsMadeWorkAtOnce(t *testing.T) {
 	}
 }
 
-// Somebody who may do everything in one project sends every request of the REST API and of the pages that is about a workspace, a repository or a connector
-// of another one, and requests for new things in it. Each is answered as if there were nothing, and nothing in the other project has changed at the end.
+// Somebody who may do everything in one project sends every request of the REST API and of the pages that is about a workspace, a repository, a connector or
+// stored code of another one, and requests for new things in it. Each is answered as if there were nothing, and nothing in the other project has changed at the end.
 func TestNothingReachesIntoAnotherProject(t *testing.T) {
 	in := installWithParts(t, "")
 	in.role("everything-here", `[{"action":"admin:tools","resource":"**"},{"action":"admin:read","resource":"**"},{"action":"admin:maintenance","resource":"**"},
-		{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"},{"action":"tool:call","resource":"tool/**"}]`)
+		{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"},{"action":"tool:call","resource":"tool/**"},
+		{"action":"code:read","resource":"**"},{"action":"code:write","resource":"**"},{"action":"code:review","resource":"**"},{"action":"code:publish","resource":"**"}]`)
 	in.exec(`INSERT INTO policy.projects (slug, name) VALUES ('other', 'Other')`)
 	other := one[string](in, `SELECT id::text FROM policy.projects WHERE slug = 'other'`)
 	mallory := in.staff("mallory", in.person("Mallory"), 0)
@@ -166,7 +185,7 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 	r := in.start("a")
 	r.prepare(boss)
 
-	// The same slug for all three, and the same path for the file and for what is in the trash.
+	// The same slug for all four, and the same path for the file and for what is in the trash.
 	const slug, path = "treasure", "notes/a.md"
 	x, here := &things{in, mallory.person}, in.parts.project
 	in.parts.project = other
@@ -182,6 +201,11 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 		SELECT $1, title, servers, sha256, operations, skipped, expires_at FROM tools.imports WHERE id = $2`, x.connector(slug), in.parts.read)
 	in.exec(`UPDATE tools.operations SET enabled = true WHERE connector_id = (SELECT id FROM tools.connectors WHERE slug = $1)`, slug)
 	in.parts.project = here
+	theirs := *in.parts.code
+	theirs.Project = uuid.MustParse(other)
+	theirs.Add(t, codetest.Version{Path: slug + "/greet", Status: codestore.Draft, Spec: greets(), Code: greeting})
+	testCase := x.add(`INSERT INTO code.tests (item_id, name, input) SELECT i.id, 'by name', '{"name":"Ada"}' FROM code.items i JOIN code.collections c ON c.id = i.collection_id WHERE c.slug = $1`, slug)
+	in.exec(`INSERT INTO code.kv (collection_id, key, value) SELECT id, 'a', '1' FROM code.collections WHERE slug = $1`, slug)
 	state := func() string {
 		tree, err := in.parts.node.Workspaces.List(in.brief(), datanodev1.ListRequest_builder{Workspace: folder, Recursive: proto.Bool(true), Limit: proto.Int32(100)}.Build())
 		if err != nil {
@@ -197,6 +221,12 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 			(SELECT json_agg(c ORDER BY id) FROM tools.connectors c WHERE project_id = $1),
 			(SELECT json_agg(o ORDER BY o.id) FROM tools.operations o JOIN tools.connectors c ON c.id = o.connector_id WHERE c.project_id = $1),
 			(SELECT json_agg(i ORDER BY i.id) FROM tools.imports i JOIN tools.connectors c ON c.id = i.connector_id WHERE c.project_id = $1),
+			(SELECT json_agg(c ORDER BY id) FROM code.collections c WHERE project_id = $1),
+			(SELECT json_agg(i ORDER BY i.id) FROM code.items i JOIN code.collections c ON c.id = i.collection_id WHERE c.project_id = $1),
+			(SELECT json_agg(v ORDER BY v.id) FROM code.versions v JOIN code.collections c ON c.id = v.collection_id WHERE c.project_id = $1),
+			(SELECT json_agg(h ORDER BY h.id) FROM code.history h JOIN code.versions v ON v.id = h.version_id JOIN code.collections c ON c.id = v.collection_id WHERE c.project_id = $1),
+			(SELECT json_agg(x ORDER BY x.id) FROM code.tests x JOIN code.items i ON i.id = x.item_id JOIN code.collections c ON c.id = i.collection_id WHERE c.project_id = $1),
+			(SELECT json_agg(k ORDER BY k.key) FROM code.kv k JOIN code.collections c ON c.id = k.collection_id WHERE c.project_id = $1),
 			(SELECT count(*) FROM tools.removals WHERE slug = $2))`, other, slug)
 	}
 	eventually(t, "the role has arrived", 5*time.Second, func() bool { return became(r.rest(mallory, http.MethodGet, "/mounts", "")) == "yes" })
@@ -227,7 +257,7 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 	for _, route := range r.app.Routes() {
 		method, pattern, found := strings.Cut(route.Pattern, " ")
 		name := strings.TrimPrefix(pattern, "/api/v1")
-		if !found || !regexp.MustCompile(`^/(new/)?(workspace|connector|repositor|import|operation)`).MatchString(name) {
+		if !found || !regexp.MustCompile(`^/(new/)?(workspace|connector|repositor|import|operation|collection|item|test|code-search|code/|code$|review)`).MatchString(name) {
 			continue
 		}
 		key := pattern
@@ -244,6 +274,11 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 		a := examples[key](x)
 		a.query, a.form, a.body = overAll(a.query), overAll(a.form), over(a.body)
 		if len(a.vars) == 0 { // something new there
+			if method == http.MethodGet {
+				if a := r.open(mallory, mallory, method, pattern, a); strings.Contains(a.body, slug) {
+					t.Errorf("%s shows something of the other project: %.900s", route.Pattern, words(a.body))
+				}
+			}
 			if method == http.MethodPost {
 				if a.form != nil { // the page has chosen their only project already
 					a.form.Set("project_text", "Other")
@@ -269,6 +304,9 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 			if strings.Contains(pattern, "/trash/{id}") {
 				b.vars[1] = res.GetTrashId()
 			}
+			if strings.Contains(pattern, "/tests/{id}") {
+				b.vars[2] = testCase
+			}
 			return b
 		}
 		if method == http.MethodGet {
@@ -276,9 +314,15 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 				t.Errorf("%s: the administrator gets %s, so this shows nothing", route.Pattern, got)
 			}
 		}
-		theirs, nothing := r.open(mallory, boss, method, pattern, at(slug)), r.open(mallory, boss, method, pattern, at("nowhere1"))
-		if became(theirs) != "absent" || plain(theirs, slug) != plain(nothing, "nowhere1") {
-			t.Errorf("%s: %s\nand of a thing that is not there: %s", route.Pattern, plain(theirs, slug), plain(nothing, "nowhere1"))
+		foreign, nothing := r.open(mallory, boss, method, pattern, at(slug)), r.open(mallory, boss, method, pattern, at("nowhere1"))
+		if became(foreign) != "absent" || plain(foreign, slug) != plain(nothing, "nowhere1") {
+			t.Errorf("%s: %s\nand of a thing that is not there: %s", route.Pattern, plain(foreign, slug), plain(nothing, "nowhere1"))
+		}
+		if strings.Contains(pattern, "/tests/{id}") { // by way of a tool of their own
+			own := at(a.vars[0])
+			if got := became(r.open(mallory, boss, method, pattern, own)); got != "absent" {
+				t.Errorf("%s with the test case of the other project: %s", route.Pattern, got)
+			}
 		}
 		if strings.Contains(pattern, "/imports/{id}") { // by way of a connector of their own
 			own := at("tickets")
@@ -290,7 +334,7 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 			}
 		}
 	}
-	if tried < 90 {
+	if tried < 140 {
 		t.Errorf("only %d requests were tried", tried)
 	}
 	if after := state(); after != before {

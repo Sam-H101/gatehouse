@@ -37,13 +37,15 @@ func TestScreens(t *testing.T) {
 			tab.Walk()
 		})
 	}
-	t.Run("missing", func(t *testing.T) {
-		t.Parallel()
-		tab := open(t, company(t))
-		tab.Expect(404)
-		tab.Open(ui.TryPath("orders", "whoami"))
-		tab.Screens("console-missing")
-	})
+	for name, path := range map[string]string{"missing": ui.TryPath("orders", "whoami"), "nobody": ui.TryPath("", "desk_new_tool")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tab := open(t, company(t))
+			tab.Expect(404)
+			tab.Open(path)
+			tab.Screens("console-" + name)
+		})
+	}
 }
 
 // The pages that only exist after somebody has run something.

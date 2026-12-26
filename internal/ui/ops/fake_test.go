@@ -742,7 +742,7 @@ func newWorld(now time.Time) *world {
 		{ID: "oa-2026-12", Purpose: "oauth_signing", Status: "active", Algorithm: "ES256", CreatedAt: now.Add(-30 * time.Minute), ChangedAt: now.Add(-20 * time.Minute)},
 		{ID: "oh-2026-09", Purpose: "oauth_hmac", Status: "active", Algorithm: "HS256", CreatedAt: now.Add(-110 * day), ChangedAt: now.Add(-110 * day)},
 		{ID: "au-2026-06", Purpose: "audit_signing", Status: "active", Algorithm: "Ed25519", CreatedAt: now.Add(-200 * day), ChangedAt: now.Add(-200 * day)},
-		{ID: "ma-2026-06", Purpose: "manifest_signing", Status: "active", Algorithm: "Ed25519", CreatedAt: now.Add(-200 * day), ChangedAt: now.Add(-200 * day)},
+		{ID: "ma-2026-06", Purpose: "manifest_signing", Status: "active", Algorithm: "Ed25519", CreatedAt: now.Add(-200 * day), ChangedAt: now.Add(-200 * day), Public: "ma-2026-06:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w="},
 		{ID: "st-2026-12", Purpose: "state_seal", Status: "active", Algorithm: "AES-256-GCM", CreatedAt: now.Add(-20 * day), ChangedAt: now.Add(-20 * day)},
 	}
 	c := config.Default()

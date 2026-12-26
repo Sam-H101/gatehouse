@@ -1,0 +1,51 @@
+/* How the editor looks: one theme that follows the colours of the page, light and dark. It comes after ace.css and lies in no layer, like that. */
+.editor { margin-top: 0.375rem; border: 1px solid var(--edge); border-radius: var(--round); }
+.editor:hover { border-color: var(--text); }
+.editor.ace_focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+.editor .ace_scroller:focus-visible, .editor .ace_gutter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; box-shadow: none; }
+
+.ace-gatehouse { background: var(--page); color: var(--text); line-height: 1.5; }
+.ace-gatehouse .ace_gutter { background: var(--sunken); color: var(--muted); }
+.ace-gatehouse .ace_gutter-active-line { background: var(--line); }
+.ace-gatehouse .ace_cursor { color: var(--text); }
+.ace-gatehouse .ace_marker-layer .ace_selection { background: light-dark(#c7dbf5, #2f4a6d); }
+.ace-gatehouse.ace_multiselect .ace_selection.ace_start { box-shadow: 0 0 3px var(--page); }
+.ace-gatehouse .ace_marker-layer .ace_bracket { margin: -1px 0 0 -1px; border: 1px solid var(--edge); }
+.ace-gatehouse .ace_marker-layer .ace_active-line { background: light-dark(rgb(20 22 25 / 0.04), rgb(255 255 255 / 0.05)); }
+.ace-gatehouse .ace_marker-layer .ace_selected-word { border: 1px solid var(--edge); background: transparent; }
+.ace-gatehouse .ace_marker-layer .ace_step { background: var(--warn-wash); }
+.ace-gatehouse .ace_indent-guide, .ace-gatehouse .ace_indent-guide-active { background: none; border-right: 1px solid var(--line); }
+.ace-gatehouse .ace_invisible { color: var(--edge); }
+.ace-gatehouse .ace_invisible.ace_invalid, .ace-gatehouse .ace_invalid { background: var(--bad-wash); color: var(--bad); outline: 1px solid var(--bad); }
+
+/* Colours say nothing here that the text does not say. Each has 4.5:1 against the page. */
+.ace-gatehouse .ace_keyword, .ace-gatehouse .ace_storage { color: light-dark(#8a2170, #e39bd0); }
+.ace-gatehouse .ace_string { color: light-dark(#1d6a40, #7fca9d); }
+.ace-gatehouse .ace_comment { color: var(--muted); font-style: italic; }
+.ace-gatehouse .ace_constant, .ace-gatehouse .ace_support.ace_constant { color: light-dark(#1b55a0, #8fbaf0); }
+.ace-gatehouse .ace_function, .ace-gatehouse .ace_support.ace_function, .ace-gatehouse .ace_variable { color: light-dark(#6b4a00, #e2c17a); }
+.ace-gatehouse .ace_heading { color: light-dark(#1b55a0, #8fbaf0); font-weight: 600; }
+.ace-gatehouse .ace_list { color: var(--text); }
+.ace-gatehouse .ace_underline { text-decoration: underline; }
+
+.ace-gatehouse .ace_fold { border-color: var(--edge); background: var(--accent-wash); color: var(--text); }
+.ace_dark.ace-gatehouse .ace_fold-widget { filter: invert(1); }
+
+.ace-gatehouse .ace_search { max-width: min(26rem, 100%); border-color: var(--edge); background: var(--raised); color: var(--text); }
+.ace-gatehouse .ace_search label { display: block; font-size: var(--small); }
+.ace-gatehouse .ace_search_field { min-height: 1.75rem; border: 1px solid var(--edge); border-radius: var(--round); background: var(--page); color: var(--text); font-size: inherit; }
+.ace-gatehouse .ace_searchbtn { min-height: 1.75rem; border-color: var(--edge); background: var(--sunken); color: var(--text); }
+.ace-gatehouse .ace_searchbtn:hover { background: var(--accent-wash); }
+.ace-gatehouse .ace_button { border-color: var(--edge); color: var(--text); opacity: 1; }
+.ace-gatehouse .ace_button.checked { background: var(--accent-wash); }
+.ace-gatehouse .ace_search_counter { color: var(--muted); }
+.ace_dark.ace-gatehouse .ace_searchbtn::after, .ace_dark.ace-gatehouse .ace_searchbtn_close { filter: invert(1); }
+.ace_tooltip { max-width: min(30rem, 90vw); border: 1px solid var(--edge); background: var(--raised); color: var(--text); font-family: var(--sans); white-space: pre-wrap; }
+
+@media (pointer: coarse) {
+  .ace-gatehouse .ace_search_field, .ace-gatehouse .ace_searchbtn { min-height: 2.75rem; }
+}
+
+@media (forced-colors: active) {
+  .editor { forced-color-adjust: none; }
+}

@@ -28,7 +28,7 @@ trap finish EXIT
 # The provider's port is part of its address, so it cannot change. A second stack on this machine would be in the way.
 if ! stack up -d --build --wait --quiet-pull; then
   stack ps -a --format 'table {{.Service}}\t{{.Status}}'
-  stack logs --tail 20 setup certs postgres migrate valkey idp git mock-api gateway gateway-2 executor datanode
+  stack logs --tail 20 setup certs postgres migrate valkey idp git mock-api gateway gateway-2 code-keys executor datanode
   exit 1
 fi
 echo "ok      every service is running and healthy"
@@ -61,7 +61,13 @@ check "and through the second gateway" assistant gateway-2
 changed() { GATEHOUSE_TOKEN=${GATEHOUSE_TOKEN%?????}AAAAA assistant gateway; }
 check "a changed token is refused" refused changed
 
-# What everybody may see, the sign-in, the REST API with a token, and the tools for files, repositories and the sample API. It prints its own lines.
+# The executor got the public key of published code at the first start. After that only a person changes the file, also when the key is replaced.
+keys=$GATEHOUSE_SECRETS/executor/manifest-keys
+known() { [ -n "$1" ] && grep -qxF "$1" "$keys"; }
+check "the executor has the public key that signs published code" known "$(gatehouse code keys 2>/dev/null)"
+before=$(cat "$keys")
+
+# What everybody may see, the sign-in, the REST API with a token, the tools for files, repositories and the sample API, and stored code. It prints its own lines.
 subnet() { docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${project}_$1"; }
 GIT_PASSWORD=$(cat "$GATEHOUSE_SECRETS/git/password")
 API_TOKEN=$(cat "$GATEHOUSE_SECRETS/mock-api/token")
@@ -102,4 +108,5 @@ check "so has the sample Git host" limited git 512 200
 check "so has the sample API" limited mock-api 256 100
 
 check "a second start changes nothing" stack up -d --wait
+check "nor the keys of the executor" test "$before" = "$(cat "$keys")"
 exit "$status"

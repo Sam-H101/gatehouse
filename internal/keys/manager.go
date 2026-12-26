@@ -5,6 +5,9 @@ import (
 	"cmp"
 	"context"
 	"crypto"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -282,6 +285,15 @@ type Info struct {
 	Public    []byte // PKIX, empty for symmetric keys
 	CreatedAt time.Time
 	ChangedAt time.Time // when it entered its status
+}
+
+// Line is the public part of a key that signs with Ed25519, as id:base64: the line that executor.manifest_keys wants. It is empty for the others.
+func (i *Info) Line() string {
+	x, err := x509.ParsePKIXPublicKey(i.Public)
+	if key, ok := x.(ed25519.PublicKey); err == nil && ok {
+		return i.ID + ":" + base64.StdEncoding.EncodeToString(key)
+	}
+	return ""
 }
 
 // List returns every key that ever existed, oldest first.

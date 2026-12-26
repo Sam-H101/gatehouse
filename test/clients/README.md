@@ -6,16 +6,19 @@ afterwards. It takes about a minute and a half once the images are built.
 
 ```bash
 bash scripts/clients-check.sh
-STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # another tool than files_workspaces for the step with one more scope
+STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # another tool than desk_greet for the step with one more scope
 ```
 
-1. An administrator signs in, makes the agent `assistant`, and approves the clients through the REST API.
+1. An administrator signs in, writes and publishes the stored tool `desk_greet`, makes the agent `assistant`, and approves the clients, all through the
+   REST API. An executor runs the tool.
 2. A client that nobody approved is refused, and the administrator finds it in the list of requests. A person who presses *Refuse* gives nothing.
 3. The official conformance suite runs its two scenarios for authorization servers: the metadata, and one whole authorization code flow.
 4. All clients run side by side: they connect, list the tools, call `whoami`, wait until the access token has ended and call it again without the
-   person. Then they call `files_workspaces`, which needs one more scope, and the person allows that too. `STEP_UP_TOOL` names another tool that needs
+   person. Then they call `desk_greet`, which needs one more scope, and the person allows that too. `STEP_UP_TOOL` names another tool that needs
    no arguments and a scope besides `mcp`. When it is empty, this step is left out.
-5. The administrator blocks a client, and it is refused.
+5. The administrator switches the agent to [discovery mode](../../docs/code.md#discovery-mode). Each client begins anew: `desk_greet` is not in its list, it
+   finds it with `tool_search`, and calls it through `tool_invoke`. Gatehouse asks for the scope of the tool behind it. This needs `desk_greet`.
+6. The administrator blocks a client, and it is refused.
 
 `dist/clients-check/logs` has what each client printed, with everything that it sent to the authorization server except for secrets, and the log of the
 gateway. `CLIENTS_KEEP=1` leaves the stopped containers and the images.

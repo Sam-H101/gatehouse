@@ -574,6 +574,11 @@ func (o *other) Run(s executorv1.ExecutorService_RunServer) error {
 		if err := s.Send(m); err != nil {
 			return err
 		}
+		if m.HasCall() {
+			if _, err := s.Recv(); err != nil { // the answer
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -200,6 +200,9 @@ func (e *Engine) Get() (*snapshot.Snapshot, error) {
 	return e.snap, nil
 }
 
+// Valid is the rest of invoke.Snapshots. No credential ends here: snapshot.TestValid is about that.
+func (*Engine) Valid(*core.Principal) bool { return true }
+
 // Clock is the time of the engine, for the parts that take a function.
 func (e *Engine) Clock() time.Time { return e.Now }
 

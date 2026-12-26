@@ -136,7 +136,7 @@ func (t *told) about(action string) (s sentences) {
 	case t.client != "":
 		s.name(&admin.Ref{Name: t.client})
 	default:
-		for _, r := range []*admin.Ref{t.Role, t.Subject, t.Group, t.Agent, t.Workspace, t.Repository, t.Connector} {
+		for _, r := range []*admin.Ref{t.Role, t.Subject, t.Group, t.Agent, t.Workspace, t.Repository, t.Connector, t.Item, t.Collection} {
 			if has(r) {
 				s.name(r)
 				break
@@ -204,6 +204,12 @@ func (t *told) facts(action string) (out []fact) {
 	}
 	if t.Connector != nil {
 		add("Connector", t.Connector, ui.ConnectorPath(t.Connector.Slug))
+	}
+	if t.Collection != nil {
+		add("Collection", t.Collection, ui.CollectionPath(t.Collection.Slug))
+		if t.Item != nil {
+			add("Item", t.Item, ui.ItemPath(t.Collection.Slug, t.Item.Slug))
+		}
 	}
 	if t.Project != nil {
 		add("In the project", t.Project, ui.ProjectPath(t.Project.Slug))

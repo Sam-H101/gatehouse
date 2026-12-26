@@ -3,6 +3,7 @@ package ops
 import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/ui"
 	"strconv"
 	"time"
@@ -113,6 +114,9 @@ templ keySection(i int, g *keyGroup) {
 					<tr>
 						@ui.MainCell() {
 							@ui.Identifier(k.ID)
+							if k.Public != "" {
+								@ui.Copyable(k.Public, "the public part of the key "+ui.Visible(k.ID))
+							}
 						}
 						@ui.Cell("State") {
 							@ui.Badge(tone, state)
@@ -132,6 +136,9 @@ templ keySection(i int, g *keyGroup) {
 		}
 		if g.Old > 0 {
 			<p class="note">And { count(int64(g.Old), "older key that is", "older keys that are") } out of use.</p>
+		}
+		if g.Name == keys.ManifestSigning && ui.May(ctx, core.AdminMaintenance) {
+			<p><a href={ ui.SignaturesPath }>Which key has signed how many versions</a>, and how to sign them again.</p>
 		}
 		if ui.May(ctx, core.AdminMaintenance) {
 			<div class="buttons">

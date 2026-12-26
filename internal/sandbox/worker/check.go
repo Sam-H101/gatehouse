@@ -17,7 +17,7 @@ import (
 
 // check compiles a program with its modules and says what is wrong and which functions from outside it names. It runs nothing.
 func check(c *child, o *wire.Order) {
-	k := &checker{modules: map[string]*file{}, uses: map[string]bool{}}
+	k := &checker{modules: map[string]*file{}, uses: map[string]syntax.Position{}}
 	main := k.read(mainFile, o.Source)
 	for _, name := range slices.Sorted(maps.Keys(o.Modules)) {
 		k.modules[name] = k.read(name, o.Modules[name])
@@ -38,9 +38,10 @@ func check(c *child, o *wire.Order) {
 		c.send(p)
 	}
 	for _, f := range slices.Sorted(maps.Keys(k.uses))[:min(len(k.uses), wire.MaxFunctions)] {
-		c.send(&wire.Message{Kind: wire.Uses, Name: text(f, wire.MaxReason)})
+		at := k.uses[f]
+		c.send(&wire.Message{Kind: wire.Uses, Name: text(f, wire.MaxReason), Path: at.Filename(), Line: at.Line, Column: at.Col})
 	}
-	c.done(&wire.Message{})
+	c.done(&wire.Message{Partial: k.partial})
 }
 
 func b2i(b bool) int {
@@ -51,8 +52,9 @@ func b2i(b bool) int {
 }
 
 type checker struct {
-	modules  map[string]*file // nil: it does not compile
-	uses     map[string]bool
+	modules  map[string]*file           // nil: it does not compile
+	uses     map[string]syntax.Position // where each is named first
+	partial  bool                       // a file does not compile
 	problems []*wire.Message
 }
 
@@ -69,8 +71,9 @@ func (k *checker) problem(at syntax.Position, format string, args ...any) {
 }
 
 func (k *checker) read(name, source string) *file {
-	outside := map[string]bool{}
-	f, _, err := starlark.SourceProgramOptions(language, name, source, func(n string) bool { outside[n] = true; return true })
+	// The resolver asks this before it looks for the names of the language, so those have to be left out here.
+	outside := func(n string) bool { return !starlark.Universe.Has(n) }
+	f, _, err := starlark.SourceProgramOptions(language, name, source, outside)
 	if err != nil {
 		if e, ok := errors.AsType[syntax.Error](err); ok {
 			k.problem(e.Pos, "%s", e.Msg)
@@ -81,6 +84,7 @@ func (k *checker) read(name, source string) *file {
 		} else {
 			k.problem(syntax.MakePosition(&name, 1, 1), "%s", err)
 		}
+		k.partial = true
 		return nil
 	}
 	out := &file{name: name, stmts: f.Stmts, globals: map[string]bool{}}
@@ -99,11 +103,14 @@ func (k *checker) read(name, source string) *file {
 			if x, ok := n.X.(*syntax.Ident); ok && free(x) {
 				dotted[x] = true
 				if _, ours := builtIn[x.Name]; !ours {
-					k.uses[x.Name+"."+n.Name.Name] = true
+					f := x.Name + "." + n.Name.Name
+					if _, seen := k.uses[f]; !seen {
+						k.uses[f], _ = x.Span()
+					}
 				}
 			}
 		case *syntax.Ident:
-			if _, ours := builtIn[n.Name]; !ours && free(n) && !dotted[n] && bare[n.Name] == nil {
+			if _, ours := builtIn[n.Name]; !ours && n.Name != attemptName && free(n) && !dotted[n] && bare[n.Name] == nil {
 				bare[n.Name] = n
 			}
 		}
@@ -111,7 +118,7 @@ func (k *checker) read(name, source string) *file {
 	})
 	for _, name := range slices.Sorted(maps.Keys(bare)) {
 		at, _ := bare[name].Span()
-		k.problem(at, "undefined: %s (a module of functions from outside can only be used as in %s.function(...))", name, name)
+		k.problem(at, "undefined: %s", name)
 	}
 	return out
 }

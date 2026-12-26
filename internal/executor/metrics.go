@@ -24,7 +24,7 @@ func newMetrics(reg prometheus.Registerer, pool *sandbox.Pool) *metrics {
 			Name: "gatehouse_code_refused_total", Help: "Runs, checks and documents that found no free place here. The gateway then asks another replica.",
 		}),
 	}
-	m.runs.WithLabelValues(name(executorv1.Outcome_OUTCOME_HOSTILE)) // so that an alarm sees the first one as a change
+	m.runs.WithLabelValues(OutcomeName(executorv1.Outcome_OUTCOME_HOSTILE)) // so that an alarm sees the first one as a change
 	if reg == nil {
 		return m
 	}
@@ -43,10 +43,10 @@ func newMetrics(reg prometheus.Registerer, pool *sandbox.Pool) *metrics {
 }
 
 func (m *metrics) ran(o executorv1.Outcome, took time.Duration) {
-	m.runs.WithLabelValues(name(o)).Observe(took.Seconds())
+	m.runs.WithLabelValues(OutcomeName(o)).Observe(took.Seconds())
 }
 
-// name makes "limit_time" of OUTCOME_LIMIT_TIME.
-func name(o executorv1.Outcome) string {
+// OutcomeName makes "limit_time" of OUTCOME_LIMIT_TIME, for metrics and the audit log.
+func OutcomeName(o executorv1.Outcome) string {
 	return strings.ToLower(strings.TrimPrefix(o.String(), "OUTCOME_"))
 }

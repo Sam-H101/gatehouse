@@ -32,9 +32,14 @@ type detail struct {
 	Client      string          `json:"client,omitzero"`
 	Approval    string          `json:"approval,omitzero"` // the decision that was used, or that is waited for
 	Within      *within         `json:"within,omitzero"`
-	Masked      map[string]int  `json:"masked,omitzero"` // credentials in the result, by kind
+	Through     string          `json:"through,omitzero"` // tool_invoke, when the app called the tool with it
+	Run         *catalog.Ran    `json:"run,omitzero"`     // of stored code
+	Masked      map[string]int  `json:"masked,omitzero"`  // credentials in the result, by kind
 	Truncated   bool            `json:"truncated,omitzero"`
 	Error       core.Kind       `json:"error,omitzero"`
+	// Invalid is what the schema of the tool says about the arguments: which one is wrong and what is wanted there, never its value. The author of a stored
+	// tool, whose app hears only that something inside of the tool is wrong, finds it here.
+	Invalid string `json:"invalid,omitzero"`
 }
 
 // within is the call that made this one.
@@ -128,11 +133,17 @@ func (c *call) event(status audit.Status, failure *core.Error) audit.Event {
 	if c.parent != nil {
 		d.Within = &within{Request: c.parent.call.ID.String(), Tool: c.parent.call.Tool.Name, Depth: c.depth()}
 	}
+	if c.through != nil {
+		d.Through = catalog.InvokeTool
+	}
+	if c.frame != nil {
+		d.Run = c.frame.call.Ran
+	}
 	if c.taken != core.NoProject {
 		d.Approval = c.taken.String()
 	}
 	if failure != nil {
-		d.Error = failure.Kind
+		d.Error, d.Invalid = failure.Kind, c.invalid
 		if failure.Decision != nil {
 			d.Approval = failure.Decision.ID
 		}

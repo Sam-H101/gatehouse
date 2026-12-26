@@ -167,10 +167,14 @@
   const manyFields = (within) => {
     for (const field of all("[data-many]", within)) {
       const lines = () => [...all(".joined", field)];
+      const clear = (line) => {
+        for (const i of all("input", line)) i.value = "";
+        for (const c of all("select", line)) c.selectedIndex = 0;
+      };
       const pattern = lines()[0].cloneNode(true);
       const add = (value = "") => {
         const line = pattern.cloneNode(true);
-        for (const i of all("input", line)) i.value = "";
+        clear(line);
         const input = line.querySelector("input");
         input.value = value;
         lines().at(-1).after(line);
@@ -185,11 +189,11 @@
         if (!remove) return;
         const line = remove.closest(".joined");
         const next = line.nextElementSibling?.querySelector("input") ?? line.previousElementSibling?.querySelector("input");
-        if (lines().length > 1) line.remove(); else for (const i of all("input", line)) i.value = "";
+        if (lines().length > 1) line.remove(); else clear(line);
         (next ?? field.querySelector("input")).focus();
         field.dispatchEvent(new Event("input", { bubbles: true })); // something was entered, for whoever listens to that
       });
-      if (field.dataset.many === "pairs") continue;
+      if (field.dataset.many) continue; // of several columns
       field.addEventListener("paste", (e) => {
         const values = (e.clipboardData?.getData("text") ?? "").split(/[\s,;]+/).filter(Boolean);
         if (values.length < 2 || !e.target.matches("input") || e.target.value) return;
@@ -385,7 +389,11 @@
     }
     let changed = form.dataset.draft === "going", dropped = false;
     const put = (sent) => store([{ form: nameOf(form), person: root.dataset.person, at: Date.now(), sent, fields: entered(form) }, ...drafts().filter((d) => d.form !== nameOf(form))]);
-    const old = drafts().find((d) => d.form === nameOf(form));
+    let old = drafts().find((d) => d.form === nameOf(form));
+    if (old?.sent && document.querySelector("[data-toast].good")) { // the draft was saved, and its page goes on with it
+      drop(form);
+      old = undefined;
+    }
     if (changed) put(false);
     else if (old && !("sent" in form.dataset)) {
       const offer = document.querySelector("[data-offer]");

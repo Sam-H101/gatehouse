@@ -128,17 +128,27 @@ func (s *Screens) list(w http.ResponseWriter, r *http.Request, p *core.Principal
 	}
 	x := tools{Agents: agents, Query: ui.Listing(r)}
 	status := http.StatusOK
-	if at.Tool != "" {
-		if at.Agent != "" {
-			x.Missing, status = at.Tool, http.StatusNotFound
-		} else {
-			x.Query.Search = at.Tool // a link that knows the tool and not the agent
-		}
-	}
 	if len(agents) > 0 {
 		i := slices.IndexFunc(agents, func(a admin.MyAgent) bool { return a.Slug == at.Agent || at.Agent == "" && a.Tools > 0 })
-		if i < 0 && at.Agent != "" {
+		switch {
+		case i < 0 && at.Agent != "":
 			return core.Missing("agent") // and not the tools of another one
+		case at.Tool == "":
+		case at.Agent != "":
+			x.Missing = at.Tool
+		default: // a link that knows the tool and not the agent
+			n, err := s.agentWith(r.Context(), p, agents, at.Tool)
+			if err != nil {
+				return err
+			}
+			if n >= 0 {
+				i, x.Query.Search = n, at.Tool
+			} else {
+				x.Missing, x.Nobody = at.Tool, true
+			}
+		}
+		if x.Missing != "" {
+			status = http.StatusNotFound
 		}
 		x.Agent = agents[max(i, 0)]
 		if x.Page, err = s.o.Console.ConsoleTools(r.Context(), p, x.Agent.Slug, x.Query); err != nil {
@@ -159,6 +169,7 @@ type tools struct {
 	Page    admin.Page[admin.ConsoleTool]
 	Pages   ui.Paging
 	Missing string // a tool of the address that the agent cannot use
+	Nobody  bool   // nor any other one
 }
 
 // options are the agents for the filter. Those without a tool are named as such: they are the answer to "why is mine not there?".
@@ -174,6 +185,42 @@ func (x *tools) options() []ui.Option {
 	return out
 }
 
+// mostAsked is how many agents are asked for a tool before the page says that none has it.
+const mostAsked = 20
+
+// agentWith finds the first agent that can use a tool for this person, or -1.
+func (s *Screens) agentWith(ctx context.Context, p *core.Principal, agents []admin.MyAgent, tool string) (int, error) {
+	asked := 0
+	for i, a := range agents {
+		if a.Tools == 0 {
+			continue
+		}
+		if asked++; asked > mostAsked {
+			break
+		}
+		if t, err := s.find(ctx, p, a.Slug, tool); err != nil || t != nil {
+			return i, err
+		}
+	}
+	return -1, nil
+}
+
+// find returns nil when this agent cannot use the tool for this person.
+func (s *Screens) find(ctx context.Context, p *core.Principal, agent, tool string) (*admin.ConsoleTool, error) {
+	for l := (admin.Listing{Search: tool, Limit: 200}); ; {
+		found, err := s.o.Console.ConsoleTools(ctx, p, agent, l)
+		if err != nil {
+			return nil, err
+		}
+		if n := slices.IndexFunc(found.Items, func(t admin.ConsoleTool) bool { return t.Name == tool }); n >= 0 {
+			return &found.Items[n], nil
+		}
+		if l.After = found.Next; l.After == "" {
+			return nil, nil
+		}
+	}
+}
+
 // page finds the tool. It returns nil when this agent cannot use it for this person.
 func (s *Screens) page(ctx context.Context, p *core.Principal, at place) (*page, error) {
 	agents, err := s.o.Agents.AgentsForMe(ctx, p)
@@ -184,20 +231,13 @@ func (s *Screens) page(ctx context.Context, p *core.Principal, at place) (*page,
 	if i < 0 {
 		return nil, nil
 	}
-	for l := (admin.Listing{Search: at.Tool, Limit: 200}); ; {
-		found, err := s.o.Console.ConsoleTools(ctx, p, at.Agent, l)
-		if err != nil {
-			return nil, err
-		}
-		if n := slices.IndexFunc(found.Items, func(t admin.ConsoleTool) bool { return t.Name == at.Tool }); n >= 0 {
-			x := &page{At: at, Agent: agents[i], Tool: found.Items[n], Form: formOf(found.Items[n].Input), Key: uuid.New().String(), Me: p}
-			x.JSON = at.View == viewJSON || x.Form.Many
-			return x, nil
-		}
-		if l.After = found.Next; l.After == "" {
-			return nil, nil
-		}
+	t, err := s.find(ctx, p, at.Agent, at.Tool)
+	if err != nil || t == nil {
+		return nil, err
 	}
+	x := &page{At: at, Agent: agents[i], Tool: *t, Form: formOf(t.Input), Key: uuid.New().String(), Me: p}
+	x.JSON = at.View == viewJSON || x.Form.Many
+	return x, nil
 }
 
 func (s *Screens) view(x *page) ui.View {

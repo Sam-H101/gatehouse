@@ -31,8 +31,9 @@ var builtInRoles = []builtInRole{
 	},
 	{"member", "Signs in and manages their own tokens and consents. Grants no tool.", `[{"action": "account:manage", "resource": "account"}]`},
 	{
-		"connect", "Connects and asks who it is (the tool whoami). The least that an app needs.",
-		`[{"action": "tool:call", "resource": "tool/whoami"}]`,
+		"connect", "Connects, asks who it is (the tool whoami) and searches for the tools that it may use. The least that an app needs.",
+		`[{"action": "tool:call", "resource": "tool/whoami"}, {"action": "tool:call", "resource": "tool/tool_search"}, ` +
+			`{"action": "tool:call", "resource": "tool/tool_describe"}, {"action": "tool:call", "resource": "tool/tool_invoke"}]`,
 	},
 }
 

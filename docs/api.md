@@ -38,6 +38,13 @@ For a script that runs without a person, make a headless agent of its own with a
 | The shares for new workspaces | `admin:tools` | |
 | Asking for a sync of a repository | | `admin:tools` or `admin:maintenance` |
 | The files of a workspace and its trash | `tool:call` for the tool `files_*` that does the same | `tool:call`, in the same way |
+| Collections of stored code | `admin:read`, `admin:tools`, `code:read` or another right to the code in them | `admin:tools`, for a person |
+| Versions of stored code | `code:read` for what is published. `admin:read`, `code:write`, `code:review` or `code:publish` for all of them | `code:write`, for a person |
+| What the checks say about a version | `code:write`, `code:review` or `code:publish` | |
+| Steps of a version, such as submitting, approving and publishing | | `code:write`, `code:review` or `code:publish`, as [the step](architecture.md#stored-code) wants it, for a person |
+| Test cases of stored code | `code:write`, `code:review` or `code:publish` | `code:write`, for a person |
+| Checks of a draft and test runs | | `code:write`, for a person |
+| Signatures of stored code | `admin:maintenance` | `admin:maintenance`, for a person |
 | Audit log | `audit:read` | |
 | Dashboard, settings | `admin:read` | |
 | Signing keys | `admin:read` or `admin:maintenance` | `admin:maintenance` |
@@ -45,12 +52,14 @@ For a script that runs without a person, make a headless agent of its own with a
 | Calls that wait for a person | `admin:approvals` for those of others | not possible here |
 | Own account, below `/me` | `account:manage`, with the session of a browser | the same |
 
-The lists of workspaces, repositories and connectors are for everybody and have what the caller may see. Whoever may see that a workspace or a repository
-exists (`workspace:read`, `repo:read`), or may use a tool with it, sees it without its settings. For the files, the roles count as they do for an app: a
-role that covers some paths only covers no more here. See [files.md](files.md).
+"For a person" means that the token acts for one. An agent on its own changes no code, whatever its roles say: see [code.md](code.md).
 
-So `admin:read` alone shows the whole administration apart from the audit log and the files. The text of a token and the secret of a client are never shown again,
-not even to an administrator.
+The lists of workspaces, repositories, connectors, collections, items and reviews and the search in code are for everybody and have what the caller
+may see. Whoever may see that a workspace or a repository exists (`workspace:read`, `repo:read`), or may use a tool with it, sees it without its
+settings. For the files, the roles count as they do for an app: a role that covers some paths only covers no more here. See [files.md](files.md).
+
+So `admin:read` alone shows the whole administration apart from the audit log, the files, and the test cases and signatures of stored code. The text
+of a token and the secret of a client are never shown again, not even to an administrator.
 
 Nobody can give away more than they have. An agent that gives a role to others therefore has to hold everything that this role allows, and a
 token with the scope `admin` can only be made by a holder of the role `administrator`. Everything below `/me` is for a person at a browser. A

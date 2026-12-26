@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/codestore"
 	"example.com/gatehouse/internal/httpx"
 )
 
@@ -219,6 +220,32 @@ var examples = map[string]example{
 	"GET /api/v1/connectors/{slug}/imports/{id}":              anImport,
 	"POST /api/v1/connectors/{slug}/imports/{id}/choices":     anImport.saying(`{"keys":["GET /tickets/{id}"]}`),
 
+	"POST /api/v1/collections":                                                 example(nil).saying(`{"slug":%q,"name":"New","project":%q}`, unused, (*things).support),
+	"DELETE /api/v1/collections/{slug}":                                        collection,
+	"GET /api/v1/collections/{slug}":                                           collection,
+	"PATCH /api/v1/collections/{slug}":                                         collection.saying(`{"name":"Changed"}`),
+	"POST /api/v1/collections/{slug}/items":                                    collection.saying("%s", func(*things) string { return textOf(`,"slug":"greet","kind":"tool"`) }),
+	"GET /api/v1/collections/{slug}/items/{item}":                              inUse,
+	"GET /api/v1/collections/{slug}/items/{item}/versions":                     inUse,
+	"POST /api/v1/collections/{slug}/items/{item}/versions":                    inUse.saying("%s", func(*things) string { return textOf(`,"based_on":1`) }),
+	"GET /api/v1/collections/{slug}/items/{item}/versions/{number}":            ofCode(codestore.Published, 3),
+	"GET /api/v1/collections/{slug}/items/{item}/versions/{number}/problems":   ofCode(codestore.Review, 3),
+	"PATCH /api/v1/collections/{slug}/items/{item}/versions/{number}":          ofCode(codestore.Draft, 3).saying(`{"code":"def main(input):\\n    return 1\\n"}`),
+	"DELETE /api/v1/collections/{slug}/items/{item}/versions/{number}":         ofCode(codestore.Draft, 3),
+	"POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps":     ofCode(codestore.Draft, 3).saying(`{"step":"submit","revision":1}`),
+	"POST /api/v1/collections/{slug}/items/{item}/versions/{number}/runs":      ofCode(codestore.Draft, 3).saying(`{"input":{"name":"Ada"}}`),
+	"POST /api/v1/collections/{slug}/items/{item}/versions/{number}/test-runs": ofCode(codestore.Draft, 3),
+	"POST /api/v1/collections/{slug}/items/{item}/checks":                      inUse.saying("%s", func(*things) string { return textOf("") }),
+	"GET /api/v1/collections/{slug}/items/{item}/comparison": func(x *things) asked {
+		return asked{vars: x.version(codestore.Published)[:2], query: fields("to", "1")}
+	},
+	"GET /api/v1/collections/{slug}/items/{item}/tests":         ofCode(codestore.Draft, 2),
+	"POST /api/v1/collections/{slug}/items/{item}/tests":        ofCode(codestore.Draft, 2).saying(`{"name":"new","input":{"name":"Ada"}}`),
+	"PATCH /api/v1/collections/{slug}/items/{item}/tests/{id}":  aTestCase.saying(`{"name":"changed"}`),
+	"DELETE /api/v1/collections/{slug}/items/{item}/tests/{id}": aTestCase,
+	"GET /api/v1/code-search":                                   func(*things) asked { return asked{query: fields("text", "greet")} },
+	"POST /api/v1/code-signatures":                              example(nil).saying(`{"key":%q}`, (*things).signedBefore),
+
 	// The pages.
 	"/account/assistants/withdraw": consentOf(true),
 	"/account/sessions/{id}/end":   about(mySession),
@@ -392,6 +419,29 @@ var examples = map[string]example{
 		return fields("do", "choose", "keys", digest("GET /tickets/{id}")[:16])
 	}),
 	"/connectors/{slug}/imports/{id}/delete": anImport,
+
+	"/new/collection": example(nil).filled(func(x *things, _ asked) url.Values {
+		return fields("slug", name(), "name", "New", "project", x.support(), "require_review", "on")
+	}),
+	"/code/{collection}":        collection,
+	"/code/{collection}/edit":   collection.filled(func(*things, asked) url.Values { return fields("name", "Changed", "require_review", "on") }),
+	"/code/{collection}/delete": collection.filled(typed),
+	"/new/item/{collection}": func(x *things) asked {
+		return asked{vars: []string{x.aCollection()}, query: fields("kind", "tool"), form: aDraft("slug", "greet")}
+	},
+	"/code/{collection}/items/{item}":                                inUse,
+	"/code/{collection}/items/{item}/draft":                          ofCode(codestore.Draft, 2).filled(func(*things, asked) url.Values { return aDraft() }),
+	"/code/{collection}/items/{item}/versions/{number}":              ofCode(codestore.Published, 3),
+	"/code/{collection}/items/{item}/versions/{number}/changes":      ofCode(codestore.Review, 3).filled(func(*things, asked) url.Values { return fields("step", "approve", "revision", "1") }),
+	"/code/{collection}/items/{item}/versions/{number}/steps/{step}": func(x *things) asked { return asked{vars: append(x.version(codestore.Draft), "submit")} },
+	"/code/{collection}/items/{item}/versions/{number}/try":          ofCode(codestore.Draft, 3).filled(func(*things, asked) url.Values { return fields("do", "run", "input", `{"name":"Ada"}`) }),
+	"/code/{collection}/items/{item}/tests":                          ofCode(codestore.Draft, 2).filled(func(*things, asked) url.Values { return fields("version", "1") }),
+	"/new/test/{collection}/{item}":                                  ofCode(codestore.Draft, 2).filled(func(*things, asked) url.Values { return fields("do", "keep", "name", "new", "input", `{"name":"Ada"}`) }),
+	"/code/{collection}/items/{item}/tests/{id}": aTestCase.filled(func(*things, asked) url.Values {
+		return fields("do", "keep", "name", "changed", "input", `{"name":"Ada"}`)
+	}),
+	"/code/{collection}/items/{item}/tests/{id}/delete": aTestCase,
+	"/system/signatures": example(nil).filled(func(x *things, _ asked) url.Values { return fields("key", x.signedBefore()) }),
 	"/console": func(x *things) asked {
 		return asked{query: fields("agent", x.in.parts.console, "tool", "whoami"), form: fields("do", "run", "key", newID())}
 	},
@@ -403,7 +453,7 @@ var elsewhere = []string{"GET /oauth/authorize", "POST /oauth/consent"}
 // quiet are the requests that change nothing although they are no GET. In the console it is a tool that does something, and here one that only answers.
 // An export is recorded like a change.
 var (
-	quiet  = []string{"POST /api/v1/simulations", "POST /simulator", "POST /console"}
+	quiet  = []string{"POST /api/v1/simulations", "POST /simulator", "POST /console", "POST /api/v1/collections/{slug}/items/{item}/checks"}
 	export = []string{"POST /audit/export", "GET /api/v1/audit/export"}
 )
 
@@ -561,7 +611,10 @@ func TestAdministrationMatrix(t *testing.T) {
 	}
 	helper := in.token(app.TokenRequest{Agent: "script", Headless: true, Roles: []string{"administrator"}})
 	callers = append(callers, staff{name: "their-token", person: callers[0].person, token: r.adminToken(callers[0], helper.AgentID.String())})
-	for _, role := range []string{"auditor", "access", "clients", "tokens", "approver", "maintainer", "tools", "worker", "looker", "member"} {
+	in.role("author", `[{"action":"code:read","resource":"**"},{"action":"code:write","resource":"**"}]`)
+	in.role("reviewer", `[{"action":"code:read","resource":"**"},{"action":"code:review","resource":"**"}]`)
+	in.role("publisher", `[{"action":"code:read","resource":"**"},{"action":"code:publish","resource":"**"}]`)
+	for _, role := range []string{"auditor", "access", "clients", "tokens", "approver", "maintainer", "tools", "worker", "looker", "author", "reviewer", "publisher", "member"} {
 		callers = append(callers, in.staff(role, in.person(role, role), 0))
 	}
 	somebody := in.person("Of a project")

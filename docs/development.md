@@ -47,14 +47,15 @@ make generate    # after changing *.sql, *.proto or *.templ
   that are planted everywhere must turn up nowhere. [threat-model.md](threat-model.md) names the test for each threat.
 - `internal/datanode/datanodetest` starts the real datanode for tests of other packages. Its benchmarks measure the calls for files and repositories:
   `bash scripts/go.sh go test ./internal/datanode/datanodetest -run '^$' -bench .`
-- `test/guides` follows `docs/files.md`, `docs/repositories.md` and `docs/connectors.md` in a browser: it reads the names of fields, buttons, roles and
-  tools from the guide. So when a page changes, the guide has to change with it.
+- `test/guides` follows `docs/files.md`, `docs/repositories.md`, `docs/connectors.md`, `docs/code.md` and the part about a tool of your own in
+  `docs/getting-started.md` in a browser: it reads the names of fields, buttons, roles and tools from the guide. So when a page changes, the guide has
+  to change with it.
 - `test/browser` opens the pages in Chromium: a gallery with every component, and the real program from an empty installation to a call by an app.
   `test/oauth-browser` does the same for the consent of an OAuth client. Each page is checked with axe-core, for narrow screens, for the keyboard and
   without scripts.
 - `make stack-check` starts the Compose stack under a name of its own, with all profiles. It calls a tool through it with the official MCP client,
-  sets up a workspace, the sample repositories and the sample API, and uses them. It also checks which service reaches which.
-  `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
+  sets up a workspace, the sample repositories, the sample API and a stored tool with its review, and uses them. It also checks which service reaches
+  which. `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
   [test/clients](../test/clients/README.md). On a host whose address pools are used up, name a Compose file with subnets in `STACK_OVERRIDE`.
 - Fixtures and documentation use neutral names: `example.com`, `alice@example.com`, and the address ranges reserved for
   documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). `scripts/check-neutral.sh` refuses local paths, private

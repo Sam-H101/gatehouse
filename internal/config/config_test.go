@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"net/netip"
 	"os"
@@ -244,6 +245,11 @@ func TestEveryRule(t *testing.T) {
 		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("k1", 64)} }},
 		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{publicKey("", 32)} }},
 		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{marker} }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{"file:/nowhere/keys"} }},
+		{"executor.manifest_keys", func(c *Config) { c.Executor.ManifestKeys = []string{"file:" + keyFile(t, publicKey("k1", 32), marker)} }},
+		{"executor.manifest_keys", func(c *Config) {
+			c.Executor.ManifestKeys = []string{publicKey("k1", 32), "file:" + keyFile(t, publicKey("k1", 32))}
+		}},
 		{"datanode.worker", func(c *Config) { c.Datanode.Worker = "/usr/../bin/x" }},
 		{"datanode.git", func(c *Config) { c.Datanode.Git = "git" }},
 		{"datanode.data_dir", func(c *Config) { c.Datanode.DataDir = "" }},
@@ -797,6 +803,28 @@ func TestSettingsForDisplay(t *testing.T) {
 		if got[name] != want {
 			t.Errorf("%+v, want %+v", got[name], want)
 		}
+	}
+}
+
+// keyFile is a file with these lines.
+func keyFile(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "keys")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The keys in a file count like those beside it. A file without any is good: the executor then only tries drafts.
+func TestManifestKeysInAFile(t *testing.T) {
+	file := keyFile(t, "# from the page System", publicKey("k1", 32), "", "  "+publicKey("k2", 32)+"\r", "# the end")
+	got, err := Executor{ManifestKeys: []string{"file:" + file, publicKey("k3", 32), "file:" + keyFile(t, "# none yet", "")}}.Verifiers()
+	if ids := slices.Sorted(maps.Keys(got)); err != nil || !slices.Equal(ids, []string{"k1", "k2", "k3"}) || len(got["k2"]) != 32 {
+		t.Errorf("%q, %v", ids, err)
+	}
+	if _, err := (Executor{ManifestKeys: []string{"file:" + keyFile(t, "# one", publicKey("k1", 32), "nonsense")}}).Verifiers(); err == nil || !strings.Contains(err.Error(), "line 3 of ") {
+		t.Errorf("a line that is no key: %v", err)
 	}
 }
 

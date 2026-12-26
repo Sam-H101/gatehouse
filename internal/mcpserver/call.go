@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"math"
 	"slices"
@@ -69,6 +71,19 @@ func (s *Server) call(ctx context.Context, p *core.Principal, req *mcp.CallToolR
 		return s.callError(ctx, p, req, r, confirmed, core.Errorf(core.Internal, "the invoker returned nothing"))
 	}
 	return toolResult(res, r.ID, modern(req.ProtocolVersion())), nil
+}
+
+// named is the tool that a call is about: for tool_invoke the one in its arguments. It is for the time that a call may take and for texts. The invoker
+// decides by itself what runs.
+func named(req *mcp.CallToolRequest) string {
+	if req.Params.Name == catalog.InvokeTool {
+		var args map[string]jsontext.Value
+		var name string
+		if jsonv2.Unmarshal(req.Params.Arguments, &args) == nil && jsonv2.Unmarshal(args[invoke.InvokeName], &name) == nil && catalog.ValidName(name) {
+			return name
+		}
+	}
+	return req.Params.Name
 }
 
 // requestID names the call in the audit log. A request holds one message, so its id is also that of the call, and the id in the

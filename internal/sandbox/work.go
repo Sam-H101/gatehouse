@@ -101,9 +101,9 @@ func (p *Pool) Do(ctx context.Context, j Job) (r Result, err error) {
 				return err
 			}
 			if len(a.Value) > wire.MaxValue {
-				a = Answer{Refusal: "the answer is too large for a program"}
+				a = Answer{Refusal: "the answer is too large for a program", Kind: "too_large"}
 			}
-			if err := wire.Write(c.to, &wire.Answer{ID: m.ID, Value: present(a.Value), Refusal: a.Refusal}); err != nil {
+			if err := wire.Write(c.to, &wire.Answer{ID: m.ID, Value: present(a.Value), Refusal: a.Refusal, Kind: a.Kind}); err != nil {
 				return c.why(ctx, err)
 			}
 			return nil
@@ -175,7 +175,7 @@ func (p *Pool) Check(ctx context.Context, s Source) (*Findings, error) {
 			return nil
 		case m.Kind == wire.Uses && len(f.Functions) < wire.MaxFunctions && len(m.Name) <= wire.MaxReason:
 			if function.MatchString(m.Name) {
-				f.Functions = append(f.Functions, m.Name)
+				f.Functions = append(f.Functions, Use{Name: m.Name, File: m.Path, Line: m.Line, Column: m.Column})
 			} else {
 				f.Problems = append(f.Problems, Problem{File: MainFile, Line: 1, Column: 1, Text: "the name of a function is too long"})
 			}
@@ -187,7 +187,7 @@ func (p *Pool) Check(ctx context.Context, s Source) (*Findings, error) {
 		return nil, asked.Err()
 	}
 	if errors.Is(err, ErrTime) || errors.Is(err, ErrMemory) || errors.Is(err, ErrCrashed) {
-		return &Findings{Problems: []Problem{{
+		return &Findings{Partial: true, Problems: []Problem{{
 			File: MainFile, Line: 1, Column: 1, Text: "the program cannot be compiled within the limits of a run: it is too long or nested too deeply",
 		}}}, nil
 	}
@@ -197,6 +197,7 @@ func (p *Pool) Check(ctx context.Context, s Source) (*Findings, error) {
 	if err != nil {
 		return nil, err
 	}
+	f.Partial = last.Partial
 	return f, nil
 }
 

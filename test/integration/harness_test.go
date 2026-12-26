@@ -170,7 +170,7 @@ func (in *installation) role(name, grants string) {
 }
 
 // everything is what a token can be used for, apart from the administration.
-var everything = []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite, core.ScopeRepoRead, core.ScopeAPICall}
+var everything = []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite, core.ScopeRepoRead, core.ScopeAPICall, core.ScopeCodeRun, core.ScopeCodeRead}
 
 // token makes an agent, when there is none with that name, and an API token, which has the scope mcp unless the request says something else.
 func (in *installation) token(r app.TokenRequest) *app.CreatedToken {

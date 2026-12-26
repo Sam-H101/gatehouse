@@ -45,7 +45,7 @@ const (
 var noID uuid.UUID
 
 // words are the types that have a fixed set of values.
-var words = merged(resourceWords, connectorWords, map[reflect.Type][]string{
+var words = merged(resourceWords, connectorWords, codeWords, map[reflect.Type][]string{
 	reflect.TypeFor[authz.SubjectKind](): texts(authz.UserSubject, authz.GroupSubject, authz.AgentSubject),
 	reflect.TypeFor[core.ConfirmMode]():  texts(core.ConfirmUser, core.ConfirmApproval),
 	reflect.TypeFor[core.Action]():       texts(core.Actions...),

@@ -17,6 +17,7 @@ type shelf struct {
 	mu      sync.Mutex
 	version int
 	uris    map[string][]string
+	words   string // the description of each
 }
 
 func (s *shelf) set(user string, uris ...string) {
@@ -52,7 +53,7 @@ func (s *shelf) page(p *core.Principal, after string, limit int) (page []string,
 func (s *shelf) ListResources(_ context.Context, p *core.Principal, after string, limit int) (out []Resource, more bool, err error) {
 	page, more := s.page(p, after, limit)
 	for _, u := range page {
-		out = append(out, Resource{URI: u, Name: u})
+		out = append(out, Resource{URI: u, Name: u, Description: s.words})
 	}
 	return out, more, nil
 }
@@ -60,7 +61,7 @@ func (s *shelf) ListResources(_ context.Context, p *core.Principal, after string
 func (s *shelf) ListTemplates(_ context.Context, p *core.Principal, after string, limit int) (out []Template, more bool, err error) {
 	page, more := s.page(p, after, limit)
 	for _, u := range page {
-		out = append(out, Template{URITemplate: u, Name: u})
+		out = append(out, Template{URITemplate: u, Name: u, Description: s.words})
 	}
 	return out, more, nil
 }
@@ -86,7 +87,7 @@ func (s *shelf) ResourcesVersion(_ context.Context, p *core.Principal) (string, 
 func (s *shelf) ListPrompts(_ context.Context, p *core.Principal, after string, limit int) (out []Prompt, more bool, err error) {
 	page, more := s.page(p, after, limit)
 	for _, u := range page {
-		out = append(out, Prompt{Name: u, Arguments: []PromptArgument{{Name: "a", Required: true}}})
+		out = append(out, Prompt{Name: u, Description: s.words, Arguments: []PromptArgument{{Name: "a", Required: true}}})
 	}
 	return out, more, nil
 }
@@ -197,6 +198,41 @@ func TestResourcesAndPromptsPerCaller(t *testing.T) {
 		}
 		if r := get(`"arguments":{"a":"x"}`, "tok-robot"); r.code() != -32602 || r.Error.Message != "prompt not found" {
 			t.Error(r.raw)
+		}
+	}
+}
+
+// An entry can have a long description. A page has fewer of them then, and none is lost.
+func TestLargeResourcesAndPromptsAreOnMorePages(t *testing.T) {
+	things := &shelf{words: strings.Repeat("x", 300<<10)}
+	var many []string
+	for i := range 7 {
+		many = append(many, "code://a/item"+strconv.Itoa(i)+"@1")
+	}
+	things.set("alice", many...)
+	g := start(t, func(d *Deps) { d.Resources, d.Prompts = things, things })
+	for _, method := range []string{"resources/list", "resources/templates/list", "prompts/list"} {
+		var got []string
+		cursor, sizes := "", ""
+		for range 10 {
+			r := g.send(msg(v2026, method, `"cursor":"`+cursor+`"`))
+			n := len(got)
+			for _, x := range r.Result.Resources {
+				got = append(got, x.URI)
+			}
+			for _, x := range r.Result.ResourceTemplates {
+				got = append(got, x.URITemplate)
+			}
+			for _, x := range r.Result.Prompts {
+				got = append(got, x.Name)
+			}
+			sizes += strconv.Itoa(len(got)-n) + " "
+			if cursor = r.Result.NextCursor; cursor == "" {
+				break
+			}
+		}
+		if !slices.Equal(got, many) || sizes != "3 3 1 " {
+			t.Errorf("%s: pages of %s, %v", method, sizes, got)
 		}
 	}
 }

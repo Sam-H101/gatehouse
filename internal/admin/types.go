@@ -96,7 +96,7 @@ type Agent struct {
 	Description string    `json:"description,omitzero"`
 	Active      bool      `json:"active"`
 	Headless    bool      `json:"headless"`  // may act without a person, with its own grants only
-	Discovery   bool      `json:"discovery"` // searches for tools instead of getting the whole list, once there is a search (mcpserver.searchTool)
+	Discovery   bool      `json:"discovery"` // searches for tools instead of getting the whole list
 	CreatedAt   time.Time `json:"created_at"`
 	Revision    int       `json:"revision"`
 }
@@ -516,6 +516,9 @@ type Key struct {
 	Algorithm string    `json:"algorithm"`
 	CreatedAt time.Time `json:"created_at"`
 	ChangedAt time.Time `json:"changed_at"`
+	// Public is id:base64 of the public part, for a key that signs with Ed25519: the line that executor.manifest_keys wants for manifest_signing, and
+	// what checks an exported audit log for audit_signing. Empty for the others; those of the OAuth server are in its key set.
+	Public string `json:"public,omitzero"`
 }
 
 // Verification is the result of a check of the audit log.

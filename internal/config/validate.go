@@ -282,7 +282,7 @@ var (
 		"api", "auth", "check", "confirm", "oauth", "static",
 		"account", "agents", "approvals", "audit", "bindings", "clients", "groups", "matrix", "new", "people", "pick", "projects", "roles", "simulator",
 		"system", "tokens", "tools",
-		"connectors", "console", "repositories", "workspaces",
+		"code", "connectors", "console", "repositories", "reviews", "workspaces",
 	}
 )
 

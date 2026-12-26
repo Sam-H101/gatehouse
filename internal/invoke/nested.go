@@ -7,15 +7,18 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/snapshot"
 )
 
 // frame is a call whose handler runs now, for the calls that it makes itself.
 type frame struct {
 	parent *frame
 	call   *catalog.Call
-	slots  []string // counters of concurrent calls that it holds
+	asked  authz.Query // what the policy has allowed
+	slots  []string    // counters of concurrent calls that it holds
 	// changed: a tool that changes something was started from here, at any depth.
 	changed atomic.Bool
 }
@@ -76,11 +79,51 @@ func (c *call) enter(ctx context.Context) error {
 	return nil
 }
 
+// Still says whether a call that runs may go on, for a handler that is about to do something more for its caller. nil: yes. A call can take minutes, and
+// what somebody has taken away since it began counts from then on: a role, the person, the agent, the credential. The calls that it makes ask this
+// anyway. Limits and the decision of a person are those of its beginning. The end of a browser session does not show here: only its next request does.
+func (e *Engine) Still(running *catalog.Call) error {
+	v, _ := e.frames.Load(running)
+	f, ok := v.(*frame)
+	if !ok {
+		return core.Errorf(core.Forbidden, "the tool that makes this call is not running any more")
+	}
+	snap, err := e.o.Snapshots.Get()
+	if err != nil {
+		return err
+	}
+	return e.still(snap, f)
+}
+
+func (e *Engine) still(snap *snapshot.Snapshot, f *frame) error {
+	stopped := !e.o.Snapshots.Valid(f.call.Principal)
+	for now := e.o.Now(); f != nil && !stopped; f = f.parent {
+		q := f.asked
+		q.Now = now
+		stopped = !snap.Policy.Decide(f.call.Principal, &q).Allowed
+	}
+	if stopped {
+		return core.Errorf(core.Forbidden, "the right to this call was taken away while it was running, so it was stopped. What it had done before stays")
+	}
+	return nil
+}
+
 func (c *call) depth() int {
 	if c.parent == nil {
 		return 0
 	}
 	return c.parent.call.Depth + 1
+}
+
+// fromProgram reports whether stored code makes this call. Its run cannot wait for a person, and running it again after the
+// decision would repeat what it had done before the question.
+func (c *call) fromProgram() bool {
+	for p := c.parent; p != nil; p = p.parent {
+		if p.call.Tool.Family == catalog.Stored {
+			return true
+		}
+	}
+	return false
 }
 
 // manifests calls f with what every stored tool above this call declares, until f says no.
@@ -89,7 +132,7 @@ func (c *call) manifests(f func(*catalog.Capabilities) bool) bool {
 		d := p.call.Tool.Declares
 		if d == nil {
 			if p.call.Tool.Family != catalog.Stored {
-				continue // a built-in tool such as tool_invoke promises nothing; what is above it still counts
+				continue // a built-in tool promises nothing; what is above it still counts
 			}
 			d = &catalog.Capabilities{} // a stored tool without a manifest may do nothing
 		}

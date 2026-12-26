@@ -273,7 +273,7 @@ func (s *Server) limit(req mcp.Request) time.Duration {
 		return limit
 	}
 	if snap, err := s.d.Snapshots.Get(); err == nil {
-		if t := snap.Catalog.Get(call.Params.Name); t != nil {
+		if t := snap.Catalog.Get(named(call)); t != nil {
 			limit = max(limit, t.Timeout)
 		}
 	}

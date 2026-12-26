@@ -1,0 +1,260 @@
+package code
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+)
+
+templ statusBadge(s codestore.Status) {
+	{{ tone, text := statusOf(s) }}
+	@ui.Badge(tone, text)
+}
+
+templ kindCell(k codestore.Kind) {
+	@ui.Cell("Kind") {
+		if w, ok := kindWords[k]; ok {
+			@ui.Icon(w.Icon)
+		}
+		{ " " + kindName(k) }
+	}
+}
+
+templ collectionsActions() {
+	if ui.May(ctx, core.AdminTools) {
+		@ui.ActionLink("New collection", ui.NewPath("collection"), "plus", true)
+	}
+}
+
+templ collectionsPage(x *collectionsList) {
+	@ui.Filter(ui.FilterBar{List: "code", Path: ui.CollectionsPath, Search: x.q.Search, Label: "Search the code", Hint: "Words, names, or a piece of code", Active: x.kind != ""}) {
+		@ui.SelectField(ui.Field{Name: "kind", Label: "Kind", Value: string(x.kind)}, kindOptions("All"))
+	}
+	if x.searches() {
+		@ui.List("code", "What the search has found") {
+			if x.wrong != "" {
+				@ui.Unlisted(x.wrong)
+			} else if len(x.hits.Items) == 0 {
+				@ui.Empty("Nothing fits", "The search looks at the current version of every item that you may read, not at drafts and older versions.") {
+				}
+			} else {
+				@ui.Blocks("What the search has found") {
+					for _, h := range x.hits.Items {
+						@hit(h)
+					}
+				}
+				@ui.Pager(x.pages)
+			}
+		}
+	} else if x.kind != "" {
+		@ui.List("code", "Items") {
+			if len(x.items.Items) == 0 {
+				@ui.Empty("There is none", "There is no item of this kind that you can see.") {
+				}
+			} else {
+				@itemTable(x.items.Items, true)
+				@ui.Pager(x.pages)
+			}
+		}
+	} else {
+		@ui.List("code", "Collections") {
+			if len(x.list.Items) == 0 {
+				@ui.Empty("No collections yet", "A collection holds tools, modules, prompts and documents that belong together. It belongs to a project, and roles say who writes, reviews and publishes in it.") {
+					if ui.May(ctx, core.AdminTools) {
+						@ui.ActionLink("New collection", ui.NewPath("collection"), "plus", true)
+					}
+				}
+			} else {
+				@ui.Table("Collections", ui.Columns("Name", "Project", "#Items", "Review", "Changed")) {
+					for _, c := range x.list.Items {
+						<tr>
+							@ui.MainCell() {
+								<a href={ ui.CollectionPath(c.Slug) }><bdi>{ ui.Visible(c.Name) }</bdi></a>
+								<span class="note"><code>{ c.Slug }</code></span>
+								if c.Description != "" {
+									<span class="note"><bdi>{ first(c.Description, 120) }</bdi></span>
+								}
+							}
+							@ui.Cell("Project") {
+								<bdi>{ ui.Visible(c.Project.Name) }</bdi>
+							}
+							@ui.NumberCell("Items") {
+								{ ui.Number(c.Items) }
+							}
+							@ui.Cell("Review") {
+								if c.RequireReview {
+									@ui.Badge(ui.Good, "Needed")
+								} else {
+									@ui.Badge(ui.Warn, "Not needed")
+								}
+							}
+							@ui.Cell("Changed") {
+								@ui.Ago(c.UpdatedAt, "Never")
+							}
+						</tr>
+					}
+				}
+				@ui.Pager(x.pages)
+			}
+		}
+	}
+}
+
+templ hit(h admin.CodeHit) {
+	@ui.Block("", ui.Plain, nil) {
+		<p>
+			if w, ok := kindWords[h.Kind]; ok {
+				@ui.Icon(w.Icon)
+				{ " " }
+			}
+			<a href={ ui.ItemPath(h.Collection, h.Item) }><bdi>{ titleOf(h.Title, h.Item) }</bdi></a>
+			<span class="note">{ kindName(h.Kind) } <code>{ codestore.Path(h.Collection, h.Item) }</code></span>
+		</p>
+		if len(h.RevokedModules) > 0 {
+			<p>
+				@ui.Badge(ui.Bad, "Does not work")
+				<span class="note">{ revokedText(h.RevokedModules) }</span>
+			</p>
+		}
+		if h.Description != "" {
+			<p><bdi>{ first(h.Description, 240) }</bdi></p>
+		}
+		if len(h.Lines) > 0 {
+			<ul class="terms">
+				for _, l := range h.Lines {
+					<li>
+						<a href={ lineOf(h.VersionRef, l.Line) }>Line { strconv.Itoa(l.Line) }</a>
+						{ " " }
+						<code>{ first(l.Text, 200) }</code>
+					</li>
+				}
+			</ul>
+		}
+		if h.Partial {
+			<p class="note">This text is too long for the search. It knows only the beginning.</p>
+		}
+	}
+}
+
+// itemTable lists items. whole says that they come from several collections.
+templ itemTable(items []admin.Item, whole bool) {
+	@ui.Table("Items", ui.Columns("Name", "Kind", "Current version", "In work", "Description")) {
+		for _, x := range items {
+			<tr>
+				@ui.MainCell() {
+					<a href={ ui.ItemPath(x.Collection, x.Slug) }><bdi>{ titleOf(x.Title, x.Slug) }</bdi></a>
+					<span class="note">
+						if whole {
+							<code>{ codestore.Path(x.Collection, x.Slug) }</code>
+						} else {
+							<code>{ x.Slug }</code>
+						}
+					</span>
+				}
+				@kindCell(x.Kind)
+				@ui.Cell("Current version") {
+					if x.Current != nil {
+						{ strconv.Itoa(x.Current.Number) + " " }
+						@states(x.Current)
+					} else {
+						<span class="none">None</span>
+					}
+				}
+				@ui.Cell("In work") {
+					if x.Open != nil {
+						{ strconv.Itoa(x.Open.Number) + " " }
+						@statusBadge(x.Open.Status)
+					} else {
+						<span class="none">Nothing</span>
+					}
+				}
+				@ui.Cell("Description") {
+					<bdi>{ first(x.Description, 140) }</bdi>
+				}
+			</tr>
+		}
+	}
+}
+
+templ collectionActions(c *admin.Collection) {
+	if c.May.Write {
+		@ui.ActionLink("New item", newItemPath(c.Slug, ""), "plus", true)
+	}
+	if c.May.Manage {
+		@ui.ActionLink("Edit", ui.CollectionPath(c.Slug)+"/edit", "edit", false)
+		if c.Items == 0 {
+			@ui.DangerLink("Delete collection", ui.CollectionPath(c.Slug)+"/delete")
+		}
+	}
+}
+
+templ collectionPage(x *collectionView) {
+	@ui.Facts() {
+		@ui.Fact("Short name") {
+			<code>{ x.Slug }</code>
+			<span class="note">Its tools are called <code>{ x.Slug + "_…" }</code></span>
+		}
+		@ui.Fact("Project") {
+			<bdi>{ ui.Visible(x.Project.Name) }</bdi>
+		}
+		@ui.Fact("Review") {
+			if x.RequireReview {
+				@ui.Badge(ui.Good, "Needed")
+				<p class="note">Nothing is published before somebody has approved it who has not written in it.</p>
+			} else {
+				@ui.Badge(ui.Warn, "Not needed")
+				<p class="note">One person can write a tool and publish it. The audit log says that nobody has reviewed it.</p>
+			}
+		}
+	}
+	@ui.Filter(ui.FilterBar{List: "items", Path: ui.CollectionPath(x.Slug), Search: x.q.Search, Label: "Search the items", Hint: "Name, title or description", Active: x.kind != "" || x.status != ""}) {
+		@ui.SelectField(ui.Field{Name: "kind", Label: "Kind", Value: string(x.kind)}, kindOptions("All"))
+		@ui.SelectField(ui.Field{Name: "status", Label: "With a version that is", Value: string(x.status)}, statusOptions())
+	}
+	@ui.List("items", "Items") {
+		if len(x.items.Items) == 0 && x.filtered() {
+			@ui.Empty("Nothing fits", "No item in this collection that you can see is like that.") {
+			}
+		} else if len(x.items.Items) == 0 {
+			@ui.Empty("Nothing in here yet", "An item is a tool, a module, a prompt or a document, in all its versions.") {
+				if x.May.Write {
+					@ui.ActionLink("New item", newItemPath(x.Slug, ""), "plus", true)
+				}
+			}
+		} else {
+			@itemTable(x.items.Items, false)
+			@ui.Pager(x.pages)
+		}
+	}
+}
+
+templ collectionFields(f *collectionForm) {
+	if f.existing == nil {
+		@ui.Form(ui.NewPath("collection"), "Create collection", ui.CollectionsPath) {
+			@collectionNames(f)
+		}
+	} else {
+		@ui.Form(ui.CollectionPath(f.existing.Slug)+"/edit", "Save", ui.CollectionPath(f.existing.Slug)) {
+			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+			@collectionNames(f)
+		}
+	}
+}
+
+templ collectionNames(f *collectionForm) {
+	@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 100})
+	if f.existing == nil {
+		@ui.InputField(ui.Field{
+			Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 24, Code: true,
+			Hint: "Small letters and digits, beginning with a letter. The names of its tools begin with it, and it never changes.",
+		})
+		@ui.ProjectField("Roles that are assigned in this project count for the collection. It never changes.", f.Project, f.noProject, ui.PickPath(pickProjects))
+	}
+	@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: f.Description, Rows: 3, Max: 2000})
+	@ui.CheckboxField(ui.Field{
+		Name: "require_review", Label: "Publishing needs a review",
+		Hint: "Somebody who has not written in a version has to approve it. Without that, one person can write a tool and publish it, and what is published then does not become current again once the review is on.",
+	}, f.RequireReview)
+}

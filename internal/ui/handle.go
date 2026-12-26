@@ -21,13 +21,22 @@ type Handler func(w http.ResponseWriter, r *http.Request, p *core.Principal) err
 const (
 	formSize = 256 << 10 // the largest form is a role with its grants or a client with its keys
 	formTime = 10 * time.Second
+
+	// Code has up to 256 KiB, and a form writes some of its characters as three or six.
+	codeSize = 2 << 20
+	codeTime = 60 * time.Second
 )
 
 // Handle makes an http.Handler. It is the only way in for a screen: nobody gets through without a session, a request that changes
 // something needs the token of our own forms whatever stands in front of this handler, and errors become pages.
 //
 // It does not ask the policy. The service layer does that for each method, and a screen shows what it returns.
-func (u *UI) Handle(h Handler) http.Handler {
+func (u *UI) Handle(h Handler) http.Handler { return u.handle(h, formSize, formTime) }
+
+// HandleCode is Handle for a form with a CodeField, which can be much larger than any other.
+func (u *UI) HandleCode(h Handler) http.Handler { return u.handle(h, codeSize, codeTime) }
+
+func (u *UI) handle(h Handler, size int64, within time.Duration) http.Handler {
 	run := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := core.PrincipalFrom(r.Context())
 		if p == nil || p.Credential != core.Session || authn.SessionToken(r) == "" { // without a cookie the token of a form was not checked
@@ -45,10 +54,10 @@ func (u *UI) Handle(h Handler) http.Handler {
 			u.refuse(w, r, err)
 		}
 	})
-	guarded := httpx.LimitBody(formSize, formTime)(httpx.CrossSite(authn.SessionToken, u.refuse)(run))
+	guarded := httpx.LimitBody(size, within)(httpx.CrossSite(authn.SessionToken, u.refuse)(run))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength > formSize { // LimitBody would answer with JSON
-			u.refuse(w, r, core.Errorf(core.TooLarge, "this form is larger than %d KiB", formSize>>10))
+		if r.ContentLength > size { // LimitBody would answer with JSON
+			u.refuse(w, r, core.Errorf(core.TooLarge, "this form is larger than %d KiB", size>>10))
 			return
 		}
 		guarded.ServeHTTP(w, r)

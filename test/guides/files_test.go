@@ -73,5 +73,5 @@ func TestWorkspaces(t *testing.T) {
 	g.alice.See("april.md", "drafts", "Bring back")
 	g.menu("Simulator")
 	g.names()
-	g.walk([]string{"/workspaces"}, true, "/workspaces/*", "/system", "/console", "/audit/*")
+	g.walk([]string{"/workspaces"}, true, "/workspaces/*", "/system", "/system/signatures", "/console", "/audit/*", "/code", "/reviews", "/tools/code_get")
 }

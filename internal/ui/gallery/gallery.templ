@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"slices"
+	"strconv"
 	"time"
 
 	"example.com/gatehouse/internal/admin"
@@ -270,6 +271,28 @@ templ parts(now time.Time) {
 			@ui.Copyable("https://gatehouse.example.com/mcp", "the address")
 		</p>
 		@ui.Code("Command", "gatehouse token create --agent helper \\\n  --scopes mcp,files:read")
+	}
+	@ui.Section("Code", "Texts of authors for somebody who judges them.") {
+		{{ before := "def main(input):\n    x = files.read(input[\"path\"])\n    return x" }}
+		{{ after := "def main(input):\n    x = files.read(input[\"path\"])\n    return x\u202e[\"text\"]\n    # аdmin" }}
+		@ui.OddityList(ui.Oddities(after), func(line int) string { return "#L" + strconv.Itoa(line) })
+		@ui.Source("Program", after, 1, []ui.LineFault{{Line: 2, Text: "The page can be missing.", Warning: true}, {Line: 3, Text: "This cannot be."}})
+		<h3>Changes</h3>
+		@ui.Differences("Changes", ui.Replaced(before, after), true)
+		<h3>Remark</h3>
+		@ui.Marked("One line.\nAnother one\u200b.")
+		@ui.Parts(2, 3, "code", func(int) string { return "/parts" })
+	}
+	@ui.Section("Fields for code", "") {
+		@ui.DraftForm("/parts", "save") {
+			@ui.CodeField(ui.Field{Name: "code", Label: "Program", Value: "def main(input):\n    return 1\n"}, ui.Starlark, []ui.LineFault{{Line: 2, Text: "This is always the same.", Warning: true}})
+			@ui.RowsField(ui.Field{Name: "arguments", Label: "Arguments"}, []ui.RowColumn{
+				{Field: ui.Field{Name: "name", Label: "Name"}},
+				{Field: ui.Field{Name: "type", Label: "Type"}, Options: []ui.Option{{Value: "text", Text: "Text"}, {Value: "number", Text: "Number"}}},
+			}, [][]string{{"path", "number"}})
+			@ui.StepButton(ui.Step{Do: "save", Text: "Save"})
+		}
+		@ui.EditorFiles()
 	}
 	@ui.Section("Icons", "") {
 		<div class="buttons">

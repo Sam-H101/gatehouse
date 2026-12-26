@@ -85,6 +85,11 @@ of a team headless only because one script needs it. Make a second agent.
 Disabling an agent stops it for everybody, and you can enable it again. Until then its apps are told to try again later. They stay signed in, and
 nobody has to allow them a second time. Deleting it also ends its tokens and the approvals of its apps.
 
+*Its apps get* says what they see first. *The whole list of its tools* is right for some dozens. With hundreds, a model chooses badly, and the list
+costs time and money with each question. Then take *A short list, and a search for the other tools*: the tools for files and repositories stay in the list, and
+those of connectors and stored code are found by words. This changes nothing about what the agent may do. See
+[code.md](code.md#discovery-mode).
+
 ## Roles
 
 A role is a list of rules. Each rule allows or forbids something:
@@ -109,7 +114,7 @@ Confirmations and limits are for tools only. A role can have 200 rules.
 | `administrator` | Everything |
 | `auditor` | Reading the audit log and the whole configuration, changing nothing |
 | `member` | Managing one's own tokens, sessions and apps. No tool. Everybody gets it at the first sign-in |
-| `connect` | The tool `whoami`. The least that is of any use |
+| `connect` | The tool `whoami`, and the search for tools, which shows nobody more than they may use. The least that is of any use |
 
 **Who has a role** is a matter of its own, under *Role assignments*: a role, somebody who gets it (a person, a group or an agent), where it counts
 (everywhere or in one project), and an end if you want one. Use an end for everything that is an exception.
@@ -253,8 +258,9 @@ other arguments.
 *Approvals* lists the calls that you can decide. Under *Your calls that wait for somebody else* are those that your apps made for you and that
 need the approval of another person. The page of such a call has a link that you can send to somebody who may decide.
 
-Three things about this are on purpose. An app cannot answer for a person, because the page needs a signed-in browser. A person can never
-approve their own call. And decisions are not possible through the REST API.
+Four things about this are on purpose. An app cannot answer for a person, because the page needs a signed-in browser. A person can never
+approve their own call. Decisions are not possible through the REST API. And a stored tool cannot call a tool that needs a decision, because its
+program cannot wait for a person: the app has to call that tool itself, or the rule demands the decision for the stored tool.
 
 Use confirmations sparingly. People who are asked twenty times a day stop reading. A good candidate changes something, cannot be undone and is rare.
 Everything else is better solved with fewer rights.

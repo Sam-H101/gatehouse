@@ -3,6 +3,11 @@ package ops
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -59,14 +64,36 @@ func TestSettings(t *testing.T) {
 func TestKeys(t *testing.T) {
 	w := setup(t)
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	w.ring.list = []keys.Info{{ID: "k1", Purpose: keys.AuditSigning, Status: keys.Active, Algorithm: "Ed25519", Public: []byte("x"), CreatedAt: at, ChangedAt: at.Add(time.Hour)}}
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, 32)).Public().(ed25519.PublicKey)
+	public, err := x509.MarshalPKIXPublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	another, err := x509.MarshalPKIXPublicKey(&other.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.ring.list = []keys.Info{
+		{ID: "k1", Purpose: keys.ManifestSigning, Status: keys.Active, Algorithm: "Ed25519", Public: public, CreatedAt: at, ChangedAt: at.Add(time.Hour)},
+		{ID: "k2", Purpose: keys.OAuthSigning, Status: keys.Active, Algorithm: "ES256", Public: another, CreatedAt: at, ChangedAt: at},
+		{ID: "k3", Purpose: keys.StateSeal, Status: keys.Active, Algorithm: "AES-256-GCM", CreatedAt: at, ChangedAt: at},
+	}
 	list, err := w.Keys(t.Context(), session(dave))
-	if err != nil || !slices.Equal(list, []admin.Key{{ID: "k1", Purpose: "audit_signing", Status: "active", Algorithm: "Ed25519", CreatedAt: at, ChangedAt: at.Add(time.Hour)}}) {
-		t.Errorf("%+v, %v", list, err)
+	if err != nil || len(list) != 3 || list[1].Public != "" || list[2].Public != "" ||
+		list[0] != (admin.Key{ID: "k1", Purpose: "manifest_signing", Status: "active", Algorithm: "Ed25519", CreatedAt: at, ChangedAt: at.Add(time.Hour), Public: list[0].Public}) {
+		t.Fatalf("%+v, %v", list, err)
+	}
+	// The line can be copied into the settings of the executor as it is.
+	if got, err := (config.Executor{ManifestKeys: []string{list[0].Public}}).Verifiers(); err != nil || !key.Equal(got["k1"]) {
+		t.Errorf("%q is read as %v, %v", list[0].Public, got, err)
 	}
 	_, err = w.Keys(t.Context(), session(bob))
 	isKind(t, "without the right", err, core.Forbidden)
-	if list, err := w.Keys(t.Context(), session(frank)); err != nil || len(list) != 1 { // who may replace a key has to see which there are
+	if list, err := w.Keys(t.Context(), session(frank)); err != nil || len(list) != 3 { // who may replace a key has to see which there are
 		t.Errorf("for whoever maintains: %+v, %v", list, err)
 	}
 }
@@ -345,6 +372,16 @@ func TestTools(t *testing.T) {
 	isKind(t, "a tool that is not theirs", hidden, core.NotFound)
 	if hidden.Error() != missing.Error() {
 		t.Errorf("%v and %v", hidden, missing)
+	}
+	for who, want := range map[uuid.UUID]string{alice: "one_report files_read", erin: "files_read", carol: ""} {
+		var got []string
+		list, err := w.ToolsNamed(t.Context(), session(who), []string{"one_report", "no_such_tool", "files_read"})
+		for _, tool := range list {
+			got = append(got, tool.Name)
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("some by name: %q, want %q, %v", got, want, err)
+		}
 	}
 	r, err := w.Tool(t.Context(), session(alice), "one_report")
 	if err != nil || r.Project == nil || *r.Project != (admin.Ref{ID: one, Slug: "one", Name: "One"}) || !r.ReadOnly || !r.OpenWorld || r.Destructive || r.Scopes == nil || len(r.Output) == 0 {

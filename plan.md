@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 4. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 5. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -11,7 +11,7 @@ Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 4. "Gateh
 | 2. Web UI and admin API | Screens and a REST API for people, agents, roles, tokens and the audit log | M | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 2](#2-web-ui-and-admin-api). |
 | 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Done, as far as one machine can show it: the official MCP libraries for three languages connect through it. See [phase 3](#3-authorization-server). |
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Done, as far as one machine can show it: every "Done when" item has a passing test. The complete tests of the datanode have not run with the version of `git` in its image. See [phase 4](#4-built-in-tools). |
-| 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Not started |
+| 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 5](#5-code-storage-and-execution). |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Not started |
 | 7. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
 
@@ -452,7 +452,8 @@ imported OpenAPI document or defined by hand. Each operation becomes a tool with
 
 ### Retrieval
 
-- MCP tools `code_search`, `code_get` and `code_list`, and MCP resources at `code://{collection}/{item}@{version}`.
+- MCP tools `code_search`, `code_get` and `code_list`, and MCP resources at `gatehouse://code/{collection}/{item}`. The address has no version: an app gets
+  the current one, as it does for a tool.
 - **Two ways to offer stored tools**, set per agent. *Direct*: each granted, published tool appears in `tools/list`.
   *Discovery*: the agent gets `tool_search`, `tool_describe` and `tool_invoke`, which keeps a large catalogue out of
   the model's context.
@@ -818,7 +819,7 @@ guide with an example.
 | No secret leaks | `test/security.TestPlantedMarkers`: marked credentials and contents are planted everywhere and every part is used. Then the logs, the audit log, traces, metrics, answers, pages and error texts are searched for them, and the arguments, environment and files of every `git` process. `test/security.TestTheSearchFindsEveryForm` shows that the search would find them |
 | A guide with an example for each family | [files.md](docs/files.md), [repositories.md](docs/repositories.md) and [connectors.md](docs/connectors.md). `test/guides` follows each of them in a browser and as an app, and reads what to enter from the guide |
 | Everything together in containers | `scripts/stack-check.sh`: a workspace, two mirrors and a connector in the Compose stack, who reaches whom, and the limits of each container |
-| One more scope for a new tool (step-up) | `scripts/clients-check.sh`: the official libraries for Go, TypeScript 2.x and Python ask the person for `files:read` when they call `files_workspaces` |
+| One more scope for a new tool (step-up) | `scripts/clients-check.sh`: the official libraries for Go, TypeScript 2.x and Python ask the person for `files:read` when they call `files_workspaces`. Since phase 5 the script does this with a stored tool |
 | Rights in one project open nothing in another, and what is taken away stops within a second | `integration.TestNothingReachesIntoAnotherProject`, `integration.TestDeniedThingsLookMissing`, `integration.TestThingsTakenAwayOnAPage` |
 
 Measured on six processors of one developer machine, over mutual TLS between two roles on the same machine, with everything in the memory of the
@@ -886,6 +887,78 @@ Not shown yet:
 **Done when:** a stored tool goes from draft through review to a call by an assistant; a tool that exceeds any limit
 is stopped and audited, and its neighbours do not notice; a tool cannot use a capability it did not declare or was not
 granted; changing a description forces a new review.
+
+**Result, 2026-12-26.** All of it passes on one machine, through the whole program: two gateways as processes of their own, with a real executor and datanode,
+and apps that call at `/mcp`.
+
+| Item | Shown by |
+|---|---|
+| From draft through review to a call, also with a search in place of the whole list | `integration.TestStoredToolFromDraftToCall`; [code.md](docs/code.md) and the short part in [getting-started.md](docs/getting-started.md#a-tool-of-your-own), which `test/guides` follows in a browser |
+| A tool that goes over a limit is stopped and in the audit log, and its neighbours do not notice | `integration.TestStoredToolsStayInTheirLimits` for each limit; `sandbox.TestBombsKillOnlyThemselves`, `sandbox.TestTakenOverChild`, `executor.TestShares` for the layers |
+| A tool uses only what it has declared and its caller may use | `integration.TestStoredToolsUseOnlyWhatTheyMay`; `executor.TestUndeclaredCapability`, `invoke.TestManifestLimitsStoredCode` for the layers |
+| A changed description needs a new review | `integration.TestChangedDescriptionWaitsForAReview`, `codestore.TestChangedDescriptionNeedsReview` |
+| What is changed in the database is neither offered nor run | `integration.TestVersionChangedInTheDatabase`, `executor.TestBadSignature`, `tools/code.TestAlteredVersions` |
+| What is taken away counts for the next call, also of a program that runs already | `integration.TestTakenAwayWhileAProgramRuns`, `invoke.TestTakenAwayInTheMiddle`, `tools/stored.TestRevokedInTheMiddle` |
+| Nothing secret and no text of a program leaks | `test/security.TestPlantedMarkers`, which now also writes, tries, publishes and runs programs that fail in every way |
+| Everything together in containers | `scripts/stack-check.sh`: after the review by a second person, an app calls a tool that reads a file, asks an API and keeps a value; a program that wants all memory is stopped; an agent searches for the tool. The executor has the key that the stack has written by itself |
+| Official libraries | `scripts/clients-check.sh`: those for Go, TypeScript 2.x and Python ask their person for `code:run` when they call a stored tool, and find it through `tool_search` in discovery mode |
+
+Measured on one developer machine, in a container with six processors and 8 GB, without the race detector:
+
+| What | Result |
+|---|---|
+| A small tool through the whole program, one call after the other (50th and 99th percentile) | 3.1 ms, 10.4 ms |
+| The same beside other tools that go over every limit: 1,140 calls, and none refused | 3.2 ms, 4.4 ms, longest 9.2 ms |
+| The same in one process, beside 20 callers of such tools without a pause | 4.1 ms, 76 ms, longest 101 ms (alone: 1.1, 19, 29 ms) |
+| A published version is known to the other gateway | after 1 ms |
+| A role, a token, a person or a version is taken away, until both gateways refuse | 6 to 65 ms |
+| A view of 2,001 published tools: the first one, one with a new version | 224 ms, 9 ms |
+| Search in 10,000 items with 61 MiB of code, 50 callers without a pause, ten searches at once on eight processors (50th percentile) | 52 ms for a rare name, 257 ms for a common word, 880 ms for a word that is nowhere |
+
+These numbers are from before the repairs that follow. They were not measured again.
+
+A second review attacked the finished phase. It found 23 defects, nine of them of medium weight and the others small, and all are repaired. These were the
+serious ones:
+
+| What was wrong | Test that holds the repair |
+|---|---|
+| Code of a module that nobody had reviewed got into a reviewed tool, and neither the checks nor the review page said so. Now they do, and its authors cannot approve the tool | `admin/code.TestUnreviewedModule`, `ui/code.TestReviewNamesUnreadModules` |
+| Text that was published without a review, or was rejected, passed a later review as "nothing is different", and its author could approve it | `admin/code.TestTextThatNobodyApproved`, `ui/code.TestReviewSaysWhatItIsComparedWith` |
+| Whoever writes with the role of the gateway in the database could bring a revoked version back, with its old signature | `admin/code.TestRevokedStaysRevoked` |
+| An approval still counted after its reviewer had lost the right to review | `admin/code.TestApprovalOfSomebodyWhoMayNotReview` |
+| A page of the tool list was limited by its number of tools only, so one answer could have 16 MiB | `mcpserver.TestLargeToolsAreOnMorePages`, `mcpserver.TestLargeResourcesAndPromptsAreOnMorePages` |
+| After a module was revoked, the tools that load it were gone for apps, while their pages said "published" | `admin/code.TestRevokedModules`, `tools/code.TestWhatDoesNotWork`, `ui/code.TestPagesOfWhatDoesNotWork` |
+| A check and a trial accepted arguments for an inner call that the tool then refused | `codestore.TestAgainst`, `tools/stored.TestTryRefusesWhatTheToolRefuses`, `admin/code.TestTrialsKnowTheToolsOfTheAuthor` |
+| Limits above those of the installation were accepted without a word, and the page showed limits that do not hold | `tools/stored.TestLimitsOfTheInstallation`, `ui/code.TestLimitsThatHold` |
+| A tool's own limit for memory could have been lost without a test noticing | `tools/stored.TestOwnLimitsOfATool`, `integration.TestStoredToolsStayInTheirLimits` |
+
+For these and most of the others the repair was taken out again, to see that the test then fails. For a few it was not: what the guides say, the texts of
+buttons, and the page that scrolled sideways, which was looked at in pictures.
+
+The last complete run of all tests found one more: the editor got its height one frame after the page was there, so what stands below it moved away from under
+the pointer, and a click could reach something else. `ui/code.TestEditorMovesNothing` holds the repair.
+
+What turned out differently from the plan:
+
+- **Rights are asked for again in the middle of a run.** Each call of a program was decided anew from the beginning. But whoever had lost the stored tool itself
+  kept what a program of it was still doing with their other rights. Now such a run ends at its next step.
+- **A tool cannot ask a person in the middle of a run.** A call that needs a confirmation is refused there: the run cannot wait, and a second one would repeat
+  what the first had done. The confirmation belongs to the stored tool.
+- **Executors have no queue.** Each tool, each caller and all test runs together get half of the places at most. Whoever finds none hears at once that nothing
+  was done.
+- **What a failing program says stays with its author.** An app hears that the tool failed. The text would tell it what the program knows, or give a model
+  instructions.
+- **The key of the executors is configuration, and the Compose stack writes it once.** `gatehouse code keys` prints it for everybody else.
+- **A review looks at more than the last change.** A version is compared with the last text that somebody approved, not with the last one that was published,
+  and whoever wrote what nobody has approved since counts as an author.
+- **Revoking is remembered apart from the version.** The hash of revoked content stays in a table that the gateway can read and not change.
+
+Not shown yet:
+
+- Many executors on several machines, and the search with 100,000 versions behind the final code. The number for that above comes from the prototype.
+- The sandbox on another kernel, on arm64 and under gVisor or Kata.
+- The complete tests of the datanode with the `git` of its image, as in phase 4.
+- The CI workflows on a server, as in phase 1. Their checks ran one by one on one machine.
 
 ### 6. Kubernetes, scale and security review
 

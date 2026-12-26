@@ -27,7 +27,7 @@ message Program {
   bytes manifest = 3;
   bytes signature = 4;
   string key_id = 5;
-  bool unsigned_test_run = 6;  // a draft that its author tries out; the gateway answers its calls with recorded or mock results
+  bool unsigned_test_run = 6;  // a draft that its author tries out; the gateway answers its calls with invented results
 }
 
 // Limits of zero are those of the executor's settings. Higher ones than those are lowered to them.
@@ -51,6 +51,9 @@ message RunStart {
   bytes input_json = 3;
   Limits limits = 4;
   repeated string capabilities = 5;  // "http.get", "files.read": the child cannot even ask for anything else
+  // Who has a part in this run, such as the tool and its caller, under names that mean nothing here. All runs with the same name together get at most
+  // half of the places of an executor, so that nobody takes the place of everybody else.
+  repeated string shares = 6;
 }
 message CallResult {
   uint32 id = 1;
@@ -58,6 +61,8 @@ message CallResult {
     bytes value_json = 2;
     string error = 3;  // text for the script
   }
+  // With an error: what kind it is, for attempt() in the script. Empty: nothing that the script could do something about, so the error ends the run.
+  string error_kind = 4;
 }
 
 message RunResponse {
@@ -98,12 +103,21 @@ message Usage {
 }
 
 message CheckRequest {
+  // With a signature, the question is whether this executor would run a program with it: nothing is compiled, and the answer is Conflict when not.
   Program program = 1;
 }
 message CheckResponse {
   bool ok = 1;
   repeated Problem problems = 2;
   repeated string functions_used = 3;  // capability functions that the source names, to compare with the manifest
+  repeated Place places = 4;           // where the source names each of them first, in the same order
+  bool partial = 5;                    // a file could not be read, so what it uses is not in functions_used
+  Limits limits = 6;                   // of this executor. A program gets no more, whatever its manifest says
+}
+message Place {
+  string file = 1;
+  int32 line = 2;
+  int32 column = 3;
 }
 message Problem {
   string file = 1;

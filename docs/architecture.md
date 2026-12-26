@@ -186,19 +186,20 @@ Imports go downwards only.
 | `datanode` | The services of the role datanode: workspaces and mirrors. `datanode/datanodetest` starts a real one for tests | `core`, `rpc`, `rpcrole`, `gitrun`, `pathspec`, `telemetry` |
 | `sandbox`, `sandbox/worker` | Starts processes that run stored code or read documents, and talks to them; what happens inside of such a process | `core`; the worker only what it runs |
 | `executor` | The services of the role executor: runs, checks, documents | `rpc`, `rpcrole`, `sandbox`, `schema`, `config` |
-| `tools/system`, `tools/files`, `tools/repo`, `tools/connector` | Tools as catalogue entries, each with its `snapshot.Provider`. `tools/toolkit` has what those of files and repositories share: parts of a text, places in a list, the marks around content, and what a caller may see of a result | `catalog`, `schema`, `rpc`, `rpcrole`, `pathspec`, `httpx`, `secrets`, `store` |
-| `codestore` | Collections, versions, review, search | `store`, `catalog`, `keys` |
-| `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `config`, `snapshot`, `store`, `telemetry` |
+| `tools/system`, `tools/files`, `tools/repo`, `tools/connector`, `tools/code`, `tools/stored`, `tools/discovery` | Tools as catalogue entries, each with its `snapshot.Provider`. `tools/toolkit` has what those of files and repositories share: parts of a text, places in a list, the marks around content, and what a caller may see of a result | `catalog`, `schema`, `rpc`, `rpcrole`, `pathspec`, `httpx`, `secrets`, `store`; `tools/code` and `tools/stored` also `codestore`; `tools/stored` also `executor`, `invoke` and the names in `tools/connector`; `tools/discovery` also `snapshot` and `invoke` |
+| `codestore` | The rules of stored code: life cycle, manifest, checks, capabilities, queries and search | `store`, `catalog`, `schema`, `keys`, `invoke/scan`, `executor/manifest` |
+| `codestore/kv` | The store behind the capability `kv`, in the database and in memory for test runs | `core`, `store` |
+| `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `codestore`, `config`, `snapshot`, `store`, `telemetry` |
 | `admin/access`, `admin/ops`, `admin/clients` | Its implementations: people, roles, tokens and the simulator; audit log, decisions and system; OAuth clients and consents | `admin`, all of the above |
-| `admin/resources`, `admin/connectors`, `admin/console` | More of them: workspaces, their files and repositories; connectors; the tool console. `admin/resources/resourcestest` has a world with both for tests | `admin`, `invoke`, all of the above |
+| `admin/resources`, `admin/connectors`, `admin/code`, `admin/console` | More of them: workspaces, their files and repositories; connectors; stored code; the tool console. `admin/resources/resourcestest` has a world with both for tests | `admin`, `invoke`, all of the above |
 | `api` | REST over `admin`, and the OpenAPI document made from the same table of operations. `api/openapi.json` in the repository is a copy that a test compares | `admin`, `approvals`, `audit`, `authn`, `authz`, `config`, `httpx` |
 | `ui` | Layout, components, static files, error pages and the page before the sign-in | `admin`, `authn`, `httpx` |
 | `ui/access`, `ui/ops`, `ui/clients` | The screens: people to tokens, simulator and matrix; dashboard, audit log, approvals, tools, system and account; clients, requests, consents and the pages of the authorization server. The page where a person confirms a call is in `ui/ops` and needs no right to administer | `ui`, `admin`, the types that they show, `oauthas` (only `ui/clients`) |
-| `ui/files`, `ui/connectors`, `ui/console` | The screens of workspaces and repositories, of connectors, and of the tool console | `ui`, `admin`, the types that they show |
+| `ui/files`, `ui/connectors`, `ui/code`, `ui/console` | The screens of workspaces and repositories, of connectors, of stored code, and of the tool console | `ui`, `admin`, the types that they show |
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 | `cmd/gatehouse-worker` | The small program for work that could turn against whoever does it, with a file for each kind: `code.go` and `git.go` | `sandbox/worker`, `gitrun/fence` |
-| `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), and calls of a tool through the real engine and a real policy (`calls`) | what they stand for |
+| `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), an executor in the process of the test (`testexecutor`), versions of stored code in every state (`codetest`), and calls of a tool through the real engine and a real policy (`calls`) | what they stand for |
 
 ## Between the roles
 
@@ -216,19 +217,19 @@ Imports go downwards only.
 
 ## Families of tools
 
-Files and repositories, connectors, and the console are families. Each brings its tools, its pages, its REST operations and its work in the
+Files and repositories, connectors, stored code, and the console are families. Each brings its tools, its pages, its REST operations and its work in the
 background in files of its own, and the shared places only call them.
 
-| | Files and repositories | Connectors | Console |
-|---|---|---|---|
-| Contract | `admin/resources.go` | `admin/connectors.go` | `admin/console.go` |
-| Service | `admin/resources` | `admin/connectors` | `admin/console` |
-| Tools | `tools/files`, `tools/repo` | `tools/connector` | – |
-| REST | `api/resources.go` | `api/connectors.go` | None: whoever has a token calls the tools at `/mcp` |
-| Pages | `ui/files` | `ui/connectors` | `ui/console` |
-| Wiring | `app/files.go` | `app/connectors.go` | `app/console.go` |
-| Migrations | 0020 | 0020, 0021 | – |
-| Other role | Datanode: `datanode`, `gitrun`, `cmd/gatehouse-worker/git.go`, `app/datanode.go`, `config/datanode.go` | Executor, to read documents: `executor`, `sandbox`, `cmd/gatehouse-worker/code.go`, `app/executor.go`, `config/executor.go` | – |
+| | Files and repositories | Connectors | Code | Console |
+|---|---|---|---|---|
+| Contract | `admin/resources.go` | `admin/connectors.go` | `admin/code.go`; the rules in `codestore` | `admin/console.go` |
+| Service | `admin/resources` | `admin/connectors` | `admin/code` | `admin/console` |
+| Tools | `tools/files`, `tools/repo` | `tools/connector` | `tools/code` to read code, `tools/stored` to run it, `tools/discovery` to search for tools | – |
+| REST | `api/resources.go` | `api/connectors.go` | `api/code.go` | None: whoever has a token calls the tools at `/mcp` |
+| Pages | `ui/files` | `ui/connectors` | `ui/code` | `ui/console` |
+| Wiring | `app/files.go` | `app/connectors.go` | `app/stored.go`, `app/code.go`, `app/codepages.go` | `app/console.go` |
+| Migrations | 0020 | 0020, 0021 | 0007, 0022, 0023 | – |
+| Other role | Datanode: `datanode`, `gitrun`, `cmd/gatehouse-worker/git.go`, `app/datanode.go`, `config/datanode.go` | Executor, to read documents: `executor`, `sandbox`, `cmd/gatehouse-worker/code.go`, `app/executor.go`, `config/executor.go` | Executor, to check and run programs: the same | – |
 
 Files of one kind belong together: whoever changes the contract of a family changes its service, operations and pages as well, and nothing else. What a
 family adds to a shared place goes through these:
@@ -236,7 +237,9 @@ family adds to a shared place goes through these:
 - **Catalogue, menu, jobs, services and pages:** the `family` that its function in `app` returns. `family.provider` puts tools into the
   snapshot, and reads all that a call needs from the tables, so a call asks the database nothing. `family.serve` gets the `Guard`, the engine
   and the pages.
-- **REST:** the services in `ResourceServices` or `ConnectorServices`, and the tables beside them (`resources()`, `resourceTags`,
+- **Resources and prompts** for apps: `family.resources` and `family.prompts`. One family can have them, and stored code does.
+- **What one family needs from another before it:** `base.runner` and `serving.code`. `everyFamily` has the order.
+- **REST:** the services in `ResourceServices`, `ConnectorServices` or `CodeServices`, and the tables beside them (`resources()`, `resourceTags`,
   `resourceTexts`, `resourceWords`). An operation takes a file as the field `Content` and answers with one through `download`. After a change,
   `go test ./internal/api -run TestDocumentIsUpToDate -update` writes `api/openapi.json`.
 - **Addresses and icons** are in `ui/paths.go` and `ui/static/icons.svg`, **words for the audit log** in `ui/ops/words.go`, and all of them are
@@ -270,6 +273,201 @@ stored credential somewhere else, by another address, host key or authority, nee
 
 **Deleting.** A workspace or repository is gone for everybody when its row is. Its files are deleted on the datanode by a job from
 `tools.removals`, which repeats until the datanode has confirmed it. A mounted share is never deleted.
+
+## Stored code
+
+People write tools in Gatehouse, others review them, and apps call them like every other tool. Four packages share the work. `codestore` has the rules:
+the life cycle, the manifest, the checks and the table of capabilities. `admin/code` lets people take the steps, through the `Guard`. `tools/code` shows
+code to apps, and `tools/stored` runs it. A rule that two of them need is in `codestore`.
+
+**Collections and items.** A collection belongs to one project. An item in it is a tool, a module that other code loads, a prompt or a document. The
+slugs of both never change, because rights, names of tools and signatures depend on them. `code:read`, `code:write`, `code:review` and
+`code:publish` are asked for `code/<collection>/<item>` in the project of the collection, and `admin:tools` for `code/<collection>` manages the
+collection itself. Running a tool is a matter of `tool:call` alone.
+
+**Versions.** An item has numbered versions, and at most one of them is a draft or in review. An *author* of a version is everybody who has saved it, and
+every author of a text that it was begun from, or that is the same, as long as nobody has approved that text: whether it was a draft, was rejected, or was
+published where no review was wanted. Nobody approves what they have written, and nobody approves a version that loads a module of theirs which nobody else
+has approved: a collection without a review is no way around the review of another one (`code.writers` and `code.approvals` in the database say who that is).
+An approval is for the content hash, so any change afterwards, also one of the description or a schema, needs a new one. An approval by somebody who was
+disabled since, or may not review the item any more, does not count when the version is published. Deleting a draft also deletes the list of its authors. A
+version that is in review or past it never changes: the service refuses it, and so does a trigger in the database, which also knows the steps, the approval
+and that a published version has a signature. The hash of a revoked version stays in `code.revoked`, which the program can read and not change, so that its
+content is never published again.
+
+**Comparing.** `admin.Code.CompareVersions` compares with the current version, unless the caller names another one. While a version waits for a review, it is
+the last version that somebody has approved: a page that shows only differences would otherwise hide what nobody has read. For the same reason the page says
+when a version that somebody has chosen has no approval.
+
+Every step needs a person: a session, or an API token that acts for a person and has the scope `admin`. No agent on its own takes one, and no MCP tool
+exists for it. A step names the revision that the person has seen. Whoever approves or publishes has to be able to read every module that the version loads.
+`admin.Code.CheckVersion` repeats the check of a version for whoever writes, reviews or publishes, so a reviewer sees the same warnings as the author.
+
+<!-- steps: go test ./internal/codestore -run TestTables -update -->
+| Step | From | To | Needs | Fresh sign-in | What it does |
+|---|---|---|---|---|---|
+| `save` | draft | – | `code:write` | – | Stores code and manifest. Whoever saves becomes an author of the version. The first save of a new version makes the draft. A text that nobody has approved brings its authors along, also when it was published where no review was wanted. |
+| `delete` | draft | – | `code:write` | – | Removes the draft for good, and the item with it when it has no other version. |
+| `submit` | draft | review | `code:write` | – | Checks the version and resolves its modules. With a problem that is no warning, it stays a draft. |
+| `withdraw` | review | draft | `code:write` | – | Makes it a draft again. An approval counts only as long as the content stays as it was. |
+| `comment` | review | – | `code:review` or `code:write` | – | Adds a remark for everybody who can see the version, such as a question of the reviewer and the answer of the author. Needs a text. |
+| `approve` | review | – | `code:review`, and not to be an author | Yes | Says that the content may be published. The person has to be able to read every module that it loads, and must not have written one of them that nobody else has approved. |
+| `reject` | review | rejected | `code:review` | – | Ends the review. The version stays to be read. Needs a text. |
+| `publish` | review | published | `code:publish`, and an approval where the collection wants a review | Yes | Checks it once more, signs it and makes it the current one. An approval counts as long as the person is active and still has the right to review. The audit log says who had approved it, or that nobody had. |
+| `make_current` | published, deprecated | – | `code:publish`, and an approval where the collection wants a review | Yes | Callers get this version from now on: the way back after a bad one. The old one stays as it is. |
+| `deprecate` | published | deprecated | `code:publish` | – | Goes on working. The description of a tool begins with a fixed sentence that it will go away. |
+| `undeprecate` | deprecated | published | `code:publish` | – | Takes that back. |
+| `revoke` | published, deprecated | revoked | `code:publish` | – | Stops it everywhere within a second. No older version takes its place by itself. A tool that loads a revoked module stops as well. Needs a text. |
+| `sign_again` | published, deprecated | – | `admin:maintenance` | Yes | Puts the signature of the active key on the same bytes, after the old signature was checked. It changes nothing else, so it needs no review. |
+<!-- end of steps -->
+
+Making, changing and deleting a collection needs a fresh sign-in as well. A collection without a review can publish with one person. Then the event
+`code.version.publish` says `"reviewed": false`, and switching the review off has an event of its own, `code.collection.review_off`. A version that was
+published without an approval cannot become the current one again once the review is on: a new draft can begin from it.
+
+**The manifest** (`codestore.Manifest`) says everything about a version but the text of its code, which it names by its hash: kind, names, number, title,
+description, schemas, what the tool does to the world, limits, capabilities, the modules with their exact versions, the call of a declarative tool, and the
+arguments of a prompt. `codestore.Build` is the only place that makes one, `codestore.Read` and the executor read it, `Row.Open` checks it before it is used,
+and `Manifest.Tool` turns it into a `catalog.Tool`. The content hash of a version is the SHA-256 of these bytes, and the signature covers them. `Row.Open`
+also compares names and number, because a signed version of another item is a good one to a signature. A reader refuses a member that it does not know: it
+could be a limit.
+
+**Modules** are loaded by name, `load("ops/text", "trim")`, and the manifest has the version. Only published ones can be loaded. When a version is
+submitted, everything that it loads, also through other modules, is written into the manifest with its hash. A program has one version of each module, and
+256 KiB with all of them. When a module is revoked, every tool that loads this version of it is gone from the catalogue with the next snapshot. The versions
+of these tools keep their state, and `revoked_modules` says why nobody gets them: in the answers of the service, on the pages, and to apps in `code_list` and
+`code_get`.
+
+**Runtimes of a tool.** `starlark/1` is a program that defines `main(input)`. `declarative/1` is one call of a built-in tool or an operation, whose
+arguments come from the input or are fixed. It has no code, and the gateway makes the call. Both are called through `invoke`, need `tool:call` for
+`tool/<collection>_<item>` and the scope `code:run`, and declare what they use. A text that the program returns is the text of the result, a dict is the
+structured result as well, and `None` is "Done.". With an output schema it has to be a dict that fits. A program that wants to tell the app what went wrong
+returns that. When it calls `fail()` or has a mistake, the app hears only that the tool failed.
+
+**What a tool does to the world.** The marks in the manifest are what a reviewer sees, so they have to be as bad as those of the declared tools. An
+operation can change after that. So `catalog.New` raises the marks of a stored tool to those of the worst tool that it declares, and policy, confirmation,
+idempotency keys and annotations go by the raised ones. It also adds the scopes of the declared tools, so that an app asks for them before the program runs
+and not in the middle of it.
+
+**Capabilities.** A program gets the modules below, as far as its manifest declares them, `json` and `math`, and nothing else: no clock, no random numbers,
+no addresses. Every function calls a tool through `invoke`, in the name of the caller of the stored tool, with the arguments of that tool under their own
+names. So the policy decides on it for this person and this agent, the limits count it, and it has its own line in the audit log. The manifest is compared
+before the policy is asked, with the name of the tool and with the workspace or repository in the arguments. A tool also declares what the modules use that
+it loads: a module has no rights of its own.
+
+A call that a person has to confirm or approve is refused there with `forbidden`, and the text says to call that tool itself. A run cannot wait for a
+person, and a second run after the decision would repeat what the first one had done before the question. A grant can demand the confirmation for the
+stored tool instead.
+
+<!-- functions: go test ./internal/codestore -run TestTables -update -->
+| Function | Behind it | What it does |
+|---|---|---|
+| `http.call(connector, operation, args=None)` | `api_<connector>_<operation>` | Calls an operation of a connector with a dict of its arguments. There is no way to call an address. Returns the decoded JSON of the answer, or a string. |
+| `files.list(workspace, path=None, recursive=None, name_pattern=None, limit=None, cursor=None)` | `files_list` | One page of the entries of a folder. |
+| `files.stat(workspace, path)` | `files_stat` | Size, time and, for a file, `sha256` of a file or folder. |
+| `files.search(workspace, query, path=None, regex=None, ignore_case=None, name_pattern=None, limit=None)` | `files_search` | Lines that match, in the files that the caller may read: a dict with `matches`, and `limited` when those are not all. |
+| `files.read(workspace, path, offset=None, limit=None)` | `files_read` | A file or, with `offset` in bytes, a part of it: a dict with `content`, `sha256` and, when there is more, `next_offset`. |
+| `files.write(workspace, path, content, encoding=None, if_match=None, overwrite=None)` | `files_write` | Writes a whole file. Changes something. |
+| `files.patch(workspace, path, replacements, if_match=None)` | `files_patch` | Replaces pieces of a text file: a list of dicts with `old_text`, `new_text` and `count`. Changes something. |
+| `files.make_directory(workspace, path)` | `files_make_directory` | Makes a folder. Changes something. |
+| `files.move(workspace, path, to)` | `files_move` | Moves or renames within the workspace. Changes something. |
+| `files.delete(workspace, path, recursive=None, if_match=None)` | `files_delete` | Moves something to the trash of the workspace. Changes something. |
+| `repo.refs(repo, prefix=None, limit=None, cursor=None)` | `repo_refs` | Branches and tags. |
+| `repo.tree(repo, ref=None, path=None, recursive=None, name_pattern=None, limit=None, cursor=None)` | `repo_tree` | One page of the entries of a folder at a commit. |
+| `repo.read(repo, path, ref=None, offset=None, limit=None)` | `repo_read` | Lines of a file at a commit. |
+| `repo.search(repo, query, ref=None, path=None, regex=None, ignore_case=None, name_pattern=None, context_lines=None, limit=None)` | `repo_search` | Lines that match at a commit, in the files that the caller may read: a dict with `matches`, and `limited` when those are not all. |
+| `repo.log(repo, ref=None, path=None, limit=None, cursor=None)` | `repo_log` | Commits, the newest first. |
+| `repo.diff(repo, to, from=None, path=None)` | `repo_diff` | What is different between two commits. |
+| `repo.blame(repo, path, ref=None, from_line=None, to_line=None)` | `repo_blame` | Who changed which line last. |
+| `kv.get(key, default=None)` | The store of the collection | The value of a key, or `default` (None) when there is none. |
+| `kv.list(prefix=None, after=None, limit=None)` | The store of the collection | Keys in the order of their bytes, 100 or up to `limit` (1000): a dict with `keys` and, when there are more, `next` for `after`. |
+| `kv.set(key, value, ttl=None)` | The store of the collection | Stores a value, for `ttl` seconds or for ever. Returns None. Changes something. |
+| `kv.delete(key)` | The store of the collection | Removes a key. Returns whether it was there. Changes something. |
+<!-- end of functions -->
+
+A function returns the structured result of its tool as a dict, or the text when the tool has no structured one. Leaving an argument out and giving
+`None` are the same. When a call fails, the program ends, unless it asked with `attempt(function, ...)`, which returns `{"ok": True, "value": ...}` or
+`{"ok": False, "error": {"kind": ..., "message": ...}}`. The kinds are those of `core.Kind` that a caller can do something about: `invalid`, `not_found`,
+`conflict`, `forbidden`, `limited`, `too_large`, `timeout`, `unavailable`, `upstream`, and `failed` when the tool ran and says that it failed, such as an API
+that answers 404. What the manifest does not declare, a limit of the run and a mistake of ours always end it. So `attempt` is for these functions only, and
+the worker (`sandbox/worker`), its frames (`wire.Answer`) and `CallResult` carry the kind beside the text.
+
+Stored code cannot call stored code, neither another tool nor itself. A manifest that declares one cannot be submitted, and the engine refuses such a call
+again. So there is no circle, and what one call can set in motion is limited by `executor.max_calls`.
+
+**Runs.** An executor gives half of its places at most to one tool, to one caller, and to all test runs together, and it has no queue. A call that finds no
+place on any replica hears at once that nothing was done and that it can come again. The audit log has the outcome `not_run` for it, and its idempotency key
+is free. From the first call that a program makes, its run counts as begun: whatever happens then, nobody repeats it, and the app hears when something may
+have changed.
+
+A run can last a minute, and rights can go in the meantime. So before each call of a function the gateway asks again (`Engine.Still`) whether the caller
+may still call the stored tool, with the snapshot of that moment. When the snapshot does not offer the version any more, it asks the database whether the
+version or one of its modules was revoked; one that was only replaced runs to its end. If the run must not go on, it ends there, its process with it, and
+the outcome is `revoked`. The engine refuses the inner call by itself as well, with the reason `caller_stopped`. What the run had done before stays done,
+and the app hears that. The event of a call in the audit log has what the run took (`run`): outcome, time, steps, calls, reads and writes of the store, and
+the size of the result. `print`, `fail()` and the texts of mistakes are for the author. For a published tool they are kept nowhere: the author sees them by
+trying the same input in a test run.
+
+`tools/stored` checks and compiles a version once, and again only when the row or the key has changed. A gateway that reads a row which somebody has
+changed in the database leaves the tool, prompt or document out and logs an error, and an executor would refuse the program too. A gateway that has read it
+before goes on with what was signed. Steps on such a version answer with a conflict, and only revoking works. The snapshot has the manifests and not the
+code. Each gateway keeps up to 64 MiB of the programs that were called last and reads the others when somebody calls them.
+
+**The store of a collection** (`codestore/kv`) keeps small JSON values for the tools of one collection: keys of up to 200 characters, values of up to
+64 KiB, as many and as much as `code.kv_keys` and `code.kv_bytes` say, for a time or for ever. No other collection sees them. There is no tool and no grant
+behind `kv`: whoever may call the stored tool uses its store through it. `kv.set` and `kv.delete` exist only for a tool whose manifest says that it changes
+something, so such a call is confirmed, recorded before it runs and never repeated, like every change. The audit log has the call of the tool, with the
+number of its reads and writes of the store, and not each of them. Everybody who can write a tool of the collection can read all of the store, so it is no
+place for secrets.
+
+**Test runs.** `codestore.Runner` tries out any version, also a draft. Every call of a function gets an answer that the author has invented, or copied from
+a call in the tool console that they made with their own rights. `kv` is a store in memory. A run is started without a caller and without a way to
+`invoke`, so nothing in it can reach a real system. A call without an answer ends the run and shows which one is missing. An answer with arguments is for
+the calls that have these arguments, whatever others they have. Answers for the same call are used in their order, and the last one again and again.
+
+**Signing keys.** The private key of `manifest_signing` is in the gateway, and the public ones stand in `executor.manifest_keys` of every executor, where
+an administrator has put them: the page *System*, *Signing keys*, `GET /api/v1/keys` and `gatehouse code keys` have the line. An entry can also be a file
+with one line for each key. In the Compose stack, the service `code-keys` fills such a file once, before the first executor starts, and only while it has
+no key. That is trust at the first start, by a process that has the master key and not by the gateway; from then on only a person changes the file. A key
+from the database is not believed: the command opens its sealed private part first.
+
+The signing key is replaced by hand only. Before a version is published, the gateway
+asks an executor whether it accepts the signature, so nothing is published that would not run. What an old key has signed goes on working as long as the
+executors have its public part. To let an old key go, an administrator signs again (`admin.Code.SignAgain`): the gateway checks the old signature, the hash
+and the names, and signs the same bytes. That adds nothing to what was reviewed. It is the wrong way for a key that somebody else knows, because that
+person could have signed anything: remove such a key from the executors, and publish what it has signed anew.
+
+**Search.** `code_search`, the page and the REST API use the same query in `codestore`. It looks at current versions only, and the collections and items that
+the caller may read are part of the query, so a hit that somebody may not see does not even take a place on a page.
+
+**Prompts and documents.** The current version of a prompt is the MCP prompt `<collection>_<item>`. That of a document is the resource
+`gatehouse://code/<collection>/<item>`, and the same address, as a template, reads the text of every item. All of it needs `code:read` and the scope
+`code:read`.
+
+## Discovery mode
+
+An agent can get the whole list of tools, or a short one with a search (`tool_mode` of the agent). The three tools of the search are in the family
+`system`, and the role `connect` allows them.
+
+| | `tools/list` has |
+|---|---|
+| `direct` | Every tool that some call could be allowed for, without the three |
+| `discovery` | The same without those of connectors and stored code, and with the three |
+| `discovery`, and the roles do not allow all three | The same as `direct`: otherwise nobody would hear of the other tools |
+
+| Tool | Does |
+|---|---|
+| `tool_search` | Finds tools by words in names, titles and descriptions, among those that `snapshot.Listed` has for the caller. Tools for pages only are never found |
+| `tool_describe` | The whole description of some tools, with their schemas and annotations. One that the caller does not have is "not found", like one that does not exist |
+| `tool_invoke` | Calls a tool: `{"tool": ..., "arguments": {...}}` |
+
+`tool_invoke` is no tool that calls another. `invoke` takes the call apart before the first step: the caller has to be allowed `tool_invoke`, and from then on
+the call is one of the tool that it names, with the arguments for that. So policy, scopes, confirmation, limits, idempotency keys, output filter and audit
+log see the tool that is really called, and an approval is for that tool and those arguments. The event in the audit log says `"through": "tool_invoke"`.
+What the grant for `tool_invoke` demands, a limit or the confirmation by a person, counts as well.
+It cannot name one of the three, and stored code cannot use it. Its annotations are those of the worst tool that could be behind it: it changes
+something, can destroy something, must not be repeated, and reaches other systems. An app that asks its person before such calls asks about each of them.
+Whoever wants fewer questions lists the tools directly.
 
 ## Workspaces and mirrors
 

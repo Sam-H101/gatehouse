@@ -36,7 +36,7 @@ var tags = slices.Concat([]tag{
 		"has those that the caller may use."},
 	{"OAuth clients", "Programs that people sign in with. Reading needs `admin:read` or `admin:clients`, changing `admin:clients`. A client acts as the agent that " +
 		"it is linked to."},
-}, resourceTags, connectorTags)
+}, resourceTags, connectorTags, codeTags)
 
 // leftOut are the methods of the service layer without an operation, each with the reason. A test fails for every other one.
 var leftOut = map[string]string{
@@ -53,7 +53,7 @@ var (
 // operations is the table.
 func operations() []operation {
 	return slices.Concat(people(), groups(), agents(), projects(), roles(), policy(), tokens(), account(), auditLog(), waiting(), system(), oauthClients(),
-		resources(), connectors())
+		resources(), connectors(), code())
 }
 
 func people() []operation {

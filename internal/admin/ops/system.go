@@ -41,7 +41,9 @@ func (s *Service) Keys(_ context.Context, p *core.Principal) ([]admin.Key, error
 	}
 	out := []admin.Key{}
 	for _, k := range s.o.Keys.List() {
-		out = append(out, admin.Key{ID: k.ID, Purpose: string(k.Purpose), Status: string(k.Status), Algorithm: k.Algorithm, CreatedAt: k.CreatedAt, ChangedAt: k.ChangedAt})
+		out = append(out, admin.Key{
+			ID: k.ID, Purpose: string(k.Purpose), Status: string(k.Status), Algorithm: k.Algorithm, CreatedAt: k.CreatedAt, ChangedAt: k.ChangedAt, Public: k.Line(),
+		})
 	}
 	return out, nil
 }
@@ -278,6 +280,21 @@ func (s *Service) Tool(_ context.Context, p *core.Principal, name string) (*admi
 	}
 	out := toolOf(snap, t)
 	return &out, nil
+}
+
+// ToolsNamed returns those of some tools that the caller may see, in the order of the names. A page asks this about names that somebody else has written.
+func (s *Service) ToolsNamed(_ context.Context, p *core.Principal, names []string) ([]admin.Tool, error) {
+	snap, sees, err := s.sees(p)
+	if err != nil {
+		return nil, err
+	}
+	var out []admin.Tool
+	for _, name := range names {
+		if t := snap.Catalog.Get(name); t != nil && sees(t) {
+			out = append(out, toolOf(snap, t))
+		}
+	}
+	return out, nil
 }
 
 // sees returns the question whether the caller may see a tool: with admin:read, or because their own grants let them call it.

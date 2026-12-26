@@ -3,6 +3,8 @@
 //
 //	approve -url https://gatehouse.example.com -site https://clients.example.com clients   makes an agent and approves the clients
 //	approve -url … -tool <name> … clients                                                  the agent may use this tool too
+//	approve -url … -store <collection>_<item> … clients                                    writes this tool first and publishes it
+//	approve -url … discovery                                                               the agent has to search for stored tools
 //	approve -url … requested <client id>                                                   checks that the client waits for approval
 //	approve -url … block <client id>                                                       takes the approval back
 //
@@ -31,6 +33,8 @@ var assistants = map[string]string{
 	"/conformance.json": "Conformance suite",
 }
 
+const assistant = "assistant" // the agent
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "approve:", err)
@@ -42,10 +46,12 @@ func run() error {
 	gateway := flag.String("url", "", "public address of Gatehouse")
 	site := flag.String("site", "", "address of the site with the clients' documents")
 	tool := flag.String("tool", "", "one more tool that the agent may use")
+	stored := flag.String("store", "", "name of a tool that has to be written and published first")
 	flag.Parse()
 	what, id := flag.Arg(0), flag.Arg(1)
-	if *gateway == "" || !slices.Contains([]string{"clients", "requested", "block"}, what) || (what == "clients") != (id == "" && *site != "") {
-		return errors.New("want clients with -url and -site, or requested or block with -url and a client id")
+	if *gateway == "" || !slices.Contains([]string{"clients", "discovery", "requested", "block"}, what) || (what == "clients") != (*site != "") ||
+		(what == "clients" || what == "discovery") != (id == "") {
+		return errors.New("want clients with -url and -site, discovery with -url, or requested or block with -url and a client id")
 	}
 
 	tr := &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
@@ -63,7 +69,14 @@ func run() error {
 	}
 	switch what {
 	case "clients":
+		if *stored != "" {
+			if err := a.store(ctx, *stored); err != nil {
+				return err
+			}
+		}
 		return a.approve(ctx, *site, *tool)
+	case "discovery":
+		return a.discovery(ctx)
 	case "requested":
 		return a.requested(ctx, id)
 	default:
@@ -95,7 +108,7 @@ type (
 // approve makes the agent "assistant" with the least that a person's assistant needs, and lets every client act as it.
 func (a *administrator) approve(ctx context.Context, site, tool string) error {
 	var agent named
-	if err := a.do(ctx, http.MethodPost, "/agents", map[string]any{"slug": "assistant", "name": "Assistant"}, &agent); err != nil {
+	if err := a.do(ctx, http.MethodPost, "/agents", map[string]any{"slug": assistant, "name": "Assistant"}, &agent); err != nil {
 		return err
 	}
 	connect, err := find(ctx, a, "/roles", func(r named) bool { return r.Name == "connect" })
@@ -133,6 +146,56 @@ func (a *administrator) approve(ctx context.Context, site, tool string) error {
 		}
 	}
 	return nil
+}
+
+// store writes a tool without arguments and publishes it. The collection goes without a review, because there is nobody else who could give one.
+func (a *administrator) store(ctx context.Context, tool string) error {
+	collection, item, ok := strings.Cut(tool, "_")
+	if !ok {
+		return fmt.Errorf("%q is not the name of a stored tool", tool)
+	}
+	var project named
+	if err := a.do(ctx, http.MethodPost, "/projects", map[string]any{"slug": collection, "name": "For the clients"}, &project); err != nil {
+		return err
+	}
+	if err := a.do(ctx, http.MethodPost, "/collections", map[string]any{"slug": collection, "name": "For the clients", "project": project.ID, "require_review": false}, nil); err != nil {
+		return err
+	}
+	if err := a.do(ctx, http.MethodPost, "/collections/"+collection+"/items", map[string]any{
+		"slug": item, "kind": "tool", "code": "def main(input):\n    return {\"text\": \"Hello from a stored tool\"}\n", "spec": map[string]any{
+			"title": "Greet", "description": "Says hello from a stored tool. Use it to find out whether stored tools work.",
+			"input_schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}},
+		},
+	}, nil); err != nil {
+		return err
+	}
+	version := "/collections/" + collection + "/items/" + item + "/versions/1"
+	for _, step := range []string{"submit", "publish"} {
+		var now struct {
+			Revision int `json:"revision"`
+		}
+		if err := a.do(ctx, http.MethodGet, version, nil, &now); err != nil {
+			return err
+		}
+		var done struct {
+			Done     bool `json:"done"`
+			Problems []struct {
+				Message string `json:"message"`
+			} `json:"problems"`
+		}
+		if err := a.do(ctx, http.MethodPost, version+"/steps", map[string]any{"step": step, "revision": now.Revision}, &done); err != nil {
+			return err
+		}
+		if !done.Done {
+			return fmt.Errorf("%s: %v", step, done.Problems)
+		}
+	}
+	return nil
+}
+
+// discovery takes the stored tools out of the list of the agent. It has to search for them.
+func (a *administrator) discovery(ctx context.Context) error {
+	return a.do(ctx, http.MethodPatch, "/agents/"+assistant, map[string]any{"discovery": true}, nil)
 }
 
 // requested fails when nobody has tried to use the client.

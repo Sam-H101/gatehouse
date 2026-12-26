@@ -6,8 +6,8 @@
 //
 // GATEHOUSE_TOKEN is a token of an assistant, which has nothing to look for in the API.
 //
-// With -git-network and -api-network, the subnets of the two networks in which the samples of the profile "tools" are, it also uses workspaces, repositories
-// and a connector. GIT_PASSWORD and API_TOKEN are the credentials of the samples, and -document is the description of the sample API.
+// With -git-network and -api-network, the subnets of the two networks in which the samples of the profile "tools" are, it also uses workspaces, repositories,
+// a connector and stored code, which somebody else (-second) reviews. GIT_PASSWORD and API_TOKEN are the credentials of the samples, and -document is the description of the sample API.
 package main
 
 import (
@@ -31,6 +31,7 @@ import (
 func main() {
 	gateway := flag.String("url", "https://gatehouse.localhost:8443", "public address of Gatehouse")
 	who := flag.String("person", "alice@example.com", "an administrator")
+	second := flag.String("second", "bob@example.com", "somebody else, who reviews code. Used with the samples")
 	password := flag.String("password", "password", "the password of this person, which is public in the local stack")
 	gitNetwork := flag.String("git-network", "", "subnet of the sample Git host")
 	apiNetwork := flag.String("api-network", "", "subnet of the sample API")
@@ -40,7 +41,7 @@ func main() {
 	defer cancel()
 	tr := &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, ForceAttemptHTTP2: true}
 	c := &checker{
-		gateway: strings.TrimRight(*gateway, "/"), who: person.Person{Name: *who, Password: *password}, assistant: os.Getenv("GATEHOUSE_TOKEN"),
+		gateway: strings.TrimRight(*gateway, "/"), who: person.Person{Name: *who, Password: *password}, second: person.Person{Name: *second, Password: *password}, assistant: os.Getenv("GATEHOUSE_TOKEN"),
 		client: tr, out: os.Stdout, patience: 10 * time.Second,
 	}
 	if *gitNetwork != "" || *apiNetwork != "" {
@@ -67,12 +68,22 @@ type checker struct {
 	patience  time.Duration // until a change has reached the gateway
 	samples   *samples      // nil without the profile "tools"
 
+	second person.Person // somebody without a right, who becomes a reviewer
+
+	admin    member
+	reviewer *member
+	token    token // for the API
+	user     token // for tools
+	project  string
+}
+
+// member is somebody who has signed in.
+type member struct {
 	browser *person.Browser
 	form    string // the form token of the session
-	token   token  // for the API
-	user    token  // for tools
-	project string
 }
+
+func (c *checker) administrator() *member { return &c.admin }
 
 type token struct {
 	ID   string `json:"id"`
@@ -110,6 +121,10 @@ func (c *checker) run(ctx context.Context) bool {
 			{"copies of the sample repositories are made, and an app finds lines in them", c.useRepositories},
 			{"a repository that does not name its private network is not fetched", c.refuseNetwork},
 			{"the document of the sample API becomes tools, and one of them answers", c.useConnector},
+			{"a second person signs in and may review code", c.makeReviewer},
+			{"a stored tool goes through its review, and an app calls it: it reads a file, asks the API and keeps a value", c.useCode},
+			{"a program that wants all the memory is stopped, and the next call goes on", c.stopProgram},
+			{"an agent that searches for its tools finds this one and calls it", c.discover},
 		})
 	}
 	for _, group := range groups {
@@ -290,10 +305,10 @@ func (c *checker) wrongScope(ctx context.Context) error {
 }
 
 func (c *checker) signIn(ctx context.Context) (err error) {
-	if c.browser, err = person.New(c.who, c.client, func(string, ...any) {}); err != nil {
+	if c.admin.browser, err = person.New(c.who, c.client, func(string, ...any) {}); err != nil {
 		return err
 	}
-	if c.form, err = c.browser.SignIn(ctx, c.gateway+"/"); err != nil {
+	if c.admin.form, err = c.admin.browser.SignIn(ctx, c.gateway+"/"); err != nil {
 		return err
 	}
 	var clients struct {
@@ -313,6 +328,11 @@ func (c *checker) signIn(ctx context.Context) (err error) {
 
 // session calls the API as the pages do, with the session of the administrator.
 func (c *checker) session(ctx context.Context, method, path string, body, to any) error {
+	return c.as(ctx, &c.admin, method, path, body, to)
+}
+
+// as is session with the session of somebody.
+func (c *checker) as(ctx context.Context, who *member, method, path string, body, to any) error {
 	var b []byte
 	if body != nil {
 		var err error
@@ -320,7 +340,7 @@ func (c *checker) session(ctx context.Context, method, path string, body, to any
 			return err
 		}
 	}
-	status, got, err := c.browser.Call(ctx, method, c.gateway+"/api/v1"+path, c.form, b)
+	status, got, err := who.browser.Call(ctx, method, c.gateway+"/api/v1"+path, who.form, b)
 	if err != nil {
 		return err
 	}

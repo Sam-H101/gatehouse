@@ -33,6 +33,7 @@ import (
 type mark struct {
 	name, value string
 	kind        kind
+	home        string       // the one table that may have it, although it is content
 	shown       map[int]bool // the answers that have to show it, as indexes of world.heard
 }
 
@@ -40,7 +41,7 @@ type kind int
 
 const (
 	credential kind = iota // nowhere: no log, trace, figure, answer, table, process or file
-	content                // what is in files and answers: no log, trace, figure or table
+	content                // what is in files, programs and answers: no log, trace or figure, and no table but its home
 	argument               // what an app asks for: no log, trace or figure. The audit log has it
 )
 
@@ -101,12 +102,23 @@ func (p *planted) shows(value string) {
 	}
 }
 
+// home names the table that keeps a content.
+func (p *planted) home(value, table string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.marks {
+		if m.value == value {
+			m.home = table
+		}
+	}
+}
+
 func (p *planted) search(where, text string, upTo kind) {
 	p.w.t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, m := range p.marks {
-		if m.kind > upTo {
+		if m.kind > upTo || where == "the table "+m.home {
 			continue
 		}
 		for _, l := range m.leaks(text) {
@@ -115,17 +127,18 @@ func (p *planted) search(where, text string, upTo kind) {
 	}
 }
 
-// watch looks at every process behind a fence and at the files of the datanode until it is told to stop. It returns how many processes of git it has seen.
-func (p *planted) watch() (stop func() int) {
+// watch looks for marks up to a kind at every process behind a fence, and for credentials in the files of the datanode, until it is told to stop. It returns
+// how many processes it has seen that have this text in their arguments.
+func (p *planted) watch(text string, upTo kind) (stop func() int) {
 	done, seen := make(chan struct{}), map[string]bool{}
 	var work sync.WaitGroup
 	work.Go(func() {
 		for {
 			for dir, x := range processes(p.w.node.DataDir, worker) { // the second for what reads documents in the executor
 				name, _, _ := strings.Cut(x[0], "\x00")
-				seen[dir] = seen[dir] || strings.Contains(x[0], p.w.node.DataDir)
-				p.search("the arguments of "+name, x[0], credential)
-				p.search("the environment of "+name, x[1], credential)
+				seen[dir] = seen[dir] || strings.Contains(x[0], text)
+				p.search("the arguments of "+name, x[0], upTo)
+				p.search("the environment of "+name, x[1], upTo)
 			}
 			p.files()
 			select {
@@ -135,15 +148,15 @@ func (p *planted) watch() (stop func() int) {
 			}
 		}
 	})
-	return func() (git int) {
+	return func() (n int) {
 		close(done)
 		work.Wait()
 		for _, is := range seen {
 			if is {
-				git++
+				n++
 			}
 		}
-		return git
+		return n
 	}
 }
 
@@ -166,6 +179,8 @@ var values = map[string]string{
 	"event": "event_id::text FROM audit.events WHERE decision = 'deny'", "sessions": "id::text FROM iam.sessions", "remove": "id::text FROM iam.users", "static": "'app.css' FROM tools.connectors",
 	"approvals": "gen_random_uuid()::text FROM tools.connectors", "confirm": "gen_random_uuid()::text FROM tools.connectors", "keys": "'session' FROM tools.connectors", "import": "'header' FROM tools.connectors",
 	"operation": "'header' FROM tools.connectors", "trash": "gen_random_uuid()::text FROM tools.connectors",
+	"code": "slug FROM code.collections", "collections": "slug FROM code.collections", "item": "slug FROM code.collections", "items": "'brief' FROM code.collections",
+	"versions": "'2' FROM code.collections", "steps": "'submit' FROM code.collections", "tests": "id::text FROM code.tests",
 }
 
 // questions are for the addresses that need more than their path.
@@ -173,6 +188,7 @@ var questions = map[string]string{
 	"/api/v1/workspaces/{slug}/content": "path=notes/a.md", "/api/v1/workspaces/{slug}/text": "path=notes/a.md", "/api/v1/workspaces/{slug}/files": "path=notes", "/api/v1/matrix": "kind=agent",
 	"/workspaces/{slug}/file": "path=notes/a.md", "/workspaces/{slug}/download": "path=notes/a.md", "/workspaces/{slug}/edit-file": "path=notes/a.md", "/workspaces/{slug}/delete-file": "path=notes/a.md",
 	"/workspaces/{slug}/move": "path=notes/a.md", "/repositories/{slug}/file": "path=README.md", "/repositories/{slug}/search": "q=needle", "/new/repository": "auth=basic", "/repositories/{slug}/edit": "auth=basic",
+	"/api/v1/collections/{slug}/items/{item}/comparison": "to=2", "/api/v1/code-search": "text=main", "/code/{collection}/items/{item}/draft": "from=2",
 	"/connectors/{slug}/switch": "to=on", "/simulator": "tool=files_read&agent=helper", "/console": "agent=helper&tool=files_read",
 }
 
@@ -186,7 +202,7 @@ func (w *world) everyPage() (good int) {
 		if method != http.MethodGet || strings.HasPrefix(pattern, "/auth/") || strings.HasPrefix(pattern, "/oauth/") {
 			continue
 		}
-		path := variable.ReplaceAllStringFunc(pattern, func(s string) string {
+		path := variable.ReplaceAllStringFunc(strings.Replace(pattern, "{collection}/{item}", "desk/brief", 1), func(s string) string {
 			before := variable.FindStringSubmatch(s)[1]
 			q, ok := values[before]
 			if !ok {
@@ -334,6 +350,125 @@ func (p *planted) apps(agent string) {
 
 func secretText() string { return secret() + secret()[:20] }
 
+// code brings a program from its draft through a review to calls that end well and badly. It reads a file and asks an API that repeats the credential, writes
+// all of it into its log, its store, its answer and its error, and has a comment and test cases with a content of their own. Then there is a draft, for the pages.
+func (p *planted) code(token, inFile, inAnswer, asked string) {
+	w := p.w
+	t := w.t
+	t.Helper()
+	inCode, inTest, tried, remark := "c0ntent-0f-a-program-"+secret(), "c0ntent-0f-a-test-"+secret(), "c0ntent-0f-a-trial-"+secret(), "remark-0f-a-reviewer-"+secret()
+	p.plant("the code of a program", inCode, content, false)
+	p.home(inCode, "code.versions")
+	p.plant("the content of a test case", inTest, content, false)
+	p.home(inTest, "code.tests")
+	p.plant("the content of a trial", tried, content, false)
+	p.plant("the comment of a step", remark, argument, false)
+	p.home(inAnswer, "code.kv") // where the program puts it
+	quoted := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	must := func(cookie, method, path, body, want string) {
+		t.Helper()
+		if a := w.as(cookie, method, "/api/v1/collections"+path, "application/json", body); a.status/100 != 2 || !strings.Contains(a.body, want) {
+			t.Fatalf("%s %s: no %q: %d %.2000s", method, path, want, a.status, a.body)
+		}
+	}
+	other := w.administrator("other")
+	p.plant("the session of another administrator", other, credential, false)
+	step := func(cookie, name, more, want string) {
+		t.Helper()
+		revision := one[int](w, `SELECT v.revision FROM code.versions v JOIN code.items i ON i.id = v.item_id WHERE i.slug = 'brief' AND v.number = 1`)
+		must(cookie, http.MethodPost, "/desk/items/brief/versions/1/steps", fmt.Sprintf(`{"step":%q,"revision":%d%s}`, name, revision, more), want)
+	}
+	program := "# " + inCode + `
+def main(input):
+    note = files.read("files", "for/programs.md")["content"]
+    answer = http.call("header", "echo", {"id": "1", "from": "header", "q": input["note"]})
+    print(note, answer)
+    kv.set("last", {"note": answer["note"], "message": answer["message"], "token": answer["token"], "forms": answer["forms"]})
+    if input.get("end") == "fail":
+        fail(note + str(answer))
+    if input.get("end") == "error":
+        return {}[note + answer["note"]]
+    if input.get("end") == "shape":
+        return note + answer["note"]
+    return {"note": note, "answer": kv.get("last")}
+`
+	spec := map[string]any{
+		"title": "Brief", "description": "Gives a brief.", "mutates": true, "open_world": true, "output_schema": map[string]any{"type": "object"},
+		"input_schema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"note"}, "properties": map[string]any{
+			"note": map[string]any{"type": "string"}, "end": map[string]any{"type": "string"},
+		}},
+		"capabilities": map[string]any{"tools": []string{"files_read", "api_header_echo"}, "workspaces": []string{"files"}, "kv": true},
+	}
+	trial := func(text string) map[string]any {
+		return map[string]any{"input": map[string]string{"note": text}, "store": map[string]string{"before": text}, "answers": []map[string]any{
+			{"function": "files.read", "result": map[string]string{"content": text}},
+			{"function": "http.call", "result": map[string]any{"note": text, "message": text, "token": text, "forms": []string{text}}},
+		}}
+	}
+	w.make("/collections", map[string]any{"slug": "desk", "name": "Desk", "project": w.project})
+	must(w.boss, http.MethodPost, "/desk/items", quoted(map[string]any{"slug": "brief", "kind": "tool", "code": program, "spec": spec}), `"status":"draft"`)
+	must(w.boss, http.MethodPost, "/desk/items/brief/checks", quoted(map[string]any{"code": program, "spec": spec}), "")
+	must(w.boss, http.MethodPost, "/desk/items/brief/versions/1/runs", quoted(trial(tried)), tried)
+	broken := trial(tried)
+	broken["input"] = map[string]string{"note": tried, "end": "fail"}
+	must(w.boss, http.MethodPost, "/desk/items/brief/versions/1/runs", quoted(broken), tried)
+	good, bad := trial(inTest), trial(inTest)
+	good["name"], bad["name"], bad["expect"] = "brief", "another", map[string]string{"note": inTest}
+	must(w.boss, http.MethodPost, "/desk/items/brief/tests", quoted(bad), inTest)
+	must(w.boss, http.MethodPost, "/desk/items/brief/versions/1/test-runs", "", "")
+	w.exec("DELETE FROM code.tests")
+	must(w.boss, http.MethodPost, "/desk/items/brief/tests", quoted(good), inTest)
+
+	w.must(token, "files_write", map[string]any{"workspace": "files", "path": "for/programs.md", "content": inFile + "\n"})
+	stop := p.watch(worker, argument)
+	step(w.boss, "submit", "", `"done":true`)
+	step(other, "comment", `,"comment":"`+remark+`"`, "")
+	step(other, "approve", "", "")
+	step(w.boss, "publish", "", "")
+	eventually(t, "the program can be called", 10*time.Second, func() bool { return strings.Contains(w.mcp(token, "tools/list", "").body, `"desk_brief"`) })
+	for _, end := range []string{"", "fail", "error", "shape"} { // only a result has what the program has read, and no error of its code
+		r := w.call(token, "desk_brief", map[string]any{"note": asked, "end": end})
+		if well := end == ""; r.good != well || strings.Contains(r.all, inFile) != well || strings.Contains(r.all, inAnswer) != well {
+			t.Errorf("a program that ends with %q: good is %v: %.800s", end, r.good, r.all)
+		}
+	}
+	w.call(token, "desk_brief", map[string]any{asked: 1})
+	if n := stop(); n == 0 {
+		t.Error("no process of a program was seen, so this has proved nothing")
+	}
+	must(w.boss, http.MethodPost, "/desk/items/brief/versions", quoted(map[string]any{"based_on": 1, "code": program, "spec": spec}), `"status":"draft"`)
+	if a := w.as(w.boss, http.MethodPost, "/api/v1/collections/desk/items/brief/versions", "application/json", quoted(map[string]any{"based_on": 1, "code": "def (" + inCode, "spec": spec, inCode: 1})); a.status/100 != 4 {
+		t.Errorf("a draft with a member that is not known: %d", a.status)
+	}
+	w.form("/code/desk/items/brief/draft", url.Values{"do": {"save"}, "code": {program}, "in_as": {"json"}, "input_schema": {"{" + inCode}})
+	w.form("/code/desk/items/brief/versions/2/try", url.Values{"do": {"run"}, "input": {`{"note":"` + tried + `"}`}})
+	if a := w.mcp(token, "resources/read", `"uri":"gatehouse://code/desk/brief"`); !strings.Contains(a.body, inCode) {
+		t.Errorf("the program as a resource: %d %.500s", a.status, a.body)
+	}
+
+	// Somebody without a right in the project is told nothing of it, also in no error.
+	stranger := w.token("stranger", `[{"action":"tool:call","resource":"tool/whoami"}]`)
+	p.plant("the token of a stranger", stranger, credential, false)
+	for _, a := range []answer{
+		w.mcp(stranger, "tools/list", ""), w.mcp(stranger, "resources/list", ""), w.mcp(stranger, "resources/read", `"uri":"gatehouse://code/desk/brief"`),
+		w.mcp(stranger, "tools/call", `"name":"desk_brief","arguments":{"note":"x"}`), w.mcp(stranger, "tools/call", `"name":"code_get","arguments":{"collection":"desk","item":"brief"}`),
+		w.mcp(stranger, "tools/call", `"name":"code_search","arguments":{"query":"`+inCode+`"}`), w.mcp(stranger, "tools/call", `"name":"code_list","arguments":{}`),
+		w.mcp(stranger, "tools/call", `"name":"code_list","arguments":{"collection":"desk"}`),
+	} {
+		for _, s := range []string{inCode, inFile, inAnswer, "Gives a brief", "desk/brief\t"} {
+			if strings.Contains(a.body, s) {
+				t.Errorf("a stranger reads %q: %.800s", s, a.body)
+			}
+		}
+	}
+}
+
 // lines of a key in PEM that are nobody else's.
 func lineOf(t *testing.T, pem string) string {
 	t.Helper()
@@ -346,7 +481,7 @@ func lineOf(t *testing.T, pem string) string {
 
 // Credentials are planted wherever Gatehouse gets or makes one, everything is used, also in ways that fail, and then nothing of them is anywhere: not in the logs of
 // the three roles, the traces, the figures, the answers of the REST API, the pages, the answers and errors of the tools, the database, or the arguments,
-// environment and files of the git processes. The same goes for what stands in files and what apps ask for, as far as somebody may not read it there.
+// environment and files of the processes of git and of the programs. The same goes for what stands in files and what apps ask for, as far as somebody may not read it there.
 func TestPlantedMarkers(t *testing.T) {
 	w := newWorld(t, nil)
 	p := &planted{w: w}
@@ -374,7 +509,8 @@ func TestPlantedMarkers(t *testing.T) {
 	w.as(session, http.MethodGet, "/", "", "")
 
 	// Tokens.
-	helper := w.token("helper", `[{"action":"tool:call","resource":"tool/*"},{"effect":"deny","action":"tool:call","resource":"tool/files_make_directory"}]`)
+	helper := w.token("helper", `[{"action":"tool:call","resource":"tool/*"},{"action":"code:read","resource":"code/desk/**"},
+		{"effect":"deny","action":"tool:call","resource":"tool/files_make_directory"}]`)
 	p.plant("the token of an app", helper, credential, false)
 	agent := one[string](w, `SELECT id::text FROM iam.agents WHERE slug = 'helper'`)
 	p.plant("a token that the API made", member(t, w.rest(http.MethodPost, "/tokens", `{"name":"new","agent":"`+agent+`","scopes":["mcp"],"life_seconds":86400}`), "text"), credential, true)
@@ -389,7 +525,7 @@ func TestPlantedMarkers(t *testing.T) {
 	}
 
 	// A Git host that repeats the credential in what it says, and takes its time, so that the processes can be looked at.
-	stop := p.watch()
+	stop := p.watch(w.node.DataDir, credential)
 	src := gittest.New(t)
 	src.Ref("refs/heads/main", src.Commit(src.Files(map[string]string{"README.md": "needle\n" + inRepository + "\n", "src/a.go": "package a\n"}), inRepository))
 	slow := func(next http.Handler) http.Handler {
@@ -582,9 +718,15 @@ func TestPlantedMarkers(t *testing.T) {
 		{"api_oauth_echo", map[string]any{"id": "1", "from": "oauth"}, true},
 		{"api_oauth_fail", map[string]any{"id": "1", "from": "oauth"}, false},
 		{"api_header_echo", map[string]any{"id": asked, "from": "header", asked: 1}, false},
+		{"code_list", map[string]any{"collection": "desk"}, true},
+		{"code_search", map[string]any{"query": asked}, true},
+		{"code_search", map[string]any{"query": "c0ntent-0f-a-program"}, true},
+		{"code_get", map[string]any{"collection": "desk", "item": "brief"}, true},
+		{"code_get", map[string]any{"collection": "desk", "item": asked}, false},
 		{asked, nil, false},
 	}
-	used := map[string]bool{}
+	p.code(helper, inFile, inAnswer, asked)
+	used := map[string]bool{"desk_brief": true}
 	for _, s := range steps {
 		if s.args["workspace"] != nil && (s.tool == "files_restore" || s.tool == "files_purge") {
 			s.args["id"] = trash
@@ -648,7 +790,8 @@ func TestPlantedMarkers(t *testing.T) {
 	})
 	for what, x := range map[string]struct{ text, has string }{
 		"the log of the gateway": {w.logs["gateway"].String(), `"msg":"request"`}, "the log of the executor": {w.logs["executor"].String(), `"level"`}, "the log of the datanode": {w.logs["datanode"].String(), `"level"`},
-		"the traces": {w.traces.String(), "files_read"}, "the figures": {figures, "gatehouse_"}, "the audit log": {tables["audit.events"], "files_write"}, "the secrets": {tables["tools.secrets"], `\x`},
+		"the traces": {w.traces.String(), "files_read"}, "the figures": {figures, "gatehouse_"}, "the audit log": {tables["audit.events"], "files_write"}, "the runs of programs": {tables["audit.events"], `"steps"`},
+		"the store of the programs": {tables["code.kv"], inAnswer}, "the versions of programs": {tables["code.versions"], "c0ntent-0f-a-program-"}, "the test cases": {tables["code.tests"], "c0ntent-0f-a-test-"}, "the secrets": {tables["tools.secrets"], `\x`},
 	} {
 		if !strings.Contains(x.text, x.has) {
 			t.Errorf("%s has no %q: %.300s", what, x.has, x.text)

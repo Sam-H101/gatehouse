@@ -147,7 +147,9 @@ func (u *UI) may(r *http.Request) rights {
 	defer cancel()
 	me, err := u.o.Account.Me(ctx, p)
 	if err != nil { // the page itself may be fine, or says better what is wrong
-		httpx.Logger(ctx).WarnContext(ctx, "the navigation is not complete", "error", httpx.ErrorText(err))
+		if !core.Is(err, core.Forbidden) { // else they have no account page, and the menu is complete without
+			httpx.Logger(ctx).WarnContext(ctx, "the navigation is not complete", "error", httpx.ErrorText(err))
+		}
 		return rights{}
 	}
 	return rights{me.May, me.Tools, true}

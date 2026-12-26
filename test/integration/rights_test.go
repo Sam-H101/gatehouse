@@ -11,11 +11,12 @@ import (
 
 // The guide of the REST API and the OpenAPI document name the rights that an area needs. A script gets a role after them, so a right too many is
 // given away and a right too few stops the script. What is true stands in administration.txt: there, each of these callers has a role with one right
-// besides the tool whoami, apart from the auditor, who has the two for reading.
+// besides the tool whoami, apart from the auditor, who has the two for reading, and from those who work with stored code, who can read it as well.
 func TestTheGuideNamesTheRightsThatCount(t *testing.T) {
 	rights := map[string][]string{
 		"auditor": {"admin:read", "audit:read"}, "access": {"admin:access"}, "clients": {"admin:clients"}, "tokens": {"admin:tokens"},
 		"approver": {"admin:approvals"}, "maintainer": {"admin:maintenance"}, "tools": {"admin:tools"}, "worker": {"tool:call"},
+		"author": {"code:read", "code:write"}, "reviewer": {"code:read", "code:review"}, "publisher": {"code:read", "code:publish"},
 	}
 	// The operations of each row of the guide. Those that are for everybody are in no row.
 	rows := map[string]struct{ reading, changing string }{
@@ -36,14 +37,27 @@ func TestTheGuideNamesTheRightsThatCount(t *testing.T) {
 		"The files of a workspace and its trash": {
 			`GET /workspaces/\{slug\}/(files|text|content|trash)`, `(POST|PUT|DELETE) /workspaces/\{slug\}/(files|content|folders|moves|trash/\{id\})`,
 		},
-		"Audit log":                       {`GET /audit/(events(/\{id\})?|export|values)`, ``},
-		"Dashboard, settings":             {`GET /(dashboard|settings)`, ``},
-		"Signing keys":                    {`GET /keys`, `POST /keys/\{purpose\}/rotations`},
-		"Checking a day of the audit log": {``, `POST /audit/verifications`},
-		"Calls that wait for a person":    {`GET /approvals/\{id\}`, ``},
-		"Own account, below `/me`":        {`GET /me(/.*)?`, `(POST|DELETE) /me/.*`},
+		"Collections of stored code": {`GET /collections/\{slug\}`, `(POST|PATCH|DELETE) /collections(/\{slug\})?`},
+		"Versions of stored code": {
+			`GET /collections/\{slug\}/items/\{item\}(/comparison|/versions(/\{number\})?)?`, `(POST|PATCH|DELETE) /collections/\{slug\}/items(/\{item\}/versions(/\{number\})?)?`,
+		},
+		"What the checks say about a version":                              {`GET /collections/\{slug\}/items/\{item\}/versions/\{number\}/problems`, ``},
+		"Steps of a version, such as submitting, approving and publishing": {``, ``}, // see steps
+		"Test cases of stored code":                                        {`GET /collections/\{slug\}/items/\{item\}/tests`, `(POST|PATCH|DELETE) /collections/\{slug\}/items/\{item\}/tests(/\{id\})?`},
+		"Checks of a draft and test runs":                                  {``, `POST /collections/\{slug\}/items/\{item\}/(checks|versions/\{number\}/(test-)?runs)`},
+		"Signatures of stored code":                                        {`GET /code-signatures`, `POST /code-signatures`},
+		"Audit log":                                                        {`GET /audit/(events(/\{id\})?|export|values)`, ``},
+		"Dashboard, settings":                                              {`GET /(dashboard|settings)`, ``},
+		"Signing keys":                                                     {`GET /keys`, `POST /keys/\{purpose\}/rotations`},
+		"Checking a day of the audit log":                                  {``, `POST /audit/verifications`},
+		"Calls that wait for a person":                                     {`GET /approvals/\{id\}`, ``},
+		"Own account, below `/me`":                                         {`GET /me(/.*)?`, `(POST|DELETE) /me/.*`},
 	}
-	everybody := []string{"GET /approvals", "GET /connectors", "GET /openapi.json", "GET /repositories", "GET /tools", "GET /tools/{name}", "GET /workspaces"}
+	everybody := []string{
+		"GET /approvals", "GET /code-search", "GET /collections", "GET /connectors", "GET /items", "GET /openapi.json", "GET /repositories", "GET /reviews", "GET /tools", "GET /tools/{name}", "GET /workspaces",
+	}
+	// Each step has a right of its own, and administration.txt has only one of them. codestore.Rules has all, and docs/architecture.md shows them.
+	const steps = "POST /collections/{slug}/items/{item}/versions/{number}/steps"
 	// What says no more than that it exists does not count as reading here, and the guide says so in a sentence below the table.
 	seen := map[string]bool{}
 	outline := func(op, who string) bool {
@@ -112,7 +126,7 @@ func TestTheGuideNamesTheRightsThatCount(t *testing.T) {
 		t.Errorf("the guide does not have the area %q", area)
 	}
 	for op := range may {
-		if !seen[op] && !slices.Contains(everybody, op) {
+		if !seen[op] && !slices.Contains(everybody, op) && op != steps {
 			t.Errorf("%s is in no area", op)
 		}
 	}

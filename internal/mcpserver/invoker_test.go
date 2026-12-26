@@ -36,6 +36,7 @@ func (o open) Get() (*snapshot.Snapshot, error) {
 	}
 	return s, err
 }
+func (open) Valid(*core.Principal) bool                 { return true }
 func (open) Log(context.Context, audit.Event) error     { return errors.New("the disk is full") }
 func (open) LogSync(context.Context, audit.Event) error { return nil }
 

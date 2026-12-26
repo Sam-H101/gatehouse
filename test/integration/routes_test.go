@@ -44,6 +44,7 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 		}
 		path = strings.NewReplacer(
 			"{$}", "", "{file}", "app.css", "{id}", newID(), "{user}", newID(), "{slug}", "nothing", "{name}", "nothing", "{purpose}", "session", "{operation}", "nothing",
+			"{collection}", "nothing", "{item}", "nothing", "{number}", "1", "{step}", "submit",
 		).Replace(path)
 		if strings.Contains(path, "{") {
 			t.Fatalf("teach this test an example for %s", x.Pattern)

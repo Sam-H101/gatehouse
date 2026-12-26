@@ -4,6 +4,7 @@ package deploy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -47,6 +48,7 @@ type service struct {
 	CapAdd      []string          `yaml:"cap_add"`
 	SecurityOpt []string          `yaml:"security_opt"`
 	StopGrace   string            `yaml:"stop_grace_period"`
+	DependsOn   any               `yaml:"depends_on"`
 	Healthcheck struct {
 		Test any `yaml:"test"`
 	} `yaml:"healthcheck"`
@@ -155,8 +157,8 @@ func TestToolsHaveLimits(t *testing.T) {
 			t.Errorf("%s: %q of memory, %q with swap, %d processes, init %v", name, s.Memory, s.Swap, s.Processes, s.Init)
 		}
 	}
-	if limited != 4 {
-		t.Errorf("the profile has %d services, and docs/getting-started.md names 4", limited)
+	if limited != 5 { // code-keys ends after it has written the keys of the executor
+		t.Errorf("the profile has %d services, and docs/getting-started.md names 4 that go on running", limited)
 	}
 	// The gateway holds uploads and the answers of APIs. The collector of Go has to know the limit, or the kernel ends the process first.
 	for _, name := range []string{"gateway", "gateway-2"} {
@@ -193,7 +195,7 @@ func TestExecutorIsAlone(t *testing.T) {
 	if n := c.Networks["executor"]; !n.Internal || n.DriverOpts["com.docker.network.bridge.gateway_mode_ipv4"] != "isolated" {
 		t.Error("the executor's network leads to the host or to the outside")
 	}
-	if !slices.Equal(e.Volumes, []string{"executor-tls:/certs/executor:ro"}) {
+	if !slices.Equal(e.Volumes, []string{"executor-tls:/certs/executor:ro", "./secrets/executor:/run/secrets:ro"}) {
 		t.Errorf("the executor can see %v", e.Volumes)
 	}
 	for name, s := range c.Services {
@@ -207,7 +209,7 @@ func TestExecutorIsAlone(t *testing.T) {
 		}
 	}
 	for name, s := range c.Services {
-		if slices.Contains(s.joined(), "data") && !slices.Contains([]string{"postgres", "migrate", "valkey", "gateway", "gateway-2"}, name) {
+		if slices.Contains(s.joined(), "data") && !slices.Contains([]string{"postgres", "migrate", "valkey", "gateway", "gateway-2", "code-keys"}, name) {
 			t.Errorf("%s can reach the database", name)
 		}
 	}
@@ -218,7 +220,7 @@ func TestSecretsAreSeparate(t *testing.T) {
 		for _, v := range s.Volumes {
 			source, _, _ := strings.Cut(v, ":")
 			rest, ok := strings.CutPrefix(source, "./secrets")
-			if !ok || name == "setup" {
+			if !ok || name == "setup" || name == "code-keys" { // see TestKeysOfTheExecutor
 				continue
 			}
 			if rest != "/"+strings.TrimSuffix(name, "-2") || !strings.HasSuffix(v, ":ro") {
@@ -231,6 +233,59 @@ func TestSecretsAreSeparate(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Only configuration decides whose signature the executor believes. In this stack that is a file which one service writes once, before the executor starts, and
+// which no gateway can reach.
+func TestKeysOfTheExecutor(t *testing.T) {
+	c := compose(t)
+	const folder = "./secrets/executor"
+	for name, s := range c.Services {
+		for _, v := range s.Volumes {
+			if name == "setup" || !strings.HasPrefix(v, "./secrets:") && !strings.HasPrefix(v, folder) {
+				continue
+			}
+			if want := map[string]string{"executor": folder + ":/run/secrets:ro", "code-keys": folder + ":/keys"}[name]; v != want {
+				t.Errorf("%s mounts %s", name, v)
+			}
+		}
+	}
+	k, e := c.Services["code-keys"], c.Services["executor"]
+	if got := words(k.Command); !slices.Equal(got, []string{"code", "keys", "--to", "/keys/manifest-keys"}) || k.Restart != "no" {
+		t.Errorf("the keys are written by %q, restart %q", got, k.Restart)
+	}
+	if !slices.Equal(k.Volumes, []string{"./secrets/gateway:/run/secrets:ro", folder + ":/keys"}) {
+		t.Errorf("code-keys has %v", k.Volumes)
+	}
+	if got := e.Environment["GATEHOUSE_EXECUTOR_MANIFEST_KEYS"]; got != "file:/run/secrets/manifest-keys" {
+		t.Errorf("the executor reads its keys from %q", got)
+	}
+	if needs := fmt.Sprint(e.DependsOn); !strings.Contains(needs, "code-keys:map[condition:service_completed_successfully]") {
+		t.Errorf("the executor does not wait for its keys, only for %s", needs)
+	}
+
+	// The file is empty and open until it has a key. A person can change it afterwards. It goes when the database is new.
+	secrets, database := t.TempDir(), t.TempDir()
+	file := filepath.Join(secrets, "executor", "manifest-keys")
+	run := func(want string, mode fs.FileMode) {
+		t.Helper()
+		if out, err := setup(t, secrets, absolute(t, "compose/valkey/users.acl"), database); err != nil {
+			t.Fatal(err, out)
+		}
+		if i, err := os.Stat(file); err != nil || i.Mode().Perm() != mode || read(t, file) != want {
+			t.Errorf("the keys are %q, %v, %v", read(t, file), i.Mode(), err)
+		}
+	}
+	run("", 0o666)
+	const line = "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+	if err := errors.Join(os.Mkdir(filepath.Join(database, "18"), 0o700), os.WriteFile(file, []byte(line), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	run(line, 0o644)
+	if err := os.Remove(filepath.Join(database, "18")); err != nil {
+		t.Fatal(err)
+	}
+	run("", 0o666)
 }
 
 // words lists the arguments of a command that is written as a list.
@@ -557,7 +612,7 @@ func TestSetup(t *testing.T) {
 	first := tree(t, secrets)
 	seen := map[string]string{}
 	for name, value := range first {
-		if value == "" {
+		if value == "" && name != "executor/manifest-keys" { // see TestKeysOfTheExecutor
 			t.Errorf("%s is empty", name)
 		}
 		if other, ok := seen[value]; ok && filepath.Base(other) != filepath.Base(name) && !strings.Contains(name+other, "valkey") {

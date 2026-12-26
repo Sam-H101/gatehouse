@@ -62,7 +62,7 @@ func pieces(text string) []piece {
 var sectionTitles = map[string]string{
 	"": "General", "http": "Web server", "database": "Database", "valkey": "Valkey", "secrets": "Master keys", "auth": "Sign-in and tokens", "oauth": "Authorization server for apps",
 	"mcp": "MCP endpoint", "limits": "Limits", "audit": "Audit log", "internal": "Connections between the processes", "executor": "Executor", "datanode": "Datanode",
-	"egress": "Connections to the outside", "telemetry": "Metrics and traces",
+	"code": "Stored code", "egress": "Connections to the outside", "telemetry": "Metrics and traces",
 }
 
 func sectionTitle(name string) string {

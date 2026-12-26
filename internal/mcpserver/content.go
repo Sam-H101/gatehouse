@@ -116,8 +116,8 @@ func (s *Server) listResources(ctx context.Context, p *core.Principal, cursor st
 			URI: r.URI, Name: r.Name, Title: r.Title, Description: r.Description, MIMEType: r.MIMEType, Size: r.Size,
 		})
 	}
-	if more && len(page) > 0 {
-		res.NextCursor = sealCursor(page[len(page)-1].URI)
+	if n := fitting(res.Resources, sizeOf); n > 0 && (more || n < len(page)) {
+		res.Resources, res.NextCursor = res.Resources[:n], sealCursor(page[n-1].URI)
 	}
 	return res, nil
 }
@@ -137,8 +137,8 @@ func (s *Server) listTemplates(ctx context.Context, p *core.Principal, cursor st
 			URITemplate: t.URITemplate, Name: t.Name, Title: t.Title, Description: t.Description, MIMEType: t.MIMEType,
 		})
 	}
-	if more && len(page) > 0 {
-		res.NextCursor = sealCursor(page[len(page)-1].URITemplate)
+	if n := fitting(res.ResourceTemplates, sizeOf); n > 0 && (more || n < len(page)) {
+		res.ResourceTemplates, res.NextCursor = res.ResourceTemplates[:n], sealCursor(page[n-1].URITemplate)
 	}
 	return res, nil
 }
@@ -195,8 +195,8 @@ func (s *Server) listPrompts(ctx context.Context, p *core.Principal, cursor stri
 		}
 		res.Prompts = append(res.Prompts, out)
 	}
-	if more && len(page) > 0 {
-		res.NextCursor = sealCursor(page[len(page)-1].Name)
+	if n := fitting(res.Prompts, sizeOf); n > 0 && (more || n < len(page)) {
+		res.Prompts, res.NextCursor = res.Prompts[:n], sealCursor(page[n-1].Name)
 	}
 	return res, nil
 }

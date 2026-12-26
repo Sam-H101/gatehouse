@@ -15,18 +15,22 @@ import (
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/api"
 	"example.com/gatehouse/internal/audit"
+	"example.com/gatehouse/internal/codestore"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/invoke"
+	"example.com/gatehouse/internal/keys"
+	"example.com/gatehouse/internal/mcpserver"
 	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/snapshot"
 	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/ui"
+	codeui "example.com/gatehouse/internal/ui/code"
 )
 
 // A family is a group of tools with everything that belongs to it: where the catalogue gets them from, what works beside the requests, and the
-// services, pages and REST operations that manage them. Each has a file of its own here (files.go, connectors.go, console.go) and is put together
-// in two steps, because the tools have to be known before the policy, and the pages need the policy and the engine.
+// services, pages and REST operations that manage them. Each has a file of its own here (files.go, connectors.go, stored.go, code.go, codepages.go,
+// console.go) and is put together in two steps, because the tools have to be known before the policy, and the pages need the policy and the engine.
 type family struct {
 	name string // for errors
 	// provider adds the tools of the family to every snapshot. It reads them from the tables, so it does no work for a call.
@@ -36,6 +40,9 @@ type family struct {
 	jobs  []job
 	tasks []task // in every replica, for as long as the process runs
 	menu  []ui.Entry
+	// resources and prompts are what apps can read and choose besides tools. One family can have them.
+	resources mcpserver.Resources
+	prompts   mcpserver.Prompts
 	// serve makes the services and adds them to the REST API and the pages.
 	serve func(s *serving) error
 	// close comes last, when nothing calls the family any more. It must not wait for anybody.
@@ -63,6 +70,12 @@ type base struct {
 	datanode, executor *grpc.ClientConn
 	// snapshots gives the policy and the catalogue of now. It works once the process serves, and not while a family is made.
 	snapshots func() (*snapshot.Snapshot, error)
+	// engine is for tools that call others. It is there once the process serves, and not while a family is made.
+	engine func() *invoke.Engine
+	keys   keys.Source
+
+	// runner checks and tries out programs. storedFamily sets it for codeFamily, and leaves it nil without an executor.
+	runner codestore.Runner
 }
 
 // serving is what the second step has besides base.
@@ -76,12 +89,19 @@ type serving struct {
 	fresh func(http.Handler) http.Handler
 	// handle adds a page. It needs a session, like every page.
 	handle func(pattern string, h http.Handler)
+
+	// code is the service of the code store, and places the one of workspaces and repositories. codeFamily and filesFamily set them for codePagesFamily.
+	code   admin.Code
+	places codeui.Places
 }
 
-// families makes all of them.
-func families(b *base) ([]*family, error) {
+// everyFamily is in the order in which they are made and serve, because one can use what another before it has put into base or serving.
+var everyFamily = []func(*base) (*family, error){filesFamily, connectorsFamily, storedFamily, codeFamily, codePagesFamily, consoleFamily}
+
+// families makes them.
+func families(b *base, every []func(*base) (*family, error)) ([]*family, error) {
 	var out []*family
-	for _, one := range []func(*base) (*family, error){filesFamily, connectorsFamily, consoleFamily} {
+	for _, one := range every {
 		f, err := one(b)
 		if err != nil {
 			closeFamilies(out)
@@ -109,6 +129,22 @@ func providers(fs []*family) []snapshot.Provider {
 		}
 	}
 	return out
+}
+
+// offers finds the resources and prompts of the families. nil: there are none.
+func offers(fs []*family) (r mcpserver.Resources, p mcpserver.Prompts, err error) {
+	for _, f := range fs {
+		if f.resources != nil && r != nil || f.prompts != nil && p != nil {
+			return nil, nil, fmt.Errorf("%s: another family has resources or prompts already", f.name)
+		}
+		if f.resources != nil {
+			r = f.resources
+		}
+		if f.prompts != nil {
+			p = f.prompts
+		}
+	}
+	return r, p, nil
 }
 
 func serveFamilies(fs []*family, s *serving) error {

@@ -1004,7 +1004,7 @@ func TestKeys(t *testing.T) {
 		w.keys = append(w.keys, admin.Key{ID: "n1", Purpose: "new_purpose", Status: "next", Algorithm: "X"}, admin.Key{ID: "n2", Purpose: "new_purpose", Status: "odd", Algorithm: "X"})
 	})
 	page := v.get("/system/keys").is(200, "Access tokens of apps", "oa-2026-12 In use", "oa-2026-09 Still valid", "oa-2026-06 Out of use", "And 3 older keys that are out of use.", "new_purpose", "n1 Takes over soon", "n2 odd").not("older-4")
-	page.has(`action="/system/keys/oauth_hmac/rotate"`)
+	page.has(`action="/system/keys/oauth_hmac/rotate"`, `data-copy="ma-2026-06:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w="`)
 
 	path := "/system/keys/oauth_hmac/rotate"
 	v.get(path).is(200, "Replace the key for “Codes and refresh tokens of apps”?", "Apps stay connected").not("Type replace")

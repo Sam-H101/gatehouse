@@ -1,0 +1,613 @@
+package code
+
+import (
+	"cmp"
+	"encoding/json"
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+	"strings"
+)
+
+templ itemActions(x *admin.Item) {
+	if x.May.Write {
+		if x.Open == nil {
+			@ui.ActionLink("New version", ui.EditorPath(x.Collection, x.Slug), "edit", true)
+		} else if x.Open.Status == codestore.Draft {
+			@ui.ActionLink("Go on with the draft", ui.EditorPath(x.Collection, x.Slug), "edit", true)
+		}
+		if x.Kind == codestore.Tool {
+			@ui.ActionLink("Test cases", ui.TestsPath(x.Collection, x.Slug), "test", false)
+		}
+	} else if x.Kind == codestore.Tool && (x.May.Review || x.May.Publish) {
+		@ui.ActionLink("Test cases", ui.TestsPath(x.Collection, x.Slug), "test", false)
+	}
+}
+
+// brokenNotice says why nobody gets a version whose state says something else.
+templ brokenNotice(v *admin.Version) {
+	if broken(&v.VersionSummary) {
+		@ui.Notice(ui.Bad, "Does not work") {
+			<p>
+				{ revokedText(v.RevokedModules) + " " }
+				if v.Kind == codestore.Tool {
+					Apps do not have the tool until somebody publishes a version that loads another one.
+				} else {
+					Publish a new version that loads another one.
+				}
+			</p>
+		}
+	}
+}
+
+// states are the badges of a version in a list.
+templ states(v *admin.VersionSummary) {
+	@statusBadge(v.Status)
+	if broken(v) {
+		{ " " }
+		@ui.Badge(ui.Bad, "Does not work")
+	}
+}
+
+templ noVersion(x *itemView) {
+	if x.revoked > 0 {
+		<p>None, because <a href={ ui.VersionPath(x.Collection, x.Slug, x.revoked) }>version { strconv.Itoa(x.revoked) }</a> was revoked.</p>
+	} else {
+		<p class="none">None. Nobody can use this now.</p>
+	}
+	if x.older > 0 {
+		<p>
+			You can make an older version current:
+			<a href={ stepPath(admin.VersionRef{Collection: x.Collection, Item: x.Slug, Number: x.older}, codestore.MakeCurrent) }>version { strconv.Itoa(x.older) }</a>.
+		</p>
+	}
+}
+
+templ itemPage(x *itemView) {
+	if x.current != nil {
+		@brokenNotice(x.current)
+	}
+	if x.Open != nil && x.Open.Status == codestore.Review {
+		@ui.Notice(ui.Wait, versionName(x.Open.Number)+" waits for a decision") {
+			<p><a href={ ui.ChangesPath(x.Collection, x.Slug, 0, x.Open.Number) }>See what is different in it</a></p>
+		}
+	}
+	@ui.Facts() {
+		@ui.Fact("Kind") {
+			{ kindName(x.Kind) }
+		}
+		@ui.Fact("Name") {
+			if x.Tool != "" {
+				@ui.Copyable(x.Tool, "the name of the tool")
+				<span class="note">So apps call it.</span>
+			} else {
+				@ui.Copyable(codestore.Path(x.Collection, x.Slug), "the name")
+			}
+		}
+		@ui.Fact("Current version") {
+			if x.current != nil {
+				<a href={ versionPath(refTo(x.current)) }>{ versionName(x.current.Number) }</a>
+				{ " " }
+				@states(&x.current.VersionSummary)
+				if d := published(x.current); d != nil {
+					<p class="note">
+						<bdi>{ nameOf(d.By) }</bdi>
+						{ " " + deeds[d.Step] + " " }
+						@ui.Ago(d.At, "")
+					</p>
+				}
+			} else {
+				@noVersion(x)
+			}
+		}
+		if x.Open != nil {
+			@ui.Fact("In work") {
+				<a href={ versionPath(admin.VersionRef{Collection: x.Collection, Item: x.Slug, Number: x.Open.Number}) }>{ versionName(x.Open.Number) }</a>
+				{ " " }
+				@statusBadge(x.Open.Status)
+			}
+		}
+	}
+	if x.current != nil {
+		@ui.Section("Description", "") {
+			@described(x.current)
+		}
+		if x.Kind == codestore.Tool || x.Kind == codestore.Module {
+			@ui.Section("What it may use", "Every call is made in the name of the person who uses it, and their own rights count as well.") {
+				@useList(x.uses, x.current)
+			}
+		}
+	}
+	@ui.Section("Versions", "") {
+		@ui.List("versions", "Versions") {
+			if len(x.versions.Items) == 0 {
+				@ui.Empty("No version that you can see", "Drafts and versions in review are for those who write, review or publish.") {
+				}
+			} else {
+				@ui.Table("Versions", ui.Columns("Version", "State", "Title", "Begun by", "Published")) {
+					for _, v := range x.versions.Items {
+						<tr>
+							@ui.MainCell() {
+								<a href={ ui.VersionPath(x.Collection, x.Slug, v.Number) }>{ versionName(v.Number) }</a>
+								if v.Current {
+									<span class="note">Current</span>
+								}
+							}
+							@ui.Cell("State") {
+								@states(&v)
+							}
+							@ui.Cell("Title") {
+								<bdi>{ first(v.Title, 100) }</bdi>
+							}
+							@ui.Cell("Begun by") {
+								<bdi>{ nameOf(v.CreatedBy) }</bdi>
+							}
+							@ui.Cell("Published") {
+								@ui.Ago(v.PublishedAt, "Never")
+							}
+						</tr>
+					}
+				}
+				@ui.Pager(x.pages)
+			}
+		}
+	}
+}
+
+// described is the text that a model goes by, as its author has written it.
+templ described(v *admin.Version) {
+	if v.Spec.Description == "" {
+		<p class="none">There is none.</p>
+	} else {
+		@ui.Marked(v.Spec.Description)
+	}
+}
+
+templ useList(list []use, v *admin.Version) {
+	if v.Kind == codestore.Tool {
+		<p>
+			{{ tone, text := effects(&v.Spec) }}
+			@ui.Badge(tone, text)
+			if v.Spec.OpenWorld {
+				{ " " }
+				@ui.Badge(ui.Warn, "Reaches systems outside Gatehouse")
+			}
+			<span class="note">{ " " }So its authors say, and a reviewer has to agree.</span>
+		</p>
+	}
+	{{ loads := modulesOf(v) }}
+	if len(list)+len(loads) == 0 {
+		<p>It uses nothing. It only works with what it is given.</p>
+	} else {
+		<ul class="uses">
+			for i := range list {
+				{{ u := &list[i] }}
+				<li>
+					@ui.Sign(u.Tone, map[ui.Tone]string{ui.Bad: "Can delete", ui.Warn: "Changes something", ui.Plain: "Reads"}[u.Tone])
+					<span>
+						{ u.Before }
+						for i, n := range u.Names {
+							if n.Path != "" {
+								<a href={ n.Path }><code>{ ui.Visible(n.Text) }</code></a>{ u.behind(i) }
+							} else if n.Note != "" {
+								<code>{ ui.Visible(n.Text) }</code>{ " (" + n.Note + ")" + u.behind(i) }
+							} else {
+								<code>{ ui.Visible(n.Text) }</code>{ u.behind(i) }
+							}
+						}
+					</span>
+				</li>
+			}
+			for _, l := range loads {
+				<li>
+					@ui.Sign(l.tone(), "Module")
+					<span>
+						if l.Through {
+							{ "Through a module also the module " }
+						} else {
+							{ "Loads the module " }
+						}
+						if l.Closed {
+							<code>{ ui.Visible(l.Module) }</code>{ ", version " + strconv.Itoa(l.Version) + " (which you cannot open)" }
+						} else {
+							<a href={ modulePath(l.Load) }><code>{ ui.Visible(l.Module) }</code></a>{ ", version " + strconv.Itoa(l.Version) }
+						}
+						if l.Revoked {
+							{ " " }
+							@ui.Badge(ui.Bad, "Revoked")
+						}
+						if l.Unreviewed {
+							{ " " }
+							@ui.Badge(ui.Warn, "Nobody has approved it")
+							if l.Closed {
+								<span class="note">{ " " }Its code runs with everything in this list. Somebody who can open it has to read it.</span>
+							} else {
+								<span class="note">{ " " }Its code runs with everything in this list, so read it as well.</span>
+							}
+						}
+					</span>
+				</li>
+			}
+		</ul>
+	}
+}
+
+// behind is what follows the name: a comma or an "and", and after the last one the end of the sentence.
+func (u *use) behind(i int) string {
+	switch len(u.Names) - i {
+	case 1:
+		return u.After
+	case 2:
+		return " and "
+	}
+	return ", "
+}
+
+func (m *module) tone() ui.Tone {
+	switch {
+	case m.Revoked:
+		return ui.Bad
+	case m.Unreviewed:
+		return ui.Warn
+	}
+	return ui.Plain
+}
+
+func modulePath(l codestore.Load) string {
+	collection, item, ok := codestore.SplitPath(l.Module)
+	if !ok {
+		return ui.CollectionsPath
+	}
+	return ui.VersionPath(collection, item, l.Version)
+}
+
+templ versionActions(x *versionView) {
+	if x.Status == codestore.Draft && x.item.May.Write {
+		@ui.ActionLink("Edit", ui.EditorPath(x.Collection, x.item.Slug), "edit", true)
+	} else if x.Status == codestore.Review && x.decides() {
+		@ui.ActionLink("Review", ui.ChangesPath(x.Collection, x.item.Slug, 0, x.Number), "review", true)
+	}
+	for _, s := range x.steps() {
+		if s == codestore.Delete || s == codestore.Revoke {
+			@ui.DangerLink(stepWords[s].Button, stepPath(x.ref(), s))
+		} else {
+			@ui.ActionLink(stepWords[s].Button, stepPath(x.ref(), s), "", false)
+		}
+	}
+	if x.item.May.Write && x.item.Open == nil {
+		@ui.ActionLink("New draft from this", beginPath(x.ref()), "edit", false)
+	}
+}
+
+templ versionPage(x *versionView) {
+	@ui.Tabs("Version", versionTabs(x, ""))
+	@brokenNotice(x.Version)
+	if w := statusWords[x.Status]; w.Means != "" && x.Status != codestore.Published {
+		<p class="note">{ w.Means }</p>
+	}
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@statusBadge(x.Status)
+			if x.Current {
+				{ " " }
+				@ui.Badge(ui.Good, "Current")
+			}
+			if x.Approved {
+				{ " " }
+				@ui.Badge(ui.Good, "Approved")
+			}
+		}
+		@ui.Fact("Written by") {
+			<bdi>{ namesOf(x.Authors) }</bdi>
+		}
+		if x.BasedOn > 0 {
+			@ui.Fact("Begun from") {
+				<a href={ ui.VersionPath(x.Collection, x.item.Slug, x.BasedOn) }>{ versionName(x.BasedOn) }</a>
+			}
+		}
+		@ui.Fact("Content hash") {
+			@ui.Copyable(x.Hash, "the content hash")
+			<p class="note">The audit log has it with every call.</p>
+		}
+		if x.SigningKey != "" {
+			@ui.Fact("Signed with") {
+				<code>{ ui.Visible(x.SigningKey) }</code>
+			}
+		}
+	}
+	@ui.Section("Description", "") {
+		@described(x.Version)
+	}
+	if x.Kind == codestore.Tool || x.Kind == codestore.Module {
+		@ui.Section("What it may use", "Every call is made in the name of the person who uses it, and their own rights count as well.") {
+			@useList(x.uses, x.Version)
+		}
+	}
+	if x.Kind == codestore.Tool {
+		@ui.Section("Arguments", "") {
+			@schemaView(x.Spec.Input, "The schema of the arguments", "It takes no arguments.")
+		}
+		if len(x.Spec.Output) > 0 {
+			@ui.Section("Result", "") {
+				@schemaView(x.Spec.Output, "The schema of the result", "")
+			}
+		}
+		@limitsView(x.Version)
+	}
+	if x.Kind == codestore.Prompt && len(x.Spec.Arguments) > 0 {
+		@ui.Section("Arguments", "") {
+			@argumentTable(x.Spec.Arguments)
+		}
+	}
+	if x.Spec.Call != nil {
+		@ui.Section("The call that it makes", "") {
+			@callView(x.Spec.Call, x.known.tool(x.Spec.Call.Tool) != nil)
+		}
+	}
+	if len(x.LoadedBy) > 0 {
+		@ui.Section("Used by", usedBy(x)) {
+			@refList(x.LoadedBy)
+		}
+	}
+	if x.Spec.Runtime != codestore.Declarative || x.Code != "" {
+		@ui.Section(textName(x.Kind), "") {
+			@codeView(x)
+		}
+	}
+	@ui.Section("History", "") {
+		@historyView(x.History)
+	}
+	<details>
+		<summary>Everything that is signed</summary>
+		@ui.JSON("The manifest", x.Manifest)
+	</details>
+}
+
+func usedBy(x *versionView) string {
+	if x.Status == codestore.Revoked || broken(&x.VersionSummary) {
+		return "Published versions that load this module, as far as you can see them. They do not work any more."
+	}
+	return "Published versions that load this module, as far as you can see them."
+}
+
+func textName(k codestore.Kind) string {
+	switch k {
+	case codestore.Prompt, codestore.Document:
+		return "Text"
+	}
+	return "Program"
+}
+
+templ codeView(x *versionView) {
+	if x.Code == "" {
+		<p class="none">It is empty.</p>
+	} else {
+		{{ to := func(part int) string { return ui.With(versionPath(x.ref()), map[string][]string{"part": {strconv.Itoa(part)}}) } }}
+		@ui.OddityList(x.odd, func(line int) string { return lineOf(x.ref(), line) })
+		@ui.Parts(x.piece.Part, x.piece.Parts, "text", to)
+		@ui.Source(textName(x.Kind), x.piece.Text, x.piece.From, nil)
+		@ui.Parts(x.piece.Part, x.piece.Parts, "text", to)
+	}
+}
+
+templ historyView(list []admin.Deed) {
+	if len(list) == 0 {
+		<p class="none">Nothing has happened yet.</p>
+	} else {
+		@ui.Blocks("History") {
+			for _, d := range list {
+				@ui.Block("", ui.Plain, nil) {
+					<p>
+						@ui.Sign(deedTone(d.Step), "")
+						<bdi>{ nameOf(d.By) }</bdi>
+						{ " " + cmp.Or(deeds[d.Step], ui.Visible(string(d.Step))) + " " }
+						@ui.Ago(d.At, "")
+						if d.Outdated {
+							<span class="note">{ " " }The content was changed afterwards, so this does not count any more.</span>
+						}
+					</p>
+					if d.Comment != "" {
+						<blockquote class="said">
+							@ui.Marked(d.Comment)
+						</blockquote>
+					}
+				}
+			}
+		}
+	}
+}
+
+templ refList(list []admin.VersionRef) {
+	<ul class="refs">
+		for _, x := range list {
+			<li><a href={ versionPath(x) }><code>{ codestore.Path(x.Collection, x.Item) }</code></a> version { strconv.Itoa(x.Number) }</li>
+		}
+	</ul>
+}
+
+// schemaView shows a schema as a table when it is simple, and always as JSON.
+templ schemaView(schema json.RawMessage, label, none string) {
+	if x, ok := rowsOf(schema); ok && len(x.Names) == 0 && none != "" {
+		<p>{ none }</p>
+	} else if ok {
+		@ui.Table(label, ui.Columns("Name", "Type", "Needed", "Description")) {
+			for _, row := range x.lines() {
+				<tr>
+					@ui.MainCell() {
+						<code>{ ui.Visible(row[0]) }</code>
+					}
+					@ui.Cell("Type") {
+						{ typeName(row[1]) }
+					}
+					@ui.Cell("Needed") {
+						{ yesNo(row[3] == "yes") }
+					}
+					@ui.Cell("Description") {
+						<bdi>{ ui.Visible(row[2]) }</bdi>
+					}
+				</tr>
+			}
+		}
+		<details>
+			<summary>As JSON</summary>
+			@ui.JSON(label, schema)
+		</details>
+	} else {
+		@ui.JSON(label, schema)
+	}
+}
+
+func typeName(value string) string {
+	for _, t := range types {
+		if t.Value == value {
+			return t.Text
+		}
+	}
+	return value
+}
+
+templ argumentTable(list []codestore.Argument) {
+	@ui.Table("Arguments", ui.Columns("Name", "Needed", "Description")) {
+		for _, a := range list {
+			<tr>
+				@ui.MainCell() {
+					<code>{ ui.Visible(a.Name) }</code>
+					if a.Title != "" {
+						<span class="note"><bdi>{ ui.Visible(a.Title) }</bdi></span>
+					}
+				}
+				@ui.Cell("Needed") {
+					{ yesNo(a.Required) }
+				}
+				@ui.Cell("Description") {
+					<bdi>{ ui.Visible(a.Description) }</bdi>
+				}
+			</tr>
+		}
+	}
+}
+
+// callView shows the call of a declarative tool. open says that the reader can see the tool behind it.
+templ callView(c *codestore.Fixed, open bool) {
+	<p>
+		{ "It calls " }
+		if open {
+			<a href={ ui.ToolPath(c.Tool) }><code>{ ui.Visible(c.Tool) }</code></a>{ " with these arguments:" }
+		} else {
+			<code>{ ui.Visible(c.Tool) }</code>{ ", which you cannot see, with these arguments:" }
+		}
+	</p>
+	@ui.Table("Arguments of the call", ui.Columns("Argument", "Where it comes from")) {
+		for _, name := range sortedKeys(c.Args) {
+			<tr>
+				@ui.MainCell() {
+					<code>{ ui.Visible(name) }</code>
+				}
+				@ui.Cell("Where it comes from") {
+					if from := c.Args[name].From; from != "" {
+						The argument <code>{ ui.Visible(from) }</code> of this tool
+					} else {
+						Always <code>{ strings.TrimSpace(ui.Pretty(c.Args[name].Value)) }</code>
+					}
+				}
+			</tr>
+		}
+	}
+}
+
+// limit is a line of the limits: the one that holds, and what the authors have asked for when that is more.
+type limit struct{ Name, Holds, Asked string }
+
+// limitsOf are the limits of a run. Without an executor nobody knows those of the installation, and there is only what the authors have asked for.
+func limitsOf(v *admin.Version) (list []limit, whole bool) {
+	own, holds := v.Spec.Limits, v.Limits
+	if whole = holds != (codestore.Limits{}); !whole {
+		holds = own
+	}
+	number := func(n int64) string { return ui.Number(n) }
+	for _, x := range []struct {
+		name       string
+		holds, own int64
+		say        func(int64) string
+	}{
+		{"Time", int64(holds.TimeoutMS), int64(own.TimeoutMS), func(n int64) string { return amount(n, spans) }},
+		{"Memory", holds.MemoryBytes, own.MemoryBytes, func(n int64) string { return amount(n, sizes) }},
+		{"Result", int64(holds.MaxOutput), int64(own.MaxOutput), func(n int64) string { return amount(n, sizes) }},
+		{"Calls", int64(holds.MaxCalls), int64(own.MaxCalls), number},
+	} {
+		if x.holds == 0 {
+			continue
+		}
+		l := limit{Name: x.name, Holds: x.say(x.holds)}
+		if x.own > x.holds {
+			l.Asked = x.say(x.own)
+		}
+		list = append(list, l)
+	}
+	return list, whole
+}
+
+func limitsHint(whole bool) string {
+	if whole {
+		return "Those that hold for a run. A tool can have lower ones than the installation, and never higher ones."
+	}
+	return "Those that its authors have asked for. The installation can have lower ones, which then hold."
+}
+
+templ limitsView(v *admin.Version) {
+	{{ list, whole := limitsOf(v) }}
+	if len(list) > 0 {
+		@ui.Section("Limits", limitsHint(whole)) {
+			@ui.Facts() {
+				for _, l := range list {
+					@ui.Fact(l.Name) {
+						{ l.Holds }
+						if l.Asked != "" {
+							<span class="note">Its authors have asked for { l.Asked }, which is more than the installation allows.</span>
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// stepPage asks before a step.
+templ stepPage(x *stepView) {
+	{{ words := stepWords[x.step] }}
+	if len(x.problems) > 0 {
+		@problemList(x.problems, func(p codestore.Problem) string {
+			if p.Line > 0 && p.File == "" {
+				return ui.EditorPath(x.Collection, x.item.Slug)
+			}
+			return x.testOf(p)
+		})
+	}
+	<ul class="effects">
+		for _, e := range x.effects {
+			<li>{ e }</li>
+		}
+	</ul>
+	if x.step == codestore.Revoke && len(x.LoadedBy) > 0 {
+		@refList(x.LoadedBy)
+	}
+	@ui.Deciding(nil) {
+		@ui.PlainForm(x.action(), false) {
+			@ui.HiddenField("revision", strconv.Itoa(x.revision))
+			if x.why() {
+				@ui.TextArea(ui.Field{Name: "comment", Label: "Why", Hint: "Everybody who can see the version reads it.", Value: x.comment, Rows: 4, Max: 10000, Required: true})
+			} else if x.step == codestore.Submit || x.step == codestore.Deprecate {
+				@ui.TextArea(ui.Field{Name: "comment", Label: "Remark", Hint: "What a reader should know. Everybody who can see the version reads it.", Value: x.comment, Rows: 4, Max: 10000})
+			}
+			<div class="buttons">
+				if words.Mild {
+					@ui.DecidingButton(words.Button, "", "", "")
+				} else {
+					@ui.DecidingButton(words.Button, "danger", "", "")
+				}
+				<a class="button quiet" href={ versionPath(x.ref()) }>Cancel</a>
+			</div>
+		}
+	}
+}

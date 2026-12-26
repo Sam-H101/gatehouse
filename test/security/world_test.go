@@ -6,6 +6,7 @@ package security
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -41,6 +42,7 @@ import (
 	"example.com/gatehouse/internal/datanode"
 	"example.com/gatehouse/internal/datanode/datanodetest"
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/testutil/testdb"
 	"example.com/gatehouse/internal/testutil/testworker"
@@ -58,7 +60,7 @@ var worker string
 func TestMain(m *testing.M) { testworker.Main(m, &worker, false) }
 
 // everything is what a token can be used for, apart from the administration.
-var everything = []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite, core.ScopeRepoRead, core.ScopeAPICall}
+var everything = []string{core.ScopeMCP, core.ScopeFilesRead, core.ScopeFilesWrite, core.ScopeRepoRead, core.ScopeAPICall, core.ScopeCodeRun, core.ScopeCodeRead}
 
 // world is one installation with somebody who may do everything in it.
 type world struct {
@@ -172,18 +174,12 @@ telemetry: {otlp: %q, otlp_plain: true, sample_ratio: 1}
 			change(o)
 		}
 	})
-	executor := w.run(tlsid.Executor, dir, common+fmt.Sprintf(`
-roles: [executor]
-http: {admin_listen: "127.0.0.1:0"}
-internal: {listen: "127.0.0.1:0", cert_dir: %s}
-executor: {worker: %s, slots: 2}
-`, filepath.Join(dir, tlsid.Executor), worker))
-
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	w.master = base64.StdEncoding.EncodeToString(key)
 	provider, _ := json.Marshal(networks(t, w.idp)) // YAML reads JSON
-	w.gate = w.run(tlsid.Gateway, dir, common+fmt.Sprintf(`
+	gateway := func(executor string) string {
+		return common + fmt.Sprintf(`
 roles: [gateway]
 public_url: %s
 http: {listen: "127.0.0.1:0", admin_listen: "127.0.0.1:0", tls_cert: %s/server/tls.crt, tls_key: %s/server/tls.key}
@@ -196,7 +192,15 @@ auth:
 limits: {calls_per_minute: 100000, concurrent: 200, sign_ins_per_minute: 100000, failures_per_minute: 100000, requests_per_minute: 1000000}
 internal: {cert_dir: %s, datanode_addr: %q, executor_addr: %q}
 egress: {private_networks: ["127.0.0.0/8", "::1/128", "192.0.2.0/24"]}
-`, base, dir, dir, w.db.App, service(t, "GATEHOUSE_TEST_VALKEY"), w.master, w.idp, provider, filepath.Join(dir, tlsid.Gateway), w.node.Addr, executor.InternalAddr()))
+`, base, dir, dir, w.db.App, service(t, "GATEHOUSE_TEST_VALKEY"), w.master, w.idp, provider, filepath.Join(dir, tlsid.Gateway), w.node.Addr, executor)
+	}
+	executor := w.run(tlsid.Executor, dir, common+fmt.Sprintf(`
+roles: [executor]
+http: {admin_listen: "127.0.0.1:0"}
+internal: {listen: "127.0.0.1:0", cert_dir: %s}
+executor: {worker: %s, slots: 2, manifest_keys: [%q]}
+`, filepath.Join(dir, tlsid.Executor), worker, w.signs(gateway("127.0.0.1:1"))))
+	w.gate = w.run(tlsid.Gateway, dir, gateway(executor.InternalAddr().String()))
 
 	ca, err := os.ReadFile(filepath.Join(dir, "server", "ca.crt"))
 	roots := x509.NewCertPool()
@@ -218,16 +222,48 @@ egress: {private_networks: ["127.0.0.0/8", "::1/128", "192.0.2.0/24"]}
 	}
 	t.Cleanup(w.http.CloseIdleConnections)
 
-	w.boss = secret()
-	sum := sha256.Sum256([]byte(w.boss))
-	w.exec(`WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ('Boss', 'boss@example.com') RETURNING id),
-		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = 'administrator')
-		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at) SELECT $1, id, $2, id::text, now(), now() + interval '8 hours' FROM who`, sum[:], w.idp)
+	w.boss = w.administrator("boss")
 	w.project = one[string](w, `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`)
 	eventually(t, "the administrator is known", 10*time.Second, func() bool {
 		return strings.Contains(w.rest(http.MethodGet, "/projects", "").body, `"support"`)
 	})
 	return w
+}
+
+// signs makes the keys of the installation, as a gateway with this configuration does it when it starts, and gives the public one for published code.
+func (w *world) signs(text string) string {
+	w.t.Helper()
+	cfg := w.config("keys", w.dir, text)
+	box, err := app.Box(cfg)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	own, err := app.OpenKeys(w.t.Context(), cfg, w.db.Pool, box, slog.New(slog.DiscardHandler))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	id, signer, err := own.Signer(keys.ManifestSigning)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	public, ok := signer.Public().(ed25519.PublicKey)
+	if !ok {
+		w.t.Fatalf("the key is a %T", signer.Public())
+	}
+	return id + ":" + base64.StdEncoding.EncodeToString(public)
+}
+
+func (w *world) config(name, dir, text string) *config.Config {
+	w.t.Helper()
+	file := filepath.Join(dir, name+".yaml")
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	cfg, err := config.Load(file, nil)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return cfg
 }
 
 func (w *world) log(role string) *slog.Logger {
@@ -245,15 +281,7 @@ func (w *world) log(role string) *slog.Logger {
 func (w *world) run(role, dir, text string) *app.App {
 	t := w.t
 	t.Helper()
-	file := filepath.Join(dir, role+".yaml")
-	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(file, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := app.New(t.Context(), app.Options{Config: cfg, Version: "test", Log: w.log(role), Replica: role})
+	a, err := app.New(t.Context(), app.Options{Config: w.config(role, dir, text), Version: "test", Log: w.log(role), Replica: role})
 	if err != nil {
 		t.Fatal(err, "\n", w.logs[role])
 	}
@@ -317,6 +345,17 @@ func one[T any](w *world, q string, args ...any) (v T) {
 	w.t.Helper()
 	w.admin(func(c *pgx.Conn) error { return c.QueryRow(w.t.Context(), q, args...).Scan(&v) })
 	return v
+}
+
+// administrator is somebody who has just signed in. It returns the cookie.
+func (w *world) administrator(name string) string {
+	w.t.Helper()
+	cookie := secret()
+	sum := sha256.Sum256([]byte(cookie))
+	w.exec(`WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ($3, $3 || '@example.com') RETURNING id),
+		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = 'administrator')
+		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at) SELECT $1, id, $2, id::text, now(), now() + interval '8 hours' FROM who`, sum[:], w.idp, name)
+	return cookie
 }
 
 // token is one for an agent that acts on its own and has these grants.
@@ -429,8 +468,9 @@ func (w *world) mcp(token, method, params string) answer {
 		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}, "Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {method},
 		"Authorization": {"Bearer " + token},
 	}
-	if method == "tools/call" {
-		name, _, _ := strings.Cut(strings.TrimPrefix(params, `"name":"`), `"`)
+	if method == "tools/call" || method == "resources/read" {
+		_, name, _ := strings.Cut(params, `:"`) // the first member is the name or the address
+		name, _, _ = strings.Cut(name, `"`)
 		h.Set("Mcp-Name", name)
 	}
 	if params != "" {

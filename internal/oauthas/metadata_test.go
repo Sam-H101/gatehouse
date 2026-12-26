@@ -229,8 +229,6 @@ func TestOnlyImporter(t *testing.T) {
 				return err
 			}
 			switch dir = filepath.ToSlash(dir); {
-			case dir == "internal/pin" && i.Name != nil && i.Name.Name == "_": // never compiled, see there
-				continue
 			case dir != "internal/oauthas":
 				t.Errorf("%s imports %s", path, name)
 			case strings.HasSuffix(path, "_test.go"):

@@ -1,13 +1,15 @@
-// Package guides follows the guides of the tool families, docs/files.md, docs/repositories.md and docs/connectors.md, with a real browser and a real MCP
-// client. Behind the pages are a real datanode and a real executor. What has to be entered is read from the guides: a field, a button or a role that is no
-// longer there, or a tool that answers something else than the guide says, fails a test.
+// Package guides follows the guides of the tool families, docs/files.md, docs/repositories.md, docs/connectors.md and docs/code.md, with a real browser and
+// a real MCP client. Behind the pages are a real datanode and a real executor. What has to be entered is read from the guides: a field, a button or a role
+// that is no longer there, or a tool that answers something else than the guide says, fails a test.
 package guides
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,7 +41,11 @@ type guide struct {
 	in    *browser.Installation
 	node  *datanodetest.Node
 	alice *browser.Tab // an administrator
-	steps string       // the part that goes step by step
+
+	certs    string // the folder with those of all roles
+	executor *relay
+
+	steps string // the part that goes step by step
 	seen  strings.Builder
 	used  []string // tools, in the order of the calls
 }
@@ -65,10 +72,11 @@ func open(t *testing.T, file, project string) *guide {
 		t.Fatal(err)
 	}
 	g.node = datanodetest.StartWith(t, worker, dir, nil)
-	executor := runExecutor(t, dir)
+	g.certs, g.executor = dir, newRelay(t)
+	g.executor.lead(runExecutor(t, dir))
 	g.in = browser.Gateway(t, func(c *config.Config) {
 		c.Egress.PrivateNetworks = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
-		c.Internal.CertDir, c.Internal.ExecutorAddr, c.Internal.DatanodeAddr = filepath.Join(dir, tlsid.Gateway), executor, g.node.Addr
+		c.Internal.CertDir, c.Internal.ExecutorAddr, c.Internal.DatanodeAddr = filepath.Join(dir, tlsid.Gateway), g.executor.addr, g.node.Addr
 	})
 	g.alice = g.in.Tab()
 	g.alice.SignIn("alice")
@@ -85,17 +93,95 @@ func open(t *testing.T, file, project string) *guide {
 	return g
 }
 
-// runExecutor runs one in this process and returns its address.
-func runExecutor(t *testing.T, dir string) string {
+// relay stands between the gateway and its executor, so that a test can put another one in its place: one that was restarted with other settings.
+type relay struct {
+	addr string
+
+	mu   sync.Mutex
+	to   string
+	open map[net.Conn]bool
+}
+
+func newRelay(t *testing.T) *relay {
 	t.Helper()
-	file := filepath.Join(dir, "executor.yaml")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &relay{addr: l.Addr().String(), open: map[net.Conn]bool{}}
+	var all sync.WaitGroup
+	all.Go(func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			all.Go(func() { r.carry(c) })
+		}
+	})
+	t.Cleanup(func() {
+		_ = l.Close()
+		r.lead("")
+		all.Wait()
+	})
+	return r
+}
+
+// lead ends all connections. New ones go to this address.
+func (r *relay) lead(to string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.to = to
+	for c := range r.open {
+		_ = c.Close()
+	}
+}
+
+func (r *relay) carry(from net.Conn) {
+	defer func() { _ = from.Close() }()
+	r.mu.Lock()
+	address := r.to
+	r.mu.Unlock()
+	to, err := net.DialTimeout("tcp", address, 5*time.Second)
+	if err != nil {
+		return // the gateway tries again
+	}
+	defer func() { _ = to.Close() }()
+	r.mu.Lock()
+	if r.to != address {
+		r.mu.Unlock()
+		return
+	}
+	r.open[from], r.open[to] = true, true
+	r.mu.Unlock()
+	var both sync.WaitGroup
+	for _, x := range [][2]net.Conn{{from, to}, {to, from}} {
+		both.Go(func() {
+			_, _ = io.Copy(x[0], x[1])
+			_, _ = from.Close(), to.Close() // the other direction has nobody left
+		})
+	}
+	both.Wait()
+	r.mu.Lock()
+	delete(r.open, from)
+	delete(r.open, to)
+	r.mu.Unlock()
+}
+
+// runExecutor runs one in this process and returns its address. keys are the lines of its setting manifest_keys.
+func runExecutor(t *testing.T, dir string, keys ...string) string {
+	t.Helper()
+	file, known := filepath.Join(dir, "executor.yaml"), ""
+	if len(keys) > 0 {
+		known = `, manifest_keys: ["` + strings.Join(keys, `", "`) + `"]`
+	}
 	text := fmt.Sprintf(`
 roles: [executor]
 shutdown_delay: 0s
 http: {admin_listen: "127.0.0.1:0"}
 internal: {listen: "127.0.0.1:0", cert_dir: %s}
-executor: {worker: %s, slots: 1}
-`, filepath.Join(dir, tlsid.Executor), worker)
+executor: {worker: %s, slots: 4%s}
+`, filepath.Join(dir, tlsid.Executor), worker, known)
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -209,24 +295,14 @@ func (g *guide) paste(label string, lines ...string) {
 		document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })) }`)
 }
 
-// role makes the role of a step, and gives it to the agent "My assistant" and to bob, in the project. It returns the token of bob's app, which may do what
-// scopes say, in the words of the page.
-func (g *guide) role(heading, name, project string, scopes ...string) string {
+// makeRole makes the role of a step.
+func (g *guide) makeRole(heading, name string) {
 	g.t.Helper()
 	text := g.section(heading)
 	m := regexp.MustCompile("(?ms)^```json\n(.*?)^```$").FindStringSubmatch(text)
 	if m == nil || !strings.Contains(text, "`"+name+"`") {
 		g.t.Fatalf("the guide has no role %s in %q", name, heading)
 	}
-	bob := g.in.Tab()
-	bob.SignIn("bob") // only whoever has been here can get a role
-
-	g.menu("Agents")
-	g.first("agents", "New agent")
-	g.alice.Fill("Name", "My assistant")
-	g.alice.Fill("Short name", "my-assistant")
-	g.follow("Create agent")
-
 	g.menu("Roles")
 	g.follow("New role")
 	g.alice.Fill("Name", name)
@@ -235,7 +311,12 @@ func (g *guide) role(heading, name, project string, scopes ...string) string {
 	g.alice.Miss("This allows nothing.") // what the text means comes a moment later, and moves the button down
 	g.follow("Create role")
 	g.alice.See("The role " + name + " was created")
-	for _, who := range []string{"My assistant", "bob"} {
+}
+
+// assign gives a role to people and agents, in the project.
+func (g *guide) assign(name, project string, to ...string) {
+	g.t.Helper()
+	for _, who := range to {
 		g.menu("Role assignments")
 		g.follow("Assign a role")
 		g.pick("Who gets it", who)
@@ -245,6 +326,23 @@ func (g *guide) role(heading, name, project string, scopes ...string) string {
 		g.follow("Assign the role")
 		g.alice.See("now has the role " + name)
 	}
+}
+
+// role makes the role of a step, and gives it to the agent "My assistant" and to bob, in the project. It returns the token of bob's app, which may do what
+// scopes say, in the words of the page.
+func (g *guide) role(heading, name, project string, scopes ...string) string {
+	g.t.Helper()
+	bob := g.in.Tab()
+	bob.SignIn("bob") // only whoever has been here can get a role
+
+	g.menu("Agents")
+	g.first("agents", "New agent")
+	g.alice.Fill("Name", "My assistant")
+	g.alice.Fill("Short name", "my-assistant")
+	g.follow("Create agent")
+
+	g.makeRole(heading, name)
+	g.assign(name, project, "My assistant", "bob")
 
 	bob.Follow("My account")
 	bob.In("main nav").Follow("API tokens")

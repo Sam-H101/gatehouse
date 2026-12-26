@@ -57,6 +57,7 @@ type gateway struct {
 	mcp      *mcpserver.Server
 	peers    []*peer
 	families []*family
+	engine   *invoke.Engine
 	grants   *oauthas.Server // nil: oauth.enabled is off
 	figures  *adminops.Service
 	screens  *opsui.Screens
@@ -182,8 +183,8 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	if g.families, err = families(&base{
 		c: c, log: log, reg: a.reg, tracer: tracer, replica: a.o.Replica, pool: g.pool, box: box, audit: g.audit,
 		datanode: connTo(g.peers, config.RoleDatanode), executor: connTo(g.peers, config.RoleExecutor),
-		snapshots: func() (*snapshot.Snapshot, error) { return g.holder.Get() },
-	}); err != nil {
+		snapshots: func() (*snapshot.Snapshot, error) { return g.holder.Get() }, engine: func() *invoke.Engine { return g.engine }, keys: g.keys,
+	}, everyFamily); err != nil {
 		return nil, err
 	}
 
@@ -201,11 +202,10 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	for _, f := range g.families {
 		g.jobs.list = append(g.jobs.list, f.jobs...)
 	}
-	engine, err := invoke.New(invoke.Options{
+	if g.engine, err = invoke.New(invoke.Options{
 		Snapshots: g.holder, Limiter: g.limits, Decisions: waiting, Idempotency: idempotency, Audit: g.audit,
 		Limits: c.Limits, MCP: c.MCP, PublicURL: c.PublicURL, Log: log, Metrics: a.reg, Tracer: tracer,
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, err
 	}
 
@@ -224,15 +224,20 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	}); err != nil {
 		return nil, err
 	}
+	resources, prompts, err := offers(g.families)
+	if err != nil {
+		return nil, err
+	}
 	if g.mcp, err = mcpserver.New(mcpserver.Deps{
 		Config: c.MCP, Limits: c.Limits, PublicURL: c.PublicURL, Version: a.o.Version, Log: log,
-		Verifier: g.verifier, Snapshots: g.holder, Invoker: engine, Approvals: waiting, Keys: g.keys, Audit: g.audit,
+		Verifier: g.verifier, Snapshots: g.holder, Invoker: g.engine, Approvals: waiting, Keys: g.keys, Audit: g.audit,
+		Resources: resources, Prompts: prompts,
 		EdgeChecked: true, ClientIP: func(r *http.Request) netip.Addr { return httpx.ClientAddr(r.Context()) },
 	}); err != nil {
 		return nil, err
 	}
 
-	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite, invoker: engine}) //nolint:contextcheck // the pages take the context of each request
+	handler, err := g.handler(web{c: c, reg: a.reg, waiting: waiting, crossSite: crossSite, invoker: g.engine}) //nolint:contextcheck // the pages take the context of each request
 	if err != nil {
 		return nil, err
 	}

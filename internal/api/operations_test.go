@@ -37,7 +37,7 @@ const (
 )
 
 // calls has at least one entry for each operation.
-var calls = merged(resourceCalls, connectorCalls, map[string][]call{
+var calls = merged(resourceCalls, connectorCalls, codeCalls, map[string][]call{
 	"users":         {{want: []string{"People.Users({Limit:50})"}}, {path: "/users" + listed, want: []string{"People.Users(" + listing + ")"}}},
 	"user":          {{path: users1, want: []string{"People.User(#1)"}}},
 	"setUserActive": {{path: users1, want: []string{"People.SetUserActive(#1, false)"}}, {path: users1, body: `{"active":true}`, want: []string{"People.SetUserActive(#1, true)"}}},

@@ -1,0 +1,459 @@
+package code
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+	"strings"
+)
+
+templ chooseKind(collection string) {
+	@ui.Blocks("Kinds of items") {
+		for _, k := range codestore.Kinds {
+			@ui.Block("", ui.Plain, nil) {
+				<p class="title">
+					@ui.Icon(kindWords[k].Icon)
+					{ " " }
+					<a href={ newItemPath(collection, k) }>{ kindName(k) }</a>
+				</p>
+				<p>{ kindWords[k].For }</p>
+			}
+		}
+	}
+}
+
+templ lockedPage(x *admin.Item) {
+	@ui.Notice(ui.Wait, versionName(x.Open.Number)+" is in review") {
+		<p>So it cannot be changed, because somebody is reading it. Take it back to go on writing.</p>
+		<div class="buttons">
+			@ui.ActionLink("Take it back", stepPath(admin.VersionRef{Collection: x.Collection, Item: x.Slug, Number: x.Open.Number}, codestore.Withdraw), "", false)
+			@ui.ActionLink("See the review", ui.ChangesPath(x.Collection, x.Slug, 0, x.Open.Number), "", false)
+		</div>
+	}
+}
+
+const inEditor = "#f-code"
+
+// problemList is what a check has found. to says where a problem can be mended: "" is nowhere on this page, and inEditor the program in the editor. A
+// problem without a line and a field is about the whole version, and nothing stands before it.
+templ problemList(list []codestore.Problem, to func(codestore.Problem) string) {
+	{{ tone, title := problemTitle(list) }}
+	@ui.Notice(tone, title) {
+		if len(list) > 0 {
+			<ul>
+				for _, p := range list {
+					<li>
+						if p.Warning {
+							<b>Warning.</b>
+							{ " " }
+						}
+						if p.File != "" {
+							In the module <code>{ ui.Visible(p.File) }</code>{ lineIn(p) }
+						} else if p.Line > 0 || p.Field != "" {
+							if at := to(p); at == inEditor && p.Line > 0 {
+								@ui.FaultLink("code", lineFault(p))
+							} else if at != "" {
+								<a href={ at }>{ placeOf(p) }</a>{ ": " }
+							} else {
+								{ placeOf(p) + ": " }
+							}
+						}
+						<bdi>{ ui.Visible(p.Message) }</bdi>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+func lineIn(p codestore.Problem) string {
+	if p.Line > 0 {
+		return ", line " + strconv.Itoa(p.Line) + ": "
+	}
+	return ": "
+}
+
+func placeOf(p codestore.Problem) string {
+	switch {
+	case p.Line > 0:
+		return "Line " + strconv.Itoa(p.Line)
+	case p.Field == "code":
+		return "Program"
+	}
+	return fieldName(p.Field)
+}
+
+func problemTitle(list []codestore.Problem) (ui.Tone, string) {
+	bad, warn := 0, 0
+	for _, p := range list {
+		if p.Warning {
+			warn++
+		} else {
+			bad++
+		}
+	}
+	switch {
+	case bad > 0 && warn > 0:
+		return ui.Bad, "The check has found " + count(bad, "problem", "problems") + " and " + count(warn, "warning", "warnings")
+	case bad > 0:
+		return ui.Bad, "The check has found " + count(bad, "problem", "problems")
+	case warn > 0:
+		return ui.Warn, "The check has found " + count(warn, "warning", "warnings") + " and nothing that is in the way"
+	}
+	return ui.Good, "The check has found no problem"
+}
+
+templ draftPage(f *draftForm) {
+	if f.restored {
+		@ui.Notice(ui.Wait, "What you entered is back") {
+			<p>Nothing of it was saved yet. Look it over and save it.</p>
+		}
+	}
+	if f.gone != "" {
+		@ui.Notice(ui.Warn, "Nothing was saved") {
+			<p>{ f.gone }</p>
+		}
+	}
+	if f.theirs != nil {
+		@conflictPart(f)
+	}
+	if f.checked {
+		<div data-focus tabindex="-1">
+			@checkResult(f)
+		</div>
+	}
+	@ui.DraftForm(f.action(), stepSave) {
+		@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		@ui.HiddenField("based_on", strconv.Itoa(f.BasedOn))
+		@draftFields(f)
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: stepSave, Text: saveText(f), Main: true})
+			if !f.isNew() {
+				@ui.StepButton(ui.Step{Do: stepCheck, Text: "Check", Icon: "good"})
+			}
+			if f.kind == codestore.Tool {
+				@ui.StepButton(ui.Step{Do: stepTry, Text: "Save and try it", Icon: "test"})
+			}
+			<a class="button quiet" href={ f.back() } data-drop>Cancel</a>
+		</div>
+	}
+	if f.isNew() {
+		<p class="note">A draft need not be right yet: create it, and the next page can check it. Nobody uses it before it is published.</p>
+	} else if f.open != nil && f.theirs == nil {
+		<p class="note">When the draft is ready, go to <a href={ f.back() }>its page</a> and submit it for review.</p>
+	}
+	@ui.EditorFiles()
+}
+
+func saveText(f *draftForm) string {
+	switch {
+	case f.theirs != nil:
+		return "Save mine in its place"
+	case f.isNew():
+		return "Create as a draft"
+	}
+	return "Save draft"
+}
+
+templ checkResult(f *draftForm) {
+	@problemList(f.problems, func(p codestore.Problem) string {
+		if p.Line > 0 {
+			return inEditor
+		}
+		return "#" + idOf(f, p.Field)
+	})
+}
+
+// testPath is the page of a test case for somebody who can change it, else the list of all.
+func (x *versionView) testPath(id string) string {
+	if x.item.May.Write {
+		return testPath(x.Collection, x.item.Slug, id)
+	}
+	return ui.TestsPath(x.Collection, x.item.Slug)
+}
+
+// testOf is the address of the test case that a problem is about.
+func (x *versionView) testOf(p codestore.Problem) string {
+	if id, ok := strings.CutPrefix(p.Field, aTestCase); ok {
+		return x.testPath(id)
+	}
+	return ""
+}
+
+// idOf is the element of a field in the editor.
+func idOf(f *draftForm, field string) string {
+	name := fieldOf(field)
+	switch {
+	case name == "in" && f.InAs == asJSON:
+		name = "input_schema"
+	case name == "out" && f.OutAs == asJSON:
+		name = "output_schema"
+	case name == "tool":
+		name = "tool_files"
+	}
+	return ui.FieldID(name)
+}
+
+templ conflictPart(f *draftForm) {
+	@ui.Notice(ui.Warn, "Somebody else has saved this draft in the meantime") {
+		<p>
+			Nothing of yours was saved, and nothing is lost: it is in the form below.
+			These have written version { strconv.Itoa(f.theirs.Number) } as it is now: <bdi>{ namesOf(f.theirs.Authors) }</bdi>.
+		</p>
+		<p>
+			{ "Last saved: " }
+			@ui.Ago(f.theirs.UpdatedAt, "")
+		</p>
+		<p>Saving yours now takes the place of theirs. To keep theirs, <a href={ f.action() } data-drop>throw yours away</a>.</p>
+	}
+	@ui.Section("What is different", "Left or marked as gone: what they have saved. Right or marked as new: yours.") {
+		if len(f.conflict.Fields)+len(f.conflict.Code) == 0 {
+			<p>Nothing. Both are the same.</p>
+		}
+		for _, c := range f.conflict.Fields {
+			<h3>{ fieldName(c.Field) }</h3>
+			@ui.Differences("Differences: "+fieldName(c.Field), changeOf(c), false)
+		}
+		if len(f.conflict.Code) > 0 {
+			{{ part, _, parts := ui.HunksOf(f.conflict.Code, 1) }}
+			<h3>{ textName(f.kind) }</h3>
+			@ui.Differences("Differences: "+textName(f.kind), part, true)
+			if parts > 1 {
+				<p class="note">There is more that is different. This is the beginning of it.</p>
+			}
+		}
+	}
+	<h2>Yours</h2>
+}
+
+templ draftFields(f *draftForm) {
+	if f.isNew() {
+		@ui.InputField(ui.Field{
+			Name: "slug", Label: "Short name", Value: f.Slug, Required: true, Max: 38, Code: true,
+			Hint: slugHint(f),
+		})
+	}
+	@ui.InputField(ui.Field{Name: "title", Label: "Title", Value: f.Title, Max: codestore.MaxTitle, Hint: "For people."})
+	@ui.TextArea(ui.Field{Name: "about", Label: "Description", Value: f.About, Rows: 4, Max: codestore.MaxText, Required: true, Hint: aboutHint(f.kind)})
+	switch f.kind {
+		case codestore.Tool:
+			@toolFields(f)
+		case codestore.Module:
+			@programFields(f)
+			@capabilityFields(f)
+			@moduleFields(f)
+		case codestore.Prompt:
+			@textField(f, "The text. An argument stands in it as {{name}}.")
+			@ui.RowsField(ui.Field{Name: "argument", Label: "Arguments", Hint: "What the person is asked for. Names have small letters, digits and underscores."}, []ui.RowColumn{
+				{Field: ui.Field{Name: "argument", Label: "Name", Code: true}}, {Field: ui.Field{Name: "argument_title", Label: "Title"}},
+				{Field: ui.Field{Name: "argument_about", Label: "Description"}}, {Field: ui.Field{Name: "argument_needed", Label: "Needed"}, Options: noYes},
+			}, argumentRows(f))
+		case codestore.Document:
+			@textField(f, "")
+			@ui.InputField(ui.Field{Name: "mime_type", Label: "Type of the text", Value: f.MIMEType, List: "types", Code: true, Hint: "Empty: text/markdown."})
+			@ui.Suggestions("types", []ui.Option{{Value: "text/markdown"}, {Value: "text/plain"}, {Value: "application/json"}, {Value: "application/yaml"}, {Value: "application/xml"}})
+	}
+}
+
+var noYes = []ui.Option{{Value: "no", Text: "No"}, {Value: "yes", Text: "Yes"}}
+
+func argumentRows(f *draftForm) [][]string {
+	x := rows{f.Arguments, f.ArgumentTitle, f.ArgumentAbout, f.ArgumentNeeded}
+	var out [][]string
+	for i := range x.Names {
+		if x.Names[i]+at(x.Types, i)+at(x.About, i) != "" {
+			out = append(out, []string{x.Names[i], at(x.Types, i), at(x.About, i), at(x.Needed, i)})
+		}
+	}
+	return out
+}
+
+func slugHint(f *draftForm) string {
+	hint := "Small letters, digits and underscores, beginning with a letter. It never changes."
+	switch f.kind {
+	case codestore.Tool:
+		return hint + " Apps call the tool " + f.collection + "_ and this name."
+	case codestore.Module:
+		return hint + " Programs load it as " + f.collection + "/ and this name."
+	}
+	return hint
+}
+
+func aboutHint(k codestore.Kind) string {
+	switch k {
+	case codestore.Tool:
+		return "Models choose the tool by this text. Say what it does and when to use it, in a few short sentences."
+	case codestore.Module:
+		return "What its functions do, for people who load it."
+	}
+	return "What this is and when to use it."
+}
+
+templ textField(f *draftForm, hint string) {
+	@ui.CodeField(ui.Field{Name: "code", Label: "Text", Value: f.Code, Rows: 16, Hint: hint, Required: true}, f.language(), f.lineFaults())
+}
+
+templ toolFields(f *draftForm) {
+	@ui.RadioField(ui.Field{Name: "runtime", Label: "How it works", Value: f.Runtime, Required: true}, []ui.Option{
+		{Value: codestore.Starlark, Text: "A program", Hint: "Written in Starlark, a small Python. It can call several tools and work with what they return."},
+		{Value: codestore.Declarative, Text: "One call of another tool", Hint: "With arguments that are fixed or renamed. Without a program.", Opens: true, Closes: true},
+	})
+	@ui.Closed() {
+		@programFields(f)
+	}
+	@ui.Opened() {
+		@callFields(f)
+	}
+	@schemaFields("in", "input_schema", "Arguments", "What a model fills in. Say in each description what belongs there, with an example.", f.InAs, f.in(), f.Input, stepInJSON, stepInForm)
+	@ui.Fold("Result", f.OutAs == asJSON || len(f.out().lines()) > 0 || f.has("out", "output_schema")) {
+		@schemaFields("out", "output_schema", "Fields of the result", "Leave it empty if the tool returns a text. With fields, it has to return a dict that has them.", f.OutAs, f.out(), f.Output, stepOutJSON, stepOutForm)
+	}
+	@ui.RadioField(ui.Field{Name: "effect", Label: "What it does to the world", Value: f.Effect, Required: true, Hint: "Roles and apps go by this. It has to be at least as bad as the worst tool that it uses."}, []ui.Option{
+		{Value: reads, Text: "It only reads"},
+		{Value: changes, Text: "It adds or changes something"},
+		{Value: destroys, Text: "It can delete or overwrite"},
+	})
+	@ui.CheckboxField(ui.Field{Name: "idempotent", Label: "Calling it twice does the same as calling it once"}, f.Idempotent)
+	@ui.CheckboxField(ui.Field{Name: "open_world", Label: "It reaches systems outside Gatehouse", Hint: "A connector to the internet, for example."}, f.OpenWorld)
+	@capabilityFields(f)
+	@ui.Closed() {
+		@moduleFields(f)
+	}
+	@ui.Fold("Limits", f.Timeout+f.Memory+f.MaxOut+f.MaxCalls != "") {
+		<p class="hint">Empty: the limits of the installation. A higher one than that has no effect, and the check says so.</p>
+		@ui.Together() {
+			@ui.InputField(ui.Field{Name: "timeout", Label: "Time", Value: f.Timeout, Hint: "Such as 5 s", Max: 20})
+			@ui.InputField(ui.Field{Name: "memory", Label: "Memory", Value: f.Memory, Hint: "Such as 32 MiB", Max: 20})
+			@ui.InputField(ui.Field{Name: "output", Label: "Result", Value: f.MaxOut, Hint: "Such as 64 KiB", Max: 20})
+			@ui.InputField(ui.Field{Name: "calls", Label: "Calls", Value: f.MaxCalls, Hint: "Such as 50", Max: 10})
+		}
+	}
+}
+
+// has says that a field has a problem, so that its part of the form is open.
+func (f *draftForm) has(names ...string) bool {
+	for _, p := range f.problems {
+		for _, n := range names {
+			if fieldOf(p.Field) == n || p.Field == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+templ programFields(f *draftForm) {
+	if !f.runs {
+		@ui.Notice(ui.Warn, "Programs cannot be checked or run here") {
+			<p>This installation has no executor. You can write and save a program, and submit it once an administrator has set up the role executor.</p>
+		}
+	}
+	@ui.CodeField(ui.Field{Name: "code", Label: "Program", Value: f.Code, Rows: 20, Hint: programHint(f.kind), Required: true}, ui.Starlark, f.lineFaults())
+	@functionList(f)
+}
+
+func programHint(k codestore.Kind) string {
+	if k == codestore.Module {
+		return "Functions that other programs load. Names that begin with an underscore stay inside."
+	}
+	return "It has a function main(input). What that returns is the result."
+}
+
+templ functionList(f *draftForm) {
+	<details>
+		<summary>Functions that it can call</summary>
+		if list := f.functions(); len(list) == 0 {
+			<p>Only <code>json</code> and <code>math</code>. Choose below what else it may use, and check or save to see the functions here.</p>
+		} else {
+			<ul class="terms">
+				for _, x := range list {
+					<li>
+						<code>{ x.Signature() }</code>
+						{ " " + plain(x.Does) + "." }
+					</li>
+				}
+			</ul>
+		}
+	</details>
+}
+
+templ callFields(f *draftForm) {
+	@ui.InputField(ui.Field{Name: "call", Label: "Tool that it calls", Value: f.Call, List: "call-tools", Code: true, OneOf: true})
+	@ui.Suggestions("call-tools", f.toolOptions(true))
+	@ui.PairsField(
+		ui.Field{Name: "arg", Label: "Arguments of the call", Hint: "{name} takes an argument of this tool. Everything else is a fixed value: a word, a number, or JSON."},
+		ui.Field{Name: "arg", Label: "Argument of that tool", Code: true}, ui.Field{Name: "arg_value", Label: "Value", Code: true}, callPairs(f),
+	)
+}
+
+func callPairs(f *draftForm) []ui.Pair {
+	var out []ui.Pair
+	for i, name := range f.ArgNames {
+		if value := at(f.ArgValues, i); name+value != "" {
+			out = append(out, ui.Pair{Left: name, Right: value})
+		}
+	}
+	return out
+}
+
+templ schemaFields(name, textName, label, hint, as string, x *rows, text, toJSON, toForm string) {
+	@ui.HiddenField(name+"_as", as)
+	if as == asJSON {
+		@ui.CodeField(ui.Field{Name: textName, Label: label + " as JSON Schema", Value: text, Rows: 10, Hint: "An object with its properties at the top."}, ui.JSONText, nil)
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: toForm, Text: "Show as a form", About: "for " + label, Small: true})
+		</div>
+	} else {
+		@ui.RowsField(ui.Field{Name: name, Label: label, Hint: hint}, []ui.RowColumn{
+			{Field: ui.Field{Name: name, Label: "Name", Code: true}}, {Field: ui.Field{Name: name + "_type", Label: "Type"}, Options: typeOptions()},
+			{Field: ui.Field{Name: name + "_about", Label: "Description"}}, {Field: ui.Field{Name: name + "_needed", Label: "Needed"}, Options: noYes},
+		}, x.lines())
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: toJSON, Text: "Write as JSON Schema", About: "for " + label, Small: true})
+		</div>
+	}
+}
+
+templ capabilityFields(f *draftForm) {
+	@ui.Group("What it may use", capabilityHint(f.kind)) {
+		@ui.Closed() {
+			@ui.ChecksField(ui.Field{Name: "tool", ID: "f-tool-files", Label: "Files in workspaces"}, boxOptions("files_", f.Tools))
+			@ui.ChecksField(ui.Field{Name: "tool", ID: "f-tool-repo", Label: "Repositories"}, boxOptions("repo_", f.Tools))
+			@ui.ManyField(ui.Field{Name: "other", Label: "Operations of connectors", Hint: "Tools whose names begin with api_, for http.call.", List: "api-tools", Code: true}, f.Others)
+			@ui.Suggestions("api-tools", f.toolOptions(false))
+		}
+		@ui.ManyField(ui.Field{Name: "workspace", Label: "Workspaces", Hint: "The short names. It reaches no other one.", List: "workspaces", Code: true}, f.Workspaces)
+		@ui.Suggestions("workspaces", f.workspaceOptions())
+		@ui.ManyField(ui.Field{Name: "repo", Label: "Repositories it may read", Hint: "The short names. It reaches no other one.", List: "repositories", Code: true}, f.Repos)
+		@ui.Suggestions("repositories", f.repositoryOptions())
+		@ui.Closed() {
+			@ui.CheckboxField(ui.Field{Name: "kv", Label: "The store of the collection", Hint: "Small values under names, for all tools of this collection. Everybody who can write one of them can read all of it, so it is no place for secrets."}, f.KV)
+		}
+	}
+}
+
+func capabilityHint(k codestore.Kind) string {
+	if k == codestore.Module {
+		return "What its functions call. A tool that loads the module has to declare it as well."
+	}
+	return "It can use nothing else. A reviewer sees this in plain words, and every call is made in the name of the person who uses the tool."
+}
+
+templ moduleFields(f *draftForm) {
+	@ui.PairsField(
+		ui.Field{Name: "load", Label: "Modules that it loads", Hint: "Published ones, each in one version, such as ops/text and 3."},
+		ui.Field{Name: "load", Label: "Module", List: "modules", Code: true}, ui.Field{Name: "load_version", Label: "Version"}, loadPairs(f),
+	)
+	@ui.Suggestions("modules", f.moduleOptions())
+}
+
+func loadPairs(f *draftForm) []ui.Pair {
+	var out []ui.Pair
+	for i, name := range f.Modules {
+		if version := at(f.Versions, i); name+version != "" {
+			out = append(out, ui.Pair{Left: name, Right: version})
+		}
+	}
+	return out
+}

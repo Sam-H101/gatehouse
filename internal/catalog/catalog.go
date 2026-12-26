@@ -59,7 +59,7 @@ type Tool struct {
 	// Lost is the advice for an app that hears "not found": which tool lists what there is, and what is open to it.
 	Lost    string
 	Timeout time.Duration // 0: the configured default
-	// Hidden tools are not listed but can be found with tool_search (discovery mode) and called.
+	// Hidden tools are for pages and the REST API: no app gets to see one, neither in the list nor with tool_search.
 	Hidden bool
 	// Version of a stored tool: its content hash, for the audit log.
 	Version string
@@ -98,7 +98,24 @@ type Call struct {
 	Progress func(done, total float64, message string)
 	// Depth counts tools that call tools: 0 for a call from outside.
 	Depth int
+	// Ran is for the handler of a stored tool to fill in: the audit log has it with the end of the call.
+	Ran *Ran
 }
+
+// Ran is what one run of a stored program took. Nothing of what the program says is in it.
+type Ran struct {
+	Outcome     string `json:"outcome"` // "ok", "script_error", "limit_time" and the like, or NotRun
+	TookMS      int64  `json:"took_ms"`
+	Steps       uint64 `json:"steps"`
+	Calls       int    `json:"calls"` // of functions from outside
+	KVReads     int    `json:"kv_reads,omitzero"`
+	KVWrites    int    `json:"kv_writes,omitzero"`
+	OutputBytes int    `json:"output_bytes"`
+}
+
+// NotRun is the outcome when there was no place for the program, or no executor. Then it is certain that nothing has changed, and the same call can go
+// well later, also with the same idempotency key.
+const NotRun = "not_run"
 
 // Result is what a tool returns.
 type Result struct {
@@ -131,6 +148,14 @@ type Catalog struct {
 	byName  map[string]*Tool
 }
 
+// The tools of discovery mode, where an app gets no list of all tools. They are in the catalogue like others. Package invoke knows Invoke by its name:
+// it takes the call apart before anything looks at it, so policy, confirmation, limits and audit log see the tool that is really called.
+const (
+	SearchTool   = "tool_search"
+	DescribeTool = "tool_describe"
+	InvokeTool   = "tool_invoke"
+)
+
 // New sorts the tools. Two tools with one name are an error of whoever stored them: the name is ambiguous, so neither is served.
 func New(version int64, tools []*Tool) (*Catalog, []error) {
 	var problems []error
@@ -152,10 +177,39 @@ func New(version int64, tools []*Tool) (*Catalog, []error) {
 		problems = append(problems, fmt.Errorf("two tools are called %q: neither is offered", n))
 	}
 	for _, t := range c.byName {
-		c.tools = append(c.tools, t)
+		c.tools = append(c.tools, c.raise(t))
+	}
+	for _, t := range c.tools {
+		c.byName[t.Name] = t
 	}
 	slices.SortFunc(c.tools, func(a, b *Tool) int { return cmp.Compare(a.Name, b.Name) })
 	return c, problems
+}
+
+// raise gives a stored tool the marks of the worst tool that it declares. People have looked at its own marks when it was published. The operation
+// of a connector that it calls can have become one that changes something since then, and policy, confirmations and apps go by these marks. It gets
+// their scopes as well: an app can ask for more before the program runs, but not from within it.
+func (c *Catalog) raise(t *Tool) *Tool {
+	if t.Declares == nil {
+		return t
+	}
+	marks, scopes := [4]bool{t.Mutates, t.Destructive, t.OpenWorld, t.Idempotent}, slices.Clone(t.Scopes)
+	for _, name := range t.Declares.Tools {
+		d := c.byName[name]
+		if d == nil || d.Declares != nil { // not there, or stored code, which no other stored code can call
+			continue
+		}
+		marks = [4]bool{marks[0] || d.Mutates, marks[1] || d.Destructive, marks[2] || d.OpenWorld, marks[3] && (d.Idempotent || !d.Mutates)}
+		scopes = append(scopes, d.Scopes...)
+	}
+	slices.Sort(scopes)
+	scopes = slices.Compact(scopes)
+	if marks == [4]bool{t.Mutates, t.Destructive, t.OpenWorld, t.Idempotent} && len(scopes) == len(t.Scopes) {
+		return t
+	}
+	out := *t // the one of the provider can be part of another catalogue
+	out.Mutates, out.Destructive, out.OpenWorld, out.Idempotent, out.Scopes = marks[0], marks[1], marks[2], marks[3], scopes
+	return &out
 }
 
 func (c *Catalog) Version() int64        { return c.version }

@@ -42,6 +42,9 @@ func (f Field) optional() bool { return !f.Required && !f.OneOf }
 
 func fieldID(name string) string { return "f-" + strings.ReplaceAll(name, "_", "-") }
 
+// FieldID is the id of the element with this field, for a link that leads to it.
+func FieldID(name string) string { return fieldID(name) }
+
 func (f Field) id() string {
 	if f.ID != "" {
 		return f.ID
@@ -94,6 +97,20 @@ func spare[T any](values []T) []T {
 
 // Pair is one line of a PairsField.
 type Pair struct{ Left, Right string }
+
+// RowColumn is one column of a RowsField: a field, or a choice when it has Options.
+type RowColumn struct {
+	Field
+	Options []Option
+}
+
+// value is what a row has in a column. A row can be shorter.
+func value(row []string, column int) string {
+	if column < len(row) {
+		return row[column]
+	}
+	return ""
+}
 
 // StepField is the name under which a DraftForm sends which of its buttons was used. After a sign-in in between it is StepRestored: what somebody
 // had entered comes back, and the page should say so.

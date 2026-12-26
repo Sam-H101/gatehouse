@@ -1,0 +1,351 @@
+package code
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/ui"
+	"slices"
+	"strconv"
+)
+
+templ changesPage(x *changesView) {
+	@ui.Tabs("Version", versionTabs(x.versionView, "changes"))
+	@ui.Facts() {
+		@ui.Fact("State") {
+			@statusBadge(x.Status)
+			if x.Approved {
+				{ " " }
+				@ui.Badge(ui.Good, "Approved")
+				<span class="note">by <bdi>{ namesOf(x.ApprovedBy) }</bdi></span>
+			}
+			if broken(&x.VersionSummary) {
+				{ " " }
+				@ui.Badge(ui.Bad, "Does not work")
+			}
+		}
+		@ui.Fact("Written by") {
+			<bdi>{ namesOf(x.Authors) }</bdi>
+			if x.yours {
+				<span class="note">You are one of them, so you cannot approve it.</span>
+			} else if x.OwnModule != nil {
+				<span class="note">You have written { loadsText([]codestore.Load{*x.OwnModule}) }, which it loads and which nobody else has approved. So you cannot approve it.</span>
+			}
+		}
+		if !x.SubmittedAt.IsZero() {
+			@ui.Fact("Submitted") {
+				@ui.Ago(x.SubmittedAt, "")
+			}
+		}
+		@ui.Fact("Compared with") {
+			if x.base == nil {
+				{ nothingBefore(x) }
+			} else {
+				<a href={ ui.VersionPath(x.Collection, x.item.Slug, x.base.Number) }>{ versionName(x.base.Number) }</a>
+				{ " " }
+				@statusBadge(x.base.Status)
+				if x.unreadBase() {
+					{ " " }
+					@ui.Badge(ui.Warn, "Not approved")
+				}
+				if x.base.Current {
+					<span class="note">The current one</span>
+				}
+				if x.unreadBase() {
+					<p>Nobody has approved this version, so read all of the text and not only what is different.</p>
+				}
+			}
+		}
+	}
+	if len(x.others) > 0 {
+		<form method="get" action={ ui.ChangesPath(x.Collection, x.item.Slug, 0, x.Number) } class="filter">
+			@ui.SelectField(ui.Field{Name: "from", Label: "Compare with", Value: strconv.Itoa(x.from), Required: true}, compareOptions(x))
+			<button type="submit" class="quiet">Compare</button>
+		</form>
+	}
+	if x.Status == codestore.Review {
+		@ui.Section("What the checks say", "") {
+			if x.checked {
+				@problemList(x.problems, func(p codestore.Problem) string {
+					if p.Line > 0 && p.File == "" {
+						return lineOf(x.ref(), p.Line)
+					}
+					return x.testOf(p)
+				})
+			} else {
+				<p>It passed the checks when it was submitted. They cannot be repeated now: { x.unchecked }.</p>
+			}
+		}
+	}
+	@ui.Section("Description", "Models choose by this text, and apps show it. It is as its authors have written it.") {
+		@described(x.Version)
+	}
+	if x.Kind == codestore.Tool || x.Kind == codestore.Module {
+		@ui.Section("What it may use", "Every call is made in the name of the person who uses it, and their own rights count as well.") {
+			@useList(x.uses, x.Version)
+		}
+	}
+	if x.Kind == codestore.Tool && x.item.May != (admin.ItemRights{}) {
+		@ui.Section("Test cases", "Arguments with invented answers, and what has to come out. They show what the tool is meant to do.") {
+			if len(x.tests) == 0 {
+				<p>There are none. Nobody has written down what has to come out.</p>
+			} else {
+				@ui.Blocks("Test cases") {
+					for i := range x.tests {
+						@testCase(&x.tests[i], x.testPath(x.tests[i].ID.String()), &x.VersionSummary)
+					}
+				}
+			}
+		}
+	}
+	@ui.Section("What is different around the code", "This decides what a model sees and what the code can do.") {
+		if len(x.diff.Fields) == 0 {
+			<p>Nothing: description, arguments, limits and what it may use are the same.</p>
+		}
+		for _, c := range x.fields() {
+			<h3>
+				{ fieldName(c.Field) }
+				if c.Weighty {
+					{ " " }
+					@ui.Badge(ui.Warn, "Look at this")
+				}
+			</h3>
+			@ui.Differences("Changes: "+fieldName(c.Field), changeOf(c), false)
+		}
+	}
+	@ui.Section(textName(x.Kind), "") {
+		if len(x.diff.Code) == 0 {
+			<p>Nothing is different in it.</p>
+		} else {
+			<p class="note">{ count(x.diff.Added, "new line", "new lines") + ", " + count(x.diff.Gone, "line is gone", "lines are gone") }</p>
+			@ui.OddityList(x.odd, func(line int) string { return lineOf(x.ref(), line) })
+			@ui.Parts(x.part, x.parts, "changes", x.path)
+			@ui.Differences("Changes: "+textName(x.Kind), x.hunks, true)
+			@ui.Parts(x.part, x.parts, "changes", x.path)
+		}
+		<p><a href={ versionPath(x.ref()) }>See the whole version</a></p>
+	}
+	@ui.Section("History", "") {
+		@historyView(x.History)
+	}
+	if x.Status == codestore.Review {
+		@decision(x)
+	}
+}
+
+func changeOf(c codestore.FieldChange) []codestore.Hunk {
+	if len(c.Hunks) > 0 {
+		return c.Hunks
+	}
+	return ui.Replaced(yesOrNo(c, c.Before), yesOrNo(c, c.After))
+}
+
+// yesOrNo writes a mark as a word. A title that is "true" stays one.
+func yesOrNo(c codestore.FieldChange, value string) string {
+	if !slices.Contains([]string{"mutates", "destructive", "idempotent", "open_world", "capabilities.kv"}, c.Field) || value == "" {
+		return value
+	}
+	return yesNo(value == "true")
+}
+
+// judged says that the version is compared with one that somebody has approved, when the reader has chosen no other: see admin.Code.CompareVersions.
+func (x *changesView) judged() bool { return x.WantsReview && !x.Status.Open() && x.Status != codestore.Revoked }
+
+func nothingBefore(x *changesView) string {
+	switch {
+	case len(x.others) == 0:
+		return "Nothing. There is no version before it, so everything is new."
+	case !x.judged():
+		return "Nothing. There is no current version, so everything is new."
+	case x.item.Current != nil:
+		return "Nothing. No version before it was approved, not even the current one, so read all of the text."
+	}
+	return "Nothing. No version before it was approved, so everything is new."
+}
+
+func compareOptions(x *changesView) []ui.Option {
+	usual := "Current version"
+	switch {
+	case x.from == 0 && x.base == nil, !x.judged() && x.item.Current == nil:
+		usual = "Nothing"
+	case x.judged():
+		usual = "Last approved version"
+	}
+	out := []ui.Option{{Value: "0", Text: usual}}
+	for _, v := range x.others {
+		_, status := statusOf(v.Status)
+		text := versionName(v.Number) + ", " + status
+		if v.Status.Open() && x.WantsReview && !v.Approved {
+			text += ", not approved"
+		}
+		out = append(out, ui.Option{Value: strconv.Itoa(v.Number), Text: text})
+	}
+	return out
+}
+
+templ decision(x *changesView) {
+	@ui.Section("Your decision", "") {
+		if x.may(codestore.Publish) {
+			@ui.Notice(ui.Wait, publishTitle(x)) {
+				<div class="buttons">
+					@ui.ActionLink("Publish", stepPath(x.ref(), codestore.Publish), "", true)
+				</div>
+			}
+		}
+		if x.approved {
+			<p><b>You approved this version.</b> It is for exactly this content: any change needs a new approval.</p>
+		}
+		if x.decides() {
+			if x.parts > 1 {
+				@ui.Notice(ui.Warn, "You see part "+strconv.Itoa(x.part)+" of "+strconv.Itoa(x.parts)+" of the changes") {
+					<p>A decision is about all of them.</p>
+				}
+			}
+			@ui.Deciding(nil) {
+				@ui.PlainForm(x.path(0), false) {
+					@ui.HiddenField("revision", strconv.Itoa(x.Revision))
+					@ui.TextArea(ui.Field{Name: "comment", Label: "What you have to say", Hint: "Everybody who can see the version reads it. A rejection needs a reason.", Value: x.comment, Rows: 4, Max: 10000})
+					<div class="buttons">
+						if x.may(codestore.Approve) {
+							@ui.DecidingButton("Approve", "", "step", string(codestore.Approve))
+						}
+						if x.may(codestore.Reject) {
+							@ui.DecidingButton("Reject", "danger", "step", string(codestore.Reject))
+						}
+						if x.may(codestore.Comment) {
+							@ui.DecidingButton("Only remark", "quiet", "step", string(codestore.Comment))
+						}
+					</div>
+				}
+			}
+			if x.may(codestore.Approve) {
+				<p class="note">Approving says that you have read all of it and that models may use it. It is for exactly this content: any change needs a new approval.</p>
+				if len(x.Unreviewed) > 0 {
+					<p class="note">You answer for { loadsText(x.Unreviewed) } as well: nobody has approved that code, so read it first.</p>
+				}
+			}
+		} else if !x.may(codestore.Publish) && !x.approved {
+			<p>Somebody else decides about this version.</p>
+		}
+	}
+}
+
+func publishTitle(x *changesView) string {
+	if x.Approved {
+		return "It is approved, and you can publish it"
+	}
+	return "Nobody has approved it. You can publish it all the same"
+}
+
+templ reviewsPage(list []admin.InReview, pages ui.Paging) {
+	@ui.List("reviews", "Reviews") {
+		if len(list) == 0 {
+			@ui.Empty("Nothing waits", "When somebody submits a version that you can review or publish, or one of yours, it stands here.") {
+				@ui.ActionLink("All collections", ui.CollectionsPath, "", false)
+			}
+		} else {
+			@ui.Table("Reviews", ui.Columns("Version", "Kind", "Written by", "Submitted", "What it waits for")) {
+				for _, x := range list {
+					<tr>
+						@ui.MainCell() {
+							<a href={ ui.ChangesPath(x.Collection, x.Item, 0, x.Number) }><bdi>{ titleOf(x.Title, x.Item) }</bdi>, version { strconv.Itoa(x.Number) }</a>
+							<span class="note"><code>{ codestore.Path(x.Collection, x.Item) }</code></span>
+						}
+						@kindCell(x.Kind)
+						@ui.Cell("Written by") {
+							<bdi>{ namesOf(x.Authors) }</bdi>
+						}
+						@ui.Cell("Submitted") {
+							@ui.Ago(x.SubmittedAt, "")
+						}
+						@ui.Cell("What it waits for") {
+							{{ tone, text := waitsFor(&x) }}
+							@ui.Badge(tone, text)
+						}
+					</tr>
+				}
+			}
+			@ui.Pager(pages)
+		}
+	}
+}
+
+templ signaturesPage(list []admin.SignedWith, result *admin.SignedAgain, key string) {
+	if result != nil {
+		<div data-focus tabindex="-1">
+			@signedAgain(result, key)
+		</div>
+	}
+	@ui.Table("Keys and what they have signed", ui.Columns("Key", "State", "#Versions that work", "-Actions")) {
+		for _, x := range list {
+			<tr>
+				@ui.MainCell() {
+					<code>{ ui.Visible(x.Key) }</code>
+				}
+				@ui.Cell("State") {
+					if x.Active {
+						@ui.Badge(ui.Good, "Signs now")
+					} else if x.Versions == 0 {
+						@ui.Badge(ui.Off, "Not needed any more")
+					} else {
+						@ui.Badge(ui.Wait, "Only checks")
+					}
+				}
+				@ui.NumberCell("Versions that work") {
+					{ ui.Number(x.Versions) }
+				}
+				@ui.ActionCell() {
+					if !x.Active && x.Versions > 0 {
+						<a class="button quiet" href={ "#sign-" + x.Key }>Sign again<span class="sr">{ " what " + ui.Visible(x.Key) + " has signed" }</span></a>
+					}
+				}
+			</tr>
+		}
+	}
+	if len(list) == 0 {
+		<p>Nothing has been published yet.</p>
+	}
+	if slices.ContainsFunc(list, func(x admin.SignedWith) bool { return !x.Active && x.Versions > 0 }) {
+		@ui.Section("Let an old key go", "Gatehouse checks each old signature and signs the same bytes with the key that signs now. Nothing that was reviewed changes.") {
+			@ui.Notice(ui.Warn, "Not for a key that somebody else may have") {
+				<p>That person could have signed anything. Take such a key out of <code>executor.manifest_keys</code> of every executor at once, and publish what it has signed anew, through the review.</p>
+			}
+			for _, x := range list {
+				if !x.Active && x.Versions > 0 {
+					<div id={ "sign-" + x.Key } tabindex="-1">
+						@ui.Deciding(nil) {
+							@ui.PlainForm(ui.SignaturesPath, false) {
+								@ui.HiddenField("key", x.Key)
+								<p>{ count(x.Versions, "version has", "versions have") } the signature of <code>{ ui.Visible(x.Key) }</code>. One press signs up to 500.</p>
+								<div class="buttons">
+									@ui.DecidingButton("Sign them with the new key", "", "", "")
+								</div>
+							}
+						}
+					</div>
+				}
+			}
+		}
+	}
+	@ui.Section("When a key can go", "") {
+		<p>A key without a version is no longer needed. Its line can go from <code>executor.manifest_keys</code> of every executor. The lines of all keys are on the page <a href={ ui.SystemPath + "/keys" }>Signing keys</a>.</p>
+	}
+}
+
+templ signedAgain(x *admin.SignedAgain, key string) {
+	{{ tone := ui.Good }}
+	if x.Left > 0 {
+		{{ tone = ui.Wait }}
+	}
+	if len(x.Refused) > 0 {
+		{{ tone = ui.Bad }}
+	}
+	@ui.Notice(tone, count(x.Signed, "version was signed", "versions were signed")+" with the new key") {
+		if x.Left > 0 {
+			<p>{ count(x.Left, "version has", "versions have") } the signature of <code>{ ui.Visible(key) }</code> still. Press the button once more.</p>
+		}
+		if len(x.Refused) > 0 {
+			<p>The old signature of these does not fit, so they were left alone. They do not run either. Find out who has changed them in the database:</p>
+			@refList(x.Refused)
+		}
+	}
+}

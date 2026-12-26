@@ -10,6 +10,11 @@ WHERE (@one::text = '' OR w.slug = @one::text) AND w.slug > @after::text
   AND (@search::text = '' OR strpos(lower(w.name), lower(@search::text)) > 0 OR strpos(w.slug, lower(@search::text)) > 0)
 ORDER BY w.slug LIMIT @max_rows;
 
+-- name: Projects :many
+-- In which projects some workspaces and repositories are, by name.
+SELECT true AS workspace, slug, project_id FROM tools.workspaces WHERE slug = ANY(@workspaces::text[])
+UNION ALL SELECT false, slug, project_id FROM tools.repositories WHERE slug = ANY(@repositories::text[]) ORDER BY 1, 2;
+
 -- name: LockWorkspace :one
 SELECT id FROM tools.workspaces WHERE slug = @slug FOR UPDATE;
 

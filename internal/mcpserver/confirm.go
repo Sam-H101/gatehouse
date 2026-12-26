@@ -52,7 +52,7 @@ func (s *Server) ask(ctx context.Context, p *core.Principal, req *mcp.CallToolRe
 		// The decision was there a moment ago: a retry on another replica took it. Asking the person again could make them confirm
 		// the same thing twice, so the new record goes away and the model hears what happened.
 		if id != confirmed {
-			s.withdraw(ctx, p, req.Params.Name, id)
+			s.withdraw(ctx, p, named(req), id)
 		}
 		return failure(usedDecision), nil
 	}
@@ -72,7 +72,7 @@ func (s *Server) ask(ctx context.Context, p *core.Principal, req *mcp.CallToolRe
 		Content: []mcp.Content{},
 		InputRequests: mcp.InputRequestMap{confirmKey: &mcp.ElicitParams{
 			Mode: "url", URL: e.Decision.URL,
-			Message: "Please confirm the call of " + req.Params.Name + ". The page shows exactly what will run.",
+			Message: "Please confirm the call of " + named(req) + ". The page shows exactly what will run.",
 		}},
 		RequestState: state,
 	}, nil
@@ -102,7 +102,7 @@ func (s *Server) resume(ctx context.Context, p *core.Principal, req *mcp.CallToo
 		switch {
 		case ok && r.Action == "accept":
 		case ok && (r.Action == "decline" || r.Action == "cancel"):
-			s.withdraw(ctx, p, req.Params.Name, id)
+			s.withdraw(ctx, p, named(req), id)
 			return none, failure("The person did not confirm the call."), nil
 		default: // not something that a person said, so the question stays open
 			return none, nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "the answer to " + confirmKey + " must have the action accept, decline or cancel"}

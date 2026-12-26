@@ -72,12 +72,9 @@ func (o *Operation) compile() (*operation, error) {
 	if !slices.Contains(methods, o.Method) {
 		return nil, invalid("method", "has to be GET, HEAD, POST, PUT, PATCH or DELETE")
 	}
-	in, err := schema.Compile(o.Input)
+	in, err := schema.CompileInput(o.Input)
 	if err != nil {
 		return nil, inField("input_schema", err)
-	}
-	if err := plainTop(o.Input); err != nil {
-		return nil, err
 	}
 	p, err := params.Parse(o.Params)
 	if err != nil {
@@ -108,24 +105,6 @@ func inField(field string, err error) error {
 	e := *core.Public(err)
 	e.Field = field
 	return &e
-}
-
-// plainTop refuses what several MCP clients and model providers do not take at the top of an input schema, although JSON Schema allows it. It also
-// demands that unknown arguments are an error: otherwise a model that misspells one never hears of it.
-func plainTop(raw json.RawMessage) error {
-	var top map[string]json.RawMessage
-	if err := jsonv2.Unmarshal(raw, &top); err != nil {
-		return invalid("input_schema", "has to be a JSON object")
-	}
-	for _, word := range []string{"oneOf", "anyOf", "allOf", "not", "if", "then", "else", "$ref", "enum", "const", "patternProperties", "dependentSchemas"} {
-		if _, there := top[word]; there {
-			return invalid("input_schema", "must not have %s at the top: many apps accept only a plain object with properties there", word)
-		}
-	}
-	if string(top["additionalProperties"]) != "false" {
-		return invalid("input_schema", `needs "additionalProperties": false at the top, so that a wrong argument is an error and is not ignored`)
-	}
-	return nil
 }
 
 func wrongArg(arg, format string, args ...any) error {

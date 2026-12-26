@@ -255,7 +255,7 @@ Executor runs stored code and reads OpenAPI documents, each in a process of its 
 | `executor.max_output` | `262144` | `1024` to `2097152` | `max_output` is the size of the largest result of one run, in bytes. |
 | `executor.max_calls` | `100` | `0` to `100000` | `max_calls` is how many calls of functions from outside one run may make. |
 | `executor.worker` | `/usr/local/bin/gatehouse-worker` | text | `worker` is the path of the gatehouse-worker program. |
-| `executor.manifest_keys` | – | list | `manifest_keys` are the public keys whose signature a published version of stored code needs, each as id:base64. They are set here and not asked of the gateway, so that whoever takes over a gateway cannot add one of their own. Without any, only drafts can be tried out. To change the key: add the new one here on every executor and restart them, let the gateway sign with it, and remove the old one when no published version has its signature any more. |
+| `executor.manifest_keys` | – | list | `manifest_keys` are the public keys whose signature a published version of stored code needs. An entry is id:base64, or file:/path for a file with one key on each line. They are set here and not asked of the gateway, so that whoever takes over a gateway cannot add one of their own. Without any, only drafts can be tried out. `gatehouse code keys` prints them. To change the key: add the new one here on every executor and restart them, let the gateway sign with it, and remove the old one when no published version has its signature any more. |
 
 ## datanode
 
@@ -271,6 +271,15 @@ Datanode keeps workspaces and Git mirrors on its volume, and runs git for them. 
 | `datanode.syncs` | `4` | `1` to `64` | `syncs` is how many repositories are updated at once. Those of one project get a part of the places only, so that its slow Git hosts do not stop the others. The same holds for queries about one repository, and for transfers of one workspace. |
 | `datanode.queries` | `32` | `1` to `1024` | `queries` is how many git queries run at once. |
 | `datanode.transfers` | `64` | `1` to `4096` | `transfers` is how many files of workspaces are read or written at once. Searches have places of their own, one less than there are processors. |
+
+## code
+
+Code is about the tools that people write in Gatehouse. Their programs run on the executor, with the limits that it has there.
+
+| Setting | Default | Allowed | Meaning |
+|---|---|---|---|
+| `code.kv_keys` | `1000` | `1` to `10000` | `kv_keys` is how many keys the store of one collection has room for. Its tools keep small values there between their calls. |
+| `code.kv_bytes` | `4194304` | `1024` to `67108864` | `kv_bytes` is how much the keys and values of one collection can have together. One value has 64 KiB at most. |
 
 ## egress
 

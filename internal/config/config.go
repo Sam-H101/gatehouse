@@ -53,6 +53,7 @@ type Config struct {
 	Internal  Internal  `yaml:"internal"`
 	Executor  Executor  `yaml:"executor"`
 	Datanode  Datanode  `yaml:"datanode"`
+	Code      Code      `yaml:"code"`
 	Egress    Egress    `yaml:"egress"`
 	Telemetry Telemetry `yaml:"telemetry"`
 }
@@ -300,6 +301,14 @@ type Internal struct {
 	DatanodeAddr string `yaml:"datanode_addr"`
 }
 
+// Code is about the tools that people write in Gatehouse. Their programs run on the executor, with the limits that it has there.
+type Code struct {
+	// KVKeys is how many keys the store of one collection has room for. Its tools keep small values there between their calls.
+	KVKeys int `yaml:"kv_keys" range:"1..10000"`
+	// KVBytes is how much the keys and values of one collection can have together. One value has 64 KiB at most.
+	KVBytes int64 `yaml:"kv_bytes" range:"1024..67108864"`
+}
+
 // Egress limits what the gateway itself connects to: connectors, client documents, providers.
 type Egress struct {
 	// Proxy is the address of an HTTP proxy that every outgoing request must use, without a password.
@@ -334,6 +343,7 @@ func Default() *Config {
 			Path: "/mcp", MaxBody: 1 << 20, MaxDepth: 64, CallTimeout: 60 * time.Second, ConfirmWait: 25 * time.Second,
 			MaxOutput: 1 << 20, ListTTL: 30 * time.Second, StreamsPerUser: 10,
 		},
+		Code: Code{KVKeys: 1000, KVBytes: 4 << 20},
 		Limits: Limits{
 			CallsPerMinute: 600, Concurrent: 20, ConcurrentTotal: 2000, RequestsPerMinute: 600, SignInsPerMinute: 20,
 			FailuresPerMinute: 30, IdempotencyTTL: 24 * time.Hour,

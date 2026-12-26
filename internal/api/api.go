@@ -33,7 +33,7 @@ const (
 )
 
 // Services are the parts of the service layer. All are required. A family of tools has its services, its operations and everything else that
-// belongs to them in one file of its own: resources.go and connectors.go.
+// belongs to them in one file of its own: resources.go, connectors.go and code.go.
 //
 // The tool console (admin.Console) is left out on purpose: whoever has a token calls the tools themselves at /mcp.
 type Services struct {
@@ -51,6 +51,7 @@ type Services struct {
 	Clients   admin.Clients
 	ResourceServices
 	ConnectorServices
+	CodeServices
 }
 
 // parts lists every service, also those that come with a family.

@@ -32,13 +32,13 @@ func newNest(t *testing.T, grants string, declares *catalog.Capabilities) *nest 
 			return &catalog.Result{}, nil
 		},
 	}
-	// tool_invoke is how an agent in discovery mode calls everything else.
-	invoker := &catalog.Tool{Name: "tool_invoke", Family: catalog.System, Project: project}
-	invoker.Run = func(ctx context.Context, c *catalog.Call) (*catalog.Result, error) {
+	// relay is a built-in tool that calls another one.
+	relay := &catalog.Tool{Name: "relay", Family: catalog.System, Project: project}
+	relay.Run = func(ctx context.Context, c *catalog.Call) (*catalog.Result, error) {
 		args, _ := json.Marshal(c.Args["arguments"])
 		return n.engine.Call(ctx, Request{Principal: c.Principal, Tool: c.Args["name"].(string), Args: args, Via: "mcp", Within: c})
 	}
-	n.bench = newBench(t, grants, n.script, invoker, inner("files_read", catalog.Files), inner("repo_search", catalog.Repo), inner("api_crm_get", catalog.API),
+	n.bench = newBench(t, grants, n.script, relay, inner("files_read", catalog.Files), inner("repo_search", catalog.Repo), inner("api_crm_get", catalog.API),
 		inner("undeclared", catalog.API), &catalog.Tool{Name: "other_script", Family: catalog.Stored, Project: project, Declares: &catalog.Capabilities{Tools: []string{"api_crm_get", "undeclared"}}})
 	return n
 }
@@ -57,7 +57,7 @@ func (n *nest) inside(tool, args string) (err error) {
 
 func TestManifestLimitsStoredCode(t *testing.T) {
 	n := newNest(t, allTools, &catalog.Capabilities{
-		Tools: []string{"files_read", "repo_search", "api_crm_get", "other_script", "tool_invoke", "missing"}, Workspaces: []string{"drafts", "notes"}, Repos: []string{"web"},
+		Tools: []string{"files_read", "repo_search", "api_crm_get", "other_script", "relay", "missing"}, Workspaces: []string{"drafts", "notes"}, Repos: []string{"web"},
 	})
 	for _, c := range []struct {
 		tool, args string
@@ -81,10 +81,10 @@ func TestManifestLimitsStoredCode(t *testing.T) {
 		{"nothing", `{}`, core.Forbidden},
 		{"missing", `{}`, core.NotFound},       // declared, but gone
 		{"other_script", `{}`, core.Forbidden}, // a manifest cannot name stored code
-		// A detour through tool_invoke changes nothing.
-		{"tool_invoke", `{"name":"api_crm_get","arguments":{}}`, ""},
-		{"tool_invoke", `{"name":"undeclared","arguments":{}}`, core.Forbidden},
-		{"tool_invoke", `{"name":"files_read","arguments":{"workspace":"secret"}}`, core.Forbidden},
+		// A detour through another tool changes nothing.
+		{"relay", `{"name":"api_crm_get","arguments":{}}`, ""},
+		{"relay", `{"name":"undeclared","arguments":{}}`, core.Forbidden},
+		{"relay", `{"name":"files_read","arguments":{"workspace":"secret"}}`, core.Forbidden},
 	} {
 		if err := n.inside(c.tool, c.args); (err == nil) != (c.kind == "") || err != nil && !core.Is(err, c.kind) {
 			t.Errorf("%s %s: %v, want %q", c.tool, c.args, err, c.kind)
@@ -110,6 +110,27 @@ func TestManifestIsNoGrant(t *testing.T) {
 	n := newNest(t, `[{"action":"tool:call","resource":"tool/script"}]`, &catalog.Capabilities{Tools: []string{"api_crm_get"}})
 	if err := n.inside("api_crm_get", `{}`); !core.Is(err, core.NotFound) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A program that waits for a person would run again from its beginning after the decision, and do everything twice.
+func TestProgramsCannotAskAPerson(t *testing.T) {
+	for _, mode := range []string{"user", "approval"} {
+		n := newNest(t, `[{"action":"tool:call","resource":"tool/script"},{"action":"tool:call","resource":"tool/relay"},
+			{"action":"tool:call","resource":"tool/api_crm_get","confirm":"`+mode+`"}]`, &catalog.Capabilities{Tools: []string{"api_crm_get", "relay"}})
+		n.decisions.approved = true // even a decision that is there already is for a call that the app makes itself
+		for tool, args := range map[string]string{"api_crm_get": `{}`, "relay": `{"name":"api_crm_get","arguments":{}}`} {
+			if err := n.inside(tool, args); !core.Is(err, core.Forbidden) || !strings.Contains(err.Error(), "call api_crm_get itself") {
+				t.Errorf("%s, %s: %v", mode, tool, err)
+			}
+		}
+		if len(n.decisions.asked) > 0 || n.has("open") || n.has("run") {
+			t.Errorf("%s: a decision was asked for or used: %v", mode, n.all())
+		}
+		// The same call from outside goes the usual way.
+		if _, err := n.call("api_crm_get", `{}`); err != nil || len(n.decisions.asked) != 1 {
+			t.Errorf("%s, from outside: %v", mode, err)
+		}
 	}
 }
 
@@ -145,7 +166,7 @@ func TestForgottenWithin(t *testing.T) {
 }
 
 func TestNestedCallKeepsItsCaller(t *testing.T) {
-	n := newNest(t, allTools, &catalog.Capabilities{Tools: []string{"api_crm_get", "tool_invoke"}})
+	n := newNest(t, allTools, &catalog.Capabilities{Tools: []string{"api_crm_get", "relay"}})
 	stronger := *n.caller
 	var err error
 	n.run = func(ctx context.Context, c *catalog.Call) {
@@ -162,7 +183,7 @@ func TestNestedCallKeepsItsCaller(t *testing.T) {
 		up := ctx.Value(frameKey{}).(*frame).parent.call
 		_, err = n.engine.Call(ctx, Request{Principal: up.Principal, Tool: "undeclared", Within: up})
 	}
-	if _, outer := n.call("tool_invoke", `{"name":"script","arguments":{}}`); outer != nil {
+	if _, outer := n.call("relay", `{"name":"script","arguments":{}}`); outer != nil {
 		t.Fatal(outer)
 	}
 	if !core.Is(err, core.Internal) {
@@ -229,12 +250,12 @@ func TestChangesOfNestedCalls(t *testing.T) {
 		{"no audit after a change", true, func(n *nest) { n.audit.logErr = errDown }, "", core.Timeout},
 		{"the change was refused", true, func(n *nest) { n.caller.Scopes = nil }, core.Unavailable, core.Unavailable},
 	} {
-		n := newNest(t, allTools, &catalog.Capabilities{Tools: []string{"tool_invoke", "api_crm_get"}})
+		n := newNest(t, allTools, &catalog.Capabilities{Tools: []string{"relay", "api_crm_get"}})
 		inner := n.snapshots.snap.Catalog.Get("api_crm_get")
 		inner.Mutates = c.changes
 		inner.Scopes = []string{core.ScopeMCP}
 		n.script.Run = func(ctx context.Context, call *catalog.Call) (*catalog.Result, error) {
-			_, _ = n.engine.Call(ctx, Request{Principal: call.Principal, Tool: "tool_invoke", Args: json.RawMessage(`{"name":"api_crm_get","arguments":{}}`), Within: call})
+			_, _ = n.engine.Call(ctx, Request{Principal: call.Principal, Tool: "relay", Args: json.RawMessage(`{"name":"api_crm_get","arguments":{}}`), Within: call})
 			if c.fails == "" {
 				return &catalog.Result{}, nil
 			}

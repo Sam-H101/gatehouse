@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/testutil/codetest"
 )
 
 // full are changes of things that have something in every place. The examples of the matrix have as little as possible, and nothing goes with them
@@ -43,6 +45,44 @@ var full = []struct {
 	{"a client that people use, to be blocked", "PATCH /api/v1/clients/{id}", about((*things).busyClient).saying(`{"approved":false}`)},
 	{"a client that people use", "POST /api/v1/clients/{id}/secret", about((*things).busyClient)},
 	{"a client that people use", "DELETE /api/v1/clients/{id}", about((*things).busyClient)},
+	{"a collection that wants no reviews any more", "PATCH /api/v1/collections/{slug}", collection.saying(`{"name":"Changed","description":"For the tests","require_review":false}`)},
+	{"a tool that may do a lot", "POST /api/v1/collections/{slug}/items", collection.saying("%s", func(*things) string { return bold })},
+	{"a step", takeStep, ofCode(codestore.Review, 3).saying(`{"step":"withdraw","revision":1}`)},
+	{"a step", takeStep, ofCode(codestore.Review, 3).saying(`{"step":"comment","revision":1,"comment":"Why so short?"}`)},
+	{"a step", takeStep, ofCode(codestore.Review, 3).saying(`{"step":"approve","revision":1}`)},
+	{"a step", takeStep, ofCode(codestore.Review, 3).saying(`{"step":"reject","revision":1,"comment":"Too short."}`)},
+	{"a step after the approval", takeStep, example(func(x *things) asked { return asked{vars: x.approvedVersion()} }).saying(`{"step":"publish","revision":1}`)},
+	{"a step without an approval", takeStep, example(func(x *things) asked {
+		v := x.version(codestore.Review)
+		x.in.exec(`UPDATE code.collections SET require_review = false WHERE slug = $1`, v[0])
+		return asked{vars: v}
+	}).saying(`{"step":"publish","revision":1}`)},
+	{"a step", takeStep, example(func(x *things) asked { return asked{vars: x.oldVersion()} }).saying(`{"step":"make_current","revision":1}`)},
+	{"a step", takeStep, ofCode(codestore.Published, 3).saying(`{"step":"deprecate","revision":1}`)},
+	{"a step", takeStep, ofCode(codestore.Deprecated, 3).saying(`{"step":"undeprecate","revision":1}`)},
+	{"a step", takeStep, ofCode(codestore.Published, 3).saying(`{"step":"revoke","revision":1,"comment":"It greets the wrong people."}`)},
+}
+
+const (
+	takeStep = "POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps"
+	bold     = `{"slug":"tidy","kind":"tool","code":"def main(input):\\n    kv.set('last', files.read('files', 'a.md')['content'])\\n    return {}\\n","spec":{"title":"Tidy up",
+		"description":"Tidies up.","input_schema":{"type":"object","additionalProperties":false,"properties":{}},"mutates":true,"destructive":true,"open_world":true,
+		"limits":{"timeout_ms":5000},"capabilities":{"tools":["files_read"],"workspaces":["files"],"kv":true}}}`
+)
+
+// approvedVersion waits for being published.
+func (x *things) approvedVersion() []string {
+	v := x.version(codestore.Review)
+	x.in.exec(`INSERT INTO code.history (version_id, step, user_id, content_hash) SELECT v.id, 'approve', $2, v.content_hash FROM code.versions v
+		JOIN code.collections c ON c.id = v.collection_id WHERE c.slug = $1`, v[0], x.in.parts.code.Reviewer)
+	return v
+}
+
+// oldVersion is the first of two that are published.
+func (x *things) oldVersion() []string {
+	v := x.version(codestore.Published)
+	x.in.parts.code.Add(x.in.t, codetest.Version{Path: v[0] + "/greet", Number: 2, Spec: greets(), Code: greeting + "\n"})
+	return v
 }
 
 func (x *things) busyAgent() (id, slug string) {
@@ -106,8 +146,8 @@ func (x *things) consentTo(client, person string) {
 }
 
 var (
-	changing = regexp.MustCompile(`(\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-][0-9:]{5}))|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|client-[a-z2-7]{26})\b|\b(x[0-9a-f]{16})\b|(` + today + `)|("events":[1-9][0-9]*)|\b(127\.0\.0\.1:\d+)\b|\b(\d{8}T\d{6}Z-[A-Z2-7]{12})\b`)
-	kinds    = []string{"", "time", "id-", "name-", "day", `"events":"some"`, "address-", "trash-"}
+	changing = regexp.MustCompile(`(\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-][0-9:]{5}))|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|client-[a-z2-7]{26})\b|\b(x[0-9a-f]{16})\b|(` + today + `)|("events":[1-9][0-9]*)|\b(127\.0\.0\.1:\d+)\b|\b(\d{8}T\d{6}Z-[A-Z2-7]{12})\b|("hash":"[0-9a-f]{64}")`)
+	kinds    = []string{"", "time", "id-", "name-", "day", `"events":"some"`, "address-", "trash-", `"hash":"some"`}
 )
 
 // alike replaces what differs from run to run. The same id has the same number everywhere in s, so that what belongs together can still be seen.
@@ -139,6 +179,8 @@ func TestWhatTheLogKeepsOfChanges(t *testing.T) {
 		return one[int](in, `SELECT count(*) FROM audit.events WHERE tool = 'ledger_add' AND decision = 'deny'`) > 0
 	})
 	in.token(app.TokenRequest{Agent: "script", Headless: true, Roles: []string{"administrator"}})
+	in.role("reviewer", `[{"action":"code:review","resource":"**"}]`) // an approval counts for as long as whoever gave it may review
+	in.exec(`INSERT INTO policy.bindings (role_id, user_id) SELECT id, $1 FROM policy.roles WHERE name = 'reviewer'`, in.parts.code.Reviewer)
 	admin := in.staff("administrator", in.person("Administrator", "administrator"), 0)
 	eventually(t, "the policy has arrived", 5*time.Second, func() bool { return r.rest(admin, http.MethodGet, "/roles", "").status == http.StatusOK })
 	r.prepare(admin)
@@ -153,8 +195,10 @@ func TestWhatTheLogKeepsOfChanges(t *testing.T) {
 		}
 		id, kept := a.header.Get("X-Request-Id"), ""
 		eventually(t, "the end of "+head, 5*time.Second, func() bool {
+			// One statement, because events go on arriving: those that are read are those that were found to be complete.
 			kept = one[string](in, `SELECT coalesce(string_agg(concat_ws(' ', '   ', action, status, nullif(resource, ''), CASE WHEN project_id IS NOT NULL THEN 'in a project' END, detail::text),
-				E'\n' ORDER BY logged_at, seq), '') FROM audit.events WHERE request_id = $1`, id)
+				E'\n' ORDER BY logged_at, seq), '') FROM audit.events WHERE request_id = $1 AND NOT EXISTS (SELECT 1 FROM audit.events s WHERE s.request_id = $1 AND s.status = 'started' AND NOT EXISTS
+				(SELECT 1 FROM audit.events e WHERE e.request_id = s.request_id AND e.action = s.action AND e.status <> 'started'))`, id)
 			return strings.Count(kept, "\n") >= 1
 		})
 		fmt.Fprintf(&out, "%s\n%s\n", head, alike(kept))

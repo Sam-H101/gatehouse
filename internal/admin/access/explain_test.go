@@ -373,6 +373,9 @@ func TestWarnings(t *testing.T) {
 		codes  string
 	}{
 		"nothing":                       {robot, nil, ""},
+		"connects":                      {robot, []string{grant("tool_search", ""), grant("tool_describe", ""), grant("tool_invoke", "")}, ""},
+		"connects and reads":            {helper, []string{grant("tool_*", ""), reads}, ""},
+		"connects and does all three":   {helper, []string{grant("tool_invoke", ""), reads, sends}, "exfiltration"},
 		"all three":                     {helper, []string{reads, sends}, "exfiltration"},
 		"all three, on its own":         {robot, []string{reads, sends}, "exfiltration unattended_changes"},
 		"sends under a condition":       {helper, []string{reads, grant("tickets_create", `,"networks":["192.0.2.0/24"]`)}, "exfiltration"},

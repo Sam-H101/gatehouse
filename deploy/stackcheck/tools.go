@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json/v2"
@@ -47,7 +46,7 @@ func (c *checker) makeUser(ctx context.Context) error {
 		return err
 	}
 	return c.session(ctx, http.MethodPost, "/tokens", map[string]any{
-		"name": "stack check of the tools", "agent": agent.ID, "scopes": []string{"mcp", "files:read", "files:write", "repo:read", "api:call"}, "life_seconds": 3600,
+		"name": "stack check of the tools", "agent": agent.ID, "scopes": []string{"mcp", "files:read", "files:write", "repo:read", "api:call", "code:run"}, "life_seconds": 3600,
 	}, &c.user)
 }
 
@@ -200,19 +199,9 @@ func (c *checker) eventually(ctx context.Context, tool string, args map[string]a
 
 // call uses a tool with the token of the agent, in one request as in docs/getting-started.md.
 func (c *checker) call(ctx context.Context, tool string, args map[string]any) (text string, failed bool, err error) {
-	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+	message, err := c.mcp(ctx, "tools/call", map[string]any{"name": tool, "arguments": args})
 	if err != nil {
 		return "", false, err
-	}
-	a, err := c.ask(ctx, http.MethodPost, "/mcp", c.user.Text, string(b))
-	if err != nil {
-		return "", false, err
-	}
-	message := a.body
-	for lines := bufio.NewScanner(bytes.NewReader(a.body)); lines.Scan(); {
-		if rest, ok := bytes.CutPrefix(lines.Bytes(), []byte("data: ")); ok {
-			message = bytes.Clone(rest)
-		}
 	}
 	var r struct {
 		Result struct {
@@ -225,8 +214,8 @@ func (c *checker) call(ctx context.Context, tool string, args map[string]any) (t
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if a.status != http.StatusOK || json.Unmarshal(message, &r) != nil {
-		return "", false, a.unexpected()
+	if err := json.Unmarshal(message, &r); err != nil {
+		return "", false, err
 	}
 	if r.Error != nil {
 		return r.Error.Message, true, nil
@@ -235,4 +224,26 @@ func (c *checker) call(ctx context.Context, tool string, args map[string]any) (t
 		text += x.Text
 	}
 	return text, r.Result.Failed, nil
+}
+
+// mcp sends one message with the token of the agent and returns the answer.
+func (c *checker) mcp(ctx context.Context, method string, params map[string]any) ([]byte, error) {
+	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return nil, err
+	}
+	a, err := c.ask(ctx, http.MethodPost, "/mcp", c.user.Text, string(b))
+	if err != nil {
+		return nil, err
+	}
+	if a.status != http.StatusOK {
+		return nil, a.unexpected()
+	}
+	message := a.body
+	for line := range bytes.Lines(a.body) { // the list of all tools is longer than a line of bufio.Scanner
+		if rest, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+			message = rest
+		}
+	}
+	return message, nil
 }

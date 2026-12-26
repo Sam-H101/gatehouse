@@ -17,7 +17,7 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 | MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works. The tool `whoami` is always there |
 | Workspaces with files, and repositories, as tools | Work, see [files.md](files.md) and [repositories.md](repositories.md). They need the datanode, so the profile `tools` of [step 9](#9-add-more-parts) |
 | Internal APIs as tools, and a console to try a tool in the browser | Work, see [connectors.md](connectors.md). The import of an API description needs the executor, so the profile `tools` too |
-| Stored code as tools | Planned. The executor can run code, and nothing stores some for it yet |
+| Tools, prompts and documents that people write in Gatehouse, with a review | Work, see [code.md](code.md). Programs need the executor, so the profile `tools` too |
 | Audit log | Works. Old events leave the database only when somebody runs `gatehouse audit retention` once a day, which this stack does not. See [architecture.md](architecture.md#life-of-a-process) |
 
 The plan behind this table is in [plan.md](../plan.md).
@@ -80,7 +80,7 @@ used a tool yet, so there are no calls. Two warnings stand above them, and both 
 
 | Warning | Why |
 |---|---|
-| *Parts of Gatehouse are not running* | The executor and the datanode start with the profile `tools` only, see [step 9](#9-add-more-parts). Without the executor no API description can be imported |
+| *Parts of Gatehouse are not running* | The executor and the datanode start with the profile `tools` only, see [step 9](#9-add-more-parts). Without the executor no API description can be imported, and no stored program runs |
 | *The connection to the database is not verified* | The database is in a network of its own on your machine, without TLS. In production, use `sslmode=verify-full` |
 
 In the first minute, the page can also say that the calls have not been counted yet. Under *Next steps* are links to what you do now: make an agent,
@@ -211,13 +211,14 @@ difference of one second on, a warning in its log says so: see [administration.m
 **Give the app something to work with.** With the profile `tools`, this takes three steps, and each guide goes through them with the samples:
 
 1. Open *Projects* and create one, such as `Customer support`. Everything that follows belongs to a project.
-2. Add one of these, or all three:
+2. Add one of these, or all of them:
 
    | What | What an app can do then | Guide |
    |---|---|---|
    | A workspace | Read, search and write files in a folder that you see in the browser too | [files.md](files.md#step-by-step) |
    | A repository, from the sample Git host | Search and read source code and its history | [repositories.md](repositories.md#step-by-step-with-a-sample-repository) |
    | A connector, to the sample API | List, read and create tickets, with a credential that the app never sees | [connectors.md](connectors.md#step-by-step-with-the-sample-api) |
+   | A tool of your own | Whatever you put together from the others, such as the summary of a page | [Below](#a-tool-of-your-own) in five minutes, and [code.md](code.md#step-by-step) with a review by a second person |
 
 3. Write a role that allows the tools, and assign it to `My assistant`, as in step 5. You are an administrator and need nothing more. Anybody else
    needs the role too, or the app sees nothing new for them.
@@ -240,6 +241,30 @@ GATEHOUSE_OTLP=collector:4317 docker compose -f deploy/compose/compose.yaml --pr
 
 Everybody may look at the dashboard. To search in traces, sign in to it as `admin` with the password in
 `deploy/compose/secrets/grafana/admin-password`.
+
+### A tool of your own
+
+With the profile `tools`, everything for this is there. The executor runs programs, and the first start has given it the public key of this installation. It
+runs only what has a signature of that key, and nothing that somebody has written into the database. The key is in
+`deploy/compose/secrets/executor/manifest-keys`: compare it with the line under *System*, *Signing keys*, *Published code*. It takes five minutes to see it work:
+
+1. Open *Code*, *New collection*. Take the name `Desk`, the short name `desk` and the project from above, and write `Small tools` as the description. Switch
+   *Publishing needs a review* off, because you are alone here, and press *Create collection*.
+2. Press *New item*, choose *Tool*, and take the short name `greet`, the title `Greeting` and the description
+   `Greets a person by name. Use it to find out whether the tools of this installation work.` Leave the program and its argument, which are an example, and press
+   *Create as a draft*. *Check* and *Save and try it* are there for programs that need more thought.
+3. Go to the tool, open its version 1, and press *Submit for review*, then *Publish*.
+4. Under *Roles*, make the role `greeter`, and assign it to `My assistant`:
+
+   ```json
+   [{ "action": "tool:call", "resource": "tool/desk_greet" }]
+   ```
+
+5. Open *Tool console*, choose `My assistant` and the tool `desk_greet`, write a name and press *Run the tool*. The answer says hello, and *Audit log* has the
+   call with what the run took.
+
+An app gets the tool with the next list that it asks for. Its API token needs the scope `code:run`. [code.md](code.md) goes on from here: a tool that reads a
+page of a workspace, a trial that touches nothing, and a review by somebody else.
 
 ## Change the ports
 

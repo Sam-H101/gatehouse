@@ -63,7 +63,7 @@ func filesFamily(b *base) (*family, error) {
 		if err != nil {
 			return err
 		}
-		s.rest.Workspaces, s.rest.Files, s.rest.Repositories = service, service, service
+		s.rest.Workspaces, s.rest.Files, s.rest.Repositories, s.places = service, service, service, service
 		screens.Routes(s.handle)
 		return nil
 	}

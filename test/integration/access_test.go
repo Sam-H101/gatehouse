@@ -12,15 +12,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/codestore"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
+	"example.com/gatehouse/internal/testutil/codetest"
 )
 
 var update = flag.Bool("update", false, "write what the program does now as the approved result; read the difference before you commit it")
@@ -104,6 +107,10 @@ func TestPermissionMatrix(t *testing.T) {
 		{"effect":"deny","action":"tool:call","resource":"tool/repo_*","where":{"path":"src/**"}},{"effect":"deny","action":"tool:call","resource":"tool/api_tickets_book"}]`)
 	in.role("sees", `[{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"},{"action":"admin:read","resource":"**"}]`)
 	in.role("manages", `[{"action":"admin:tools","resource":"**"}]`)
+	in.role("stored-only", `[{"action":"tool:call","resource":"tool/ops_*"},{"action":"tool:call","resource":"tool/away_*"}]`)
+	in.role("stored-and-look", `[{"action":"tool:call","resource":"tool/ops_*"},{"action":"tool:call","resource":"tool/api_tickets_look"}]`)
+	in.role("reads-code", `[{"action":"tool:call","resource":"tool/code_*"},{"action":"code:read","resource":"code/ops/**"}]`)
+	in.role("asks-for-code", `[{"action":"tool:call","resource":"tool/code_*"}]`)
 	in.exec(`INSERT INTO policy.projects (slug, name) VALUES ('other', 'Other')`)
 	x := &things{in: in}
 	drafts := onNode(x.workspace("drafts")) // of the other project, as the repository library
@@ -116,6 +123,11 @@ func TestPermissionMatrix(t *testing.T) {
 		x.put(w, "notes/secret.md", aNote)
 		x.put(w, "top.md", aNote)
 	}
+	in.program("ops/greet", greets(), greeting)
+	in.program("ops/look", anything(codestore.Capabilities{Tools: []string{"api_tickets_look"}}), "def main(input):\n    return http.call('tickets', 'look', {'id': '1'})\n")
+	away := *in.parts.code
+	away.Project = uuid.MustParse(one[string](in, `SELECT id::text FROM policy.projects WHERE slug = 'other'`))
+	away.Add(t, codetest.Version{Path: "away/greet", Spec: greets(), Code: greeting})
 	r := in.start("a")
 
 	alice, bob, gone := in.person("Alice", "member", "administrator"), in.person("Bob", "member"), in.person("Gone", "administrator")
@@ -147,6 +159,12 @@ func TestPermissionMatrix(t *testing.T) {
 		{name: "all-but", roles: []string{"all-but"}},
 		{name: "sees", roles: []string{"sees"}},
 		{name: "manages", roles: []string{"manages"}},
+		{name: "stored-only", roles: []string{"stored-only"}},
+		{name: "stored-and-look", roles: []string{"stored-and-look"}},
+		{name: "reads-code", roles: []string{"reads-code"}},
+		{name: "asks-for-code", roles: []string{"asks-for-code"}},
+		{name: "administrator-reading-code", roles: []string{"administrator"}, scopes: []string{"mcp", "code:read"}},
+		{name: "administrator-running-code", roles: []string{"administrator"}, scopes: []string{"mcp", "code:run"}},
 		{name: "nothing-for-alice", person: alice},
 		{name: "connect-for-alice", roles: []string{"connect"}, person: alice},
 		{name: "administrator-for-alice", roles: []string{"administrator"}, person: alice},
@@ -186,6 +204,12 @@ func TestPermissionMatrix(t *testing.T) {
 		{"api_tickets_look 1", "api_tickets_look", `{"id":"1"}`},
 		{"api_tickets_book 1", "api_tickets_book", `{"id":"1"}`},
 		{"api_tickets_book 4711", "api_tickets_book", `{"id":"4711"}`},
+	}, {
+		{"ops_greet", "ops_greet", `{"name":"Ada"}`},
+		{"ops_look, calls api_tickets_look", "ops_look", `{}`},
+		{"away_greet", "away_greet", `{"name":"Ada"}`},
+		{"code_get ops/greet", "code_get", `{"collection":"ops","item":"greet"}`},
+		{"code_get away/greet", "code_get", `{"collection":"away","item":"greet"}`},
 	}}
 	var b strings.Builder
 	row := func(cells ...string) {

@@ -23,6 +23,13 @@ func acts(a *admin.Agent) string {
 	return "For people"
 }
 
+func toolsOf(a *admin.Agent) string {
+	if a.Discovery {
+		return "A short list and a search for the others"
+	}
+	return "The whole list"
+}
+
 templ agentList(q admin.Listing, page admin.Page[admin.Agent], pages ui.Paging) {
 	@ui.Filter(ui.FilterBar{List: "agents", Path: ui.AgentsPath, Search: q.Search, Label: "Search agents", Hint: "Name or short name"})
 	@ui.List("agents", "Agents") {
@@ -74,6 +81,10 @@ templ agentEdit(action, submit, cancel string, in agentForm, fresh bool) {
 			{Value: actsForPeople, Text: "Only for a person", Hint: "Each call is made for somebody who has signed in. It can do what both the person and the agent may do."},
 			{Value: actsAlone, Text: "Also on its own", Hint: "For scripts and scheduled jobs. Its own roles are then the only limit, so keep them small. It can have an API token without a person."},
 		})
+		@ui.RadioField(ui.Field{Name: "tools", Label: "Its apps get", Value: in.Tools, Required: true}, []ui.Option{
+			{Value: toolsListed, Text: "The whole list of its tools", Hint: "The simplest way, and right as long as there are some dozens of tools at most."},
+			{Value: toolsSearched, Text: "A short list, and a search for the other tools", Hint: "For many tools, because a model chooses badly from a long list. Those of connectors and stored code are found with tool_search and called with tool_invoke, and an app that asks before risky calls then asks before each of these. The role connect allows the search. Without it, apps get the whole list."},
+		})
 	}
 }
 
@@ -110,6 +121,9 @@ templ agentBody(x agentPage) {
 		}
 		@ui.Fact("Works") {
 			{ acts(&x.Agent) }
+		}
+		@ui.Fact("Tools") {
+			{ toolsOf(&x.Agent) }
 		}
 		@ui.Fact("Created") {
 			@ui.At(x.CreatedAt, "")

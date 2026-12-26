@@ -1,0 +1,365 @@
+package code
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/codestore"
+	"example.com/gatehouse/internal/ui"
+	"strconv"
+	"strings"
+)
+
+templ restoredNotice(yes bool) {
+	if yes {
+		@ui.Notice(ui.Wait, "What you entered is back") {
+			<p>Look it over and go on.</p>
+		}
+	}
+}
+
+templ tryPage(f *trialForm) {
+	@ui.Tabs("Version", versionTabs(f.version, "try"))
+	@restoredNotice(f.restored)
+	<p>A run here reaches no real system: every call gets an answer that you have invented, and the store is empty but for what you put into it.</p>
+	if f.result != nil {
+		<div class="stack" data-focus tabindex="-1">
+			@triedView(f.result)
+		</div>
+	}
+	@ui.DraftForm(f.action(), stepRun) {
+		@ui.HiddenField("missing", f.Missing)
+		@ui.HiddenField("missing_args", f.MissingArgs)
+		@ui.HiddenField("got", f.Got)
+		if f.result != nil && f.Missing != "" {
+			<div class="buttons">
+				@ui.StepButton(ui.Step{Do: stepAnswer, Text: "Add an answer for this call", Icon: "plus", Main: true})
+			</div>
+		}
+		@trialFields(f)
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: stepRun, Text: "Run", Icon: "test", Main: f.Missing == ""})
+			<a class="button quiet" href={ versionPath(f.version.ref()) } data-drop>Back to the version</a>
+		</div>
+		@ui.Fold("Keep this as a test case", f.Do == stepKeep) {
+			<p class="hint">
+				if f.Got != "" {
+					Every later version has to return the same as the last run here.
+				} else {
+					Every later version has to finish with these answers.
+				}
+			</p>
+			@ui.InputField(ui.Field{Name: "name", Label: "Name of the test case", Value: f.Name, Max: 100})
+			@ui.StepButton(ui.Step{Do: stepKeep, Text: "Keep it"})
+		}
+	}
+	@ui.EditorFiles()
+}
+
+templ trialFields(f *trialForm) {
+	@ui.CodeField(ui.Field{Name: "input", Label: "Arguments", Value: f.Input, Rows: 6, Hint: "What an app would send, as JSON."}, ui.JSONText, nil)
+	@ui.Section("Answers", "What the calls of the program get, in this order. The last one that fits is used again when a call comes more often. Take a real one from the tool console: run the tool there and copy what stands under “The same as data”.") {
+		if len(f.Functions) == 0 && len(f.functions) == 0 {
+			<p>It calls nothing, so it needs none.</p>
+		} else if len(f.Functions) == 0 {
+			<p>There is none yet. Run it, and the page says which call needs an answer.</p>
+		}
+		for i := range f.answers() {
+			@answerFields(f, i)
+		}
+		if len(f.functions) > 0 || len(f.Functions) > 0 {
+			@ui.StepButton(ui.Step{Do: stepAdd, Text: "Add an answer", Icon: "plus", Small: true})
+		}
+	}
+	@ui.Fold("What is in the store", f.Store != "") {
+		@ui.CodeField(ui.Field{Name: "store", Label: "Store", Value: f.Store, Rows: 5, Hint: "An object with keys and values. Empty: nothing is stored."}, ui.JSONText, nil)
+	}
+}
+
+templ answerFields(f *trialForm, i int) {
+	{{ n := strconv.Itoa(i + 1) }}
+	@ui.Group("Answer "+n, "") {
+		@ui.Together() {
+			@ui.SelectField(ui.Field{Name: "answer_function", ID: "f-answer-function-" + n, Label: "Function", Value: f.Functions[i], Required: true}, f.options(f.Functions[i]))
+			@ui.SelectField(ui.Field{Name: "answer_ends", ID: "f-answer-ends-" + n, Label: "What it does", Value: at(f.Ends, i), Required: true}, endOptions())
+		}
+		@ui.TextArea(ui.Field{Name: "answer_args", ID: "f-answer-args-" + n, Label: "Only for calls with", Value: at(f.Args, i), Rows: min(2+strings.Count(at(f.Args, i), "\n"), 8), Code: true, Hint: "An object with arguments that have to be equal. Empty: every call of the function."})
+		@ui.TextArea(ui.Field{Name: "answer_result", ID: "f-answer-result-" + n, Label: "Result", Value: at(f.Results, i), Rows: min(4+strings.Count(at(f.Results, i), "\n"), 16), Code: true, Hint: "JSON, or a text. For a failure: its message."})
+		@ui.StepButton(ui.Step{Do: stepRemove + n, Text: "Remove", About: "answer " + n, Small: true})
+	}
+}
+
+func outcome(x *codestore.Tried) (ui.Tone, string) {
+	switch x.Outcome {
+	case codestore.Finished:
+		return ui.Good, "It finished"
+	case codestore.Stopped:
+		return ui.Bad, "It reached a limit and was stopped"
+	}
+	return ui.Bad, "It failed"
+}
+
+// triedView shows what a run left. All of its texts come from the program.
+templ triedView(x *codestore.Tried) {
+	{{ tone, title := outcome(x) }}
+	@ui.Notice(tone, title) {
+		<p>{ count(x.TookMS, "millisecond", "milliseconds") + ", " + count(len(x.Calls), "call", "calls") + ", " + count(x.OutputBytes, "byte", "bytes") + " of output, " + count(int64(min(x.Steps, 1<<62)), "step", "steps") + "." }</p>
+	}
+	if x.Error != "" {
+		@ui.Source("The error, as an author sees it", x.Error, 1, nil)
+	}
+	if len(x.Output) > 0 {
+		@ui.JSON("What it returns", x.Output)
+	}
+	if x.Log != "" {
+		{{ piece := ui.PieceOf(x.Log, 1) }}
+		@ui.Source("What the program has printed", piece.Text, 1, nil)
+		if piece.Parts > 1 {
+			<p class="note">It has printed { ui.Number(piece.Lines) } lines. These are the first ones.</p>
+		}
+	}
+	if len(x.Calls) > 0 {
+		<h2>Calls</h2>
+		@ui.Blocks("Calls of the program") {
+			for i, c := range x.Calls[:min(len(x.Calls), 200)] {
+				@callBlock(i, c)
+			}
+		}
+		if len(x.Calls) > 200 {
+			<p class="note">There are { ui.Number(len(x.Calls)-200) } more.</p>
+		}
+	}
+}
+
+func callTone(c codestore.TriedCall) ui.Tone {
+	if !c.Answered {
+		return ui.Bad
+	}
+	return ui.Plain
+}
+
+// callBlock is a call of a run. One that has no answer and an error has arguments that the tool would not take, whatever its answer is.
+templ callBlock(i int, c codestore.TriedCall) {
+	@ui.Block("", callTone(c), nil) {
+		<p>
+			{ strconv.Itoa(i+1) + ". " }
+			<code>{ ui.Visible(c.Function) }</code>
+			if c.Error == nil && !c.Answered {
+				{ " " }
+				<b>No answer fits this call.</b>
+			} else if c.Error != nil && !c.Answered {
+				{ " " }
+				<b>It would be refused:</b>
+				{ " " }
+				<bdi>{ ui.Visible(sentence(c.Error.Message)) }</bdi>
+			} else if c.Error != nil {
+				{ " fails: " }
+				<bdi>{ ui.Visible(c.Error.Kind) }</bdi>
+			}
+		</p>
+		<details>
+			<summary>Arguments and answer</summary>
+			@ui.Code("Arguments", prettyOf(c.Args))
+			if c.Error != nil {
+				@ui.Code("Message", ui.Visible(c.Error.Message))
+			} else if len(c.Result) > 0 {
+				@ui.JSON("Answer", c.Result)
+			}
+		</details>
+	}
+}
+
+// ---- Test cases ----
+
+templ testPage(f *trialForm) {
+	@restoredNotice(f.restored)
+	@ui.DraftForm(f.action(), stepSave) {
+		@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Max: 100, Required: true, Hint: "What it shows, such as “a ticket that is closed”."})
+		@trialFields(f)
+		@ui.CodeField(ui.Field{Name: "expect", Label: "What has to come out", Value: f.Expect, Rows: 5, Hint: "JSON. Empty: it is enough that the run finishes."}, ui.JSONText, nil)
+		<div class="buttons">
+			@ui.StepButton(ui.Step{Do: stepSave, Text: "Save test case", Main: true})
+			<a class="button quiet" href={ ui.TestsPath(f.item.Collection, f.item.Slug) } data-drop>Cancel</a>
+		</div>
+	}
+	@ui.EditorFiles()
+}
+
+templ testsActions(x *testsView) {
+	if x.May.Write && len(x.tests) < 20 {
+		@ui.ActionLink("New test case", newTestPath(x.Collection, x.Slug), "plus", len(x.tests) == 0)
+	}
+}
+
+templ testsPage(x *testsView) {
+	if x.results != nil {
+		{{ tone := ui.Good }}
+		if x.passed() < len(x.results) {
+			{{ tone = ui.Bad }}
+		}
+		<div data-focus tabindex="-1">
+			@ui.Notice(tone, versionName(x.ran)+" passes "+strconv.Itoa(x.passed())+" of "+strconv.Itoa(len(x.results)))
+		</div>
+	}
+	if len(x.tests) == 0 {
+		@ui.Empty("No test cases yet", "A test case is an input with invented answers, and what has to come out. The easiest way: try a version, and keep the run.") {
+			if v := latest(x.Item); v != nil && x.May.Write {
+				@ui.ActionLink("Try version "+strconv.Itoa(v.Number), tryPath(admin.VersionRef{Collection: x.Collection, Item: x.Slug, Number: v.Number}), "test", false)
+			}
+		}
+	} else {
+		if x.May.Write {
+			<div class="buttons">
+				if x.Open != nil {
+					@ui.PostButton("Run all with version "+strconv.Itoa(x.Open.Number), ui.TestsPath(x.Collection, x.Slug), ui.Hidden{Name: "version", Value: strconv.Itoa(x.Open.Number)})
+				}
+				if x.Current != nil {
+					@ui.PostButton("Run all with version "+strconv.Itoa(x.Current.Number)+", the current one", ui.TestsPath(x.Collection, x.Slug), ui.Hidden{Name: "version", Value: strconv.Itoa(x.Current.Number)})
+				}
+			</div>
+			@ui.Blocks("Test cases") {
+				for _, t := range x.tests {
+					@testBlock(x, t)
+				}
+			}
+		} else {
+			<p>Those who write in this item can change them and run them.</p>
+			@ui.Blocks("Test cases") {
+				for i := range x.tests {
+					@testCase(&x.tests[i], "", latest(x.Item), x.Current)
+				}
+			}
+		}
+	}
+}
+
+templ testBlock(x *testsView, t admin.Test) {
+	{{ path := testPath(x.Collection, x.Slug, t.ID.String()) }}
+	@ui.Block("", ui.Plain, testButtons(path, t)) {
+		<p>
+			<a href={ path }><bdi>{ first(t.Name, 120) }</bdi></a>
+			if r := x.result(t.ID); r != nil && r.Passed {
+				{ " " }
+				@ui.Badge(ui.Good, "Passed")
+			} else if r != nil {
+				{ " " }
+				@ui.Badge(ui.Bad, "Not passed")
+			} else {
+				{{ tone, text := lastRun(&t, latest(x.Item), x.Current) }}
+				{ " " }
+				@ui.Badge(tone, text)
+			}
+		</p>
+		<p class="note">
+			{ count(len(t.Answers), "answer", "answers") + ". Changed " }
+			@ui.Ago(t.UpdatedAt, "never")
+			if t.UpdatedBy != nil {
+				{ " by " }
+				<bdi>{ nameOf(t.UpdatedBy) }</bdi>
+			}
+		</p>
+		if r := x.result(t.ID); r != nil && !r.Passed {
+			if r.Reason != "" {
+				<p><bdi>{ ui.Visible(sentence(r.Reason)) }</bdi></p>
+			}
+			if r.Run != nil {
+				<details>
+					<summary>See the run</summary>
+					<div class="stack">
+						@triedView(r.Run)
+					</div>
+				</details>
+			}
+		}
+	}
+}
+
+// lastRun says what became of a test case the last time, with one of these versions. Some can be missing.
+func lastRun(t *admin.Test, with ...*admin.VersionSummary) (ui.Tone, string) {
+	if t.LastRun == nil {
+		return ui.Wait, "Not run since it was changed"
+	}
+	for _, v := range with {
+		switch {
+		case v == nil || v.Hash != t.LastRun.Hash:
+		case t.LastRun.Passed:
+			return ui.Good, "Passed with version " + strconv.Itoa(v.Number)
+		default:
+			return ui.Bad, "Not passed with version " + strconv.Itoa(v.Number)
+		}
+	}
+	for _, v := range with {
+		if v != nil {
+			return ui.Wait, "Not run with version " + strconv.Itoa(v.Number) + " as it is now"
+		}
+	}
+	return ui.Wait, "Not run"
+}
+
+// testCase shows a test case to somebody who only reads it. path leads to its page, and can be empty.
+templ testCase(t *admin.Test, path string, with ...*admin.VersionSummary) {
+	@ui.Block("", ui.Plain, nil) {
+		<p>
+			if path != "" {
+				<a href={ path }><bdi>{ first(t.Name, 120) }</bdi></a>
+			} else {
+				<bdi>{ first(t.Name, 120) }</bdi>
+			}
+			{{ tone, text := lastRun(t, with...) }}
+			{ " " }
+			@ui.Badge(tone, text)
+		</p>
+		if t.LastRun != nil && !t.LastRun.Passed && tone == ui.Bad {
+			<p><bdi>{ ui.Visible(sentence(t.LastRun.Reason)) }</bdi></p>
+		}
+		<details>
+			<summary>Arguments, answers and what has to come out</summary>
+			<div class="stack">
+				@beginning("Arguments", ui.Pretty(t.Input))
+				if len(t.Store) > 0 {
+					@beginning("What is in the store", prettyOf(t.Store))
+				}
+				for i, a := range t.Answers {
+					@beginning("Answer "+strconv.Itoa(i+1)+" "+calledWith(&a), answerOf(&a))
+				}
+				if len(t.Expect) > 0 {
+					@beginning("What has to come out", ui.Pretty(t.Expect))
+				} else {
+					<p>It is enough that the run finishes.</p>
+				}
+			</div>
+		</details>
+	}
+}
+
+func calledWith(a *codestore.Answer) string {
+	out := "for " + ui.Visible(a.Function)
+	if len(a.Args) > 0 {
+		out += " with " + first(prettyOf(a.Args), 120)
+	}
+	return out
+}
+
+func answerOf(a *codestore.Answer) string {
+	if a.Error != nil {
+		return "It fails: " + ui.Visible(a.Error.Kind) + "\n" + ui.Visible(a.Error.Message)
+	}
+	return ui.Pretty(a.Result)
+}
+
+const mostOfATest = 4000 // characters of each text on a page that only shows it
+
+// beginning shows a text that can be long, as far as a reader needs it. The whole one is on the page of the test case.
+templ beginning(label, text string) {
+	{{ part := text }}
+	if r := []rune(text); len(r) > mostOfATest {
+		{{ part = string(r[:mostOfATest]) + "…" }}
+	}
+	@ui.Code(label, part)
+	if len(part) < len(text) {
+		<p class="note">This is the beginning of { count(len(text), "byte", "bytes") }.</p>
+	}
+}
+
+templ testButtons(path string, t admin.Test) {
+	@ui.DangerLink("Delete", path+"/delete")
+}

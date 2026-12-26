@@ -10,7 +10,18 @@ import (
 )
 
 templ toolsPage(x *tools) {
-	if x.Missing != "" {
+	if x.Nobody {
+		@ui.Notice(ui.Warn, "No agent can use the tool for you") {
+			<p>
+				You and the agent must both have a role that allows <code>{ ui.Visible(cut(x.Missing, 64)) }</code>, and there is no agent for which that is so.
+				A new tool is in no role until somebody adds it to one.
+			</p>
+			<p><a href={ ui.AccountPath }>My roles</a></p>
+			if ui.May(ctx, ui.SeeAccess...) {
+				<p><a href={ ui.RolesPath }>All roles</a></p>
+			}
+		}
+	} else if x.Missing != "" {
 		@ui.Notice(ui.Warn, "This agent cannot use the tool for you") {
 			<p>
 				<bdi>{ ui.Visible(x.Agent.Name) }</bdi> and you must both have a role that allows <code>{ ui.Visible(cut(x.Missing, 64)) }</code>.

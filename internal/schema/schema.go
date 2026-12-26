@@ -78,6 +78,24 @@ func Compile(raw json.RawMessage) (*Schema, error) {
 	return s, nil
 }
 
+// CompileInput compiles the input schema of a tool. It refuses what several MCP clients and model providers do not take at the top of one, although
+// JSON Schema allows it. It also demands that unknown arguments are an error: otherwise a model that misspells one never hears of it.
+func CompileInput(raw json.RawMessage) (*Schema, error) {
+	s, err := Compile(raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, word := range []string{"oneOf", "anyOf", "allOf", "not", "if", "then", "else", "$ref", "enum", "const", "patternProperties", "dependentSchemas"} {
+		if _, there := s.root[word]; there {
+			return nil, core.Errorf(core.Invalid, "the schema must not have %s at the top: many apps accept only a plain object with properties there", word)
+		}
+	}
+	if s.root["additionalProperties"] != false {
+		return nil, core.Errorf(core.Invalid, `the schema needs "additionalProperties": false at the top, so that a wrong argument is an error and is not ignored`)
+	}
+	return s, nil
+}
+
 // refuse turns an error about the schema into one for its author. The text can quote the schema, so it is cut.
 func refuse(err error) error {
 	return core.Errorf(core.Invalid, "the schema is not accepted: %s", cut(err.Error(), 500))

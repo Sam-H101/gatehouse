@@ -698,6 +698,19 @@ func TestAuditEvent(t *testing.T) {
 	}
 }
 
+// The log keeps what the schema says about wrong arguments, and never their values.
+func TestAuditOfWrongArguments(t *testing.T) {
+	b := newBench(t, allTools, &catalog.Tool{
+		Name: "strict", Family: catalog.API, Project: project, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"n":{"type":"integer"}}}`),
+	})
+	if _, err := b.call("strict", `{"n":"a-private-value"}`); !core.Is(err, core.Invalid) {
+		t.Fatal(err)
+	}
+	if e, d := b.last(); !strings.Contains(d.Invalid, `"n"`) || !strings.Contains(d.Invalid, "integer") || strings.Contains(string(e.Detail), "a-private-value") {
+		t.Errorf("%s", e.Detail)
+	}
+}
+
 // A handler that reports from a goroutine which outlives it must not write into an answer that is finished.
 func TestNoProgressAfterTheEnd(t *testing.T) {
 	var late func(float64, float64, string)

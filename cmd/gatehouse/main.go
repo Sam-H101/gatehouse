@@ -49,6 +49,7 @@ var commands = []command{
 	{"audit verify", "Check the audit log, or an exported day of it", (*cli).auditVerify},
 	{"audit retention", "Export finished days and drop those that are old enough", (*cli).auditRetention},
 	{"audit keys", "Print the public keys that sign the audit log", (*cli).auditKeys},
+	{"code keys", "Print the public keys that sign published code, for the executors", (*cli).codeKeys},
 	{"token create", "Make an API token for an agent, directly in the database", (*cli).tokenCreate},
 	{"admin restore", "Make somebody an administrator when nobody is any more", (*cli).adminRestore},
 	{"secrets rewrap", "Seal everything again after a change of the master key", (*cli).secretsRewrap},

@@ -51,6 +51,7 @@ type services struct {
 	export  func(w io.Writer) error
 	role    func(*admin.Role)
 	client  func(*admin.Client)
+	version func(*admin.Version)
 }
 
 func (s *services) did(ctx context.Context, p *core.Principal, method string, args ...any) error {
@@ -172,7 +173,7 @@ func fill(v reflect.Value, name string) {
 		v.SetBool(true)
 	case reflect.Int, reflect.Int64:
 		v.SetInt(3)
-	case reflect.Uint8:
+	case reflect.Uint8, reflect.Uint64:
 		v.SetUint(7)
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))

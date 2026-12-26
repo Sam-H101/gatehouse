@@ -215,6 +215,10 @@ func TestWhoSeesWhat(t *testing.T) {
 		if got := slugs(rs.Items, repositorySlug); err != nil || got != c.repositories {
 			t.Errorf("%s sees the repositories %q, %v", c.who, got, err)
 		}
+		seenWorkspaces, seenRepositories, err := w.Visible(t.Context(), p, []string{"ledger", "drafts", "archive", "nowhere"}, []string{"web", "nowhere", "tools", "bank"})
+		if err != nil || strings.Join(seenWorkspaces, " ") != c.workspaces || strings.Join(seenRepositories, " ") != c.repositories {
+			t.Errorf("%s: of some names, %q and %q can be opened, %v", c.who, seenWorkspaces, seenRepositories, err)
+		}
 		for _, x := range ws.Items {
 			if (x.MaxBytes > 0) != (c.settings == "yes") || (len(x.Deny) > 0) != (c.settings == "yes") {
 				t.Errorf("%s: %+v", c.who, x)

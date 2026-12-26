@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Lets the official MCP clients for Go, TypeScript and Python go through the whole OAuth flow against a stack of its own, without anybody
-# handling a token: connect, list the tools, call whoami, go on after the access token has ended, and ask for one more scope.
+# handling a token: connect, list the tools, call whoami, go on after the access token has ended, and ask for one more scope, which a stored tool
+# needs. Then once more with an agent that has to search for this tool.
 # test/clients/README.md says what each client sends.
 #   bash scripts/clients-check.sh
 # Afterwards it removes its containers, networks, volumes and images; CLIENTS_KEEP=1 only stops them, to look at what failed.
 # dist/clients-check holds the secrets of the stack and what every client printed.
-# STEP_UP_TOOL names a tool that needs no arguments and a scope besides "mcp", for which the clients ask one more time. Empty leaves this step out.
+# STEP_UP_TOOL names another tool that needs no arguments and a scope besides "mcp", for which the clients ask one more time. Empty leaves this step out.
 # STACK_OVERRIDE names one more Compose file, for example with subnets for a host whose address pools are used up.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CLIENTS_CHECK=$PWD/dist/clients-check
+stored=desk_greet # the administrator writes and publishes it
 export GATEHOUSE_VERSION=clients-check GATEHOUSE_SECRETS=$CLIENTS_CHECK/secrets GATEHOUSE_PORT=18643
-export STEP_UP_TOOL=${STEP_UP_TOOL-files_workspaces} COMPOSE_PROFILES=
+export STEP_UP_TOOL=${STEP_UP_TOOL-$stored} COMPOSE_PROFILES=
 project=${STACK_PROJECT:-gatehouse-clients-check}
 # Everything in this project is deleted at the end, so it must never be the stack that somebody works with.
 case $project in *clients-check*) ;; *) echo "clients-check must be a part of STACK_PROJECT" >&2 && exit 2 ;; esac
@@ -50,9 +52,10 @@ trap finish EXIT
 
 GO_DOCKER_ARGS="-v $CLIENTS_CHECK/bin:/out -e CGO_ENABLED=0" bash scripts/go.sh go build -o /out/ ./test/clients/golang ./test/clients/browser ./test/clients/approve
 stack build --quiet certs documents typescript python conformance
-if ! stack up -d --wait --quiet-pull; then
-  stack ps -a --format 'table {{.Service}}\t{{.Status}}'
-  stack logs --tail 20
+# The executor is in the profile "tools", and named by itself it brings only what it needs.
+if ! stack up -d --wait --quiet-pull || ! stack up -d --wait --quiet-pull executor; then
+  stack --profile '*' ps -a --format 'table {{.Service}}\t{{.Status}}'
+  stack --profile '*' logs --tail 20
   exit 1
 fi
 ok "the stack is running and healthy"
@@ -67,10 +70,10 @@ administrator() { # log, what to do
   container "$1" go /programs/approve -url "$gateway" "${@:2}"
 }
 
-if administrator approve -site "$site" ${STEP_UP_TOOL:+-tool "$STEP_UP_TOOL"} clients; then
-  ok "an administrator makes an agent and approves the clients"
+if administrator approve -site "$site" ${STEP_UP_TOOL:+-tool "$STEP_UP_TOOL"} -store "$stored" clients; then
+  ok "an administrator publishes a tool, makes an agent and approves the clients"
 else
-  failed "an administrator makes an agent and approves the clients" approve
+  failed "an administrator publishes a tool, makes an agent and approves the clients" approve
   exit 1
 fi
 
@@ -109,6 +112,22 @@ for i in "${!clients[@]}"; do
     failed "$client" "$client"
   fi
 done
+
+# The same agent, but now a tool of its own collection is not in its list. The clients search for it, and call it through tool_invoke. The 403 then names the scope
+# of the tool that is behind it. typescript-v1 cannot ask for one more scope, see README.md.
+if [ "$STEP_UP_TOOL" = "$stored" ]; then
+  if administrator discovery discovery; then
+    for client in go typescript python; do
+      if container "$client-discovery" -e DISCOVERY=yes "$client"; then
+        sed -n "s/^ok \(search\|step-up\)/ok      $client with discovery: \1/p" "$logs/$client-discovery.log"
+      else
+        failed "$client with discovery" "$client-discovery"
+      fi
+    done
+  else
+    failed "the agent has to search for its tools" discovery
+  fi
+fi
 
 if administrator block block "$site/go.json"; then ok "an administrator blocks a client"; else failed "an administrator blocks a client" block; fi
 turned_away "a blocked client is refused" blocked 'browser: .* answers 403'

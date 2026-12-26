@@ -48,8 +48,8 @@ def expect(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-async def call(client: Client, tool: str) -> tuple[str, str | None]:
-    result = await client.call_tool(tool, {})
+async def call(client: Client, tool: str, arguments: dict | None = None) -> tuple[str, str | None]:
+    result = await client.call_tool(tool, arguments or {})
     text = "".join(getattr(part, "text", "") for part in result.content)
     expect(not result.is_error, f"{tool}: {text}")
     return text, (result.structured_content or {}).get("client_id")
@@ -84,7 +84,13 @@ async def run() -> None:
             await whoami(client, "refresh")
             expect(seen.grants == {"authorization_code": 1, "refresh_token": 1}, f"refresh: {seen.grants}")
         if tool := os.environ.get("STEP_UP_TOOL"):
-            text, _ = await call(client, tool)
+            arguments = {}
+            if os.environ.get("DISCOVERY") == "yes":  # the tool is not in the list, but can be found
+                text, _ = await call(client, "tool_search", {"query": tool})
+                expect(tool not in names and tool in text, f"search: the tools are {names}, and {tool} is found with {text}")
+                print("ok search: finds", tool)
+                tool, arguments = "tool_invoke", {"tool": tool, "arguments": {}}
+            text, _ = await call(client, tool, arguments)
             expect(seen.grants["authorization_code"] == 2, f"step-up: {seen.grants}")
             print(f"ok step-up: {text}")
 

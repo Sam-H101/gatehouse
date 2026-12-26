@@ -9,6 +9,7 @@ package resources
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"uuid"
 
@@ -137,6 +138,32 @@ func (v *viewer) sees(k *kind, slug string, project uuid.UUID) (sight, error) {
 		return useful, nil
 	}
 	return hidden, nil
+}
+
+// Visible returns those of some workspaces and repositories that the caller sees. A page asks this about names that somebody else has written: a name is
+// a link only where the link leads somewhere.
+func (s *Service) Visible(ctx context.Context, p *core.Principal, inWorkspaces, inRepositories []string) (seenWorkspaces, seenRepositories []string, err error) {
+	v, err := s.viewer(p)
+	if err != nil || len(inWorkspaces)+len(inRepositories) == 0 {
+		return nil, nil, err
+	}
+	rows, err := s.q.Projects(ctx, db.ProjectsParams{Workspaces: inWorkspaces, Repositories: inRepositories})
+	if err != nil {
+		return nil, nil, fmt.Errorf("find workspaces and repositories: %w", err)
+	}
+	for _, r := range rows {
+		k, seen := repositories, &seenRepositories
+		if r.Workspace {
+			k, seen = workspaces, &seenWorkspaces
+		}
+		switch how, err := v.sees(k, r.Slug, r.ProjectID); {
+		case err != nil:
+			return nil, nil, err
+		case how != hidden:
+			*seen = append(*seen, r.Slug)
+		}
+	}
+	return seenWorkspaces, seenRepositories, nil
 }
 
 // query is the question whether the caller could use a tool with a thing.

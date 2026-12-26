@@ -418,20 +418,43 @@ func TestEditOfSomethingThatHasChanged(t *testing.T) {
 	}
 }
 
-// The form of an agent has no field for what does nothing yet, and leaves it as another program has set it.
-func TestAgentFormKeepsWhatItDoesNotShow(t *testing.T) {
+// Whether apps search for the tools of an agent is a choice on its form, and nothing else changes it.
+func TestAgentToolsAreListedOrSearched(t *testing.T) {
 	w := small()
 	v := newApp(t, w).visitor(t)
+	checked := func(path, value string) {
+		t.Helper()
+		if a := v.get(path); !regexp.MustCompile(`<input[^>]*name="tools"[^>]*value="` + value + `"[^>]*checked`).MatchString(a.body) {
+			t.Errorf("%s: %s is not chosen\n%s", path, value, a.text())
+		}
+	}
+	checked(ui.NewPath("agent"), "list")
 	agent := w.agents[1]
-	agent.Discovery = true
-	for _, path := range []string{ui.NewPath("agent"), ui.AgentPath(agent.Slug) + "/edit", ui.AgentPath(agent.Slug)} {
-		v.get(path).hasNot("search for tools", "discovery", "The list of all tools")
+	path := ui.AgentPath(agent.Slug)
+	a := v.get(path)
+	a.has("The whole list")
+	a.hasNot("a search for the others")
+	save := func(want bool, more ...string) {
+		t.Helper()
+		form := append([]string{"revision", strconv.Itoa(agent.Revision), "name", "Nightly 2", "acts", "alone"}, more...)
+		if a := v.post(path+"/edit", form...); a.status != http.StatusSeeOther || agent.Name != "Nightly 2" || agent.Discovery != want || !agent.Active || !agent.Headless {
+			t.Errorf("%q: %d, %+v", more, a.status, agent.Agent)
+		}
 	}
-	if a := v.post(ui.AgentPath(agent.Slug)+"/edit", "revision", strconv.Itoa(agent.Revision), "name", "Nightly 2", "acts", "alone"); a.status != http.StatusSeeOther || agent.Name != "Nightly 2" || !agent.Discovery || !agent.Active {
+	save(true, "tools", "search")
+	checked(path+"/edit", "search")
+	v.get(path).has("A short list and a search for the others")
+	save(true) // a form without the choice leaves it
+	if a = v.post(path + "/disable"); a.status != http.StatusSeeOther || agent.Active || !agent.Discovery {
 		t.Errorf("%d, %+v", a.status, agent.Agent)
 	}
-	if a := v.post(ui.AgentPath(agent.Slug) + "/disable"); a.status != http.StatusSeeOther || agent.Active || !agent.Discovery || agent.Name != "Nightly 2" {
-		t.Errorf("%d, %+v", a.status, agent.Agent)
+	v.post(path + "/enable")
+	save(false, "tools", "list")
+	if a := v.post(ui.NewPath("agent"), "name", "Finder", "slug", "finder", "acts", "people", "tools", "search"); a.status != http.StatusSeeOther {
+		t.Fatalf("%d\n%s", a.status, a.text())
+	}
+	if x := w.agents[len(w.agents)-1]; x.Slug != "finder" || !x.Discovery {
+		t.Errorf("%+v", x.Agent)
 	}
 }
 

@@ -59,9 +59,12 @@ func (s *steps) has(step string) bool { return slices.Contains(s.all(), step) }
 
 type fakeSnapshots struct {
 	*steps
-	snap *snapshot.Snapshot
-	err  error
+	snap  *snapshot.Snapshot
+	err   error
+	ended bool // the credential of everybody
 }
+
+func (f *fakeSnapshots) Valid(*core.Principal) bool { return !f.ended }
 
 func (f *fakeSnapshots) Get() (*snapshot.Snapshot, error) {
 	f.add("snapshot")

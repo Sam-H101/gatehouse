@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/url"
+	"strconv"
 	"uuid"
 )
 
@@ -25,6 +26,8 @@ const (
 	RepositoriesPath = "/repositories"
 	ConnectorsPath   = "/connectors"
 	ConsolePath      = "/console"
+	CollectionsPath  = "/code"    // the search for code as well: With(CollectionsPath, "q")
+	ReviewsPath      = "/reviews" // versions that wait for a decision
 
 	ClientsPath        = "/clients"
 	ClientRequestsPath = "/clients/requests"
@@ -36,6 +39,8 @@ const (
 	MatrixPath    = "/matrix"
 	AuditPath     = "/audit"
 	SystemPath    = "/system"
+	// SignaturesPath says how many versions of stored code each key has signed.
+	SignaturesPath = "/system/signatures"
 
 	// The parts of the own account besides ConsentsPath, for links from other screens.
 	MyTokensPath   = "/account/tokens"
@@ -72,6 +77,30 @@ func OperationPath(connector, operation string) string {
 func ImportPath(connector string, id uuid.UUID) string {
 	return ConnectorPath(connector) + "/imports/" + id.String()
 }
+
+// CollectionPath, ItemPath and VersionPath are the pages of stored code. An item can have any name, so what belongs to its collection is not beside it.
+func CollectionPath(slug string) string { return CollectionsPath + "/" + url.PathEscape(slug) }
+
+func ItemPath(collection, item string) string {
+	return CollectionPath(collection) + "/items/" + url.PathEscape(item)
+}
+
+func VersionPath(collection, item string, number int) string {
+	return ItemPath(collection, item) + "/versions/" + strconv.Itoa(number)
+}
+
+// ChangesPath shows what is different in a version. from 0 is the current one.
+func ChangesPath(collection, item string, from, to int) string {
+	q := url.Values{}
+	if from > 0 {
+		q.Set("from", strconv.Itoa(from))
+	}
+	return With(VersionPath(collection, item, to)+"/changes", q)
+}
+
+// EditorPath is where the draft of an item is written, TestsPath has its test cases.
+func EditorPath(collection, item string) string { return ItemPath(collection, item) + "/draft" }
+func TestsPath(collection, item string) string  { return ItemPath(collection, item) + "/tests" }
 
 // TryPath is the console with an agent and a tool chosen. Both can be empty.
 func TryPath(agent, tool string) string {

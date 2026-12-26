@@ -27,6 +27,10 @@ type fake struct {
 	samples  *samples
 	networks []string // of the last thing that was made
 	tokens   int
+	steps    []string // that were taken with a version
+	searches bool     // the agent gets the tools for searching
+
+	refusedOnce bool // the author was told that they cannot approve
 }
 
 func readAll(r *http.Request) ([]byte, error) { // and leaves it for whoever comes next
@@ -76,7 +80,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	case "POST /mcp":
 		if r.Header.Get("Authorization") != "" {
-			tools(w, r)
+			f.tools(w, r)
 			return
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+address+`/.well-known/oauth-protected-resource/mcp"`)
@@ -130,7 +134,7 @@ func (f *fake) api(w http.ResponseWriter, r *http.Request, path string, session 
 		say(`{"items":[{"id":"r0","name":"auditors"},{"id":"r1","name":"auditor"}]}`)(w, r)
 	case "POST /bindings":
 		var b map[string]string
-		if err := json.UnmarshalRead(r.Body, &b); err != nil || b["role"] != "r1" || b["subject"] != "a1" {
+		if err := json.UnmarshalRead(r.Body, &b); err != nil || b["role"] != "r1" || b["subject"] != map[string]string{"agent": "a1", "user": "u2"}[b["kind"]] {
 			problem(w, http.StatusBadRequest, "invalid")
 			return
 		}
@@ -164,7 +168,7 @@ func (f *fake) look(t *testing.T) (bool, string) {
 	defer server.Close()
 	var out strings.Builder
 	c := &checker{
-		gateway: address, who: person.Person{Name: "alice", Password: "x"}, assistant: assistant, out: &out, patience: 300 * time.Millisecond, samples: f.samples,
+		gateway: address, who: person.Person{Name: "alice", Password: "x"}, second: person.Person{Name: "bob", Password: "x"}, assistant: assistant, out: &out, patience: 300 * time.Millisecond, samples: f.samples,
 		client: here(strings.TrimPrefix(server.URL, "http://")),
 	}
 	return c.run(t.Context()), out.String()

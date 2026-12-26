@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const { MCP_URL, CLIENT_ID, BROWSER, REFRESH, STEP_UP_TOOL, SDK = "2" } = process.env;
+const { MCP_URL, CLIENT_ID, BROWSER, REFRESH, STEP_UP_TOOL, DISCOVERY, SDK = "2" } = process.env;
 
 const sdk =
   SDK === "1"
@@ -122,10 +122,10 @@ function expect(condition, message) {
 
 let client;
 let transport = newTransport();
-async function call(name) {
+async function call(name, args = {}) {
   const result = await withPerson(
     () => transport,
-    () => client.callTool({ name, arguments: {} }),
+    () => client.callTool({ name, arguments: args }),
   );
   const text = result.content.map((part) => part.text ?? "").join("");
   expect(!result.isError, `${name}: ${text}`);
@@ -163,7 +163,15 @@ async function run() {
     );
   }
   if (STEP_UP_TOOL) {
-    const { text } = await call(STEP_UP_TOOL);
+    let [name, args] = [STEP_UP_TOOL, {}];
+    if (DISCOVERY === "yes") {
+      // The tool is not in the list, but can be found.
+      const { text } = await call("tool_search", { query: name });
+      expect(!names.includes(name) && text.includes(name), `search: the tools are ${names}, and ${name} is found with ${text}`);
+      console.log("ok search: finds", name);
+      [name, args] = ["tool_invoke", { tool: name, arguments: {} }];
+    }
+    const { text } = await call(name, args);
     expect(provider.opened === 2, `step-up: the browser was opened ${provider.opened} times`);
     console.log("ok step-up:", text);
   }

@@ -242,7 +242,11 @@ func TestCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(f.Functions, " "), "files.read files.write http.get x.y"; got != want {
+	var names []string
+	for _, x := range f.Functions {
+		names = append(names, x.Name)
+	}
+	if got, want := strings.Join(names, " "), "files.read files.write http.get x.y"; got != want {
 		t.Errorf("functions %q, want %q", got, want)
 	}
 	var got []string
@@ -271,13 +275,17 @@ func TestCheckFindsProblems(t *testing.T) {
 		"default":      {main: "def main(input, more=1):\n  return input\n"},
 		"any":          {main: "def main(*args):\n  return 1\n"},
 		"another name": {main: "main = lambda x: x\n"},
-		"no main":      {main: "x = 1\n", want: "does not define main"},
-		"no input":     {main: "def main():\n  return 1\n", want: "one argument"},
-		"two inputs":   {main: "def main(a, b):\n  return 1\n", want: "one argument"},
-		"names only":   {main: "def main(**all):\n  return 1\n", want: "one argument"},
-		"syntax":       {main: "def main(i):\n  return )\n", want: "unexpected ')'"},
-		"undefined":    {main: "def main(i):\n  return nothing\n", want: "undefined: nothing"},
-		"module":       {main: "load('a.star', 'x')\ndef main(i):\n  return x\n", want: `no module "a.star"`},
+		"language": {
+			main:    "load('a.star', 'x')\ndef main(i):\n  if i == None or not len(sorted(range(3))):\n    fail('no')\n  return attempt(files.read, 'a') or set([True, x])\n",
+			modules: map[string]string{"a.star": "def x():\n  return attempt(files.read, str(None))\n"},
+		},
+		"no main":    {main: "x = 1\n", want: "does not define main"},
+		"no input":   {main: "def main():\n  return 1\n", want: "one argument"},
+		"two inputs": {main: "def main(a, b):\n  return 1\n", want: "one argument"},
+		"names only": {main: "def main(**all):\n  return 1\n", want: "one argument"},
+		"syntax":     {main: "def main(i):\n  return )\n", want: "unexpected ')'"},
+		"undefined":  {main: "def main(i):\n  return nothing\n", want: "undefined: nothing"},
+		"module":     {main: "load('a.star', 'x')\ndef main(i):\n  return x\n", want: `no module "a.star"`},
 		"circle": {
 			main: "load('a.star', 'x')\ndef main(i):\n  return x\n", want: `"a.star" loads itself`,
 			modules: map[string]string{"a.star": "load('b.star', 'y')\nx = 1\n", "b.star": "load('a.star', 'x')\ny = 1\n"},

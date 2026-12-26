@@ -58,6 +58,48 @@ PATCH /api/v1/clients/{id}
 POST /api/v1/clients/{id}/secret
     oauth.client.secret started clients {"asked":{"id":"id-1"}}
     oauth.client.secret ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"revoked_grants":0}}
+POST /api/v1/code-signatures
+    code.version.sign_again started maintenance {"asked":{"key":"id-1","to":"id-2"}}
+    code.version.sign_again ok maintenance {"asked":{"key":"id-1","to":"id-2"},"outcome":{"refused":0,"signed":1}}
+POST /api/v1/collections
+    code.collection.create started code/name-1 in a project {"asked":{"name":"New","require_review":true}}
+    code.collection.create ok code/name-1 in a project {"asked":{"name":"New","require_review":true},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"collection":{"id":"id-2","slug":"name-1","name":"New"}}}
+DELETE /api/v1/collections/{slug}
+    code.collection.delete started code/name-1 in a project {}
+    code.collection.delete ok code/name-1 in a project {"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+PATCH /api/v1/collections/{slug}
+    code.collection.update started code/name-1 in a project {"asked":{"name":"Changed","require_review":true}}
+    code.collection.update ok code/name-1 in a project {"asked":{"name":"Changed","require_review":true},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1","require_review":true}}}
+POST /api/v1/collections/{slug}/items
+    code.item.create started code/name-1/greet in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"}}
+    code.item.create ok code/name-1/greet in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+POST /api/v1/collections/{slug}/items/{item}/tests
+    code.test.save started code/name-1/greet in a project {"asked":{"test":"id-1","name":"new"}}
+    code.test.save ok code/name-1/greet in a project {"asked":{"test":"id-1","name":"new"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
+DELETE /api/v1/collections/{slug}/items/{item}/tests/{id}
+    code.test.delete started code/name-1/greet in a project {"asked":{"test":"id-1"}}
+    code.test.delete ok code/name-1/greet in a project {"asked":{"test":"id-1"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
+PATCH /api/v1/collections/{slug}/items/{item}/tests/{id}
+    code.test.save started code/name-1/greet in a project {"asked":{"test":"id-1","name":"changed"}}
+    code.test.save ok code/name-1/greet in a project {"asked":{"test":"id-1","name":"changed"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
+POST /api/v1/collections/{slug}/items/{item}/versions
+    code.version.save started code/name-1/greet in a project {"asked":{"number":2,"hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet","based_on":1}}
+    code.version.save ok code/name-1/greet in a project {"asked":{"number":2,"hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet","based_on":1},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+DELETE /api/v1/collections/{slug}/items/{item}/versions/{number}
+    code.version.delete started code/name-1/greet in a project {"asked":{"number":1}}
+    code.version.delete ok code/name-1/greet in a project {"asked":{"number":1},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"hash":"some","item_deleted":true}}
+PATCH /api/v1/collections/{slug}/items/{item}/versions/{number}
+    code.version.save started code/name-1/greet in a project {"asked":{"number":1,"hash":"some","source":"24d9d087ec20b412bfaa1dc04d47acb62497b93893b8ad6a2f19f3e11790a190","bytes":32,"title":"Greet"}}
+    code.version.save ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some","source":"24d9d087ec20b412bfaa1dc04d47acb62497b93893b8ad6a2f19f3e11790a190","bytes":32,"title":"Greet"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/runs
+    code.test.run started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.test.run ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps
+    code.version.submit started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.submit ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"hash":"some"}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/test-runs
+    code.test.run started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.test.run ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
 POST /api/v1/connectors
     tools.connector.create started connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
     tools.connector.create ok connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"connector":{"id":"id-2","slug":"name-1","name":"New"}}}
@@ -226,6 +268,33 @@ POST /clients/{id}/secret
 POST /clients/{id}/unblock
     oauth.client.update started clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"}}
     oauth.client.update ok clients {"asked":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"gives":["approved"],"before":{"approved":false},"revoked_grants":0}}
+POST /code/{collection}/delete
+    code.collection.delete started code/name-1 in a project {}
+    code.collection.delete ok code/name-1 in a project {"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+POST /code/{collection}/edit
+    code.collection.update started code/name-1 in a project {"asked":{"name":"Changed","require_review":true}}
+    code.collection.update ok code/name-1 in a project {"asked":{"name":"Changed","require_review":true},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1","require_review":true}}}
+POST /code/{collection}/items/{item}/draft
+    code.version.save started code/name-1/greet in a project {"asked":{"number":1,"hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"}}
+    code.version.save ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+POST /code/{collection}/items/{item}/tests
+    code.test.run started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.test.run ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
+POST /code/{collection}/items/{item}/tests/{id}
+    code.test.save started code/name-1/greet in a project {"asked":{"test":"id-1","name":"changed"}}
+    code.test.save ok code/name-1/greet in a project {"asked":{"test":"id-1","name":"changed"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
+POST /code/{collection}/items/{item}/tests/{id}/delete
+    code.test.delete started code/name-1/greet in a project {"asked":{"test":"id-1"}}
+    code.test.delete ok code/name-1/greet in a project {"asked":{"test":"id-1"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
+POST /code/{collection}/items/{item}/versions/{number}/changes
+    code.version.approve started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.approve ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /code/{collection}/items/{item}/versions/{number}/steps/{step}
+    code.version.submit started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.submit ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"hash":"some"}}
+POST /code/{collection}/items/{item}/versions/{number}/try
+    code.test.run started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.test.run ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
 POST /confirm/{id}
     approval.approve started approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"}}
     approval.approve ok approvals/id-1 {"asked":{"mode":"approval","user":"id-2","agent":"id-3"},"outcome":{}}
@@ -298,6 +367,9 @@ POST /new/client/registered
 POST /new/client/service
     oauth.client.create started clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"}}
     oauth.client.create ok clients {"asked":{"id":"id-1","client_id":"id-2","kind":"registered","name":"New","agent":"id-3","approved":true,"scopes":["mcp"],"grant_types":["client_credentials"],"auth_method":"client_secret_basic"},"names":{"client":{"id":"id-1","name":"New"}}}
+POST /new/collection
+    code.collection.create started code/name-1 in a project {"asked":{"name":"New","require_review":true}}
+    code.collection.create ok code/name-1 in a project {"asked":{"name":"New","require_review":true},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"collection":{"id":"id-2","slug":"name-1","name":"New"}}}
 POST /new/connector
     tools.connector.create started connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
     tools.connector.create ok connector/name-1 in a project {"asked":{"name":"New","base_url":"https://api.example.com","auth":{"kind":"none"},"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"project":{"id":"id-1","slug":"support","name":"Support"},"connector":{"id":"id-2","slug":"name-1","name":"New"}}}
@@ -307,6 +379,9 @@ POST /new/group
 POST /new/import/{slug}
     tools.import.create started connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"}}
     tools.import.create ok connector/name-1 in a project {"asked":{"bytes":515,"id":"id-1","operations":2,"sha256":"40422d86bed4b09e7fdce41ef509198e88305f40ecfe8d2285f9271a6b85b623","skipped":0,"title":"Tickets"},"names":{"connector":{"id":"id-2","slug":"name-1","name":"name-1"}}}
+POST /new/item/{collection}
+    code.item.create started code/name-1/greet in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"}}
+    code.item.create ok code/name-1/greet in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"71a1be1d97169a216a4c32ffa7efa4932c8cef66ea7be6f01ede492cdda3062f","bytes":63,"title":"Greet"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}}}
 POST /new/operation/{slug}
     tools.operation.create started connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"}}
     tools.operation.create ok connector/name-1 in a project {"asked":{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","forms_sha256":"d47df5456e605ee9b2add90dd8dd5eeaf890fa9b4867e67ecd0247ef536962e5","mutates":false,"destructive":false,"audit_args":"redacted"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
@@ -319,6 +394,9 @@ POST /new/repository
 POST /new/role
     policy.role.create started roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]}}
     policy.role.create ok roles/name-1 {"asked":{"name":"name-1","description":"","grants":[{"action":"tool:call","resource":"tool/whoami"}]},"outcome":{"id":"id-1"}}
+POST /new/test/{collection}/{item}
+    code.test.save started code/name-1/greet in a project {"asked":{"test":"id-1","name":"new"}}
+    code.test.save ok code/name-1/greet in a project {"asked":{"test":"id-1","name":"new"},"names":{"collection":{"id":"id-2","slug":"name-1","name":"name-1"},"item":{"id":"id-3","slug":"greet","name":"greet"}}}
 POST /new/token
     iam.token.create started tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"}}
     iam.token.create ok tokens {"asked":{"name":"new","agent":"id-1","scopes":["mcp"],"networks":[],"expires_at":"time"},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"},"token":{"id":"id-2","name":"new"},"until":"time"},"outcome":{"agent":"name-1","id":"id-2"}}
@@ -364,6 +442,9 @@ POST /system/audit
 POST /system/keys/{purpose}/rotate
     key.rotate started maintenance {"asked":{"purpose":"state_seal","immediately":true}}
     key.rotate ok maintenance {"asked":{"purpose":"state_seal","immediately":true},"outcome":{"key":"id-1","from":"time"}}
+POST /system/signatures
+    code.version.sign_again started maintenance {"asked":{"key":"id-1","to":"id-2"}}
+    code.version.sign_again ok maintenance {"asked":{"key":"id-1","to":"id-2"},"outcome":{"refused":0,"signed":1}}
 POST /tokens/{id}/revoke
     iam.token.revoke started tokens {"asked":{"id":"id-1"}}
     iam.token.revoke ok tokens {"asked":{"id":"id-1"},"names":{"agent":{"id":"id-2","slug":"name-1","name":"name-1"},"token":{"id":"id-1","name":"x"}},"outcome":{"agent":"id-2","hint":"abcd","name":"x","user":null}}
@@ -442,3 +523,40 @@ POST /api/v1/clients/{id}/secret, a client that people use
 DELETE /api/v1/clients/{id}, a client that people use
     oauth.client.delete started clients {"asked":{"id":"id-1"}}
     oauth.client.delete ok clients {"asked":{"id":"id-1"},"names":{"client":{"id":"id-1","name":"name-1"}},"outcome":{"id":"id-1","client_id":"name-1","kind":"registered","name":"name-1","agent":"id-2","approved":true,"scopes":["mcp"],"redirect_uris":["https://client.example.com/callback"],"grant_types":["authorization_code","refresh_token"],"auth_method":"client_secret_basic","revoked_grants":1,"withdrawn_consents":1}}
+PATCH /api/v1/collections/{slug}, a collection that wants no reviews any more
+    code.collection.update started code/name-1 in a project {"asked":{"name":"Changed","description":"For the tests","require_review":false}}
+    code.collection.review_off ok code/name-1 in a project
+    code.collection.update ok code/name-1 in a project {"asked":{"name":"Changed","description":"For the tests","require_review":false},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"name":"name-1","require_review":true}}}
+POST /api/v1/collections/{slug}/items, a tool that may do a lot
+    code.item.create started code/name-1/tidy in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"751b313f31ccf1c297ec7af31f429dd8c6e4ffe31be91f8ed627e3421f17349a","bytes":93,"title":"Tidy up"}}
+    code.item.create ok code/name-1/tidy in a project {"asked":{"number":1,"kind":"tool","hash":"some","source":"751b313f31ccf1c297ec7af31f429dd8c6e4ffe31be91f8ed627e3421f17349a","bytes":93,"title":"Tidy up"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"tidy","name":"tidy"}}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.withdraw started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.withdraw ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.comment started code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"Why so short?"}}
+    code.version.comment ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"Why so short?"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.approve started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.approve ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.reject started code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"Too short."}}
+    code.version.reject ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"Too short."},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step after the approval
+    code.version.publish started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.publish ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"reviewed":true,"approved_by":["id-3"],"signing_key":"id-4"}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step without an approval
+    code.version.publish started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.publish ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"reviewed":false,"signing_key":"id-3"}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.make_current started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.make_current ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{"reviewed":true,"approved_by":["id-3"],"signing_key":"id-4","before":2}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.deprecate started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.deprecate ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.undeprecate started code/name-1/greet in a project {"asked":{"number":1,"hash":"some"}}
+    code.version.undeprecate ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some"},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}
+POST /api/v1/collections/{slug}/items/{item}/versions/{number}/steps, a step
+    code.version.revoke started code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"It greets the wrong people."}}
+    code.version.revoke ok code/name-1/greet in a project {"asked":{"number":1,"hash":"some","comment":"It greets the wrong people."},"names":{"collection":{"id":"id-1","slug":"name-1","name":"name-1"},"item":{"id":"id-2","slug":"greet","name":"greet"}},"outcome":{}}

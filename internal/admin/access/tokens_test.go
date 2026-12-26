@@ -290,7 +290,7 @@ func TestAccount(t *testing.T) {
 	}
 	slices.Sort(me.Tools)
 	if me.User.Name != "Bob" || len(me.Bindings) != 3 || names(me.Groups, func(r admin.Ref) string { return r.Name }) != "engineering" ||
-		strings.Join(me.Tools, " ") != "files_read files_write whoami" || strings.Join(me.May, " ") != "account:manage" {
+		strings.Join(me.Tools, " ") != "files_read files_write tool_describe tool_invoke tool_search whoami" || strings.Join(me.May, " ") != "account:manage" {
 		t.Errorf("%+v", me)
 	}
 	if boss, err := w.Me(ctx, w.as(alice)); err != nil || !slices.Contains(boss.May, "admin:access") || slices.Contains(boss.May, "tool:call") {
@@ -302,11 +302,11 @@ func TestAccount(t *testing.T) {
 		t.Errorf("%v, %v", got, err)
 	}
 	w.bind(authz.AgentSubject, robot, roleEvery, nil, time.Time{})
-	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "robot:3 helper:0" {
+	if got, err := w.AgentsForMe(ctx, p); err != nil || names(got, agents) != "robot:6 helper:0" {
 		t.Errorf("with a role: %v, %v", got, err)
 	}
 	w.exec(`INSERT INTO iam.agents (slug, name) SELECT 'a' || n, 'Many' FROM generate_series(1, 600) n`)
-	if got, err := w.AgentsForMe(ctx, p); err != nil || len(got) != 500 || agents(got[0]) != "robot:3" || agents(got[1]) != "a1:0" {
+	if got, err := w.AgentsForMe(ctx, p); err != nil || len(got) != 500 || agents(got[0]) != "robot:6" || agents(got[1]) != "a1:0" {
 		t.Errorf("behind many others: %d, %v", len(got), err)
 	}
 	w.exec(`DELETE FROM iam.agents WHERE name = 'Many'`)

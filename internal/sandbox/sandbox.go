@@ -76,15 +76,17 @@ type Job struct {
 	Functions []string       // that it may call, such as "files.read"
 	Input     jsontext.Value // for main(input)
 	Limits    Limits
-	// Call answers a call. It runs in this process, where it is known who calls. An error of it ends the run, and Run returns it. What only
+	// Call answers a call. It runs in this process, where it is known who calls. An error of it ends the run, and Do returns it. What only
 	// this call cannot do is a refusal, which the program sees.
 	Call func(ctx context.Context, function string, args jsontext.Value) (Answer, error)
 }
 
-// Answer is what a function gives: a value, or the reason why not.
+// Answer is what a function gives: a value, or the reason why not. A program can go on after a refusal that has a kind, with attempt(). One without a
+// kind ends the run, as a mistake of the program.
 type Answer struct {
 	Value   jsontext.Value
 	Refusal string
+	Kind    string
 }
 
 // Result is what a run left. Log, Steps and Calls are there for one that failed, too.
@@ -99,7 +101,15 @@ type Result struct {
 // Findings are what a check found.
 type Findings struct {
 	Problems  []Problem // none: it compiles
-	Functions []string  // from outside that the source names, sorted
+	Functions []Use     // from outside that the source names, sorted by name
+	Partial   bool      // a file could not be read, so Functions lacks what it uses
+}
+
+// Use is where a source text names a function from outside for the first time.
+type Use struct {
+	Name         string
+	File         string // as in Problem
+	Line, Column int32
 }
 
 // Problem is a mistake in a source text.

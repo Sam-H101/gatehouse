@@ -2,11 +2,11 @@
 // functions from outside it may use. The gateway signs it when a version is published, and the executor checks it before each run, with public keys that
 // only its own configuration has. So whoever changes a program in the database can store it, but it does not run.
 //
-// The manifest is stored and signed as the bytes that it has. It is one JSON object. The members of type Manifest are those that the executor needs;
-// the code store may add others for itself, such as the schemas and the description of the tool, and the signature covers them as well.
+// The manifest is stored and signed as the bytes that it has. It is one JSON object. The members of type Manifest are those that the executor needs.
+// codestore.Manifest has the others, such as the schemas and the description of the tool, and the signature covers them as well.
 //
-// What the executor cannot know is which tool was asked for: a signed version of another tool is a good program to it. So the code store has to write the
-// item and the version into the manifest, and to compare them when it loads a version.
+// What the executor cannot know is which tool was asked for: a signed version of another tool is a good program to it. So the code store writes the
+// item and the version into the manifest, and compares them when it loads a version (codestore.Row).
 package manifest
 
 import (
@@ -71,19 +71,27 @@ func Sign(key crypto.Signer, manifest []byte) ([]byte, error) {
 // Keys are the public keys that count, by their ids.
 type Keys map[string]ed25519.PublicKey
 
-// Verify checks the signature and then that the program is the one that was signed, with exactly its modules. The errors say what does not fit and quote
-// nothing of the program.
-func (k Keys) Verify(manifest, signature []byte, keyID, source string, modules map[string]string) (*Manifest, error) {
+// Signed checks the signature alone. It is for the gateway, whose keys are those that it has made, and which reads manifests without a program.
+func (k Keys) Signed(manifest, signature []byte, keyID string) error {
 	key, ok := k[keyID]
 	switch {
 	case len(signature) == 0:
-		return nil, errors.New("it is not signed")
+		return errors.New("it is not signed")
 	case !ok && !plainID.MatchString(keyID):
-		return nil, errors.New("it is signed with a key that is not in executor.manifest_keys")
+		return errors.New("it is signed with a key that is not in executor.manifest_keys")
 	case !ok:
-		return nil, fmt.Errorf("it is signed with the key %s, which is not in executor.manifest_keys", keyID)
+		return fmt.Errorf("it is signed with the key %s, which is not in executor.manifest_keys", keyID)
 	case len(manifest) > MaxSize || !ed25519.Verify(key, message(manifest), signature):
-		return nil, errors.New("the signature does not fit the manifest")
+		return errors.New("the signature does not fit the manifest")
+	}
+	return nil
+}
+
+// Verify checks the signature and then that the program is the one that was signed, with exactly its modules. The errors say what does not fit and quote
+// nothing of the program.
+func (k Keys) Verify(manifest, signature []byte, keyID, source string, modules map[string]string) (*Manifest, error) {
+	if err := k.Signed(manifest, signature, keyID); err != nil {
+		return nil, err
 	}
 	var m Manifest
 	if err := json.Unmarshal(manifest, &m); err != nil { // refuses names that come twice

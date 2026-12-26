@@ -38,12 +38,13 @@ const (
 	prepareTime = 10 * time.Second // for everything before the handler runs
 	finishTime  = 5 * time.Second  // for each write after it, also when the client is gone
 	leaseMargin = 30 * time.Second // added to the deadline of a call, for its idempotency key
-	maxDepth    = 3                // tool_invoke, a stored tool, a tool that it uses, and one to spare
+	maxDepth    = 2                // a stored tool, a tool that it uses, and one to spare
 )
 
-// Snapshots gives the current policy and catalogue. snapshot.Source fits.
+// Snapshots gives the current policy and catalogue, and says whether a credential still counts. snapshot.Holder fits.
 type Snapshots interface {
 	Get() (*snapshot.Snapshot, error)
+	Valid(p *core.Principal) bool
 }
 
 // Decisions are the calls that wait for a person. approvals.Store fits.
@@ -116,7 +117,8 @@ type reason string
 const (
 	noPrincipal      reason = "no_principal"
 	noSnapshot       reason = "policy_unavailable"
-	callerEnded      reason = "caller_ended" // Within names a call that does not run
+	callerEnded      reason = "caller_ended"   // Within names a call that does not run
+	callerStopped    reason = "caller_stopped" // the right to the call that this one is made from was taken away since it began
 	tooDeep          reason = "too_deep"
 	notDeclared             = reason(authz.NotDeclared)
 	unknownTool      reason = "unknown_tool"
@@ -152,6 +154,7 @@ type call struct {
 	start time.Time
 
 	parent  *frame
+	through *through // set for a call that came with tool_invoke
 	snap    *snapshot.Snapshot
 	tool    *catalog.Tool // set once the caller may know that it exists
 	audited *catalog.Tool // the same, but set as soon as it was found
@@ -160,12 +163,14 @@ type call struct {
 	whole   map[string]any  // args, and what identifies the upload if there is one
 	bound   json.RawMessage // canonical encoding of whole: what decisions, idempotency keys and the audit log are about
 	project uuid.UUID
+	asked   authz.Query // what the policy was asked about this call
 	policy  authz.Decision
 	slots   []string
 	claim   *Claim
 	taken   uuid.UUID // the decision that was used
 
 	reason    reason
+	invalid   string // what the schema of the tool says about the arguments
 	logged    bool   // the cause of the failure is in the log
 	noted     bool   // argsDetail and argsSHA are set
 	begun     bool   // the audit log took the started event, so it must also get an end
@@ -231,8 +236,13 @@ func (c *call) steps(ctx context.Context) (*catalog.Result, error) {
 	if err := c.resolve(ctx); err != nil {
 		return nil, err
 	}
+	if c.tool.Name == catalog.InvokeTool {
+		if err := c.unwrap(pre); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.validate(pre); err != nil {
-		return nil, err
+		return nil, c.through.advise(err, c.tool)
 	}
 	if err := c.authorize(); err != nil {
 		return nil, err
@@ -275,10 +285,21 @@ func (c *call) resolve(ctx context.Context) error {
 		return err
 	}
 	c.snap = snap
+	if c.parent != nil {
+		if err := c.e.still(snap, c.parent); err != nil {
+			c.reason = callerStopped
+			return err
+		}
+	}
+	return c.find()
+}
+
+// find looks up the tool that the request names.
+func (c *call) find() error {
 	if err := c.declaredTool(); err != nil {
 		return err
 	}
-	t := snap.Catalog.Get(c.r.Tool)
+	t := c.snap.Catalog.Get(c.r.Tool)
 	if t == nil {
 		c.reason = unknownTool
 		return core.Missing("tool")
@@ -328,6 +349,7 @@ func (c *call) validate(ctx context.Context) error {
 	}
 	args, err := c.tool.Input.Decode(c.r.Args)
 	if err != nil {
+		c.invalid = strings.ToValidUTF8(cutText(core.Public(err).Message, 1000), "\ufffd")
 		return c.refuse(invalidArgs, err)
 	}
 	if c.tool.Target != nil {
@@ -401,12 +423,14 @@ func (c *call) authorize() error {
 	if err := c.declaredObjects(); err != nil {
 		return err
 	}
-	c.policy = c.snap.Policy.Decide(c.p, &authz.Query{
+	c.asked = authz.Query{
 		Action: core.ToolCall, Resource: resource(c.tool), Project: c.project, Args: c.args, Scopes: c.tool.Scopes, Now: c.start,
 		Anywhere: c.tool.Anywhere,
-	})
+	}
+	c.policy = c.snap.Policy.Decide(c.p, &c.asked)
 	d := &c.policy
 	if d.Allowed {
+		c.through.tighten(d)
 		return nil
 	}
 	c.reason = reason(d.Reason)
@@ -530,6 +554,9 @@ func (c *call) confirm(ctx context.Context) error {
 	if mode != core.ConfirmUser {
 		c.reason = needsApproval
 	}
+	if c.fromProgram() {
+		return core.Errorf(core.Forbidden, "a person has to decide about each call of %s, and a stored tool cannot wait for that: call %[1]s itself", c.tool.Name)
+	}
 	r := approvals.Request{Mode: mode, Project: c.project, Tool: c.tool.Name, Version: c.tool.Version, Args: c.bound}
 	id, ok, err := c.e.o.Decisions.Take(ctx, c.p, r)
 	if err != nil {
@@ -573,7 +600,7 @@ func (c *call) run(ctx context.Context) (*catalog.Result, error) {
 	progress, stop := c.progress()
 	defer stop()
 	inner.Progress = progress
-	f := &frame{parent: c.parent, call: inner, slots: c.slots}
+	f := &frame{parent: c.parent, call: inner, asked: c.asked, slots: c.slots}
 	c.e.frames.Store(inner, f)
 	defer c.e.frames.Delete(inner)
 	running := c.e.metrics.running.WithLabelValues(string(c.tool.Family))
@@ -618,7 +645,20 @@ func (c *call) handle(ctx context.Context, inner *catalog.Call) (res *catalog.Re
 }
 
 // changed reports whether something that changes things was started: this tool, or one that it called.
-func (c *call) changed() bool { return c.ran && (c.tool.Mutates || c.frame.changed.Load()) }
+func (c *call) changed() bool {
+	return c.ran && (c.tool.Mutates && !c.notRun() || c.frame.changed.Load())
+}
+
+// notRun reports that the handler of a stored tool was entered, but its program was not.
+func (c *call) notRun() bool {
+	return c.ran && c.frame.call.Ran != nil && c.frame.call.Ran.Outcome == catalog.NotRun && !c.frame.changed.Load()
+}
+
+// programChanged reports whether a program that has failed had called something before that changes things.
+func (c *call) programChanged() bool {
+	ran := c.frame.call.Ran
+	return ran != nil && (ran.KVWrites > 0 || c.frame.changed.Load())
+}
 
 // perhaps warns that a changing call can have worked although it has no result.
 func (c *call) perhaps() string {
@@ -664,8 +704,9 @@ func (c *call) filter(r *catalog.Result) (*catalog.Result, error) {
 }
 
 // keep stores what became of a call under its idempotency key and returns err. From the moment the handler was entered the
-// outcome counts, also a failure: nobody knows how far the tool came. There are two exceptions. A tool that may run twice
-// can try again after a failure that passes. And a call that ended with a question to a person is meant to come back.
+// outcome counts, also a failure: nobody knows how far the tool came. There are three exceptions. A tool that may run twice
+// can try again after a failure that passes. A call that ended with a question to a person is meant to come back. And a stored
+// program that did not run can be called again.
 func (c *call) keep(ctx context.Context, r *catalog.Result, err error) error {
 	if c.claim == nil || !c.ran {
 		return err
@@ -674,7 +715,7 @@ func (c *call) keep(ctx context.Context, r *catalog.Result, err error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTime)
 	defer cancel()
 	var failed error
-	if e != nil && (e.Kind == core.NeedsDecision || c.tool.Idempotent && passes(e.Kind)) {
+	if e != nil && (e.Kind == core.NeedsDecision || c.notRun() || c.tool.Idempotent && passes(e.Kind)) {
 		failed = c.e.o.Idempotency.Release(ctx, c.claim)
 	} else {
 		if e != nil && passes(e.Kind) {
@@ -729,6 +770,8 @@ func (c *call) public(ctx context.Context, err error) *core.Error {
 		// nothing, but not that the tools did nothing which it called before.
 		out.Kind, out.RetryAfter = core.Upstream, 0
 		out.Message += c.perhaps()
+	case c.programChanged() && !strings.Contains(out.Message, c.perhaps()):
+		out.Message += c.perhaps() // a model would call it again to see whether it works this time
 	}
 	c.reason = cmp.Or(c.reason, reason("error_"+string(out.Kind)))
 	if cause := core.ForLog(err); cause != nil && !c.logged {

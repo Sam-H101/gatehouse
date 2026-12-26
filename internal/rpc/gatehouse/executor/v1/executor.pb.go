@@ -686,6 +686,7 @@ type RunStart struct {
 	xxx_hidden_InputJson    []byte                 `protobuf:"bytes,3,opt,name=input_json,json=inputJson"`
 	xxx_hidden_Limits       *Limits                `protobuf:"bytes,4,opt,name=limits"`
 	xxx_hidden_Capabilities []string               `protobuf:"bytes,5,rep,name=capabilities"`
+	xxx_hidden_Shares       []string               `protobuf:"bytes,6,rep,name=shares"`
 	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
 	XXX_presence            [1]uint32
 	unknownFields           protoimpl.UnknownFields
@@ -755,9 +756,16 @@ func (x *RunStart) GetCapabilities() []string {
 	return nil
 }
 
+func (x *RunStart) GetShares() []string {
+	if x != nil {
+		return x.xxx_hidden_Shares
+	}
+	return nil
+}
+
 func (x *RunStart) SetRunId(v string) {
 	x.xxx_hidden_RunId = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *RunStart) SetProgram(v *Program) {
@@ -769,7 +777,7 @@ func (x *RunStart) SetInputJson(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_InputJson = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *RunStart) SetLimits(v *Limits) {
@@ -778,6 +786,10 @@ func (x *RunStart) SetLimits(v *Limits) {
 
 func (x *RunStart) SetCapabilities(v []string) {
 	x.xxx_hidden_Capabilities = v
+}
+
+func (x *RunStart) SetShares(v []string) {
+	x.xxx_hidden_Shares = v
 }
 
 func (x *RunStart) HasRunId() bool {
@@ -834,6 +846,9 @@ type RunStart_builder struct {
 	InputJson    []byte
 	Limits       *Limits
 	Capabilities []string
+	// Who has a part in this run, such as the tool and its caller, under names that mean nothing here. All runs with the same name together get at most
+	// half of the places of an executor, so that nobody takes the place of everybody else.
+	Shares []string
 }
 
 func (b0 RunStart_builder) Build() *RunStart {
@@ -841,16 +856,17 @@ func (b0 RunStart_builder) Build() *RunStart {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.RunId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_RunId = b.RunId
 	}
 	x.xxx_hidden_Program = b.Program
 	if b.InputJson != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_InputJson = b.InputJson
 	}
 	x.xxx_hidden_Limits = b.Limits
 	x.xxx_hidden_Capabilities = b.Capabilities
+	x.xxx_hidden_Shares = b.Shares
 	return m0
 }
 
@@ -858,6 +874,7 @@ type CallResult struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Id          uint32                 `protobuf:"varint,1,opt,name=id"`
 	xxx_hidden_Outcome     isCallResult_Outcome   `protobuf_oneof:"outcome"`
+	xxx_hidden_ErrorKind   *string                `protobuf:"bytes,4,opt,name=error_kind,json=errorKind"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -914,9 +931,19 @@ func (x *CallResult) GetError() string {
 	return ""
 }
 
+func (x *CallResult) GetErrorKind() string {
+	if x != nil {
+		if x.xxx_hidden_ErrorKind != nil {
+			return *x.xxx_hidden_ErrorKind
+		}
+		return ""
+	}
+	return ""
+}
+
 func (x *CallResult) SetId(v uint32) {
 	x.xxx_hidden_Id = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
 }
 
 func (x *CallResult) SetValueJson(v []byte) {
@@ -928,6 +955,11 @@ func (x *CallResult) SetValueJson(v []byte) {
 
 func (x *CallResult) SetError(v string) {
 	x.xxx_hidden_Outcome = &callResult_Error{v}
+}
+
+func (x *CallResult) SetErrorKind(v string) {
+	x.xxx_hidden_ErrorKind = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
 }
 
 func (x *CallResult) HasId() bool {
@@ -960,6 +992,13 @@ func (x *CallResult) HasError() bool {
 	return ok
 }
 
+func (x *CallResult) HasErrorKind() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
 func (x *CallResult) ClearId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Id = 0
@@ -979,6 +1018,11 @@ func (x *CallResult) ClearError() {
 	if _, ok := x.xxx_hidden_Outcome.(*callResult_Error); ok {
 		x.xxx_hidden_Outcome = nil
 	}
+}
+
+func (x *CallResult) ClearErrorKind() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_ErrorKind = nil
 }
 
 const CallResult_Outcome_not_set_case case_CallResult_Outcome = 0
@@ -1007,6 +1051,8 @@ type CallResult_builder struct {
 	ValueJson []byte
 	Error     *string
 	// -- end of xxx_hidden_Outcome
+	// With an error: what kind it is, for attempt() in the script. Empty: nothing that the script could do something about, so the error ends the run.
+	ErrorKind *string
 }
 
 func (b0 CallResult_builder) Build() *CallResult {
@@ -1014,7 +1060,7 @@ func (b0 CallResult_builder) Build() *CallResult {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Id != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
 		x.xxx_hidden_Id = *b.Id
 	}
 	if b.ValueJson != nil {
@@ -1022,6 +1068,10 @@ func (b0 CallResult_builder) Build() *CallResult {
 	}
 	if b.Error != nil {
 		x.xxx_hidden_Outcome = &callResult_Error{*b.Error}
+	}
+	if b.ErrorKind != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_ErrorKind = b.ErrorKind
 	}
 	return m0
 }
@@ -1757,6 +1807,7 @@ func (x *CheckRequest) ClearProgram() {
 type CheckRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// With a signature, the question is whether this executor would run a program with it: nothing is compiled, and the answer is Conflict when not.
 	Program *Program
 }
 
@@ -1773,6 +1824,9 @@ type CheckResponse struct {
 	xxx_hidden_Ok            bool                   `protobuf:"varint,1,opt,name=ok"`
 	xxx_hidden_Problems      *[]*Problem            `protobuf:"bytes,2,rep,name=problems"`
 	xxx_hidden_FunctionsUsed []string               `protobuf:"bytes,3,rep,name=functions_used,json=functionsUsed"`
+	xxx_hidden_Places        *[]*Place              `protobuf:"bytes,4,rep,name=places"`
+	xxx_hidden_Partial       bool                   `protobuf:"varint,5,opt,name=partial"`
+	xxx_hidden_Limits        *Limits                `protobuf:"bytes,6,opt,name=limits"`
 	XXX_raceDetectHookData   protoimpl.RaceDetectHookData
 	XXX_presence             [1]uint32
 	unknownFields            protoimpl.UnknownFields
@@ -1827,9 +1881,32 @@ func (x *CheckResponse) GetFunctionsUsed() []string {
 	return nil
 }
 
+func (x *CheckResponse) GetPlaces() []*Place {
+	if x != nil {
+		if x.xxx_hidden_Places != nil {
+			return *x.xxx_hidden_Places
+		}
+	}
+	return nil
+}
+
+func (x *CheckResponse) GetPartial() bool {
+	if x != nil {
+		return x.xxx_hidden_Partial
+	}
+	return false
+}
+
+func (x *CheckResponse) GetLimits() *Limits {
+	if x != nil {
+		return x.xxx_hidden_Limits
+	}
+	return nil
+}
+
 func (x *CheckResponse) SetOk(v bool) {
 	x.xxx_hidden_Ok = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *CheckResponse) SetProblems(v []*Problem) {
@@ -1840,6 +1917,19 @@ func (x *CheckResponse) SetFunctionsUsed(v []string) {
 	x.xxx_hidden_FunctionsUsed = v
 }
 
+func (x *CheckResponse) SetPlaces(v []*Place) {
+	x.xxx_hidden_Places = &v
+}
+
+func (x *CheckResponse) SetPartial(v bool) {
+	x.xxx_hidden_Partial = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *CheckResponse) SetLimits(v *Limits) {
+	x.xxx_hidden_Limits = v
+}
+
 func (x *CheckResponse) HasOk() bool {
 	if x == nil {
 		return false
@@ -1847,9 +1937,32 @@ func (x *CheckResponse) HasOk() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
+func (x *CheckResponse) HasPartial() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *CheckResponse) HasLimits() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Limits != nil
+}
+
 func (x *CheckResponse) ClearOk() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Ok = false
+}
+
+func (x *CheckResponse) ClearPartial() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_Partial = false
+}
+
+func (x *CheckResponse) ClearLimits() {
+	x.xxx_hidden_Limits = nil
 }
 
 type CheckResponse_builder struct {
@@ -1858,6 +1971,9 @@ type CheckResponse_builder struct {
 	Ok            *bool
 	Problems      []*Problem
 	FunctionsUsed []string
+	Places        []*Place
+	Partial       *bool
+	Limits        *Limits
 }
 
 func (b0 CheckResponse_builder) Build() *CheckResponse {
@@ -1865,11 +1981,155 @@ func (b0 CheckResponse_builder) Build() *CheckResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Ok != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_Ok = *b.Ok
 	}
 	x.xxx_hidden_Problems = &b.Problems
 	x.xxx_hidden_FunctionsUsed = b.FunctionsUsed
+	x.xxx_hidden_Places = &b.Places
+	if b.Partial != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
+		x.xxx_hidden_Partial = *b.Partial
+	}
+	x.xxx_hidden_Limits = b.Limits
+	return m0
+}
+
+type Place struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_File        *string                `protobuf:"bytes,1,opt,name=file"`
+	xxx_hidden_Line        int32                  `protobuf:"varint,2,opt,name=line"`
+	xxx_hidden_Column      int32                  `protobuf:"varint,3,opt,name=column"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *Place) Reset() {
+	*x = Place{}
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Place) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Place) ProtoMessage() {}
+
+func (x *Place) ProtoReflect() protoreflect.Message {
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *Place) GetFile() string {
+	if x != nil {
+		if x.xxx_hidden_File != nil {
+			return *x.xxx_hidden_File
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *Place) GetLine() int32 {
+	if x != nil {
+		return x.xxx_hidden_Line
+	}
+	return 0
+}
+
+func (x *Place) GetColumn() int32 {
+	if x != nil {
+		return x.xxx_hidden_Column
+	}
+	return 0
+}
+
+func (x *Place) SetFile(v string) {
+	x.xxx_hidden_File = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+}
+
+func (x *Place) SetLine(v int32) {
+	x.xxx_hidden_Line = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *Place) SetColumn(v int32) {
+	x.xxx_hidden_Column = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *Place) HasFile() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *Place) HasLine() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *Place) HasColumn() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *Place) ClearFile() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_File = nil
+}
+
+func (x *Place) ClearLine() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Line = 0
+}
+
+func (x *Place) ClearColumn() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_Column = 0
+}
+
+type Place_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	File   *string
+	Line   *int32
+	Column *int32
+}
+
+func (b0 Place_builder) Build() *Place {
+	m0 := &Place{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.File != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		x.xxx_hidden_File = b.File
+	}
+	if b.Line != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_Line = *b.Line
+	}
+	if b.Column != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_Column = *b.Column
+	}
 	return m0
 }
 
@@ -1887,7 +2147,7 @@ type Problem struct {
 
 func (x *Problem) Reset() {
 	*x = Problem{}
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[11]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +2159,7 @@ func (x *Problem) String() string {
 func (*Problem) ProtoMessage() {}
 
 func (x *Problem) ProtoReflect() protoreflect.Message {
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[11]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2055,7 +2315,7 @@ type ImportOpenAPIRequest struct {
 
 func (x *ImportOpenAPIRequest) Reset() {
 	*x = ImportOpenAPIRequest{}
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[12]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2067,7 +2327,7 @@ func (x *ImportOpenAPIRequest) String() string {
 func (*ImportOpenAPIRequest) ProtoMessage() {}
 
 func (x *ImportOpenAPIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[12]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2136,7 +2396,7 @@ type ImportOpenAPIResponse struct {
 
 func (x *ImportOpenAPIResponse) Reset() {
 	*x = ImportOpenAPIResponse{}
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[13]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2148,7 +2408,7 @@ func (x *ImportOpenAPIResponse) String() string {
 func (*ImportOpenAPIResponse) ProtoMessage() {}
 
 func (x *ImportOpenAPIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[13]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2266,7 +2526,7 @@ type Operation struct {
 
 func (x *Operation) Reset() {
 	*x = Operation{}
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[14]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2278,7 +2538,7 @@ func (x *Operation) String() string {
 func (*Operation) ProtoMessage() {}
 
 func (x *Operation) ProtoReflect() protoreflect.Message {
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[14]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2644,7 +2904,7 @@ type SkippedOperation struct {
 
 func (x *SkippedOperation) Reset() {
 	*x = SkippedOperation{}
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[15]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2656,7 +2916,7 @@ func (x *SkippedOperation) String() string {
 func (*SkippedOperation) ProtoMessage() {}
 
 func (x *SkippedOperation) ProtoReflect() protoreflect.Message {
-	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[15]
+	mi := &file_gatehouse_executor_v1_executor_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,20 +3062,23 @@ const file_gatehouse_executor_v1_executor_proto_rawDesc = "" +
 	"RunRequest\x127\n" +
 	"\x05start\x18\x01 \x01(\v2\x1f.gatehouse.executor.v1.RunStartH\x00R\x05start\x12;\n" +
 	"\x06result\x18\x02 \x01(\v2!.gatehouse.executor.v1.CallResultH\x00R\x06resultB\t\n" +
-	"\amessage\"\xd5\x01\n" +
+	"\amessage\"\xed\x01\n" +
 	"\bRunStart\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x128\n" +
 	"\aprogram\x18\x02 \x01(\v2\x1e.gatehouse.executor.v1.ProgramR\aprogram\x12\x1d\n" +
 	"\n" +
 	"input_json\x18\x03 \x01(\fR\tinputJson\x125\n" +
 	"\x06limits\x18\x04 \x01(\v2\x1d.gatehouse.executor.v1.LimitsR\x06limits\x12\"\n" +
-	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\"`\n" +
+	"\fcapabilities\x18\x05 \x03(\tR\fcapabilities\x12\x16\n" +
+	"\x06shares\x18\x06 \x03(\tR\x06shares\"\x7f\n" +
 	"\n" +
 	"CallResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x1f\n" +
 	"\n" +
 	"value_json\x18\x02 \x01(\fH\x00R\tvalueJson\x12\x16\n" +
-	"\x05error\x18\x03 \x01(\tH\x00R\x05errorB\t\n" +
+	"\x05error\x18\x03 \x01(\tH\x00R\x05error\x12\x1d\n" +
+	"\n" +
+	"error_kind\x18\x04 \x01(\tR\terrorKindB\t\n" +
 	"\aoutcome\"~\n" +
 	"\vRunResponse\x121\n" +
 	"\x04call\x18\x01 \x01(\v2\x1b.gatehouse.executor.v1.CallH\x00R\x04call\x121\n" +
@@ -2838,11 +3101,18 @@ const file_gatehouse_executor_v1_executor_proto_rawDesc = "" +
 	"\x05steps\x18\x02 \x01(\x04R\x05steps\x12\x14\n" +
 	"\x05calls\x18\x03 \x01(\x05R\x05calls\"H\n" +
 	"\fCheckRequest\x128\n" +
-	"\aprogram\x18\x01 \x01(\v2\x1e.gatehouse.executor.v1.ProgramR\aprogram\"\x82\x01\n" +
+	"\aprogram\x18\x01 \x01(\v2\x1e.gatehouse.executor.v1.ProgramR\aprogram\"\x89\x02\n" +
 	"\rCheckResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12:\n" +
 	"\bproblems\x18\x02 \x03(\v2\x1e.gatehouse.executor.v1.ProblemR\bproblems\x12%\n" +
-	"\x0efunctions_used\x18\x03 \x03(\tR\rfunctionsUsed\"c\n" +
+	"\x0efunctions_used\x18\x03 \x03(\tR\rfunctionsUsed\x124\n" +
+	"\x06places\x18\x04 \x03(\v2\x1c.gatehouse.executor.v1.PlaceR\x06places\x12\x18\n" +
+	"\apartial\x18\x05 \x01(\bR\apartial\x125\n" +
+	"\x06limits\x18\x06 \x01(\v2\x1d.gatehouse.executor.v1.LimitsR\x06limits\"G\n" +
+	"\x05Place\x12\x12\n" +
+	"\x04file\x18\x01 \x01(\tR\x04file\x12\x12\n" +
+	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x16\n" +
+	"\x06column\x18\x03 \x01(\x05R\x06column\"c\n" +
 	"\aProblem\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x16\n" +
@@ -2894,7 +3164,7 @@ const file_gatehouse_executor_v1_executor_proto_rawDesc = "" +
 	"\x19com.gatehouse.executor.v1B\rExecutorProtoZCexample.com/gatehouse/internal/rpc/gatehouse/executor/v1;executorv1\xa2\x02\x03GEX\xaa\x02\x15Gatehouse.Executor.V1\xca\x02\x15Gatehouse\\Executor\\V1\xe2\x02!Gatehouse\\Executor\\V1\\GPBMetadata\xea\x02\x17Gatehouse::Executor::V1b\beditionsp\xe9\a"
 
 var file_gatehouse_executor_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gatehouse_executor_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_gatehouse_executor_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_gatehouse_executor_v1_executor_proto_goTypes = []any{
 	(Outcome)(0),                  // 0: gatehouse.executor.v1.Outcome
 	(*Program)(nil),               // 1: gatehouse.executor.v1.Program
@@ -2908,15 +3178,16 @@ var file_gatehouse_executor_v1_executor_proto_goTypes = []any{
 	(*Usage)(nil),                 // 9: gatehouse.executor.v1.Usage
 	(*CheckRequest)(nil),          // 10: gatehouse.executor.v1.CheckRequest
 	(*CheckResponse)(nil),         // 11: gatehouse.executor.v1.CheckResponse
-	(*Problem)(nil),               // 12: gatehouse.executor.v1.Problem
-	(*ImportOpenAPIRequest)(nil),  // 13: gatehouse.executor.v1.ImportOpenAPIRequest
-	(*ImportOpenAPIResponse)(nil), // 14: gatehouse.executor.v1.ImportOpenAPIResponse
-	(*Operation)(nil),             // 15: gatehouse.executor.v1.Operation
-	(*SkippedOperation)(nil),      // 16: gatehouse.executor.v1.SkippedOperation
-	nil,                           // 17: gatehouse.executor.v1.Program.ModulesEntry
+	(*Place)(nil),                 // 12: gatehouse.executor.v1.Place
+	(*Problem)(nil),               // 13: gatehouse.executor.v1.Problem
+	(*ImportOpenAPIRequest)(nil),  // 14: gatehouse.executor.v1.ImportOpenAPIRequest
+	(*ImportOpenAPIResponse)(nil), // 15: gatehouse.executor.v1.ImportOpenAPIResponse
+	(*Operation)(nil),             // 16: gatehouse.executor.v1.Operation
+	(*SkippedOperation)(nil),      // 17: gatehouse.executor.v1.SkippedOperation
+	nil,                           // 18: gatehouse.executor.v1.Program.ModulesEntry
 }
 var file_gatehouse_executor_v1_executor_proto_depIdxs = []int32{
-	17, // 0: gatehouse.executor.v1.Program.modules:type_name -> gatehouse.executor.v1.Program.ModulesEntry
+	18, // 0: gatehouse.executor.v1.Program.modules:type_name -> gatehouse.executor.v1.Program.ModulesEntry
 	4,  // 1: gatehouse.executor.v1.RunRequest.start:type_name -> gatehouse.executor.v1.RunStart
 	5,  // 2: gatehouse.executor.v1.RunRequest.result:type_name -> gatehouse.executor.v1.CallResult
 	1,  // 3: gatehouse.executor.v1.RunStart.program:type_name -> gatehouse.executor.v1.Program
@@ -2926,20 +3197,22 @@ var file_gatehouse_executor_v1_executor_proto_depIdxs = []int32{
 	0,  // 7: gatehouse.executor.v1.Done.outcome:type_name -> gatehouse.executor.v1.Outcome
 	9,  // 8: gatehouse.executor.v1.Done.usage:type_name -> gatehouse.executor.v1.Usage
 	1,  // 9: gatehouse.executor.v1.CheckRequest.program:type_name -> gatehouse.executor.v1.Program
-	12, // 10: gatehouse.executor.v1.CheckResponse.problems:type_name -> gatehouse.executor.v1.Problem
-	15, // 11: gatehouse.executor.v1.ImportOpenAPIResponse.operations:type_name -> gatehouse.executor.v1.Operation
-	16, // 12: gatehouse.executor.v1.ImportOpenAPIResponse.skipped:type_name -> gatehouse.executor.v1.SkippedOperation
-	3,  // 13: gatehouse.executor.v1.ExecutorService.Run:input_type -> gatehouse.executor.v1.RunRequest
-	10, // 14: gatehouse.executor.v1.ExecutorService.Check:input_type -> gatehouse.executor.v1.CheckRequest
-	13, // 15: gatehouse.executor.v1.ExecutorService.ImportOpenAPI:input_type -> gatehouse.executor.v1.ImportOpenAPIRequest
-	6,  // 16: gatehouse.executor.v1.ExecutorService.Run:output_type -> gatehouse.executor.v1.RunResponse
-	11, // 17: gatehouse.executor.v1.ExecutorService.Check:output_type -> gatehouse.executor.v1.CheckResponse
-	14, // 18: gatehouse.executor.v1.ExecutorService.ImportOpenAPI:output_type -> gatehouse.executor.v1.ImportOpenAPIResponse
-	16, // [16:19] is the sub-list for method output_type
-	13, // [13:16] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	13, // 10: gatehouse.executor.v1.CheckResponse.problems:type_name -> gatehouse.executor.v1.Problem
+	12, // 11: gatehouse.executor.v1.CheckResponse.places:type_name -> gatehouse.executor.v1.Place
+	2,  // 12: gatehouse.executor.v1.CheckResponse.limits:type_name -> gatehouse.executor.v1.Limits
+	16, // 13: gatehouse.executor.v1.ImportOpenAPIResponse.operations:type_name -> gatehouse.executor.v1.Operation
+	17, // 14: gatehouse.executor.v1.ImportOpenAPIResponse.skipped:type_name -> gatehouse.executor.v1.SkippedOperation
+	3,  // 15: gatehouse.executor.v1.ExecutorService.Run:input_type -> gatehouse.executor.v1.RunRequest
+	10, // 16: gatehouse.executor.v1.ExecutorService.Check:input_type -> gatehouse.executor.v1.CheckRequest
+	14, // 17: gatehouse.executor.v1.ExecutorService.ImportOpenAPI:input_type -> gatehouse.executor.v1.ImportOpenAPIRequest
+	6,  // 18: gatehouse.executor.v1.ExecutorService.Run:output_type -> gatehouse.executor.v1.RunResponse
+	11, // 19: gatehouse.executor.v1.ExecutorService.Check:output_type -> gatehouse.executor.v1.CheckResponse
+	15, // 20: gatehouse.executor.v1.ExecutorService.ImportOpenAPI:output_type -> gatehouse.executor.v1.ImportOpenAPIResponse
+	18, // [18:21] is the sub-list for method output_type
+	15, // [15:18] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_gatehouse_executor_v1_executor_proto_init() }
@@ -2965,7 +3238,7 @@ func file_gatehouse_executor_v1_executor_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gatehouse_executor_v1_executor_proto_rawDesc), len(file_gatehouse_executor_v1_executor_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

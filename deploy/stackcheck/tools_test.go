@@ -11,8 +11,9 @@ import (
 const user = "ght_tools"
 
 // tools answers the calls of the agent with all tools.
-func tools(w http.ResponseWriter, r *http.Request) {
+func (f *fake) tools(w http.ResponseWriter, r *http.Request) {
 	var q struct {
+		Method string `json:"method"`
 		Params struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
@@ -26,8 +27,22 @@ func tools(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnauthorized, "unauthenticated")
 		return
 	}
+	if q.Method == "tools/list" {
+		name := "desk_brief"
+		if f.searches {
+			name = "tool_search"
+		}
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"whoami"},{"name":%q}]}}`, name)
+		return
+	}
 	text, failed := "", false
 	switch q.Params.Name {
+	case "desk_brief", "tool_invoke":
+		text = "412 tickets, and the printer is out of toner"
+	case "desk_greedy":
+		text, failed = "the tool was stopped: it used too much memory", true
+	case "tool_search":
+		text = "desk_brief: For the check of the stack."
 	case "files_write":
 		text = "Created reports/may.md."
 	case "files_search":
@@ -86,6 +101,32 @@ func (f *fake) resources(w http.ResponseWriter, r *http.Request, path string) bo
 		say(`{"items":[{"slug":"list_tickets"},{"slug":"get_ticket"}]}`)(w, r)
 	case "POST /connectors/tickets/switches":
 		w.WriteHeader(http.StatusNoContent)
+	case "GET /me":
+		say(`{"user":{"id":"u2"}}`)(w, r)
+	case "POST /collections", "POST /collections/desk/items":
+		f.steps = nil
+		return made(`{}`)
+	case "GET /collections/desk/items/brief/versions/1", "GET /collections/desk/items/greedy/versions/1":
+		fmt.Fprintf(w, `{"revision":%d}`, len(f.steps)+1)
+	case "POST /collections/desk/items/brief/versions/1/steps", "POST /collections/desk/items/greedy/versions/1/steps":
+		var b struct {
+			Step     string `json:"step"`
+			Revision int    `json:"revision"`
+		}
+		if err := json.UnmarshalRead(r.Body, &b); err != nil || b.Revision != len(f.steps)+1 {
+			problem(w, http.StatusConflict, "conflict")
+			return true
+		}
+		if b.Step == "approve" && !f.refusedOnce { // the author, who comes first
+			f.refusedOnce = true
+			problem(w, http.StatusForbidden, "forbidden")
+			return true
+		}
+		f.refusedOnce, f.steps = false, append(f.steps, b.Step)
+		say(`{"done":true,"problems":[]}`)(w, r)
+	case "PATCH /agents/stack-tools":
+		f.searches = true
+		say(`{}`)(w, r)
 	default:
 		return false
 	}
@@ -98,7 +139,7 @@ func sampled() *samples {
 
 func TestGoodTools(t *testing.T) {
 	good, out := (&fake{samples: sampled()}).look(t)
-	if !good || strings.Contains(out, "FAILED") || strings.Count(out, "ok      ") != 17 {
+	if !good || strings.Contains(out, "FAILED") || strings.Count(out, "ok      ") != 21 {
 		t.Errorf("%v\n%s", good, out)
 	}
 }
@@ -121,7 +162,7 @@ func TestFaultsOfTools(t *testing.T) {
 				(&fake{}).ServeHTTP(w, r)
 				return
 			}
-			tools(w, r)
+			(&fake{}).tools(w, r)
 		}
 	}
 	for _, c := range []struct {
@@ -140,6 +181,14 @@ func TestFaultsOfTools(t *testing.T) {
 		{"no document", "POST /api/v1/connectors/tickets/imports", conflict, "the document of the sample API"},
 		{"other operations", "POST /api/v1/connectors/tickets/imports/i1/choices", say(`{"items":[]}`), "the document of the sample API"},
 		{"no answer", "POST /mcp", answers("api_tickets_list_tickets", "{}"), "the document of the sample API"},
+		{"no second person", "GET /api/v1/me", conflict, "a second person"},
+		{"no collection", "POST /api/v1/collections", conflict, "a second person"},
+		{"the author approves", "POST /api/v1/collections/desk/items/brief/versions/1/steps", say(`{"done":true}`), "a stored tool"},
+		{"a problem in the code", "POST /api/v1/collections/desk/items/brief/versions/1/steps", say(`{"done":false,"problems":[{"message":"no key"}]}`), "a stored tool"},
+		{"no answer of the program", "POST /mcp", answers("desk_brief", "{}"), "a stored tool"},
+		{"nobody stops it", "POST /mcp", answers("desk_greedy", "1099511627776000"), "a program that wants all"},
+		{"no switch", "PATCH /api/v1/agents/stack-tools", conflict, "an agent that searches"},
+		{"every tool in the list", "PATCH /api/v1/agents/stack-tools", say("{}"), "an agent that searches"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			good, out := (&fake{samples: sampled(), change: map[string]http.HandlerFunc{c.where: c.answer}}).look(t)

@@ -157,6 +157,9 @@ func TestNobodyRaisesTheirRights(t *testing.T) {
 		`{"action":"admin:tools","resource":"workspace/*"}`,
 		`{"action":"workspace:read","resource":"workspace/**"}`,
 		`{"action":"repo:read","resource":"repo/handbook"}`,
+		`{"action":"code:write","resource":"code/**"}`,
+		`{"action":"code:review","resource":"code/ops/*"}`,
+		`{"action":"code:publish","resource":"**"}`,
 		`{"action":"*","resource":"**"}`,
 		`{"effect":"deny","action":"tool:call","resource":"tool/ledger_add"}`,
 		`{"effect":"deny","action":"tool:call","resource":"tool/**"}`,
@@ -181,7 +184,16 @@ func TestNobodyRaisesTheirRights(t *testing.T) {
 			for _, a := range []string{"admin:access", "admin:clients", "admin:tokens", "admin:approvals", "admin:maintenance", "audit:read"} {
 				probes = append(probes, probe{a, "x", "", project})
 			}
-			for _, x := range [][2]string{{"admin:tools", "workspace/drafts"}, {"admin:tools", "connector/tickets"}, {"workspace:read", "workspace/drafts"}, {"repo:read", "repo/handbook"}} {
+			for _, x := range [][2]string{
+				{"admin:tools", "workspace/drafts"},
+				{"admin:tools", "connector/tickets"},
+				{"workspace:read", "workspace/drafts"},
+				{"repo:read", "repo/handbook"},
+				{"code:read", "code/ops/greet"},
+				{"code:write", "code/ops/greet"},
+				{"code:review", "code/ops/greet"},
+				{"code:publish", "code/ops/greet"},
+			} {
 				probes = append(probes, probe{x[0], x[1], "", project})
 			}
 		}
@@ -307,7 +319,8 @@ func (in *installation) scene(boss string) (mallory, friend string) {
 			{"action":"account:manage","resource":"account"},{"action":"tool:call","resource":"tool/ledger_look"},
 			{"action":"tool:call","resource":"tool/ledger_add","where":{"item":"secret/*"}}]`},
 		{"for-an-hour", `[{"action":"tool:call","resource":"tool/ledger_add","where":{"item":"note/*"}}]`},
-		{"strong", `[{"action":"tool:call","resource":"tool/**"},{"action":"admin:tools","resource":"**"},{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"}]`},
+		{"strong", `[{"action":"tool:call","resource":"tool/**"},{"action":"admin:tools","resource":"**"},{"action":"workspace:read","resource":"**"},{"action":"repo:read","resource":"**"},
+			{"action":"code:read","resource":"**"},{"action":"code:write","resource":"**"},{"action":"code:review","resource":"**"},{"action":"code:publish","resource":"**"}]`},
 		{"reader", `[{"action":"tool:call","resource":"tool/ledger_look"}]`},
 		{"no-adding", `[{"effect":"deny","action":"tool:call","resource":"tool/ledger_add"}]`},
 		{"no-secrets", `[{"effect":"deny","action":"tool:call","resource":"tool/ledger_add","where":{"item":"secret/*"}}]`},

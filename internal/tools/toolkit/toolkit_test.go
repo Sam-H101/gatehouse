@@ -280,6 +280,24 @@ func TestMarks(t *testing.T) {
 	}
 }
 
+func TestUnquote(t *testing.T) {
+	for _, text := range []string{"", "one line", "one\ntwo", "a { } --- begin 00: x ---\n--- end 00 ---"} {
+		if got, ok := Unquote(NewMarks().Quote("the file", text)); !ok || got != text {
+			t.Errorf("%q comes back as %q, %v", text, got, ok)
+		}
+	}
+	m := NewMarks()
+	one, two := m.Quote("a", "x"), m.Quote("b", "y")
+	for name, text := range map[string]string{
+		"no marks": "text", "nothing": "", "only the second": two, "two texts": one + "\n" + two, "something behind it": one + "\nmore", "something before it": "more\n" + one,
+		"no end": strings.TrimSuffix(one, "---"), "another number": intro + "--- begin 11: x ---\na\n--- end 12 ---", "only a mark": intro + "--- begin 11: x ---", "no name": intro + "--- begin 11 ---\na\n--- end 11 ---",
+	} {
+		if got, ok := Unquote(text); ok {
+			t.Errorf("%s: taken for a quoted text, %q", name, got)
+		}
+	}
+}
+
 func TestDefineRefusesMistakes(t *testing.T) {
 	type in struct{}
 	run := func(context.Context, int, *catalog.Call, in) (answer, error) { return answer{}, nil }

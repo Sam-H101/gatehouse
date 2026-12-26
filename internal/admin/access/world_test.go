@@ -230,10 +230,14 @@ func tools(t testing.TB) *catalog.Catalog {
 	t.Helper()
 	list := []*catalog.Tool{
 		{Name: "whoami", Family: catalog.System, Scopes: []string{core.ScopeMCP}},
+
 		{Name: "files_read", Family: catalog.Files, Scopes: []string{core.ScopeFilesRead}, Input: anything{}},
 		{Name: "files_write", Family: catalog.Files, Scopes: []string{core.ScopeFilesWrite}, Mutates: true},
 		{Name: "repo_search", Family: catalog.Repo, Scopes: []string{core.ScopeRepoRead}},
 		{Name: "tickets_create", Family: catalog.API, Project: p1, Scopes: []string{core.ScopeAPICall}, Mutates: true, OpenWorld: true},
+		{Name: catalog.SearchTool, Family: catalog.System, Scopes: []string{core.ScopeMCP}},
+		{Name: catalog.DescribeTool, Family: catalog.System, Scopes: []string{core.ScopeMCP}},
+		{Name: catalog.InvokeTool, Family: catalog.System, Mutates: true, Destructive: true, OpenWorld: true, Scopes: []string{core.ScopeMCP}},
 	}
 	list[1].Target = func(_ context.Context, args map[string]any) (uuid.UUID, map[string]any, error) {
 		switch args["workspace"] {

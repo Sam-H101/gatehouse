@@ -398,6 +398,9 @@ templ ManyField(f Field, values []string) {
 					aria-label={ f.Label }
 					autocomplete="off"
 					spellcheck="false"
+					if f.List != "" {
+						list={ f.List }
+					}
 					if f.Code {
 						class="mono"
 					}
@@ -473,6 +476,55 @@ templ half(f Field, value string) {
 			}
 		/>
 	</label>
+}
+
+// RowsField is a PairsField with more columns, some of them choices: the arguments of a tool with their types. Every name comes once for each line, so
+// the form tags need "keep". A line is empty when nothing is typed in it, whatever is chosen.
+//
+//	@ui.RowsField(ui.Field{Name: "in", Label: "Arguments"}, []ui.RowColumn{{Field: ui.Field{Name: "in_name", Label: "Name"}}, {Field: ui.Field{Name: "in_type", Label: "Type"}, Options: types}}, rows)
+templ RowsField(f Field, columns []RowColumn, rows [][]string) {
+	<fieldset
+		class="field many"
+		id={ f.id() }
+		tabindex="-1"
+		data-many="rows"
+		if f.about(ctx) != "" {
+			aria-describedby={ f.about(ctx) }
+		}
+	>
+		<legend>
+			{ f.Label }
+			if f.optional() {
+				<span class="optional">optional</span>
+			}
+		</legend>
+		@below(f)
+		for _, row := range spare(rows) {
+			<div class="joined">
+				for i, c := range columns {
+					if c.Options == nil {
+						@half(c.Field, value(row, i))
+					} else {
+						<label class="choice">
+							<span class="caption">{ c.Label }</span>
+							<select name={ c.Name }>
+								for _, o := range c.Options {
+									<option value={ o.Value } selected?={ o.Value == value(row, i) }>{ o.Text }</option>
+								}
+							</select>
+						</label>
+					}
+				}
+				<button type="button" class="icon-button needs-script" data-remove aria-label="Remove this line" title="Remove">
+					@Icon("close")
+				</button>
+			</div>
+		}
+		<button type="button" class="quiet small needs-script" data-add>
+			@Icon("plus")
+			Add another
+		</button>
+	</fieldset>
 }
 
 // TimeField is a date with a time. The person enters it in their own zone, and the form sends UTC. Without our script it is UTC for both.

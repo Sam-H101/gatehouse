@@ -39,6 +39,10 @@ const (
 	// MaxDocument is the size of the largest OpenAPI document.
 	MaxDocument = 4 << 20
 
+	// MaxShares and MaxShare are the number and the length of the names in RunStart.shares.
+	MaxShares = 4
+	MaxShare  = 100
+
 	maxModules   = 100
 	maxFunctions = 200
 	maxLog       = 64 << 10 // of what a program prints
@@ -73,11 +77,12 @@ type Server struct {
 	o       Options
 	pool    *sandbox.Pool
 	metrics *metrics
+	shares  shares
 }
 
 // New makes the service. It starts nothing.
 func New(o Options) *Server {
-	s := &Server{o: o, pool: sandbox.NewPool(sandbox.Options{Worker: o.Worker, Slots: o.Slots, Memory: o.Limits.Memory, Time: o.Limits.Time, Log: o.Log})}
+	s := &Server{o: o, shares: shares{most: max(1, (o.Slots+1)/2), taken: map[string]int{}}, pool: sandbox.NewPool(sandbox.Options{Worker: o.Worker, Slots: o.Slots, Memory: o.Limits.Memory, Time: o.Limits.Time, Log: o.Log})}
 	s.metrics = newMetrics(o.Reg, s.pool)
 	return s
 }
@@ -118,10 +123,17 @@ func (s *Server) Run(stream executorv1.ExecutorService_RunServer) error {
 		return stream.Send(done(executorv1.Outcome_OUTCOME_BAD_SIGNATURE, sandbox.Result{}, err.Error()))
 	}
 
+	free, err := s.shares.take(start.GetShares()...)
+	if err != nil {
+		return s.refusal(ctx, err)
+	}
 	c := &conversation{stream: stream, answers: make(chan answer)}
 	go c.receive(ctx) // ends with ctx: when this method returns, gRPC ends Recv
 	job.Call = c.ask
-	r, err := s.pool.Do(ctx, *job)
+	r, err := func() (sandbox.Result, error) {
+		defer free() // before the gateway hears of the end, because it may already have the next run
+		return s.pool.Do(ctx, *job)
+	}()
 	outcome, text, err := s.outcome(ctx, start.GetRunId(), err)
 	if err != nil {
 		return err
@@ -163,6 +175,9 @@ func (s *Server) job(start *executorv1.RunStart) (*sandbox.Job, error) {
 		if !function.MatchString(f) || own.MatchString(f) {
 			return nil, core.Errorf(core.Invalid, "%.100q cannot be a function for programs", f)
 		}
+	}
+	if shares := start.GetShares(); len(shares) > MaxShares || slices.ContainsFunc(shares, func(name string) bool { return len(name) > MaxShare }) {
+		return nil, core.Errorf(core.Invalid, "a run can have %d shares with names of %d bytes, not more", MaxShares, MaxShare)
 	}
 	if n := len(start.GetInputJson()); n > MaxInput {
 		return nil, core.Errorf(core.TooLarge, "the input has %d bytes, and %d are the most", n, MaxInput)
@@ -275,7 +290,7 @@ func (c *conversation) ask(ctx context.Context, function string, args jsontext.V
 		case a.result.GetId() != c.calls || !a.result.HasOutcome():
 			return sandbox.Answer{}, core.Errorf(core.Invalid, "this is no answer to call %d", c.calls)
 		case a.result.HasError():
-			return sandbox.Answer{Refusal: cmp.Or(a.result.GetError(), "it was refused")}, nil
+			return sandbox.Answer{Refusal: cmp.Or(a.result.GetError(), "it was refused"), Kind: a.result.GetErrorKind()}, nil
 		}
 		v := jsontext.Value(a.result.GetValueJson())
 		if len(v) > 0 && !v.IsValid(jsontext.AllowDuplicateNames(true)) {
@@ -343,10 +358,22 @@ func (s *Server) refusal(ctx context.Context, err error) error {
 
 // Check implements ExecutorServiceServer.
 func (s *Server) Check(ctx context.Context, r *executorv1.CheckRequest) (*executorv1.CheckResponse, error) {
-	source, err := source(r.GetProgram())
+	p := r.GetProgram()
+	source, err := source(p)
 	if err != nil {
 		return nil, err
 	}
+	if len(p.GetSignature()) > 0 {
+		if _, err := s.o.Keys.Verify(p.GetManifest(), p.GetSignature(), p.GetKeyId(), p.GetSource(), p.GetModules()); err != nil {
+			return nil, core.Errorf(core.Conflict, "%s", err.Error())
+		}
+		return executorv1.CheckResponse_builder{Ok: new(true), Limits: s.o.Limits.message()}.Build(), nil
+	}
+	free, err := s.shares.take("checks") // however many people save their work, tools go on
+	if err != nil {
+		return nil, s.refusal(ctx, err)
+	}
+	defer free()
 	found, err := s.pool.Check(ctx, *source)
 	if errors.Is(err, sandbox.ErrHostile) {
 		s.alarm(ctx, "check", "", err)
@@ -359,7 +386,19 @@ func (s *Server) Check(ctx context.Context, r *executorv1.CheckRequest) (*execut
 	for _, p := range found.Problems {
 		problems = append(problems, executorv1.Problem_builder{File: &p.File, Line: &p.Line, Column: &p.Column, Message: &p.Text}.Build())
 	}
-	return executorv1.CheckResponse_builder{Ok: new(len(problems) == 0), Problems: problems, FunctionsUsed: found.Functions}.Build(), nil
+	names, places := make([]string, len(found.Functions)), make([]*executorv1.Place, len(found.Functions))
+	for i, f := range found.Functions {
+		names[i], places[i] = f.Name, executorv1.Place_builder{File: &f.File, Line: &f.Line, Column: &f.Column}.Build()
+	}
+	return executorv1.CheckResponse_builder{
+		Ok: new(len(problems) == 0), Problems: problems, FunctionsUsed: names, Places: places, Partial: &found.Partial, Limits: s.o.Limits.message(),
+	}.Build(), nil
+}
+
+func (l *Limits) message() *executorv1.Limits {
+	return executorv1.Limits_builder{
+		TimeoutMs: new(l.Time.Milliseconds()), Steps: &l.Steps, MemoryBytes: &l.Memory, MaxOutput: new(int32(min(l.Output, math.MaxInt32))), MaxCalls: new(int32(min(l.Calls, math.MaxInt32))), //nolint:gosec // G115: bounded
+	}.Build()
 }
 
 // ImportOpenAPI implements ExecutorServiceServer.

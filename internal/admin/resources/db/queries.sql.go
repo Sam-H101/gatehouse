@@ -252,6 +252,43 @@ func (q *Queries) Project(ctx context.Context, id uuid.UUID) (ProjectRow, error)
 	return i, err
 }
 
+const projects = `-- name: Projects :many
+SELECT true AS workspace, slug, project_id FROM tools.workspaces WHERE slug = ANY($1::text[])
+UNION ALL SELECT false, slug, project_id FROM tools.repositories WHERE slug = ANY($2::text[]) ORDER BY 1, 2
+`
+
+type ProjectsParams struct {
+	Workspaces   []string
+	Repositories []string
+}
+
+type ProjectsRow struct {
+	Workspace bool
+	Slug      string
+	ProjectID uuid.UUID
+}
+
+// In which projects some workspaces and repositories are, by name.
+func (q *Queries) Projects(ctx context.Context, arg ProjectsParams) ([]ProjectsRow, error) {
+	rows, err := q.db.Query(ctx, projects, arg.Workspaces, arg.Repositories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectsRow{}
+	for rows.Next() {
+		var i ProjectsRow
+		if err := rows.Scan(&i.Workspace, &i.Slug, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const putBackSync = `-- name: PutBackSync :exec
 UPDATE tools.repository_sync SET leased_by = NULL, leased_until = NULL, started_at = NULL, next_at = now() + make_interval(secs => $1::double precision)
 WHERE repository_id = $2 AND leased_by = $3::text

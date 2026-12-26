@@ -380,6 +380,10 @@ func (s *Service) warnings(ctx context.Context, agent uuid.UUID, headless bool) 
 	now := s.now()
 	var private, foreign, out, changes []string
 	for _, t := range snap.Catalog.All() {
+		// These find a tool and call it. The policy is asked about that one, which this list has as well when the agent may use it.
+		if t.Name == catalog.SearchTool || t.Name == catalog.DescribeTool || t.Name == catalog.InvokeTool {
+			continue
+		}
 		if reach := view.Reach(authz.AgentSubject, agent, t.Name, now); reach != authz.ReachYes && reach != authz.ReachConditional {
 			continue
 		}

@@ -1,6 +1,7 @@
 // Package invoke is the one path from "somebody wants to run a tool" to "it ran": resolve, validate, authorize, admit,
 // confirm, audit, run, filter, audit. The MCP server, the REST API and stored tools all go through it, so there is no
-// second place where a check could be forgotten.
+// second place where a check could be forgotten. A call of tool_invoke becomes one of the tool that it names before all this,
+// see through.go.
 package invoke
 
 import (

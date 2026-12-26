@@ -2,7 +2,9 @@ package integration
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -15,25 +17,30 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"google.golang.org/protobuf/proto"
 
 	"example.com/gatehouse/internal/app"
+	"example.com/gatehouse/internal/codestore"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/datanode/datanodetest"
 	"example.com/gatehouse/internal/gitrun/gittest"
+	"example.com/gatehouse/internal/keys"
 	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
+	"example.com/gatehouse/internal/testutil/codetest"
 	"example.com/gatehouse/internal/tlsid"
 )
 
 // worker is the program for stored code, documents and git, built for these tests.
 var worker string
 
-// parts are the other roles beside the gateways of an installation, and what they work with: files, a repository and an API. The names are the same in every
-// test: the workspace files, the repository shop and the connector tickets, all in the project support.
+// parts are the other roles beside the gateways of an installation, and what they work with: files, a repository, an API and stored code. The names are the
+// same in every test: the workspace files, the repository shop and the connector tickets, all in the project support.
 type parts struct {
 	node    *datanodetest.Node
 	host    *gittest.Host
@@ -41,10 +48,14 @@ type parts struct {
 	project string // ids
 	files   *datanodev1.Workspace
 	shop    string
-	commit  string // the newest one of shop
-	read    string // an import, see prepare
-	console string // an agent that everybody can try tools with
+	commit  string          // the newest one of shop
+	read    string          // an import, see prepare
+	console string          // an agent that everybody can try tools with
+	code    *codetest.Store // signs with the key of the gateways
+	before  *codetest.Store // the same with the key before that one, which the executor has never heard of
+	oldKey  string
 	booked  atomic.Int32
+	waits   atomic.Pointer[pause]
 	knows   func(tool string) bool // whether the replica has heard of it, see prepare
 }
 
@@ -65,11 +76,13 @@ func installWithParts(t *testing.T, extra string) *installation {
 		t.Fatal(err)
 	}
 	p.node = datanodetest.StartWith(t, worker, dir, nil)
+	p.project = one[string](in, `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`)
+	public := in.signs()
 	f, err := os.OpenFile(in.file, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Fprintf(f, "\ninternal: {cert_dir: %s, datanode_addr: %q, executor_addr: %q}\negress: {private_networks: [\"127.0.0.0/8\", \"::1/128\"]}\n", filepath.Join(dir, tlsid.Gateway), p.node.Addr, executor(t, dir)); err != nil {
+	if _, err := fmt.Fprintf(f, "\ninternal: {cert_dir: %s, datanode_addr: %q, executor_addr: %q}\negress: {private_networks: [\"127.0.0.0/8\", \"::1/128\"]}\n", filepath.Join(dir, tlsid.Gateway), p.node.Addr, executor(t, dir, public)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -80,11 +93,13 @@ func installWithParts(t *testing.T, extra string) *installation {
 		if r.Method == http.MethodPost {
 			p.booked.Add(1)
 		}
+		if w := p.waits.Load(); w != nil && strings.HasSuffix(r.URL.Path, "/wait") {
+			w.here(r.Context())
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"asked":%q}`, r.Method+" "+r.URL.RequestURI())
 	}))
 	t.Cleanup(p.api.Close)
-	p.project = one[string](in, `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`)
 	x := &things{in: in}
 	p.files = onNode(x.workspace("files"))
 
@@ -109,17 +124,54 @@ func (in *installation) brief() context.Context {
 	return ctx
 }
 
-// executor runs the role as the program does and returns its address.
-func executor(t *testing.T, dir string) string {
+// signs opens the keys of the gateways, which makes them, and returns the one for stored code as the configuration of an executor wants it. There was
+// another one before.
+func (in *installation) signs() string {
+	in.t.Helper()
+	cfg, err := config.Load(in.file, nil)
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	box, err := app.Box(cfg)
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	own, err := app.OpenKeys(in.t.Context(), cfg, in.db.Pool, box, slog.New(slog.DiscardHandler))
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	old, oldSigner, err := own.Signer(keys.ManifestSigning)
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	if _, _, err := own.Rotate(in.t.Context(), keys.ManifestSigning, true); err != nil {
+		in.t.Fatal(err)
+	}
+	id, signer, err := own.Signer(keys.ManifestSigning)
+	if err != nil || id == old {
+		in.t.Fatalf("the key %s: %v", id, err)
+	}
+	public, ok := signer.Public().(ed25519.PublicKey)
+	if !ok {
+		in.t.Fatalf("the key is a %T", signer.Public())
+	}
+	in.parts.code = codetest.In(in.t, in.db, uuid.MustParse(in.parts.project), id, signer)
+	in.parts.before, in.parts.oldKey = in.parts.code.SignedBy(old, oldSigner), old
+	return id + ":" + base64.StdEncoding.EncodeToString(public)
+}
+
+// executor runs the role as the program does and returns its address. public are the keys whose signatures it believes.
+func executor(t *testing.T, dir string, public ...string) string {
 	t.Helper()
 	file := filepath.Join(dir, "executor.yaml")
+	known, _ := json.Marshal(public) // YAML reads JSON
 	if err := os.WriteFile(file, fmt.Appendf(nil, `
 roles: [executor]
 shutdown_delay: 0s
 http: {admin_listen: "127.0.0.1:0"}
 internal: {listen: "127.0.0.1:0", cert_dir: %s}
-executor: {worker: %s, slots: 4}
-`, filepath.Join(dir, tlsid.Executor), worker), 0o600); err != nil {
+executor: {worker: %s, slots: 4, manifest_keys: %s}
+`, filepath.Join(dir, tlsid.Executor), worker, known), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(file, nil)
@@ -281,6 +333,45 @@ func (x *things) trashed() (id, path string) {
 	return res.GetTrashId(), path
 }
 
+// aCollection makes an empty one and returns its slug.
+func (x *things) aCollection() string {
+	slug := name()
+	x.add(`INSERT INTO code.collections (project_id, slug, name) VALUES ($1, $2, $2)`, x.support(), slug)
+	return slug
+}
+
+const greeting = "def main(input):\n    return {'text': 'Hello ' + input['name']}\n"
+
+// greets is what a version of the item greet promises.
+func greets() codestore.Spec {
+	return codestore.Spec{Title: "Greet", Description: "Greets a person by name.", Input: json.RawMessage(
+		`{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"}}}`)}
+}
+
+// version makes version 1 of the tool greet, in a collection of its own, and returns the variables of its address.
+func (x *things) version(status codestore.Status) []string {
+	x.in.t.Helper()
+	slug := name()
+	x.in.parts.code.Add(x.in.t, codetest.Version{Path: slug + "/greet", Status: status, Spec: greets(), Code: greeting})
+	return []string{slug, "greet", "1"}
+}
+
+// signedBefore is the old key, with a version that has its signature.
+func (x *things) signedBefore() string {
+	x.in.t.Helper()
+	x.in.parts.before.Add(x.in.t, codetest.Version{Path: name() + "/greet", Spec: greets(), Code: greeting})
+	return x.in.parts.oldKey
+}
+
+// testCase is one of a tool with a draft: the variables of its address.
+func (x *things) testCase() []string {
+	x.in.t.Helper()
+	v := x.version(codestore.Draft)
+	id := x.add(`INSERT INTO code.tests (item_id, name, input, expect) SELECT i.id, 'by name', '{"name":"Ada"}', '{"text":"Hello Ada"}' FROM code.items i
+		JOIN code.collections c ON c.id = i.collection_id WHERE c.slug = $1`, v[0])
+	return []string{v[0], v[1], id}
+}
+
 // ---- Examples ----
 
 // at is an example for something in the workspace files or the repository shop.
@@ -308,6 +399,32 @@ var (
 		return asked{vars: []string{"files", id}, query: fields("path", path)}
 	})
 )
+
+// ofCode is an example for a version in this state. n is how many of the variables collection, item and number the address has.
+func ofCode(status codestore.Status, n int) example {
+	return func(x *things) asked { return asked{vars: x.version(status)[:n]} }
+}
+
+var (
+	collection = about((*things).aCollection)
+	inUse      = ofCode(codestore.Published, 2)
+	aTestCase  = example(func(x *things) asked { return asked{vars: x.testCase()} })
+)
+
+// textOf is a version of greet as the REST API wants it.
+func textOf(more string) string {
+	b, _ := json.Marshal(greets()) // of constants
+	c, _ := json.Marshal(greeting)
+	return `{"code":` + string(c) + `,"spec":` + string(b) + more + `}`
+}
+
+// aDraft is the form of the editor for a version of greet.
+func aDraft(more ...string) url.Values {
+	return fields(append([]string{
+		"do", "save", "title", "Greet", "about", "Greets a person by name.", "runtime", codestore.Starlark, "code", greeting, "in_as", "json",
+		"input_schema", string(greets().Input), "effect", "reads",
+	}, more...)...)
+}
 
 const newOperation = `{"slug":"find","description":"Finds a ticket.","method":"GET","path":"/find/{id}","params":{"id":{"in":"path","name":"id"}},
 	"input_schema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}}`

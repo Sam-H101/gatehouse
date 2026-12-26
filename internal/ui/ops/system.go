@@ -191,9 +191,16 @@ var purposes = []purpose{
 		},
 	},
 	{
-		keys.ManifestSigning, "Published code", "Signs stored code that was reviewed and published.",
-		[]string{"A new key takes over in a few minutes. Published code stays valid."},
-		[]string{"The new key signs from now on. What the old one has signed still counts as valid.", "If somebody else knows the old key, publish the code again."},
+		keys.ManifestSigning, "Published code",
+		"Signs stored code that was reviewed and published. Every executor needs the public part, the line below the ID, in its setting executor.manifest_keys.",
+		[]string{
+			"A new key takes over in a few minutes. Until then, add its public part to executor.manifest_keys of every executor and restart them.",
+			"Published code goes on working as long as the public part of the old key stays there.",
+		},
+		[]string{
+			"The new key signs from now on. Nothing can be published before its public part stands in executor.manifest_keys of every executor.",
+			"What the old one has signed still counts as valid. If somebody else knows the old key, remove its line from every executor and publish the code again.",
+		},
 	},
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"example.com/gatehouse/internal/store"
 	"example.com/gatehouse/internal/testutil/testdb"
@@ -36,6 +37,7 @@ const (
 	agent = "00000000-0000-7000-8000-000000000002"
 	group = "00000000-0000-7000-8000-000000000003"
 	token = "00000000-0000-7000-8000-000000000004"
+	other = "00000000-0000-7000-8000-000000000005"
 )
 
 func seed(t *testing.T, db *testdb.DB) {
@@ -101,15 +103,85 @@ func TestPublishedVersionNeverChanges(t *testing.T) {
 	if got := read(t, db); got != before {
 		t.Fatal("saving a draft must not make every replica load a new snapshot")
 	}
-	exec(t, db, "UPDATE code.versions SET status = 'published', current = true")
+	exec(t, db, "UPDATE code.collections SET require_review = false")
+	before = read(t, db)
+	refused(t, db, "a draft is published", "UPDATE code.versions SET status = 'published'"+signed)
+	exec(t, db, "UPDATE code.versions SET status = 'review'")
+	refused(t, db, "published without a signature", "UPDATE code.versions SET status = 'published'")
+	if got := read(t, db); got.version != before.version {
+		t.Fatal("a review must not make every replica load a new snapshot")
+	}
+	exec(t, db, "UPDATE code.versions SET status = 'published', current = true"+signed)
 	if got := read(t, db); got.version != before.version+1 {
 		t.Fatalf("publishing: %+v to %+v", before, got)
 	}
-	for _, q := range []string{"code = 'c'", `manifest = '{"description": "other"}'`, "content_hash = sha256('c')", "number = 2"} {
-		if _, err := db.Pool.Exec(t.Context(), "UPDATE code.versions SET "+q); err == nil {
-			t.Errorf("a published version was changed: %s", q)
-		}
+	for _, q := range []string{
+		"code = 'c'", `manifest = '{"description": "other"}'`, "content_hash = sha256('c')", "number = 2", "signature = NULL",
+		"status = 'draft'", "status = 'review'", "status = 'rejected'",
+	} {
+		refused(t, db, "a published version is changed", "UPDATE code.versions SET "+q)
 	}
+	exec(t, db, "UPDATE code.versions SET status = 'deprecated'")
+	exec(t, db, "UPDATE code.versions SET status = 'published'")
+	refused(t, db, "a revoked version that callers get", "UPDATE code.versions SET status = 'revoked'")
+	exec(t, db, "UPDATE code.versions SET status = 'revoked', current = false")
+	for _, status := range []string{"draft", "review", "published", "deprecated", "rejected"} {
+		refused(t, db, "a revoked version comes back", "UPDATE code.versions SET status = $1", status)
+	}
+}
+
+const signed = `, signature = '\x01', signing_key = 'k'`
+
+func refused(t *testing.T, db *testdb.DB, what, query string, args ...any) {
+	t.Helper()
+	_, err := db.Pool.Exec(t.Context(), query, args...)
+	var refusal *pgconn.PgError
+	if !errors.As(err, &refusal) || refusal.Code != "23001" && refusal.Code != "23514" && refusal.Code != "42501" { // a trigger, a check, a missing right
+		t.Errorf("%s: %s: %v", what, query, err)
+	}
+}
+
+// The review is a rule of the service. The database keeps the heart of it as well: nobody approves what they have written, an approval counts for the
+// content that was looked at and nothing else, and nobody writes history anew.
+func TestDatabaseKeepsTheReview(t *testing.T) {
+	db := testdb.New(t)
+	exec(t, db, "INSERT INTO policy.projects (id, slug, name) VALUES ($1, 'p', 'P')", group)
+	exec(t, db, "INSERT INTO iam.users (id, display_name) VALUES ($1, 'Anna'), ($2, 'Rita')", user, other)
+	exec(t, db, "INSERT INTO code.collections (id, project_id, slug, name) VALUES ($1, $1, 'ops', 'Ops')", group)
+	exec(t, db, "INSERT INTO code.items (id, collection_id, slug, kind) VALUES ($1, $1, 'greet', 'tool')", group)
+	add := "INSERT INTO code.versions (id, item_id, collection_id, number, name, code, manifest, content_hash, status) VALUES ($1, $1, $1, 1, 'greet', 'a', '{}', sha256('a'), $2)"
+	refused(t, db, "a version that was never a draft", add, group, "review")
+	exec(t, db, add, group, "draft")
+	const (
+		author  = "INSERT INTO code.authors (version_id, user_id) SELECT id, $1::uuid FROM code.versions"
+		approve = "INSERT INTO code.history (version_id, step, user_id, content_hash) SELECT id, 'approve', $1::uuid, content_hash FROM code.versions"
+		stale   = "INSERT INTO code.history (version_id, step, user_id, content_hash) SELECT id, 'approve', $1::uuid, sha256('x') FROM code.versions"
+		publish = "UPDATE code.versions SET status = 'published'" + signed
+	)
+	exec(t, db, author, user)
+
+	refused(t, db, "a draft is approved", approve, other)
+	exec(t, db, "UPDATE code.versions SET status = 'review'")
+	refused(t, db, "nobody has approved it", publish)
+	refused(t, db, "an author approves", approve, user)
+	refused(t, db, "nobody approves", approve, nil)
+	refused(t, db, "an approval of another content", stale, other)
+	exec(t, db, approve, other)
+
+	exec(t, db, "UPDATE code.versions SET status = 'draft'")
+	exec(t, db, "UPDATE code.versions SET code = 'b', content_hash = sha256('b')")
+	exec(t, db, "UPDATE code.versions SET status = 'review'")
+	refused(t, db, "the approval is of what it was before", publish)
+
+	exec(t, db, approve, other)
+	exec(t, db, author, other)
+	refused(t, db, "the one who approved it has written in it since", publish)
+
+	for _, q := range []string{"UPDATE code.history SET user_id = NULL", "DELETE FROM code.history", "DELETE FROM code.authors", "UPDATE code.authors SET since = now()"} {
+		refused(t, db, "the past is changed", q)
+	}
+	exec(t, db, "UPDATE code.collections SET require_review = false")
+	exec(t, db, publish)
 }
 
 func TestReservedAndInvalidSlugs(t *testing.T) {

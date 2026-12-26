@@ -61,11 +61,13 @@ type Order struct {
 	Size int `json:"size,omitzero"` // of the document
 }
 
-// Answer is what a function gave. Refusal is a text for the program, instead of a value.
+// Answer is what a function gave. Refusal is a text for the program, instead of a value. Kind says what a program can do about it; without one the
+// refusal ends the run.
 type Answer struct {
 	ID      uint64         `json:"id"`
 	Value   jsontext.Value `json:"value,omitzero"`
 	Refusal string         `json:"refusal,omitzero"`
+	Kind    string         `json:"kind,omitzero"`
 }
 
 // Ready is the first frame of a child, after it has locked itself in and before it has read anything.
@@ -80,7 +82,7 @@ const (
 	Call      = "call"      // ID, Name, Value
 	Log       = "log"       // Text
 	Problem   = "problem"   // Path (the file), Line, Column, Text
-	Uses      = "uses"      // Name
+	Uses      = "uses"      // Name, Path (the file), Line, Column
 	Title     = "title"     // Text
 	Server    = "server"    // Text
 	Operation = "operation" // the members below
@@ -109,6 +111,8 @@ type Message struct {
 	Steps  uint64         `json:"steps,omitzero"`
 	Line   int32          `json:"line,omitzero"`
 	Column int32          `json:"column,omitzero"`
+	// Partial, at the end of a check: a file could not be read, so what it uses is missing.
+	Partial bool `json:"partial,omitzero"`
 
 	Method      string         `json:"method,omitzero"`
 	Path        string         `json:"path,omitzero"`

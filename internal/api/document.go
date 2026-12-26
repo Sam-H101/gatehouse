@@ -231,7 +231,7 @@ func (s *schemas) of(t reflect.Type) object {
 		return object{"type": "boolean"}
 	case reflect.String:
 		return object{"type": "string"}
-	case reflect.Int, reflect.Int64:
+	case reflect.Int, reflect.Int64, reflect.Uint64:
 		if t == reflect.TypeFor[time.Duration]() {
 			break // encoding/json/v2 refuses to guess its unit, and so should a reader
 		}
@@ -299,6 +299,9 @@ func closed(t reflect.Type) bool {
 
 // schemaName: User, UserPage for admin.Page[admin.User], and AuditEvent for our own auditEvent.
 func schemaName(t reflect.Type) string {
+	if name := codeNames[t]; name != "" {
+		return name
+	}
 	name, of, generic := strings.Cut(t.Name(), "[")
 	if generic {
 		of = strings.TrimSuffix(of, "]")
@@ -327,7 +330,7 @@ func literal(s string) any {
 }
 
 // memberTexts says what members of the contract's types mean, where the name does not.
-var memberTexts = merged(resourceTexts, connectorTexts, map[string]string{ //nolint:gosec // G101: texts about tokens, and no tokens
+var memberTexts = merged(resourceTexts, connectorTexts, codeTexts, map[string]string{ //nolint:gosec // G101: texts about tokens, and no tokens
 	"User.last_sign_in":           "Also when that session has ended. Without it, nobody knows: it was before Gatehouse began to keep this time.",
 	"UserDetail.bindings":         "The roles of the person and those that come through a group.",
 	"UserDetail.sessions":         "How many browser sessions are open.",
@@ -340,7 +343,7 @@ var memberTexts = merged(resourceTexts, connectorTexts, map[string]string{ //nol
 	"GroupDetail.users":           "The members, at most 500. `members` has the number.",
 	"Agent.slug":                  "Short name for addresses and policies. It never changes.",
 	"Agent.headless":              "The agent may act without a person, with its own roles only.",
-	"Agent.discovery":             "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search.",
+	"Agent.discovery":             "The agent searches for tools and does not get the whole list.",
 	"AgentDetail.clients":         "OAuth clients that act as this agent.",
 	"AgentDetail.tokens":          "How many API tokens the agent has.",
 	"AgentDetail.warnings":        "What is risky about its rights.",
@@ -394,6 +397,7 @@ var memberTexts = merged(resourceTexts, connectorTexts, map[string]string{ //nol
 	"Me.may":                      "Other actions for which you have some grant.",
 	"Hour.denied":                 "Calls that the policy refused.",
 	"Hour.failed":                 "Calls that ran and failed.",
+	"Key.public":                  "Its public part, as `id:base64`, for a key that signs with Ed25519. That of `manifest_signing` is what the setting `executor.manifest_keys` needs.",
 	"Notice.level":                "warning or error.",
 	"Tool.family":                 "What the tool belongs to.",
 	"Tool.project":                "Without it, the project depends on the arguments, or there is none.",

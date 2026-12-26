@@ -526,7 +526,9 @@ func (b *Tab) Value(label string) string {
 // Type presses the keys of a text one after the other, wherever the focus is.
 func (b *Tab) Type(text string) {
 	b.t.Helper()
-	b.must("type", b.do(chromedp.KeyEvent(text)))
+	for _, key := range text { // one by one: a program has hundreds of them, and the limit is for one command
+		b.must("type", b.do(chromedp.KeyEvent(string(key))))
+	}
 }
 
 // Press presses keys: Enter, Escape, Down. Somebody has had time to read the page before.

@@ -6,6 +6,7 @@
 //	BROWSER       the program that opens an address
 //	REFRESH       "yes": wait until the access token has ended and go on without the person
 //	STEP_UP_TOOL  a tool without arguments that needs one more scope; empty: leave this step out
+//	DISCOVERY     yes: this tool is not in the list. It is found with tool_search and called through tool_invoke
 //	SSL_CERT_FILE the certificate authorities to trust
 package main
 
@@ -116,7 +117,16 @@ func run(ctx context.Context) error {
 		}
 	}
 	if tool := os.Getenv("STEP_UP_TOOL"); tool != "" {
-		text, _, err := call(ctx, session, tool)
+		args := map[string]any{}
+		if os.Getenv("DISCOVERY") == "yes" {
+			text, _, err := use(ctx, session, "tool_search", map[string]any{"query": tool})
+			if err != nil || slices.Contains(names, tool) || !strings.Contains(text, tool) {
+				return fmt.Errorf("search: the tools are %q, and %s is found with %q: %w", names, tool, text, err)
+			}
+			fmt.Println("ok search: finds", tool)
+			tool, args = "tool_invoke", map[string]any{"tool": tool, "arguments": args}
+		}
+		text, _, err := use(ctx, session, tool, args)
 		if err != nil {
 			return fmt.Errorf("step-up: %w", err)
 		}
@@ -129,7 +139,11 @@ func run(ctx context.Context) error {
 }
 
 func call(ctx context.Context, s *mcp.ClientSession, tool string) (text, client string, err error) {
-	res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+	return use(ctx, s, tool, map[string]any{})
+}
+
+func use(ctx context.Context, s *mcp.ClientSession, tool string, args map[string]any) (text, client string, err error) {
+	res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		return "", "", err
 	}

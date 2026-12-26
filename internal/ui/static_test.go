@@ -88,7 +88,7 @@ func unsafe(source string) []string {
 				out = append(out, m+" "+f.why)
 			}
 		}
-		if strings.Contains(line, "<script") && !regexp.MustCompile(`<script src=\{ asset\("[a-z.]+"\) \}[^>]*></script>`).MatchString(line) {
+		if strings.Contains(line, "<script") && !regexp.MustCompile(`<script src=\{ asset\("[a-z.-]+"\) \}[^>]*></script>`).MatchString(line) {
 			out = append(out, "a script element")
 		}
 	}
@@ -109,16 +109,16 @@ func TestNothingNeedsEval(t *testing.T) {
 			t.Errorf("%s would pass", bad)
 		}
 	}
-	js := string(files["app.js"].content)
+	js := string(files["app.js"].content) + string(files["editor.js"].content)
 	for _, x := range []string{"eval(", "new Function", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "createContextualFragment", "setHTMLUnsafe", `setTimeout("`, "import(", "http:", "https:"} {
 		if strings.Contains(js, x) {
-			t.Errorf("app.js uses %s", x)
+			t.Errorf("our scripts use %s", x)
 		}
 	}
-	css := string(files["app.css"].content)
+	css := string(files["app.css"].content) + string(files["editor.css"].content)
 	for _, x := range []string{"@import", "url(", "http:", "https:"} {
 		if strings.Contains(css, x) {
-			t.Errorf("app.css uses %s", x)
+			t.Errorf("our style sheets use %s", x)
 		}
 	}
 }
@@ -142,7 +142,7 @@ func TestEveryIconExists(t *testing.T) {
 
 // Classes that a template or the script uses and the style sheet does not know are left over from something.
 func TestStylesAndScriptFit(t *testing.T) {
-	css := string(files["app.css"].content)
+	css := string(files["app.css"].content) + string(files["editor.css"].content)
 	for name, source := range templates(t) {
 		for _, m := range regexp.MustCompile(`class="([^"]+)"`).FindAllStringSubmatch(source, -1) {
 			for _, c := range strings.Fields(m[1]) {

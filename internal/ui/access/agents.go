@@ -28,31 +28,42 @@ type agentForm struct {
 	Name        string `form:"name,required"`
 	Description string `form:"description"`
 	Acts        string `form:"acts,required"` // actsForPeople or actsAlone
+	Tools       string `form:"tools"`         // toolsListed or toolsSearched
 	Revision    int    `form:"revision"`      // of the agent when the form was drawn
 }
 
 const (
 	actsForPeople = "people"
 	actsAlone     = "alone"
+
+	toolsListed   = "list"
+	toolsSearched = "search"
 )
 
 // edit is the change that a form asks for. What the form does not have stays as it is.
 func (in agentForm) edit(now admin.Agent) admin.AgentEdit {
-	return admin.AgentEdit{
+	e := admin.AgentEdit{
 		Slug: now.Slug, Name: in.Name, Description: in.Description, Active: now.Active, Headless: in.Acts == actsAlone, Discovery: now.Discovery, Revision: in.Revision,
 	}
+	if in.Tools == toolsListed || in.Tools == toolsSearched {
+		e.Discovery = in.Tools == toolsSearched
+	}
+	return e
 }
 
 func formOfAgent(a *admin.Agent) agentForm {
-	in := agentForm{Slug: a.Slug, Name: a.Name, Description: a.Description, Acts: actsForPeople, Revision: a.Revision}
+	in := agentForm{Slug: a.Slug, Name: a.Name, Description: a.Description, Acts: actsForPeople, Tools: toolsListed, Revision: a.Revision}
 	if a.Headless {
 		in.Acts = actsAlone
+	}
+	if a.Discovery {
+		in.Tools = toolsSearched
 	}
 	return in
 }
 
-// The service layer calls the choice by its name in the table.
-var agentFields = map[string]string{"headless": "acts"}
+// The service layer calls the choices by their names in the table.
+var agentFields = map[string]string{"headless": "acts", "discovery": "tools"}
 
 func newAgentView(in agentForm) ui.View {
 	return ui.View{
@@ -62,7 +73,7 @@ func newAgentView(in agentForm) ui.View {
 }
 
 func (s *Screens) newAgent(w http.ResponseWriter, r *http.Request, _ *core.Principal) error {
-	return s.ui.Show(w, r, newAgentView(agentForm{Acts: actsForPeople}))
+	return s.ui.Show(w, r, newAgentView(agentForm{Acts: actsForPeople, Tools: toolsListed}))
 }
 
 func (s *Screens) createAgent(w http.ResponseWriter, r *http.Request, p *core.Principal) error {

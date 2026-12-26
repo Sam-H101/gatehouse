@@ -19,13 +19,22 @@ func TestList(t *testing.T) {
 	v.get(ui.TryPath("nightly", "")).has(200, "This agent has no tool for you")
 	v.get(ui.TryPath("helper", "")+"&q=files").has(200, "files_read").hasNot("whoami")
 	v.get(ui.TryPath("", "shop_order")).has(200, "shop_order").hasNot("whoami") // a link that knows only the tool
+	a.add("orders", "shop_refund", "Pay back", "Pays an order back.", `{"type":"object"}`, changes)
+	if got := v.get(ui.TryPath("", "shop_refund")).has(200, "shop_refund").hasNot("shop_order", "cannot use"); !strings.Contains(got.body, `<option value="orders" selected>`) {
+		t.Error("the first agent does not have the tool, and the page does not go to the one that has it")
+	}
+	v.get(ui.TryPath("", "desk_new")).has(404, "No agent can use the tool for you", "desk_new", "My roles", "All roles", "files_read")
+	v.get(ui.TryPath("", "shop")).has(404, "No agent can use the tool for you") // a part of a name is no name
 	v.get(ui.TryPath("orders", "whoami")).has(404, "This agent cannot use the tool for you", "shop_order")
 	v.get(ui.TryPath("stranger", "")).has(404).hasNot("files_read")
 	v.get(ui.TryPath("stranger", "whoami")).has(404).hasNot("files_read")
 	a.agents = append([]admin.MyAgent{a.agents[2]}, a.agents[:2]...)
 	v.get(ui.ConsolePath).has(200, "files_read") // it begins with an agent that has tools
+	a.may = []string{string(core.AccountManage)}
+	v.get(ui.TryPath("", "desk_new")).has(404, "My roles").hasNot("All roles")
 	a.agents = nil
 	v.get(ui.ConsolePath).has(200, "There is no agent yet")
+	v.get(ui.TryPath("", "desk_new")).has(200, "There is no agent yet")
 }
 
 // A role can depend on the arguments. Then the page does not promise what it cannot know.

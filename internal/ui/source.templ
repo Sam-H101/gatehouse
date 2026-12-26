@@ -1,0 +1,169 @@
+package ui
+
+import (
+	"example.com/gatehouse/internal/codestore"
+	"strconv"
+)
+
+// Source shows code with the numbers of its lines. A link can lead to a line: "#L12". from is the number of the first one, for a Piece of a longer text.
+// Characters that cannot be seen show themselves, and the button copies the text as it is.
+//
+//	@ui.Source("Program", code, 1, nil)
+templ Source(label, text string, from int, faults []LineFault) {
+	<figure class="code">
+		<figcaption>
+			<span>{ label }</span>
+			<button type="button" class="quiet small needs-script" data-copy={ text } aria-label={ "Copy: " + label }>
+				@Icon("copy")
+				Copy
+			</button>
+		</figcaption>
+		<div class="lines" role="region" aria-label={ label } dir="ltr">
+			for _, l := range sourceLines(text, from, faults) {
+				@line(l)
+				for _, f := range l.Faults {
+					<p class={ "line-fault", templ.KV("warn", f.Warning), templ.KV("bad", !f.Warning) }>
+						if f.Warning {
+							@Icon("warn")
+						} else {
+							@Icon("bad")
+						}
+						{ f.Text }
+					</p>
+				}
+			}
+		</div>
+	</figure>
+}
+
+templ line(l sourceLine) {
+	<div
+		class="line"
+		if l.ID != "" {
+			id={ l.ID }
+			tabindex="-1"
+		}
+		data-n={ l.Number }
+	>
+		@pieces(l.Pieces)
+		{ "\n" }
+	</div>
+}
+
+templ pieces(list []piece) {
+	for _, p := range list {
+		if p.Sign != "" {
+			<span class={ "odd", templ.KV("changed", p.New) } title={ p.About }>{ p.Sign }</span>
+		} else if p.New {
+			<span class="changed">{ p.Text }</span>
+		} else {
+			{ p.Text }
+		}
+	}
+}
+
+// Marked is a text of somebody else that is about something else than Gatehouse: a description, a remark. It keeps its lines, and characters that cannot
+// be seen show themselves.
+templ Marked(text string) {
+	<div class="marked" dir="auto">
+		for _, l := range splitLines(text) {
+			<p>
+				@pieces(marks(l))
+			</p>
+		}
+	</div>
+}
+
+// Differences shows what is not the same in two versions of a text: side by side where there is room, one below the other where there is not. A sign says
+// what is gone and what is new, not only the colour. numbers is false for a text whose lines nobody counts.
+//
+//	@ui.Differences("Changes of the code", diff.Code, true)
+templ Differences(label string, hunks []codestore.Hunk, numbers bool) {
+	<div class={ "diff", templ.KV("one-column", onlyNew(hunks)) } role="group" aria-label={ label } dir="ltr">
+		for _, s := range swaps(hunks, numbers) {
+			if s.Gone > 0 {
+				<p class="between">
+					if s.Gone == 1 {
+						One line is the same
+					} else {
+						{ Number(s.Gone) } lines are the same
+					}
+				</p>
+			}
+			if s.Same {
+				<div class="swap same">
+					<div class="was" aria-hidden="true">
+						for _, l := range s.Was {
+							@line(l)
+						}
+					</div>
+					<div class="now">
+						for _, l := range s.Now {
+							@line(l)
+						}
+					</div>
+				</div>
+			} else {
+				<div class="swap">
+					<div class="was">
+						if len(s.Was) > 0 {
+							<p class="sr">Before:</p>
+							for _, l := range s.Was {
+								@line(l)
+							}
+						}
+					</div>
+					<div class="now">
+						if len(s.Now) > 0 {
+							<p class="sr">Now:</p>
+							for _, l := range s.Now {
+								@line(l)
+							}
+						}
+					</div>
+				</div>
+			}
+		}
+	</div>
+}
+
+// OddityList says what somebody who judges a text should look at. to makes the address of a line.
+templ OddityList(list []Oddity, to func(line int) string) {
+	if len(list) > 0 {
+		@Notice(Warn, "This text has something that is easy to miss") {
+			<ul>
+				for _, o := range list {
+					<li>
+						{ o.What }:
+						for i, n := range o.Lines {
+							if i > 0 {
+								{ ", " }
+							}
+							<a href={ to(n) }>line { strconv.Itoa(n) }</a>
+						}
+						if o.More > 0 {
+							{ " and " + Number(o.More) + " more" }
+						}
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// Parts leads through a text that is too long for one page. what is "code" or "changes".
+templ Parts(at, parts int, what string, to func(part int) string) {
+	if parts > 1 {
+		@Notice(Warn, "This is part "+strconv.Itoa(at)+" of "+strconv.Itoa(parts)+" of the "+what) {
+			<p>The page would be too long with all of it.</p>
+			<div class="buttons">
+				if at > 1 {
+					<a class="button quiet" href={ to(at - 1) }>Part { strconv.Itoa(at - 1) }</a>
+				}
+				if at < parts {
+					<a class="button quiet" href={ to(at + 1) }>Part { strconv.Itoa(at + 1) }</a>
+				}
+			</div>
+		}
+	}
+}

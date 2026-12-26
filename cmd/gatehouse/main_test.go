@@ -67,6 +67,7 @@ func TestUsage(t *testing.T) {
 		{"audit retention", 1, "database.retention_url is required"},
 		{"audit retention --accept yesterday", 2, "not a day"},
 		{"audit keys", 1, "secrets.master_keys is required"},
+		{"code keys", 1, "secrets.master_keys is required"},
 		{"audit verify --from x", 2, "--from is not a day"},
 		{"audit verify --from 2026-01-02 --to 2026-01-01", 2, "before the first"},
 		{"audit verify --anchor x", 2, "--anchor"},

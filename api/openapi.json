@@ -150,7 +150,7 @@
             "type": "string"
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search.",
+            "description": "The agent searches for tools and does not get the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -199,7 +199,7 @@
             ]
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list.",
+            "description": "The agent searches for tools with tool_search, and its list has none of connectors and stored code. Its roles have to allow the three tools of the search, as the role connect does. Without them, it gets the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -239,7 +239,7 @@
             "type": "string"
           },
           "discovery": {
-            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search.",
+            "description": "The agent searches for tools and does not get the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -729,6 +729,51 @@
         ],
         "type": "object"
       },
+      "CallFailure": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
+      "Capabilities": {
+        "properties": {
+          "kv": {
+            "description": "The store of the collection.",
+            "type": "boolean"
+          },
+          "repos": {
+            "description": "Slugs of the repositories that the tools repo_* may use.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "description": "Names of tools: files_*, repo_* and api_*. No patterns.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workspaces": {
+            "description": "Slugs of the workspaces that the tools files_* may use.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "Client": {
         "properties": {
           "agent": {
@@ -934,6 +979,320 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "CodeHit": {
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tool",
+              "module",
+              "prompt",
+              "document"
+            ],
+            "type": "string"
+          },
+          "lines": {
+            "description": "Lines of the code that match, at most five.",
+            "items": {
+              "$ref": "#/components/schemas/CodeLine"
+            },
+            "type": "array"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "partial": {
+            "description": "The code has more words than the index holds, so a search can miss the rest of it.",
+            "type": "boolean"
+          },
+          "revoked_modules": {
+            "description": "Modules that it loads and that were revoked. With one of them, it does not work.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection",
+          "item",
+          "number",
+          "kind",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "CodeHitPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CodeHit"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CodeLine": {
+        "properties": {
+          "line": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "text"
+        ],
+        "type": "object"
+      },
+      "CodeProblem": {
+        "properties": {
+          "column": {
+            "type": "integer"
+          },
+          "field": {
+            "description": "The part of the spec that it is about, or tests, a dot and the id of a test case. Empty: the code.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The module, when it is not in the code of the version itself.",
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "warning": {
+            "description": "The version can be submitted all the same.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "Collection": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "description": "How many items you can see in it.",
+            "type": "integer"
+          },
+          "may": {
+            "$ref": "#/components/schemas/CollectionRights"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "require_review": {
+            "description": "Publishing needs the approval of somebody who has not written in the version.",
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "slug": {
+            "description": "Short name, the first part of the names of its tools. It never changes.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "project",
+          "require_review",
+          "items",
+          "created_at",
+          "updated_at",
+          "revision",
+          "may"
+        ],
+        "type": "object"
+      },
+      "CollectionChange": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "What the collection is for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "require_review": {
+            "description": "Publishing needs the approval of somebody who has not written in the version. Switching it off has an event of its own in the audit log.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "CollectionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Collection"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CollectionRights": {
+        "properties": {
+          "manage": {
+            "description": "You can change and delete it.",
+            "type": "boolean"
+          },
+          "write": {
+            "description": "You can make items in it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "manage",
+          "write"
+        ],
+        "type": "object"
+      },
+      "Comparison": {
+        "properties": {
+          "added": {
+            "description": "New lines of code.",
+            "type": "integer"
+          },
+          "code": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonPart"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The number of the old version. 0: there is none, and everything is new.",
+            "type": "integer"
+          },
+          "gone": {
+            "description": "Lines of code that are gone.",
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "fields",
+          "code",
+          "added",
+          "gone"
+        ],
+        "type": "object"
+      },
+      "ComparisonLine": {
+        "properties": {
+          "op": {
+            "enum": [
+              "same",
+              "gone",
+              "new"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ComparisonPart": {
+        "properties": {
+          "from_line": {
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonLine"
+            },
+            "type": "array"
+          },
+          "to_line": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_line",
+          "to_line",
+          "lines"
         ],
         "type": "object"
       },
@@ -1416,6 +1775,54 @@
         ],
         "type": "object"
       },
+      "CreatedTestCase": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/TrialAnswer"
+            },
+            "type": "array"
+          },
+          "expect": {
+            "description": "The output that has to come. Without it, it is enough that the run finishes."
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "input": {},
+          "last_run": {
+            "$ref": "#/components/schemas/TestRun",
+            "description": "What became of it when it ran last. Missing: it has not run since it was changed."
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "store": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "input",
+          "answers",
+          "store",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "CreatedToken": {
         "properties": {
           "agent": {
@@ -1586,6 +1993,47 @@
         ],
         "type": "object"
       },
+      "Deed": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "outdated": {
+            "description": "The content was changed afterwards, so an approval does not count any more.",
+            "type": "boolean"
+          },
+          "step": {
+            "enum": [
+              "save",
+              "delete",
+              "submit",
+              "withdraw",
+              "comment",
+              "approve",
+              "reject",
+              "publish",
+              "make_current",
+              "deprecate",
+              "undeprecate",
+              "revoke",
+              "sign_again"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "at"
+        ],
+        "type": "object"
+      },
       "Ended": {
         "properties": {
           "ended": {
@@ -1652,6 +2100,35 @@
           "policy_version",
           "steps",
           "policy_changed"
+        ],
+        "type": "object"
+      },
+      "FieldChange": {
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "field": {
+            "description": "The member of the spec; modules for the versions of everything that is loaded.",
+            "type": "string"
+          },
+          "hunks": {
+            "description": "The lines that are different in a long value, instead of before and after.",
+            "items": {
+              "$ref": "#/components/schemas/ComparisonPart"
+            },
+            "type": "array"
+          },
+          "weighty": {
+            "description": "The change lets the version do more than before.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field"
         ],
         "type": "object"
       },
@@ -1735,6 +2212,37 @@
           "path",
           "size",
           "modified_at"
+        ],
+        "type": "object"
+      },
+      "FixedArgument": {
+        "properties": {
+          "from": {
+            "description": "The name of an argument of this tool, which is passed on.",
+            "type": "string"
+          },
+          "value": {
+            "description": "A value that is always the same, instead of from."
+          }
+        },
+        "type": "object"
+      },
+      "FixedCall": {
+        "properties": {
+          "args": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FixedArgument"
+            },
+            "description": "Where each argument of the tool comes from.",
+            "type": "object"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "args"
         ],
         "type": "object"
       },
@@ -2136,6 +2644,197 @@
         ],
         "type": "object"
       },
+      "InReview": {
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "authors": {
+            "items": {
+              "$ref": "#/components/schemas/Ref"
+            },
+            "type": "array"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tool",
+              "module",
+              "prompt",
+              "document"
+            ],
+            "type": "string"
+          },
+          "may": {
+            "items": {
+              "enum": [
+                "save",
+                "delete",
+                "submit",
+                "withdraw",
+                "comment",
+                "approve",
+                "reject",
+                "publish",
+                "make_current",
+                "deprecate",
+                "undeprecate",
+                "revoke",
+                "sign_again"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "submitted_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection",
+          "item",
+          "number",
+          "kind",
+          "authors",
+          "submitted_at",
+          "approved",
+          "may"
+        ],
+        "type": "object"
+      },
+      "InReviewPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InReview"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "current": {
+            "$ref": "#/components/schemas/VersionSummary",
+            "description": "The version that callers get. It is missing when nothing is published."
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tool",
+              "module",
+              "prompt",
+              "document"
+            ],
+            "type": "string"
+          },
+          "may": {
+            "$ref": "#/components/schemas/ItemRights"
+          },
+          "open": {
+            "$ref": "#/components/schemas/VersionSummary",
+            "description": "The version that is a draft or in review, for those who may see it."
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "description": "Of the current version, or else of the newest one that you can see.",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The name of the tool, when it is one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "kind",
+          "project",
+          "created_at",
+          "may"
+        ],
+        "type": "object"
+      },
+      "ItemPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ItemRights": {
+        "properties": {
+          "publish": {
+            "type": "boolean"
+          },
+          "review": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "write",
+          "review",
+          "publish"
+        ],
+        "type": "object"
+      },
       "Key": {
         "properties": {
           "algorithm": {
@@ -2150,6 +2849,10 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "public": {
+            "description": "Its public part, as `id:base64`, for a key that signs with Ed25519. That of `manifest_signing` is what the setting `executor.manifest_keys` needs.",
             "type": "string"
           },
           "purpose": {
@@ -2302,6 +3005,22 @@
         ],
         "type": "object"
       },
+      "ModuleLoad": {
+        "properties": {
+          "module": {
+            "description": "The collection and the item: text/words.",
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "module",
+          "version"
+        ],
+        "type": "object"
+      },
       "MyAgent": {
         "properties": {
           "id": {
@@ -2354,7 +3073,7 @@
           },
           "discovery": {
             "default": false,
-            "description": "The agent searches for tools and does not get the whole list. It has no effect in this version, which has no search: every agent gets the whole list.",
+            "description": "The agent searches for tools with tool_search, and its list has none of connectors and stored code. Its roles have to allow the three tools of the search, as the role connect does. Without them, it gets the whole list.",
             "type": "boolean"
           },
           "headless": {
@@ -2374,6 +3093,31 @@
         "required": [
           "slug",
           "name"
+        ],
+        "type": "object"
+      },
+      "NewAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "additionalProperties": {},
+            "description": "The call has to have these arguments. Without them, the answer is for every call of the function.",
+            "type": "object"
+          },
+          "error": {
+            "$ref": "#/components/schemas/NewFailure",
+            "description": "How the function fails, instead of a result."
+          },
+          "function": {
+            "description": "The function that it answers, such as files.read. For a tool that makes one call: the name of the tool that it calls.",
+            "type": "string"
+          },
+          "result": {
+            "description": "What the function returns."
+          }
+        },
+        "required": [
+          "function"
         ],
         "type": "object"
       },
@@ -2415,6 +3159,20 @@
           "kind",
           "subject"
         ],
+        "type": "object"
+      },
+      "NewCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "The program, or the text of a prompt or document.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VersionSpec",
+            "description": "Everything else about the version."
+          }
+        },
         "type": "object"
       },
       "NewClient": {
@@ -2488,6 +3246,39 @@
           "name",
           "agent",
           "scopes"
+        ],
+        "type": "object"
+      },
+      "NewCollection": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "What the collection is for.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name for people.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Id of the project that the collection and its tools belong to. It never changes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "require_review": {
+            "default": true,
+            "description": "Publishing needs the approval of somebody who has not written in the version.",
+            "type": "boolean"
+          },
+          "slug": {
+            "description": "Short name, the first part of the names of its tools: small letters and digits, at most 24. It never changes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "project"
         ],
         "type": "object"
       },
@@ -2672,6 +3463,23 @@
         ],
         "type": "object"
       },
+      "NewFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "The kind of the error, as a program can ask for it: not_found, for example.",
+            "type": "string"
+          },
+          "message": {
+            "description": "The text of the error.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
       "NewFolder": {
         "additionalProperties": false,
         "properties": {
@@ -2699,6 +3507,38 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "NewItem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "The program, or the text of a prompt or document. A tool that makes one call of another one has none.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What it is. It never changes.",
+            "enum": [
+              "tool",
+              "module",
+              "prompt",
+              "document"
+            ],
+            "type": "string"
+          },
+          "slug": {
+            "description": "Short name, the last part of the name of a tool: small letters, digits and underscores, at most 38. It never changes.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VersionSpec",
+            "description": "Everything else about the version: texts for the model, schemas, marks, capabilities."
+          }
+        },
+        "required": [
+          "slug",
+          "kind"
         ],
         "type": "object"
       },
@@ -2880,6 +3720,84 @@
         },
         "type": "object"
       },
+      "NewSignature": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "The id of the old key, as the list shows it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "NewStep": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "description": "A text for everybody who sees the version, at most 10000 characters. comment, reject and revoke need one.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision of the version that you have read. With another one nothing happens, and the answer is 409: somebody who approves or publishes has to have seen this very content.",
+            "type": "integer"
+          },
+          "step": {
+            "description": "What to do with the version.",
+            "enum": [
+              "submit",
+              "withdraw",
+              "comment",
+              "approve",
+              "reject",
+              "publish",
+              "make_current",
+              "deprecate",
+              "undeprecate",
+              "revoke"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "NewTestCase": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "description": "What the calls of the program get. Of those that fit a call it gets the first that was not used yet. A call without an answer ends the run.",
+            "items": {
+              "$ref": "#/components/schemas/NewAnswer"
+            },
+            "type": "array"
+          },
+          "expect": {
+            "description": "The output that has to come. Without it, it is enough that the run finishes."
+          },
+          "input": {
+            "description": "The arguments of the tool, an object. Without it, there are none."
+          },
+          "name": {
+            "description": "Name of the test case. It is there once in an item.",
+            "type": "string"
+          },
+          "store": {
+            "additionalProperties": {},
+            "description": "What the store of the collection (kv) has at the beginning.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "NewToken": {
         "additionalProperties": false,
         "properties": {
@@ -2929,6 +3847,27 @@
         ],
         "type": "object"
       },
+      "NewTrial": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "description": "What the calls of the program get. Of those that fit a call it gets the first that was not used yet. A call without an answer ends the run.",
+            "items": {
+              "$ref": "#/components/schemas/NewAnswer"
+            },
+            "type": "array"
+          },
+          "input": {
+            "description": "The arguments of the tool, an object. Without it, there are none."
+          },
+          "store": {
+            "additionalProperties": {},
+            "description": "What the store of the collection (kv) has at the beginning.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "NewVerification": {
         "additionalProperties": false,
         "properties": {
@@ -2941,6 +3880,24 @@
         "required": [
           "day"
         ],
+        "type": "object"
+      },
+      "NewVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "based_on": {
+            "description": "The number of the version that the draft begins with. It takes over the authors of one that nobody has approved.",
+            "type": "integer"
+          },
+          "code": {
+            "description": "The program, or the text of a prompt or document.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VersionSpec",
+            "description": "Everything else about the version: texts for the model, schemas, marks, capabilities."
+          }
+        },
         "type": "object"
       },
       "NewWorkspace": {
@@ -3271,6 +4228,37 @@
         ],
         "type": "object"
       },
+      "ProblemList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CodeProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ProgramLimits": {
+        "properties": {
+          "max_calls": {
+            "type": "integer"
+          },
+          "max_output": {
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "type": "integer"
+          },
+          "timeout_ms": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Project": {
         "properties": {
           "description": {
@@ -3330,6 +4318,26 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "PromptArgument": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -3937,6 +4945,64 @@
         ],
         "type": "object"
       },
+      "SignedAgain": {
+        "properties": {
+          "left": {
+            "description": "How many still have the signature of the old key: call it again.",
+            "type": "integer"
+          },
+          "refused": {
+            "description": "Versions whose old signature does not fit. They do not run either: somebody has to look at them.",
+            "items": {
+              "$ref": "#/components/schemas/VersionRef"
+            },
+            "type": "array"
+          },
+          "signed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signed",
+          "left",
+          "refused"
+        ],
+        "type": "object"
+      },
+      "SignedWith": {
+        "properties": {
+          "active": {
+            "description": "The key signs what is published now.",
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "versions": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "active",
+          "versions"
+        ],
+        "type": "object"
+      },
+      "SignedWithList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SignedWith"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "SkippedOperation": {
         "properties": {
           "method": {
@@ -3996,6 +5062,30 @@
         ],
         "type": "object"
       },
+      "StepResult": {
+        "properties": {
+          "done": {
+            "description": "False: a problem that is no warning kept it from being submitted or published.",
+            "type": "boolean"
+          },
+          "problems": {
+            "description": "What the check has found that goes with submit and publish.",
+            "items": {
+              "$ref": "#/components/schemas/CodeProblem"
+            },
+            "type": "array"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "done",
+          "problems",
+          "version"
+        ],
+        "type": "object"
+      },
       "StringList": {
         "properties": {
           "items": {
@@ -4007,6 +5097,158 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "TestCase": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/TrialAnswer"
+            },
+            "type": "array"
+          },
+          "expect": {
+            "description": "The output that has to come. Without it, it is enough that the run finishes."
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "input": {},
+          "last_run": {
+            "$ref": "#/components/schemas/TestRun",
+            "description": "What became of it when it ran last. Missing: it has not run since it was changed."
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "store": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "input",
+          "answers",
+          "store",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "TestCaseChange": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "description": "What the calls of the program get. The new list replaces the old one.",
+            "items": {
+              "$ref": "#/components/schemas/NewAnswer"
+            },
+            "type": "array"
+          },
+          "expect": {
+            "description": "The output that has to come. null: it is enough that the run finishes."
+          },
+          "input": {
+            "description": "The arguments of the tool, an object."
+          },
+          "name": {
+            "description": "Name of the test case.",
+            "type": "string"
+          },
+          "store": {
+            "additionalProperties": {},
+            "description": "What the store of the collection (kv) has at the beginning. The new one replaces the old one.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "TestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TestCase"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TestResult": {
+        "properties": {
+          "passed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why it did not pass.",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TrialRun"
+          },
+          "test": {
+            "$ref": "#/components/schemas/Ref"
+          }
+        },
+        "required": [
+          "test",
+          "passed",
+          "run"
+        ],
+        "type": "object"
+      },
+      "TestResultList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TestResult"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TestRun": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hash": {
+            "description": "The hash of the version with which it ran.",
+            "type": "string"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why it did not pass.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash",
+          "at",
+          "passed"
         ],
         "type": "object"
       },
@@ -4251,6 +5493,101 @@
         ],
         "type": "object"
       },
+      "TrialAnswer": {
+        "properties": {
+          "args": {
+            "additionalProperties": {},
+            "description": "The call has to have these arguments.",
+            "type": "object"
+          },
+          "error": {
+            "$ref": "#/components/schemas/CallFailure"
+          },
+          "function": {
+            "description": "The function that it answers, such as files.read.",
+            "type": "string"
+          },
+          "result": {}
+        },
+        "required": [
+          "function"
+        ],
+        "type": "object"
+      },
+      "TrialCall": {
+        "properties": {
+          "answered": {
+            "description": "False: no answer fits this call. It is the one to add. With an error, the call was refused before anybody looked for an answer.",
+            "type": "boolean"
+          },
+          "args": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "error": {
+            "$ref": "#/components/schemas/CallFailure"
+          },
+          "function": {
+            "type": "string"
+          },
+          "result": {}
+        },
+        "required": [
+          "function",
+          "args",
+          "answered"
+        ],
+        "type": "object"
+      },
+      "TrialRun": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/TrialCall"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "log": {
+            "description": "What the program printed.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "finished; failed: the program has a mistake, or a call had no answer; stopped: it reached a limit.",
+            "enum": [
+              "finished",
+              "failed",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          "output": {},
+          "output_bytes": {
+            "type": "integer"
+          },
+          "steps": {
+            "type": "integer"
+          },
+          "took_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "calls",
+          "took_ms",
+          "steps",
+          "output_bytes",
+          "at"
+        ],
+        "type": "object"
+      },
       "Usage": {
         "properties": {
           "bytes": {
@@ -4429,6 +5766,400 @@
           "findings",
           "more",
           "finished_at"
+        ],
+        "type": "object"
+      },
+      "Version": {
+        "properties": {
+          "approved": {
+            "description": "Somebody who has written nothing of it has approved this very content. Until it is published, that person has to be active and still have the right to review it.",
+            "type": "boolean"
+          },
+          "approved_by": {
+            "description": "Those whose approval counts.",
+            "items": {
+              "$ref": "#/components/schemas/Ref"
+            },
+            "type": "array"
+          },
+          "authors": {
+            "description": "Everybody who has saved it, and the authors that it took over. None of them can approve it.",
+            "items": {
+              "$ref": "#/components/schemas/Ref"
+            },
+            "type": "array"
+          },
+          "based_on": {
+            "description": "The number of the version that it was begun with. Missing when you cannot see that one.",
+            "type": "integer"
+          },
+          "closed": {
+            "description": "Those of modules that you cannot open.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "code": {
+            "type": "string"
+          },
+          "collection": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "current": {
+            "description": "Callers get this version.",
+            "type": "boolean"
+          },
+          "hash": {
+            "description": "SHA-256 of the manifest, which has the hash of the code. The audit log has it with every call of a tool.",
+            "type": "string"
+          },
+          "history": {
+            "description": "What was done with it, the oldest first, the last 200.",
+            "items": {
+              "$ref": "#/components/schemas/Deed"
+            },
+            "type": "array"
+          },
+          "item": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "tool",
+              "module",
+              "prompt",
+              "document"
+            ],
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ProgramLimits",
+            "description": "The limits that hold for a program: its own or, where these are lower, those of the executors. Missing while no executor says what they are."
+          },
+          "loaded_by": {
+            "description": "Of a module: published versions that load it and that you can see, at most 100.",
+            "items": {
+              "$ref": "#/components/schemas/VersionRef"
+            },
+            "type": "array"
+          },
+          "manifest": {
+            "description": "Everything about the version but its code, as it is signed."
+          },
+          "may": {
+            "description": "The steps that you can take now.",
+            "items": {
+              "enum": [
+                "save",
+                "delete",
+                "submit",
+                "withdraw",
+                "comment",
+                "approve",
+                "reject",
+                "publish",
+                "make_current",
+                "deprecate",
+                "undeprecate",
+                "revoke",
+                "sign_again"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "modules": {
+            "description": "Everything that it loads, also through other modules.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "own_module": {
+            "$ref": "#/components/schemas/ModuleLoad",
+            "description": "A module that it loads, that you have written and that nobody else has approved. With one, you cannot approve the version."
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "description": "It moves with every save and every change of the state.",
+            "type": "integer"
+          },
+          "revoked_modules": {
+            "description": "Modules that it loads and that were revoked. With one of them, it does not work: a new version has to load another one.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "signing_key": {
+            "description": "The id of the key that signed it.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VersionSpec"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "review",
+              "published",
+              "deprecated",
+              "revoked",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unreviewed": {
+            "description": "Those of modules that nobody else than their authors has approved. Whoever approves this version answers for them as well.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "wants_review": {
+            "description": "Its collection wants an approval before it is published.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "number",
+          "status",
+          "current",
+          "hash",
+          "created_at",
+          "updated_at",
+          "approved",
+          "revision",
+          "collection",
+          "item",
+          "kind",
+          "code",
+          "spec",
+          "manifest",
+          "modules",
+          "loaded_by",
+          "authors",
+          "wants_review",
+          "approved_by",
+          "history",
+          "may"
+        ],
+        "type": "object"
+      },
+      "VersionChange": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "The program, or the text of a prompt or document.",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VersionSpec",
+            "description": "Everything else about the version. The new one replaces the whole old one."
+          }
+        },
+        "type": "object"
+      },
+      "VersionRef": {
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "item",
+          "number"
+        ],
+        "type": "object"
+      },
+      "VersionSpec": {
+        "properties": {
+          "arguments": {
+            "description": "Of a prompt: what it asks for. In the text it stands as {{name}}.",
+            "items": {
+              "$ref": "#/components/schemas/PromptArgument"
+            },
+            "type": "array"
+          },
+          "call": {
+            "$ref": "#/components/schemas/FixedCall",
+            "description": "The call that a declarative tool makes."
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities",
+            "description": "What the program may ask Gatehouse for, in the name of the caller. Of a module: what a tool that loads it has to declare itself."
+          },
+          "description": {
+            "description": "What a model reads of a tool or a prompt: what it does and when to use it.",
+            "type": "string"
+          },
+          "destructive": {
+            "description": "The tool can delete or overwrite something. It needs mutates as well.",
+            "type": "boolean"
+          },
+          "idempotent": {
+            "description": "Calling the tool twice with the same arguments does no more than calling it once.",
+            "type": "boolean"
+          },
+          "input_schema": {
+            "description": "JSON Schema of the arguments of a tool: an object with properties, and without oneOf, anyOf, allOf or $ref at the top."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ProgramLimits",
+            "description": "Lower limits than those of the installation."
+          },
+          "loads": {
+            "description": "Modules that the program loads.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "mime_type": {
+            "description": "Of a document. Without it, text/markdown.",
+            "type": "string"
+          },
+          "mutates": {
+            "description": "The tool changes something.",
+            "type": "boolean"
+          },
+          "open_world": {
+            "description": "The tool reaches systems outside of Gatehouse.",
+            "type": "boolean"
+          },
+          "output_schema": {
+            "description": "JSON Schema of what a tool returns."
+          },
+          "runtime": {
+            "description": "Of a tool: starlark for a program, which is the default, or declarative for one call of another tool.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "VersionSummary": {
+        "properties": {
+          "approved": {
+            "description": "Somebody who has written nothing of it has approved this very content. Until it is published, that person has to be active and still have the right to review it.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/Ref"
+          },
+          "current": {
+            "description": "Callers get this version.",
+            "type": "boolean"
+          },
+          "hash": {
+            "description": "SHA-256 of the manifest, which has the hash of the code. The audit log has it with every call of a tool.",
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "description": "It moves with every save and every change of the state.",
+            "type": "integer"
+          },
+          "revoked_modules": {
+            "description": "Modules that it loads and that were revoked. With one of them, it does not work: a new version has to load another one.",
+            "items": {
+              "$ref": "#/components/schemas/ModuleLoad"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "review",
+              "published",
+              "deprecated",
+              "revoked",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "status",
+          "current",
+          "hash",
+          "created_at",
+          "updated_at",
+          "approved",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "VersionSummaryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -6668,6 +8399,2075 @@
         ]
       }
     },
+    "/code-search": {
+      "get": {
+        "operationId": "searchCode",
+        "parameters": [
+          {
+            "description": "Words, a part of a name, or a piece of code of three characters or more.",
+            "in": "query",
+            "name": "text",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only in the collection with this slug.",
+            "in": "query",
+            "name": "collection",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only items of this kind.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "tool",
+                "module",
+                "prompt",
+                "document"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeHitPage"
+                }
+              }
+            },
+            "description": "A page of the current versions that you may read and that have the text, the best first. The tool code_search finds the same."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Search in code",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/code-signatures": {
+      "get": {
+        "description": "It needs the action `admin:maintenance`.",
+        "operationId": "codeSignatures",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedWithList"
+                }
+              }
+            },
+            "description": "The keys, the active one first. An old one without versions can go from the setting executor.manifest_keys."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Count the signatures of published versions by key",
+        "tags": [
+          "Code"
+        ]
+      },
+      "post": {
+        "description": "After a rotation of the key manifest_signing, this gives versions with the signature of an old key one of the new key, at most 500 in one call. It is not for a key that somebody else may have: what that has signed has to be published anew. It needs the action `admin:maintenance`.",
+        "operationId": "signCodeAgain",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "key": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewSignature"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedAgain"
+                }
+              }
+            },
+            "description": "How many were signed and how many are left."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Sign published versions again",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections": {
+      "get": {
+        "operationId": "collections",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only collections of the project with this id.",
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionPage"
+                }
+              }
+            },
+            "description": "A page of the collections in which you may see something."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List collections",
+        "tags": [
+          "Code"
+        ]
+      },
+      "post": {
+        "operationId": "createCollection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "reports",
+                "name": "Reports",
+                "description": "Tools for the monthly reports",
+                "project": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewCollection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "The new collection.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Create a collection",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}": {
+      "delete": {
+        "description": "It has to be empty, and a revoked version counts as well. What its tools have stored goes with it.",
+        "operationId": "deleteCollection",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a collection",
+        "tags": [
+          "Code"
+        ]
+      },
+      "get": {
+        "operationId": "collection",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "The collection."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read a collection",
+        "tags": [
+          "Code"
+        ]
+      },
+      "patch": {
+        "operationId": "updateCollection",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "name": "Monthly reports"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CollectionChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "name": "Monthly reports"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CollectionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "The collection as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change a collection",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items": {
+      "post": {
+        "description": "Nobody can use it yet: submit the draft, have it approved, and publish it. Those are steps of its version.",
+        "operationId": "createItem",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "slug": "greet",
+                "kind": "tool",
+                "code": "def main(input):\n    return {\"text\": \"Hello \" + input[\"name\"]}\n",
+                "spec": {
+                  "title": "Greet",
+                  "description": "Greets a person by name.",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "The draft, version 1.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Create an item with its first draft",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}": {
+      "get": {
+        "operationId": "item",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Item"
+                }
+              }
+            },
+            "description": "The item with its current version and its draft, without their code."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read an item",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/checks": {
+      "post": {
+        "description": "Nothing is stored, and nothing runs.",
+        "operationId": "checkDraft",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "code": "def main(input):\n    return {}\n",
+                "spec": {
+                  "description": "Does nothing.",
+                  "input_schema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemList"
+                }
+              }
+            },
+            "description": "What is wrong with it. An empty list: it could be submitted, if its test cases pass."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Check a text without saving it",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/comparison": {
+      "get": {
+        "operationId": "compareVersions",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the old version. Without it, the current one. A version that is not published yet and wants a review is then compared with the current or the newest one that somebody has approved. from in the answer says which it was.",
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The number of the new version.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            },
+            "description": "The fields of the manifest and the lines of the code that are different."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Compare two versions",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/tests": {
+      "get": {
+        "description": "It needs the right to write, review or publish.",
+        "operationId": "testCases",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestList"
+                }
+              }
+            },
+            "description": "All of them, at most 20, with what became of the last run."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the test cases of a tool",
+        "tags": [
+          "Code"
+        ]
+      },
+      "post": {
+        "description": "Every version of the tool has to pass it, or it is not submitted and not published.",
+        "operationId": "createTestCase",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "name": "greets by name",
+                "input": {
+                  "name": "Ada"
+                },
+                "expect": {
+                  "text": "Hello Ada"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewTestCase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedTestCase"
+                }
+              }
+            },
+            "description": "The test case.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Create a test case",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/tests/{id}": {
+      "delete": {
+        "operationId": "deleteTestCase",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the test case, as the list shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a test case",
+        "tags": [
+          "Code"
+        ]
+      },
+      "patch": {
+        "operationId": "updateTestCase",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the test case, as the list shows it.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "expect": {
+                  "text": "Good morning Ada"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/TestCaseChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "expect": {
+                  "text": "Good morning Ada"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/TestCaseChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCase"
+                }
+              }
+            },
+            "description": "The test case as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Change a test case",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions": {
+      "get": {
+        "operationId": "versions",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionSummaryPage"
+                }
+              }
+            },
+            "description": "A page of versions, the newest first."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List the versions of an item",
+        "tags": [
+          "Code"
+        ]
+      },
+      "post": {
+        "description": "An item has one version at a time that is a draft or in review.",
+        "operationId": "createDraft",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "code": "# Rules for names\n\nUse whole words.\n",
+                "spec": {
+                  "title": "Names",
+                  "description": "How things are named here."
+                },
+                "based_on": 1
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "The draft.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Begin a new draft",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions/{number}": {
+      "delete": {
+        "description": "The item goes with it when it has no other version. Nothing else than a draft can be deleted.",
+        "operationId": "deleteDraft",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The revision that you have read, in quotation marks.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"[1-9][0-9]*\"$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Delete a draft",
+        "tags": [
+          "Code"
+        ]
+      },
+      "get": {
+        "operationId": "version",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "The version with its code, its manifest and its history. One that is not what was signed is not shown, and the answer is 409."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read a version",
+        "tags": [
+          "Code"
+        ]
+      },
+      "patch": {
+        "description": "The header `If-Match` holds the `revision` that you have read, in quotation marks. If somebody has saved the draft since, nothing happens and the answer is 409. Whoever saves is an author of the version from then on, and cannot approve it.",
+        "operationId": "saveDraft",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The revision that you have read, in quotation marks.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^\"[1-9][0-9]*\"$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "code": "def main(input):\n    return {\"text\": \"Good morning \" + input[\"name\"]}\n"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/VersionChange"
+              }
+            },
+            "application/merge-patch+json": {
+              "example": {
+                "code": "def main(input):\n    return {\"text\": \"Good morning \" + input[\"name\"]}\n"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/VersionChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            },
+            "description": "The draft as it is now, with its new revision."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Save a draft",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions/{number}/problems": {
+      "get": {
+        "description": "For whoever writes, reviews or publishes code here. Nothing runs.",
+        "operationId": "versionProblems",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemList"
+                }
+              }
+            },
+            "description": "What is wrong with it now, and what a reviewer should look at (`warning`)."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Check a version",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions/{number}/runs": {
+      "post": {
+        "description": "The tool runs with invented answers and a store in memory. It reaches no real system, whatever it calls.",
+        "operationId": "tryVersion",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "input": {
+                  "name": "Ada"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewTrial"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialRun"
+                }
+              }
+            },
+            "description": "How the run ended, what it returned and which calls it made."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Try a version",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions/{number}/steps": {
+      "post": {
+        "description": "submit, withdraw, comment, approve, reject, publish, make_current, deprecate, undeprecate or revoke. The member `may` of a version says which are possible for you now. submit and publish check the version and run its test cases first. With a problem that is no warning, `done` is false in the answer and nothing has happened.",
+        "operationId": "takeStep",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "step": "submit",
+                "revision": 3
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NewStep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepResult"
+                }
+              }
+            },
+            "description": "Whether it was done, what the check has found, and the version as it is now."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/WrongType"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Take a step with a version",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
+    "/collections/{slug}/items/{item}/versions/{number}/test-runs": {
+      "post": {
+        "operationId": "runTestCases",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The slug of the item, as the list shows it.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version.",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "maximum": 1073741824,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestResultList"
+                }
+              }
+            },
+            "description": "Each test case with what became of it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Run all test cases with a version",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
     "/connectors": {
       "get": {
         "operationId": "connectors",
@@ -8499,6 +12299,115 @@
         ]
       }
     },
+    "/items": {
+      "get": {
+        "operationId": "items",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only items of the collection with this slug.",
+            "in": "query",
+            "name": "collection",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only items of this kind.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "tool",
+                "module",
+                "prompt",
+                "document"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only items with a version in this state.",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "draft",
+                "review",
+                "published",
+                "deprecated",
+                "revoked",
+                "rejected"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            },
+            "description": "A page of the items that you may see, by collection and slug."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List items",
+        "tags": [
+          "Code"
+        ]
+      }
+    },
     "/keys": {
       "get": {
         "operationId": "keys",
@@ -10019,6 +13928,77 @@
         "summary": "Ask for a sync now",
         "tags": [
           "Repositories"
+        ]
+      }
+    },
+    "/reviews": {
+      "get": {
+        "operationId": "reviews",
+        "parameters": [
+          {
+            "description": "Only what has this text in its name, slug or address.",
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to go on: next of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Entries of a page, at most.",
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InReviewPage"
+                }
+              }
+            },
+            "description": "A page of the versions that wait for a decision and with which you may do something, the oldest first."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "List what is in review",
+        "tags": [
+          "Code"
         ]
       }
     },
@@ -12503,6 +16483,10 @@
     {
       "description": "Internal APIs whose chosen operations are tools, `api_<connector>_<operation>`. Changing needs the action `admin:tools` for `connector/<slug>` in the project of the connector, and `admin:read` is enough to read. Whoever may use one of the tools sees the connector without its settings. What somebody may not see is 404, like what is not there. No answer holds a credential.",
       "name": "Connectors"
+    },
+    {
+      "description": "Tools, modules, prompts and documents that are stored in Gatehouse, in collections. Reading needs the action `code:read` for `code/<collection>/<item>` in the project of the collection, and shows what is published. `code:write`, `code:review` and `code:publish` are for the steps of a version, and `admin:tools` for `code/<collection>` is for the collection itself. `admin:read` shows all versions, and signatures need `admin:maintenance`. What somebody may not see is 404, like what is not there. Everything but reading needs a token that acts for a person, and nobody approves what they have written, also not with a token.",
+      "name": "Code"
     }
   ]
 }

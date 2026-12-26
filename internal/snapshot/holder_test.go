@@ -107,6 +107,45 @@ func start(t testing.TB, h *Holder) *Holder {
 	return h
 }
 
+// A call that has begun goes on for as long as nobody takes back what it began with.
+func TestValid(t *testing.T) {
+	db := testdb.New(t)
+	seed(t, db.Pool)
+	exec(t, db.Pool, `INSERT INTO oauth.clients (client_id, kind, name, agent_id, scopes, redirect_uris) VALUES ('program', 'registered', 'Program', $1, '{mcp}', '{https://client.example.com/callback}')`, helper)
+	exec(t, db.Pool, `INSERT INTO oauth.grants (id, client_id) VALUES ('live', 'program'), ('gone', 'program')`)
+	h := newHolder(t, options(t, db.Pool, ""))
+	signedIn := &core.Principal{UserID: alice, AgentID: helper, Credential: core.AccessToken, GrantID: "live", ClientID: "program"}
+	if h.Valid(signedIn) {
+		t.Error("nothing is known yet, and it says yes")
+	}
+	refresh(t, h)
+	exec(t, db.Pool, `UPDATE oauth.grants SET revoked_at = now() WHERE id = 'gone'`)
+	refresh(t, h)
+	with := func(change func(*core.Principal)) *core.Principal { p := *signedIn; change(&p); return &p }
+	for name, c := range map[string]struct {
+		p    *core.Principal
+		want bool
+	}{
+		"a grant":                     {signedIn, true},
+		"a grant, after its token":    {with(func(p *core.Principal) { p.ExpiresAt = time.Now().Add(-time.Second) }), true},
+		"a revoked grant":             {with(func(p *core.Principal) { p.GrantID = "gone" }), false},
+		"no client":                   {with(func(p *core.Principal) { p.ClientID = "nobody" }), false},
+		"a client of another agent":   {with(func(p *core.Principal) { p.AgentID = bot }), false},
+		"a session":                   {&core.Principal{UserID: alice, Credential: core.Session}, true},
+		"a server that is not ours":   {with(func(p *core.Principal) { p.Credential = core.ExternalToken }), true},
+		"an API token without a name": {&core.Principal{UserID: alice, Credential: core.APIToken, ExpiresAt: time.Now().Add(time.Hour)}, false},
+	} {
+		if got := h.Valid(c.p); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	exec(t, db.Pool, `UPDATE oauth.clients SET status = 'blocked' WHERE client_id = 'program'`)
+	refresh(t, h)
+	if h.Valid(signedIn) {
+		t.Error("the client is blocked, and its call goes on")
+	}
+}
+
 func eventually(t testing.TB, limit time.Duration, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(limit); !ok(); time.Sleep(time.Millisecond) {
@@ -296,6 +335,11 @@ func TestTokens(t *testing.T) {
 	}
 	if tok, ok := h.Token(hash("second")); !ok || tok.User != (uuid.UUID{}) {
 		t.Errorf("second: %+v, %v", tok, ok)
+	}
+	for tid, want := range map[uuid.UUID]bool{first: false, second: true, uuid.NewV7(): false} { // for calls that have begun with them
+		if h.Valid(&core.Principal{Credential: core.APIToken, CredentialID: tid, ExpiresAt: end}) != want || h.Valid(&core.Principal{Credential: core.APIToken, CredentialID: tid, ExpiresAt: clock.now()}) {
+			t.Errorf("a call that has begun with token %s goes on: want %v, and never after the end of the token", tid, want)
+		}
 	}
 	if h.loads.Load() != loads {
 		t.Error("a change of a token made a new policy")
