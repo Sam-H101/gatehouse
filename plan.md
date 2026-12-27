@@ -1107,7 +1107,7 @@ Enterprise-managed authorization. Collections synchronised from Git. Sender-cons
 | Risk | Effect | What to do |
 |---|---|---|
 | The specification and the SDK change quickly. The SDK removes compatibility flags within two minor versions. | Rework | Keep MCP details inside `internal/mcpserver`. Pin the SDK. Run the protocol tests on every upgrade. |
-| Only the official libraries for Go, TypeScript and Python were tried, not the programs that people use. Some may speak only 2025-03-26, or not support questions with a link. TypeScript 1.x cannot ask for one more scope while it holds a refresh token. | They cannot connect, show a tool error with a link, or have to be connected again for a new scope | `make clients-check` for the libraries. Try the common programs with a server that they can reach, and keep the table in [connecting-clients.md](docs/connecting-clients.md) true. |
+| Of the programs that people use, only Claude Code was tried, and the public MCP code of Freebuff. Others may speak only 2025-03-26, or not support questions with a link. TypeScript 1.x cannot ask for one more scope while it holds a refresh token. | They cannot connect, show a tool error with a link, or have to be connected again for a new scope | `make clients-check` for the libraries. Try the common programs with a server that they can reach, and keep the table in [connecting-clients.md](docs/connecting-clients.md) true. |
 | The OAuth library is before version 1.0, has one main author and changes often. It brings its own fork of `go-jose`, for which scanners report nothing. | A flaw, or a stop in maintenance, hits the most critical part | Pinned exactly, imported by one package, and tested through HTTP, so that the tests also fit a replacement. `go-jose`'s advisories checked by hand. Fallbacks: vendor it, or write the four endpoints. Outside review. External mode stays available. |
 | The database is needed for every call, through the staleness limit. | A failover of more than 5 seconds stops all calls | A setting, clear 503 answers, a runbook |
 | The sandbox depends on seccomp, Landlock and the kernel below them. | A kernel flaw lets a script out into a pod without secrets or network | Two layers, a read-only pod without network, current nodes |
@@ -1148,7 +1148,8 @@ written from those, and every attack becomes a test of the product.
 **Open**
 
 1. How the programs that people use behave: their revision, questions with a link, the full OAuth flow, reopening a listen
-   stream. The official libraries for Go, TypeScript and Python complete the flow, see phase 3. Nobody has tried a client with
+   stream. Claude Code was tried by hand with all of it except the listen stream, and Freebuff's public MCP code with an API token, see
+   [connecting-clients.md](docs/connecting-clients.md#known-apps). The official libraries for Go, TypeScript and Python complete the flow, see phase 3. Nobody has tried a client with
    registration by itself, with a secret or with a key of its own from another maker.
 2. The capacity targets on several machines, with a network between them, a standby that confirms every commit and an ingress in front. One computer reaches them, and failures were tried
    in a cluster on that computer with little load. See phase 6.

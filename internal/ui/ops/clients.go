@@ -52,7 +52,7 @@ func signInGuides(endpoint string) []guide {
 	}
 }
 
-// guides are ready texts for the same clients with an API token as credential.
+// guides are ready texts for the same clients, and for those that cannot sign in with a browser, with an API token as credential.
 func guides(endpoint string) []guide {
 	header := "Bearer ${" + tokenVariable + "}"
 	return []guide{
@@ -76,6 +76,13 @@ func guides(endpoint string) []guide {
 		{
 			Client: "Codex", How: "Add this to the file `.codex/config.toml` in your home directory.", Place: ".codex/config.toml",
 			Text: "[mcp_servers.gatehouse]\nurl = " + strconv.Quote(endpoint) + "\nbearer_token_env_var = " + strconv.Quote(tokenVariable),
+		},
+		{
+			// It replaces $NAME in a header, and sends ${NAME} as it stands.
+			Client: "Freebuff", How: "Save this as `.agents/mcp.json` in the folder of your project, or in your home directory for all projects. Then start `freebuff` in a terminal in which the variable is set.", Place: ".agents/mcp.json",
+			Text: indented(object{
+				{"mcpServers", object{{"gatehouse", object{{"type", "http"}, {"url", endpoint}, {"headers", object{{"Authorization", "Bearer $" + tokenVariable}}}}}}},
+			}),
 		},
 		{
 			Client: "Other apps", How: "Many apps read this form. Look up in their documentation where it belongs, and how they fill in a variable.", Place: "JSON",

@@ -198,7 +198,7 @@ func TestGuides(t *testing.T) {
 			t.Errorf("%+v", g)
 		}
 		if signs := i >= len(withToken); signs {
-			if strings.Contains(g.Text, "GATEHOUSE_TOKEN") || strings.Contains(g.Text, "uthorization") || !strings.Contains(g.How, "ign") || g.Client != withToken[i-len(withToken)].Client {
+			if strings.Contains(g.Text, "GATEHOUSE_TOKEN") || strings.Contains(g.Text, "uthorization") || !strings.Contains(g.How, "ign") || !slices.ContainsFunc(withToken, func(t ops.Guide) bool { return t.Client == g.Client }) {
 				t.Errorf("%s: a sign-in needs the address only, and a word on how it begins: %+v", g.Client, g)
 			}
 		} else if strings.Contains(g.Text, "gh_") || !strings.Contains(g.Text, "GATEHOUSE_TOKEN") && !strings.Contains(g.Text, "${input:") {
@@ -210,6 +210,11 @@ func TestGuides(t *testing.T) {
 				t.Errorf("%s: %v\n%s", g.Client, err, g.Text)
 			}
 		}
+	}
+	// Freebuff fills in $NAME and sends ${NAME} as it stands, which ends with 401. It has no sign-in with a browser.
+	freebuff := func(g ops.Guide) bool { return g.Client == "Freebuff" }
+	if i := slices.IndexFunc(withToken, freebuff); i < 0 || !strings.Contains(withToken[i].Text, `"Bearer $GATEHOUSE_TOKEN"`) || slices.ContainsFunc(withSignIn, freebuff) {
+		t.Errorf("Freebuff needs a token, and the variable without brackets: %+v", withToken)
 	}
 	const odd = `https://gatehouse.example.com/$(id)'"`
 	for _, g := range slices.Concat(ops.Guides(odd), ops.SignIns(odd)) { // an address of a configuration cannot run anything

@@ -427,7 +427,7 @@ templ connectPage(endpoint string, oauth bool, agents []admin.MyAgent) {
 			}
 		}
 	}
-	@ui.Section("With an API token", "For apps that cannot open a browser, such as a script or a build server.") {
+	@ui.Section("With an API token", "For apps that cannot sign in with a browser, such as Freebuff, a script or a build server.") {
 		if useless(agents) {
 			@uselessNotice()
 		}

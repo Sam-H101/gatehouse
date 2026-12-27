@@ -31,7 +31,7 @@ asks you again. You can end this at any time under *My connected apps*.
 
 ## With an API token
 
-For apps that cannot open a browser, such as a script or a build server:
+For apps that cannot sign in with a browser, such as Freebuff, a script or a build server:
 
 1. Under *My account*, *API tokens*, create a token. Choose the agent that it acts as, what it may do, and when it ends. If you know from which
    network it will be used, enter that too.
@@ -52,6 +52,8 @@ the token itself is in no file. Many apps understand this form:
   }
 }
 ```
+
+Some apps write the variable without brackets, as `$GATEHOUSE_TOKEN`. An app that does not know the form sends the text as it stands, and gets 401.
 
 Treat a token like a password. Do not send it to anybody, do not paste it into a chat with an assistant, and keep it out of files that others can read
 or that go into a repository. If it was in the wrong place even once, revoke it and make another one.
@@ -82,17 +84,38 @@ Gatehouse, without anybody handling a token. The only gateway was replaced under
 
 The scope was `code:run`, which every stored tool needs. How the libraries were tried is in [test/clients](../test/clients/README.md).
 
-**The apps that people use have not been tested yet.** What is known about them comes from their public descriptions. Apps change quickly, so
-try yours, and tell your administrator what you see.
+The second table is about **apps that people use**. Where it says "Works", the app itself was tried with a running Gatehouse, by hand and with a stand-in
+for the language model, on 2026-12-27. The rest comes from public descriptions. Apps change quickly, so try yours, and tell your administrator what you
+see.
 
 | App | Sign-in with the browser | API token |
 |---|---|---|
-| Claude Code | Not tested. It has a public description, `https://claude.ai/oauth/claude-code-client-metadata`, which Gatehouse can read | Not tested. The page after creating a token has the command |
+| Claude Code 2.1.358 | Works, as the app `https://claude.ai/oauth/claude-code-client-metadata`. It gets new tokens by itself. See [below](#claude-code) | Works with the command on the page after creating a token |
 | Claude on the web | Not tested. Its description is `https://claude.ai/oauth/mcp-oauth-client-metadata`. The app runs on servers of its maker, so Gatehouse must be reachable from the internet | – |
 | Visual Studio Code | Not tested. Its description is `https://vscode.dev/oauth/client-metadata.json` | Not tested. The page after creating a token has a configuration that asks for the token |
+| Freebuff 0.2.39 | Has none | Only its public MCP code was tried, and it works: the app itself wants an account of its maker first. See [below](#freebuff) |
 | Cursor, Codex | Not tested, and nothing is known | Not tested. The page after creating a token has a configuration |
 
 The address of the description is also the client ID that an administrator approves.
+
+### Claude Code
+
+- **When a call needs your decision**, it shows the question and the link. Choose *Open in browser*, decide on the page, go back and choose *I'm done,
+  continue*. The call then runs without being asked for again.
+- **When a tool needs one more scope**, it offers to sign in again. After that, the call runs.
+- **Without a person at the terminal** (`claude -p`), nobody can answer. A call that needs a decision counts as not confirmed, and one that needs another
+  scope was still waiting after 100 seconds. Use an API token with all the scopes that are needed, for an agent whose tools need no decision.
+- **The extension for Visual Studio Code** was not tried by itself. It brings the same program and reads the same configuration, and its code
+  has a dialog for links.
+
+### Freebuff
+
+- It reads `.agents/mcp.json` in the folder of the project and in your home directory. When both name `gatehouse`, the one in the home directory counts. It
+  asks before it uses the file of a project.
+- It fills in `$GATEHOUSE_TOKEN`, but not `${GATEHOUSE_TOKEN}`. The page after creating a token has the right form.
+- When a call needs your decision, the assistant gets the link as the answer of the tool and has to show it to you. After you have decided, tell it to try
+  again.
+- It asks for the list of tools once. Start it again when your tools have changed.
 
 ## What an app must support
 
@@ -128,7 +151,7 @@ Tokens in an address (`?access_token=`) are never accepted.
 
 | What you see | What it means |
 |---|---|
-| The app reports 401 again and again | The token is incomplete, has ended or was revoked. With a sign-in in the browser: remove the server from the app and add it again |
+| The app reports 401 again and again | The token is incomplete, has ended or was revoked, or the app sent the name of the variable instead of the token. With a sign-in in the browser: remove the server from the app and add it again |
 | "An administrator has to approve it first" | See above. Nothing is wrong with your account |
 | "An administrator has blocked" the app | Ask them why. Trying again does not help |
 | It connects and finds no tools | You, or the agent of the app, have no role that allows one. Both need one. *My account* shows your side |

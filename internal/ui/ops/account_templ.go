@@ -2165,7 +2165,7 @@ func connectPage(endpoint string, oauth bool, agents []admin.MyAgent) templ.Comp
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = ui.Section("With an API token", "For apps that cannot open a browser, such as a script or a build server.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var92), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Section("With an API token", "For apps that cannot sign in with a browser, such as Freebuff, a script or a build server.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var92), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
