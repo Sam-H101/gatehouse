@@ -29,6 +29,7 @@ For installations that were built from the repository before this section was wr
 
 ### Added
 
+- A licence, [PolyForm Strict 1.0.0](LICENSE.md): use that is not commercial, without changes and without passing it on. Everything else needs the permission of the owner.
 - An endpoint for MCP apps, with sign-in through OAuth in the browser or with an API token.
 - Roles for people, groups and agents, confirmation and approval of calls, and limits.
 - Workspaces with files, repositories, connectors for internal APIs, and stored code with review, signatures and a sandbox.

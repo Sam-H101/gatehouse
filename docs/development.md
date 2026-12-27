@@ -1,5 +1,7 @@
 # Development
 
+The [licence](../LICENSE.md) lets nobody change Gatehouse or pass it on without the permission of its owner. Ask for it before you start.
+
 ## What you need
 
 A host with Docker Engine, the Compose plugin, `make` and `bash`. Go, the linters and the code generators run in containers.
@@ -104,6 +106,8 @@ Afterwards run `make lint chart cluster-check`.
 3. `git tag --sign v1.2.3 && git push origin v1.2.3`.
 4. Agree to the job `publish`, when everything before it has passed.
 5. Check what came out, with the commands that [operations.md](operations.md#releases) gives to everybody.
+
+**Before the first release,** the images need two texts that they do not have yet: the licence of Gatehouse, and the notices of the libraries that are linked into its programs. Most of these libraries ask for that wherever a program with them is passed on.
 
 `scripts/release.sh check` and `scripts/release.sh pack` are what the workflow runs before it asks, and both work on every computer.
 

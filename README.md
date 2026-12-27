@@ -59,6 +59,16 @@ docker compose -f deploy/compose/compose.yaml up -d --build --wait
 - **Everything was measured and attacked on one machine.** [capacity.md](docs/capacity.md) and the last part of [kubernetes.md](docs/kubernetes.md#what-was-tried) say what that shows and what it does not. Nobody from outside has reviewed it yet.
 - **Some things are up to you:** backups, the copy of the audit log, the clocks, the identity provider. The [checklists](docs/operations.md#before-going-live) name them.
 
+## Licence
+
+Gatehouse is under the [PolyForm Strict License 1.0.0](LICENSE.md). In short, and only the text of the licence counts:
+
+- **You may** use it as it is for anything that is not commercial. That includes private use, and use by charities, schools and universities, public research, health and safety organisations, and the government.
+- **You may not** change it, build something new from it, pass it on or sell it.
+- **A company** that wants to use it for its business, and everybody who wants more than this, needs the permission of the owner first.
+
+Parts that others made keep their own licences.
+
 ## Report a flaw in the security
 
 Not in a public issue, please. Use *Security*, *Report a vulnerability* on the page of the repository, which only its maintainers can read.

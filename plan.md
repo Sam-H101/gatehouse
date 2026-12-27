@@ -104,6 +104,7 @@ These readings of the request change the design. Correct any that are wrong.
 | Secrets | Envelope encryption (AES-256-GCM). The master keys come from a mounted file that a secret manager or KMS fills. | Secrets in the database are useless without the key | – |
 | Telemetry | `log/slog` in JSON, OpenTelemetry traces, Prometheus metrics | Standard | – |
 | Packaging | Images that run as non-root, distroless except for the datanode, which needs `git`; and a Helm chart | – | Kustomize |
+| Licence | [PolyForm Strict 1.0.0](LICENSE.md) | Others may use it as it is, for purposes that are not commercial. Changing it, passing it on, selling it and commercial use need the permission of the owner. | PolyForm Internal Use (companies may use it and change it for themselves), Apache 2.0 (allows all of it) |
 
 Every version is pinned. Advisory databases are not enough to keep them safe: on the day of the check they did not know
 three security fixes in `pgx` and the latest ones in `go-jose`. So besides the scanners, Dependabot proposes new releases every week, and a person goes through the
@@ -1230,3 +1231,4 @@ written from those, and every attack becomes a test of the product.
    program can check.
 8. Attached MCP servers of many makers, over months: which of them follow the specification, and how often they change their tools. A handful were tried, for minutes. See phase 7.
 9. The outside security review. The three reviews in phase 6 and our own attacks are not one.
+10. The licence and the notices of the linked libraries inside the images. They have to be there before somebody else gets an image. See [development.md](docs/development.md#releasing).
