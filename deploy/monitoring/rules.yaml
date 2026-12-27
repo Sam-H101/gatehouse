@@ -1,0 +1,424 @@
+# Recording rules and alerts for Prometheus. The Compose stack and the Helm chart use this file as it is.
+#
+# Every alert has a section of the same name in docs/runbooks.md, a case in rules_test.yaml in which it fires, and one in which it does not.
+#   critical  somebody has to look now, also at night
+#   warning   somebody has to look on the next working day
+# kind: security marks what can mean an attack. Send those to whoever answers for security as well.
+#
+# Several installations can report to one Prometheus as long as each has its own label "namespace". Without that label everything is one installation.
+# The jobs have to be named gatehouse-gateway, gatehouse-executor and gatehouse-datanode. Prometheus renames a label "job" of a metric to "exported_job".
+groups:
+  - name: gatehouse.objectives
+    interval: 30s
+    rules:
+      # The part of the requests to the MCP endpoint that Gatehouse failed to answer. A call that was refused for a good reason is not a failure.
+      - record: gatehouse:mcp_errors:ratio_rate5m
+        expr: sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp",status="5xx"}[5m])) / (sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp"}[5m])) > 0)
+      - record: gatehouse:mcp_errors:ratio_rate30m
+        expr: sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp",status="5xx"}[30m])) / (sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp"}[30m])) > 0)
+      - record: gatehouse:mcp_errors:ratio_rate1h
+        expr: sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp",status="5xx"}[1h])) / (sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp"}[1h])) > 0)
+      - record: gatehouse:mcp_errors:ratio_rate6h
+        expr: sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp",status="5xx"}[6h])) / (sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp"}[6h])) > 0)
+      - record: gatehouse:mcp_errors:ratio_rate3d
+        expr: sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp",status="5xx"}[3d])) / (sum by (namespace) (rate(gatehouse_http_requests_total{area="mcp"}[3d])) > 0)
+      # Calls that were answered with "not now" inside of a good answer, because a part of Gatehouse did not work.
+      - record: gatehouse:tool_calls_not_served:ratio_rate5m
+        expr: >-
+          sum by (namespace) (rate(gatehouse_tool_calls_refused_total{reason=~"policy_unavailable|decision_unavailable|audit_unavailable|no_validator|replica_full|internal|panic"}[5m]))
+          / (sum by (namespace) (rate(gatehouse_tool_calls_total[5m])) > 0)
+      - record: gatehouse:tool_call_added_seconds:p50_rate5m
+        expr: histogram_quantile(0.5, sum by (namespace, le) (rate(gatehouse_tool_call_added_seconds_bucket[5m])))
+      - record: gatehouse:tool_call_added_seconds:p99_rate5m
+        expr: histogram_quantile(0.99, sum by (namespace, le) (rate(gatehouse_tool_call_added_seconds_bucket[5m])))
+
+  - name: gatehouse.availability
+    rules:
+      # A gateway that was removed has no "up" any more, not even 0. So a namespace that has had one within a day and has none now counts as down, and so does a
+      # Prometheus that knows no gateway at all.
+      - alert: GatehouseDown
+        expr: >-
+          sum by (namespace) (up{job="gatehouse-gateway"}) == 0
+          or max by (namespace) (max_over_time(up{job="gatehouse-gateway"}[1d])) unless on (namespace) up{job="gatehouse-gateway"}
+          or absent(up{job="gatehouse-gateway"}) unless on () max_over_time(up{job="gatehouse-gateway"}[1d])
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: No gateway answers
+          description: Prometheus reaches no gateway{{ with $labels.namespace }} in {{ . }}{{ end }}. No app can call a tool, and nobody can sign in.
+          runbook: docs/runbooks.md#gatehousedown
+      - alert: GatehouseProcessDown
+        expr: up{job=~"gatehouse-(gateway|executor|datanode)"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A process of Gatehouse does not answer
+          description: "{{ $labels.instance }} ({{ $labels.job }}) has not answered Prometheus for 5 minutes."
+          runbook: docs/runbooks.md#gatehouseprocessdown
+      - alert: GatehouseLastReplica
+        expr: max by (namespace) (gatehouse_replicas) < 2 and max by (namespace) (max_over_time(gatehouse_replicas[1d])) >= 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: Only one gateway is left
+          description: There were two or more within a day. The next failure stops every call.
+          runbook: docs/runbooks.md#gatehouselastreplica
+      - alert: GatehouseRestarts
+        expr: changes(gatehouse_start_timestamp_seconds{job=~"gatehouse-(gateway|executor|datanode)"}[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: A process of Gatehouse starts again and again
+          description: "{{ $labels.instance }} ({{ $labels.job }}) has started {{ $value }} times within half an hour."
+          runbook: docs/runbooks.md#gatehouserestarts
+      # The objective is 99.9 % in 30 days. 14.4 times that rate of errors uses up a fiftieth of what is allowed in a month within an hour, 6 times a
+      # twentieth within six hours. The short window ends the alert soon after the trouble. A few errors on a quiet day are no outage.
+      - alert: GatehouseErrorsNow
+        expr: >-
+          (gatehouse:mcp_errors:ratio_rate1h > 14.4 * 0.001 and gatehouse:mcp_errors:ratio_rate5m > 14.4 * 0.001
+          or gatehouse:mcp_errors:ratio_rate6h > 6 * 0.001 and gatehouse:mcp_errors:ratio_rate30m > 6 * 0.001)
+          and sum by (namespace) (increase(gatehouse_http_requests_total{area="mcp",status="5xx"}[1h])) > 10
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: The MCP endpoint fails too often
+          description: "{{ $value | humanizePercentage }} of the requests failed. At this rate the objective of 99.9 % for the month is lost within days."
+          runbook: docs/runbooks.md#gatehouseerrorsnow
+      - alert: GatehouseErrorsSlowly
+        expr: >-
+          gatehouse:mcp_errors:ratio_rate3d > 0.001 and gatehouse:mcp_errors:ratio_rate6h > 0.001
+          and sum by (namespace) (increase(gatehouse_http_requests_total{area="mcp",status="5xx"}[3d])) > 50
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The MCP endpoint fails more often than the objective allows
+          description: "{{ $value | humanizePercentage }} of the requests failed within three days. The objective is 0.1 %."
+          runbook: docs/runbooks.md#gatehouseerrorsslowly
+      - alert: GatehouseCallsNotServed
+        expr: gatehouse:tool_calls_not_served:ratio_rate5m > 0.01 and sum by (namespace) (increase(gatehouse_tool_calls_total[5m])) > 20
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: Tool calls are refused because a part of Gatehouse does not work
+          description: "{{ $value | humanizePercentage }} of the calls are not served. gatehouse_tool_calls_refused_total has the reasons."
+          runbook: docs/runbooks.md#gatehousecallsnotserved
+      - alert: GatehouseCallsSlow
+        expr: >-
+          (gatehouse:tool_call_added_seconds:p50_rate5m > 0.003 or gatehouse:tool_call_added_seconds:p99_rate5m > 0.02)
+          and sum by (namespace) (rate(gatehouse_tool_call_added_seconds_count[5m])) > 1
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: Gatehouse adds more time to calls than its objective allows
+          description: "{{ $value | humanizeDuration }}. The objective is 3 ms for the median and 20 ms for the 99th percentile, without the time of the tool itself."
+          runbook: docs/runbooks.md#gatehousecallsslow
+      - alert: GatehouseNoHeadroom
+        expr: sum by (namespace, instance) (rate(process_cpu_seconds_total{job="gatehouse-gateway"}[10m])) / sum by (namespace, instance) (go_sched_gomaxprocs_threads{job="gatehouse-gateway"}) > 0.7
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: A gateway uses most of its processors
+          description: "{{ $labels.instance }} uses {{ $value | humanizePercentage }}. When another gateway fails, this one cannot take its calls."
+          runbook: docs/runbooks.md#gatehousenoheadroom
+      - alert: GatehousePanic
+        expr: sum by (namespace) (increase(gatehouse_tool_panics_total[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A tool call ended in a panic
+          description: The call failed and nothing else did. The log has the place in the code. It is a bug.
+          runbook: docs/runbooks.md#gatehousepanic
+
+  - name: gatehouse.parts
+    rules:
+      - alert: GatehousePeerDown
+        expr: min by (namespace, role) (gatehouse_peer_up) == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: A gateway does not reach the {{ $labels.role }}
+          description: The tools that need the {{ $labels.role }} fail.
+          runbook: docs/runbooks.md#gatehousepeerdown
+      - alert: GatehouseToolsMissing
+        expr: max by (namespace) (gatehouse_stored_tools_missing) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Published tools are not offered
+          description: "{{ $value }} published tools are not in the catalogue, because something is wrong with them. The log of the gateway names them."
+          runbook: docs/runbooks.md#gatehousetoolsmissing
+      # A run that found no executor at all is counted the same way. More executors do not help then, and GatehousePeerDown says what does.
+      - alert: GatehouseExecutorsFull
+        expr: >-
+          sum by (namespace) (rate(gatehouse_stored_runs_total{outcome="not_run"}[10m])) / sum by (namespace) (rate(gatehouse_stored_runs_total[10m])) > 0.05
+          unless on (namespace) gatehouse_peer_up{role="executor"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Stored tools find no free place
+          description: "{{ $value | humanizePercentage }} of the runs were not started."
+          runbook: docs/runbooks.md#gatehouseexecutorsfull
+      - alert: GatehouseNoSandbox
+        expr: gatehouse_code_processes_ready == 0 and gatehouse_code_places_taken < gatehouse_code_places
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: An executor cannot start processes for stored code
+          description: "{{ $labels.instance }} has free places and no process that is ready."
+          runbook: docs/runbooks.md#gatehousenosandbox
+      - alert: GatehouseVolumeFull
+        expr: >-
+          gatehouse_datanode_free_bytes / gatehouse_datanode_size_bytes < 0.1
+          or gatehouse_datanode_free_files / gatehouse_datanode_max_files < 0.1
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: The data volume is nearly full
+          description: "{{ $value | humanizePercentage }} is left on the volume of {{ $labels.instance }}. Then files cannot be written and repositories are not updated."
+          runbook: docs/runbooks.md#gatehousevolumefull
+      - alert: GatehouseApiPaused
+        expr: max by (namespace, connector) (gatehouse_connector_paused) == 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: An API behind a connector does not answer
+          description: Calls to the connector {{ $labels.connector }} are refused at once, and it is tried again now and then.
+          runbook: docs/runbooks.md#gatehouseapipaused
+      - alert: GatehouseLimitsNotShared
+        expr: min by (namespace) (gatehouse_ratelimit_valkey_up) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Valkey does not answer
+          description: Each gateway enforces its share of every limit by itself. Calls go on.
+          runbook: docs/runbooks.md#gatehouselimitsnotshared
+      - alert: GatehouseQuotasNotStored
+        expr: sum by (namespace) (increase(gatehouse_ratelimit_quota_write_failures_total[15m])) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: The counts for daily quotas cannot be stored
+          description: A restart would forget what was used today. The log of the gateway has the reason.
+          runbook: docs/runbooks.md#gatehousequotasnotstored
+      - alert: GatehouseJobFails
+        expr: >-
+          sum by (namespace, exported_job) (increase(gatehouse_job_runs_total{result="failed"}[3h])) > 0
+          unless sum by (namespace, exported_job) (increase(gatehouse_job_runs_total{result="ok"}[3h])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: A scheduled job of the gateway fails
+          description: The job {{ $labels.exported_job }} has failed every time for three hours. Rows that should be gone stay.
+          runbook: docs/runbooks.md#gatehousejobfails
+
+  - name: gatehouse.database
+    rules:
+      - alert: GatehousePolicyStale
+        expr: max by (namespace, instance) (gatehouse_policy_age_seconds) > 5
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: A gateway cannot check whether rights have changed
+          description: "{{ $labels.instance }} last heard from the database {{ $value | humanizeDuration }} ago. Beyond database.max_stale (5 s unless it was changed) it refuses every call."
+          runbook: docs/runbooks.md#gatehousepolicystale
+      - alert: GatehousePoliciesDiffer
+        expr: max by (namespace) (gatehouse_policy_version) - min by (namespace) (gatehouse_policy_version) > 0
+        for: 5m
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: Gateways decide by different policies
+          description: One of them may still trust what was taken away. That happens when it is connected to another database, such as an old primary.
+          runbook: docs/runbooks.md#gatehousepoliciesdiffer
+      - alert: GatehousePolicyNotListening
+        expr: min by (namespace, instance) (gatehouse_policy_listening) == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Changes reach a gateway late
+          description: "{{ $labels.instance }} hears of changes only when it asks, once a second. A connection pooler in between does this."
+          runbook: docs/runbooks.md#gatehousepolicynotlistening
+      - alert: GatehouseHistoryLost
+        expr: max by (namespace) (gatehouse_database_doubt) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: The database has lost commits
+          description: After a failover or a restore something is missing that a gateway has seen. What was taken away then, such as a token or a role, may be valid again.
+          runbook: docs/runbooks.md#gatehousehistorylost
+      - alert: GatehouseStandbyGone
+        expr: max by (namespace) (gatehouse_database_standbys) == 0 and max by (namespace) (max_over_time(gatehouse_database_standbys[7d])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: No standby is connected to the database
+          description: There was one within the last week. When the primary fails now, there is nothing to fail over to.
+          runbook: docs/runbooks.md#gatehousestandbygone
+      - alert: GatehouseStandbyBehind
+        expr: max by (namespace) (gatehouse_database_standby_lag_bytes) > 64 * 1024 * 1024
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: A standby of the database is behind
+          description: It still has to apply {{ $value | humanize1024 }}B. A failover to it now would lose that.
+          runbook: docs/runbooks.md#gatehousestandbybehind
+      - alert: GatehouseConnectionsShort
+        expr: sum by (namespace, instance) (rate(gatehouse_database_wait_seconds_total[5m])) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Queries wait for a connection to the database
+          description: On {{ $labels.instance }}, {{ $value | humanize }} queries are waiting at any moment.
+          runbook: docs/runbooks.md#gatehouseconnectionsshort
+      - alert: GatehouseClockWrong
+        expr: abs(gatehouse_clock_behind_seconds) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: The clock of a gateway is wrong
+          description: "{{ $labels.instance }} and the database differ by {{ $value | humanizeDuration }}. Beyond a minute, gateways refuse each other's access tokens."
+          runbook: docs/runbooks.md#gatehouseclockwrong
+
+  - name: gatehouse.audit
+    rules:
+      - alert: GatehouseAuditTampered
+        expr: >-
+          sum by (namespace, kind) (increase(gatehouse_audit_alarms_total[1d])) > 0
+          or sum by (namespace, kind) (gatehouse_audit_alarms_total unless gatehouse_audit_alarms_total offset 1d) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: The audit log was changed, or its end is missing
+          description: A gateway compared the log with what it has signed, and they do not agree.
+          runbook: docs/runbooks.md#gatehouseaudittampered
+      - alert: GatehouseAuditDayDamaged
+        expr: max by (namespace) (gatehouse_audit_damaged_days) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: A finished day of the audit log has findings
+          description: "{{ $value }} days are not as the gateways wrote them. They are kept until a person has looked."
+          runbook: docs/runbooks.md#gatehouseauditdaydamaged
+      - alert: GatehouseAuditNotSigned
+        expr: min by (namespace) (gatehouse_audit_checkpoint_age_seconds) > 300
+        for: 1m
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: The audit log is no longer signed
+          description: The newest checkpoint is {{ $value | humanizeDuration }} old. What is written since then can be changed without anybody seeing it.
+          runbook: docs/runbooks.md#gatehouseauditnotsigned
+      - alert: GatehouseAuditRefuses
+        expr: sum by (namespace, reason) (increase(gatehouse_audit_refused_total{reason!="closed"}[5m])) > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Calls fail because the audit log cannot be written
+          description: "The reason is {{ $labels.reason }}. No call runs without its entry in the log."
+          runbook: docs/runbooks.md#gatehouseauditrefuses
+      - alert: GatehouseAuditBufferFills
+        expr: max by (namespace) (gatehouse_audit_buffer_events / gatehouse_audit_buffer_capacity_events) > 0.5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: The database takes audit events more slowly than they arrive
+          description: "{{ $value | humanizePercentage }} of the buffer is in use. When it is full, calls are refused."
+          runbook: docs/runbooks.md#gatehouseauditbufferfills
+      - alert: GatehouseAuditNoRoom
+        expr: max by (namespace) (gatehouse_audit_partitions_left) < 3
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: The audit log will have no room soon
+          description: There are partitions for {{ $value }} days after today. Without one every call fails from midnight on.
+          runbook: docs/runbooks.md#gatehouseauditnoroom
+      - alert: GatehouseRetentionStopped
+        expr: max by (namespace) (gatehouse_audit_unsealed_days) > 2
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: Finished days of the audit log are not closed
+          description: "{{ $value }} days are waiting. The job gatehouse audit retention does not run, or it fails."
+          runbook: docs/runbooks.md#gatehouseretentionstopped
+      - alert: GatehouseRetentionFailed
+        expr: max by (namespace) (gatehouse_audit_overdue_days) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: Old days of the audit log are not dropped
+          description: "{{ $value }} days are older than audit.retention allows. The database grows, and personal data is kept for too long."
+          runbook: docs/runbooks.md#gatehouseretentionfailed
+      - alert: GatehouseAuditNoCopy
+        expr: min by (namespace) (gatehouse_audit_outside_copy_age_seconds) > 900
+        for: 10m
+        labels: {severity: warning, kind: security}
+        annotations:
+          summary: The audit log has no fresh copy outside of the database
+          description: Whoever controls the database can remove the newest events, and nobody could prove it.
+          runbook: docs/runbooks.md#gatehouseauditnocopy
+      - alert: GatehouseAuditStreamBehind
+        expr: max by (namespace) (gatehouse_audit_stream_lag_seconds) > 300
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: The receiver of the audit events is behind
+          description: It does not have events that are {{ $value | humanizeDuration }} old.
+          runbook: docs/runbooks.md#gatehouseauditstreambehind
+
+  - name: gatehouse.security
+    rules:
+      # The gateway and the executor both count this, and one of them is enough. A line that appears with its first value has not increased, so what was not
+      # there a day ago counts as well. The same holds for the next two.
+      - alert: GatehouseHostileCode
+        expr: >-
+          sum by (namespace) (increase(gatehouse_stored_runs_total{outcome="hostile"}[1d])) > 0
+          or sum by (namespace) (gatehouse_stored_runs_total{outcome="hostile"} unless gatehouse_stored_runs_total{outcome="hostile"} offset 1d) > 0
+          or sum by (namespace) (increase(gatehouse_code_run_seconds_count{outcome="hostile"}[1d])) > 0
+          or sum by (namespace) (gatehouse_code_run_seconds_count{outcome="hostile"} unless gatehouse_code_run_seconds_count{outcome="hostile"} offset 1d) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: Stored code tried to break out of its sandbox
+          description: The kernel stopped a process for stored code, because it did something that no program of ours does.
+          runbook: docs/runbooks.md#gatehousehostilecode
+      - alert: GatehouseCodeAltered
+        expr: >-
+          sum by (namespace) (increase(gatehouse_code_refused_versions_total[1d])) > 0
+          or sum by (namespace) (gatehouse_code_refused_versions_total unless gatehouse_code_refused_versions_total offset 1d) > 0
+          or sum by (namespace) (increase(gatehouse_stored_runs_total{outcome="bad_signature"}[1d])) > 0
+          or sum by (namespace) (gatehouse_stored_runs_total{outcome="bad_signature"} unless gatehouse_stored_runs_total{outcome="bad_signature"} offset 1d) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: A published version of stored code is not what was signed
+          description: It is not served. Somebody has changed it in the database, or a signing key is missing.
+          runbook: docs/runbooks.md#gatehousecodealtered
+      - alert: GatehouseRevocationFailed
+        expr: >-
+          sum by (namespace) (increase(gatehouse_oauth_revoke_failures_total[1d])) > 0
+          or sum by (namespace) (gatehouse_oauth_revoke_failures_total unless gatehouse_oauth_revoke_failures_total offset 1d) > 0
+        labels: {severity: critical, kind: security}
+        annotations:
+          summary: The access of an app should have ended and did not
+          description: A code or a refresh token was used twice, and revoking what came from it failed. The log names the grant.
+          runbook: docs/runbooks.md#gatehouserevocationfailed
+
+  - name: gatehouse.certificates
+    rules:
+      # Certificates that live for less than a month need shorter times here.
+      - alert: GatehouseCertificateEnds
+        expr: min by (namespace, role) (gatehouse_certificate_expires_timestamp_seconds) - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: An internal certificate ends soon
+          description: The certificate of the {{ $labels.role }} ends in {{ $value | humanizeDuration }}. Then the roles refuse each other.
+          runbook: docs/runbooks.md#gatehousecertificateends
+      - alert: GatehousePublicCertificateEnds
+        expr: min by (namespace) (gatehouse_public_certificate_expires_timestamp_seconds) - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The certificate of the public address ends soon
+          description: It ends in {{ $value | humanizeDuration }}. Then no app and no browser connects any more.
+          runbook: docs/runbooks.md#gatehousepubliccertificateends
+      - alert: GatehouseCertificateEndsNow
+        expr: >-
+          min by (namespace) (gatehouse_certificate_expires_timestamp_seconds) - time() < 2 * 86400
+          or min by (namespace) (gatehouse_public_certificate_expires_timestamp_seconds) - time() < 2 * 86400
+        labels: {severity: critical}
+        annotations:
+          summary: A certificate ends within two days
+          description: It ends in {{ $value | humanizeDuration }}, and it was not renewed.
+          runbook: docs/runbooks.md#gatehousecertificateendsnow

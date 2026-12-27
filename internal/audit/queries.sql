@@ -56,12 +56,6 @@ RETURNING db_time;
 -- name: SealsOfDay :many
 SELECT seal_no, body, key_id, signature, sealed_at FROM audit.seals WHERE day = @day ORDER BY seal_no;
 
--- name: SealsBefore :many
--- Newest day first, a page at a time.
-SELECT day, seal_no, body, key_id, signature FROM audit.seals
-WHERE day < @day OR day = @day AND seal_no > @after::bigint
-ORDER BY day DESC, seal_no LIMIT @most::int;
-
 -- name: AddSeal :one
 INSERT INTO audit.seals (day, body, key_id, signature) VALUES (@day, @body, @key_id, @signature) RETURNING seal_no;
 
@@ -101,3 +95,30 @@ SELECT since FROM audit.streams WHERE name = @name;
 SELECT id, checkpoint_no, body, key_id, signature FROM audit.checkpoints
 WHERE id > coalesce((SELECT c.seq FROM audit.cursors c WHERE c.stream = @stream AND c.writer_id = 0), 0) AND db_time >= @since::timestamptz
 ORDER BY id LIMIT @most::int;
+
+-- name: ChainEnd :one
+SELECT count(*) AS events, coalesce(max(e.seq), 0)::bigint AS newest FROM audit.events e
+WHERE e.writer_id = @writer_id AND e.seq > @after::bigint AND e.logged_at >= @since::timestamptz;
+
+-- name: ChainEnds :many
+-- The newest event of every chain in a time span.
+SELECT w.writer_id, e.seq FROM audit.writers w CROSS JOIN LATERAL (
+  SELECT e.seq FROM audit.events e WHERE e.writer_id = w.writer_id AND e.logged_at >= @from_time::timestamptz AND e.logged_at < @to_time::timestamptz
+  ORDER BY e.seq DESC LIMIT 1) e
+WHERE w.started_at >= @from_time::timestamptz - interval '2 days' ORDER BY w.writer_id;
+
+-- name: OutsideCopy :one
+-- When the newest checkpoint was stored that somebody outside has confirmed: a receiver of the stream, or the retention job with its file.
+-- 1970: nobody has.
+SELECT greatest(to_timestamp(0),
+  (SELECT max(p.db_time) FROM audit.cursors c JOIN audit.checkpoints p ON p.id = c.seq WHERE c.writer_id = 0),
+  (SELECT stored_at FROM audit.copies))::timestamptz AS newest, clock_timestamp()::timestamptz AS now;
+
+-- name: Copied :exec
+SELECT audit.copied(@checkpoint_no::bigint, @stored_at::timestamptz);
+
+-- name: CheckpointID :one
+SELECT id FROM audit.checkpoints WHERE checkpoint_no = @checkpoint_no AND sha256(convert_to(body, 'UTF8')) = @hash::bytea ORDER BY id LIMIT 1;
+
+-- name: CheckpointsAfter :many
+SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoints WHERE id > @after::bigint ORDER BY id LIMIT @most::int;

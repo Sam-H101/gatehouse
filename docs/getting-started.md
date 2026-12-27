@@ -18,7 +18,7 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 | Workspaces with files, and repositories, as tools | Work, see [files.md](files.md) and [repositories.md](repositories.md). They need the datanode, so the profile `tools` of [step 9](#9-add-more-parts) |
 | Internal APIs as tools, and a console to try a tool in the browser | Work, see [connectors.md](connectors.md). The import of an API description needs the executor, so the profile `tools` too |
 | Tools, prompts and documents that people write in Gatehouse, with a review | Work, see [code.md](code.md). Programs need the executor, so the profile `tools` too |
-| Audit log | Works. Old events leave the database only when somebody runs `gatehouse audit retention` once a day, which this stack does not. See [architecture.md](architecture.md#life-of-a-process) |
+| Audit log | Works. The service `audit` writes finished days to the volume `audit-exports`, and removes them from the database after 90 days |
 
 The plan behind this table is in [plan.md](../plan.md).
 
@@ -46,7 +46,7 @@ thrown away after it signed this one certificate, so nobody can use it to sign a
 docker compose -f deploy/compose/compose.yaml cp gateway:/certs/server/ca.crt gatehouse-ca.crt
 ```
 
-Then tell each program that connects to trust it. That is better than trusting it on the whole system:
+Then tell each app that connects to trust it. That is better than trusting it on the whole system:
 
 | Program | How |
 |---|---|
@@ -151,7 +151,7 @@ repository.
 For this, the gateway has to reach the web site on which the maker of the app describes it, so your machine needs access to the internet. Which
 apps were tested, and what they need, is in [connecting-clients.md](connecting-clients.md). With one that cannot do this, use a token.
 
-A program in a container does not find `gatehouse.localhost` on the loopback address. Let it join the network `gatehouse_edge`, where the
+An app in a container does not find `gatehouse.localhost` on the loopback address. Let it join the network `gatehouse_edge`, where the
 same name and the same port lead to the gateway.
 
 ## 7. Find the call in the audit log
@@ -200,7 +200,7 @@ With make: `make up PROFILES="tools ha"`.
 |---|---|
 | `tools` | The executor and the datanode, a Git host with sample repositories, and a sample API |
 | `ha` | A second gateway on port 8444, to see what happens when one stops |
-| `telemetry` | Metrics, traces and a dashboard at <http://localhost:3000> |
+| `telemetry` | Metrics, traces, alerts and dashboards at <http://localhost:3000> |
 
 **Second gateway.** It is the same installation: the same tokens and sessions work at <https://gatehouse.localhost:8444>. Stop the first one with
 `docker compose -f deploy/compose/compose.yaml stop gateway`, and send the request of step 6 to port 8444. Only a new sign-in needs the first one, because
@@ -239,8 +239,8 @@ in `deploy/compose/secrets/mock-api/token`.
 GATEHOUSE_OTLP=collector:4317 docker compose -f deploy/compose/compose.yaml --profile telemetry up -d --build --wait
 ```
 
-Everybody may look at the dashboard. To search in traces, sign in to it as `admin` with the password in
-`deploy/compose/secrets/grafana/admin-password`.
+Everybody may look at the three dashboards. To search in traces, or to see which alerts fire under *Alerting*, sign in as `admin` with the password in
+`deploy/compose/secrets/grafana/admin-password`. What the alerts mean is in [runbooks.md](runbooks.md). Nobody is told when one fires: this stack has nothing that sends messages.
 
 ### A tool of your own
 
@@ -274,7 +274,7 @@ Set these variables, or write them into `deploy/compose/.env`, which git ignores
 |---|---|---|
 | `GATEHOUSE_PORT` | `8443` | Port of the gateway. It is part of the public address, so apps need the new one |
 | `GATEHOUSE_PORT_2` | `8444` | Port of the second gateway |
-| `GRAFANA_PORT` | `3000` | Port of the dashboard |
+| `GRAFANA_PORT` | `3000` | Port of the dashboards |
 | `GATEHOUSE_OTLP` | empty | Where traces go |
 | `GATEHOUSE_SECRETS` | `./secrets` | Folder of the passwords and keys |
 

@@ -1,0 +1,39 @@
+openapi: 3.1.0
+info:
+  title: Entries
+  version: 1.0.0
+  description: Counts how often something was done. It exists for the failure tests of the cluster.
+servers:
+  - url: https://entries:8443
+security:
+  - token: []
+paths:
+  /v1/entries:
+    post:
+      operationId: addEntry
+      summary: Add an entry
+      description: Counts one more for the id. Use it when something was done.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id]
+              properties:
+                id: {type: string, maxLength: 200, description: Name of the entry}
+                pause: {type: integer, minimum: 0, maximum: 20, description: Seconds until the answer}
+      responses:
+        "201":
+          description: How often it was added
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  times: {type: integer}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}

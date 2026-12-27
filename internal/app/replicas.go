@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"example.com/gatehouse/internal/app/db"
+	"example.com/gatehouse/internal/telemetry"
 )
 
 const (
@@ -29,8 +30,9 @@ type replicas struct {
 	ver   string
 	log   *slog.Logger
 	count atomic.Int64
-	bad   bool // the last beat failed; for logging changes only
-	apart bool // the clocks differed at the last beat; the same
+	clock atomic.Int64       // how far the clock of this machine is behind the one of the database, in nanoseconds; negative: ahead
+	bad   bool               // the last beat failed; for logging changes only
+	apart telemetry.Reminder // the clocks differed at the last beat
 	now   func() time.Time
 }
 
@@ -47,12 +49,12 @@ func (r *replicas) alive() int { return int(r.count.Load()) }
 func (r *replicas) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, beatEvery)
 	defer cancel()
-	asked, began := r.now(), time.Now()
+	asked := r.now()
 	theirs, err := r.q.Beat(ctx, db.BeatParams{BootID: r.boot, Name: r.name, Version: r.ver})
 	if err != nil {
 		return err
 	}
-	r.compare(ctx, asked, theirs, time.Since(began))
+	r.compare(ctx, asked, r.now(), theirs)
 	n, err := r.q.CountReplicas(ctx, beatStale.Seconds())
 	if err != nil {
 		return err
@@ -61,20 +63,27 @@ func (r *replicas) beat(ctx context.Context) error {
 	return nil
 }
 
-// compare warns when the clocks of this machine and of the database are apart. The database read its clock at some moment between asked and the
-// answer, so a slow answer alone is no difference.
-func (r *replicas) compare(ctx context.Context, asked, theirs time.Time, took time.Duration) {
-	behind := theirs.Sub(asked) // negative: this machine is ahead
-	if behind > 0 {
-		behind = max(0, behind-took)
+// compare warns when the clocks of this machine and of the database are apart. The database read its clock at some moment between asked and
+// answered, which are times of the clock here. So a slow answer is no difference, and neither is it when the clock here is set forward or back in between.
+func (r *replicas) compare(ctx context.Context, asked, answered, theirs time.Time) {
+	first, last := asked.Round(0), answered.Round(0) // as the clock shows them: the monotonic time does not know that it was set
+	if last.Before(first) {
+		first, last = last, first
 	}
-	if apart := behind.Abs() > clockApart; apart != r.apart {
-		if r.apart = apart; apart {
-			r.log.WarnContext(ctx, "the clock of this machine differs from the one of the database; synchronise the clocks of all machines, or replicas refuse each other's access tokens",
-				"behind", behind.Round(time.Millisecond).String())
-		} else {
+	var behind time.Duration // negative: this machine is ahead
+	if theirs.After(last) {
+		behind = theirs.Sub(last)
+	} else if theirs.Before(first) {
+		behind = theirs.Sub(first)
+	}
+	r.clock.Store(int64(behind))
+	if behind.Abs() <= clockApart {
+		if r.apart.Over() {
 			r.log.InfoContext(ctx, "the clock of this machine agrees with the one of the database again")
 		}
+	} else if r.apart.Due(asked) {
+		r.log.WarnContext(ctx, "the clock of this machine differs from the one of the database; synchronise the clocks of all machines, or replicas refuse each other's access tokens",
+			"behind", behind.Round(time.Millisecond).String())
 	}
 }
 

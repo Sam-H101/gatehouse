@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/core"
@@ -952,10 +953,14 @@ func TestTokenWhenThingsFail(t *testing.T) {
 		t.Errorf("the refresh token afterwards: %+v", r)
 	}
 	// A replay that cannot be punished is reported.
+	failures := testutil.ToFloat64(e.as.figures.unrevoked)
 	e.owner(`ALTER TABLE oauth.grants RENAME COLUMN revoke_reason TO away`)
 	e.token(refreshForm(id, tok.Refresh))
 	e.owner(`ALTER TABLE oauth.grants RENAME COLUMN away TO revoke_reason`)
 	if !strings.Contains(e.log.String(), "a grant could not be revoked") {
 		t.Error("nobody hears that a revocation failed")
+	}
+	if n := testutil.ToFloat64(e.as.figures.unrevoked) - failures; n != 1 {
+		t.Errorf("gatehouse_oauth_revoke_failures_total counts %v, and an alert waits for it", n)
 	}
 }

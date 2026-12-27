@@ -156,23 +156,6 @@ func Ask(policy authz.Authorizer, p *core.Principal, action core.Action, resourc
 	return d, nil
 }
 
-// Coverage says whether a caller holds everything that some grants give. authz.Policy has it.
-type Coverage interface {
-	// Covers returns nil when p's own grants allow, without conditions that the given ones lack, everything that the allows in grants
-	// give in project (core.NoProject: everywhere). When in doubt it refuses. The error names the first grant that is not covered.
-	Covers(p *core.Principal, grants []authz.Grant, project uuid.UUID, now time.Time) error
-}
-
-// Covers is the rule that nobody gives away more than they have. It looks at this moment only: whoever gives something that lasts also has
-// to hold it at its end (Coverage with that time, or with authz.Forever).
-func (g *Guard) Covers(p *core.Principal, grants []authz.Grant, project uuid.UUID) error {
-	snap, err := g.Snapshots.Get()
-	if err != nil {
-		return err
-	}
-	return snap.Policy.Covers(p, grants, project, g.now())
-}
-
 // Change describes what somebody wants to change.
 type Change struct {
 	Event    string // for the audit log: "policy.role.update"

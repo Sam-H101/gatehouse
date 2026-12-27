@@ -66,6 +66,7 @@ var noticeTitles = map[string]string{
 	"no_retention":        "Old days of the audit log are not closed",
 	"unsealed_days":       "Days of the audit log have no seal",
 	"damaged_days":        "The audit log has damage",
+	"commits_lost":        "The database has lost changes",
 	"log_changed":         "Somebody has changed the audit log",
 	"foreign_checkpoints": "Somebody else writes into the audit log",
 	"stream_unknown":      "The state of the event stream is not known",

@@ -99,7 +99,7 @@ type jsonSchema = []byte
 func (t *Tool[S]) Bind(s S, target func(s S, args map[string]any) (Aim, error)) *catalog.Tool {
 	out, run := t.tool, t.run
 	if target != nil {
-		out.Target = targetOf(s, target)
+		out.Target, out.Object = targetOf(s, target), objectOf(s, target)
 	}
 	out.Run = func(ctx context.Context, call *catalog.Call) (*catalog.Result, error) { return run(ctx, s, call) }
 	return &out

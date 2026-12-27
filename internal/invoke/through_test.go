@@ -269,7 +269,7 @@ func TestRunsAreRecorded(t *testing.T) {
 	b := newBench(t, allTools, script)
 	ran := catalog.Ran{Outcome: catalog.NotRun}
 	fails := core.Errorf(core.Limited, "all places are taken")
-	script.Run = func(_ context.Context, c *catalog.Call) (*catalog.Result, error) {
+	b.snapshots.snap.Catalog.Get("script").Run = func(_ context.Context, c *catalog.Call) (*catalog.Result, error) {
 		c.Ran = &ran
 		return nil, fails
 	}

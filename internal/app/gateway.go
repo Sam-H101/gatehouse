@@ -27,6 +27,7 @@ import (
 	"example.com/gatehouse/internal/mcpserver"
 	"example.com/gatehouse/internal/oauthas"
 	"example.com/gatehouse/internal/ratelimit"
+	"example.com/gatehouse/internal/recovery"
 	"example.com/gatehouse/internal/rpcrole"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/snapshot"
@@ -39,11 +40,15 @@ import (
 // databaseWait is how long a start waits for a database that does not answer, for example because everything starts together.
 const databaseWait = time.Minute
 
+// historyWait is how long a start waits for the verdict of the other replicas about a database with another history. They look every five seconds.
+const historyWait = 20 * time.Second
+
 // gateway is the role that callers talk to.
 type gateway struct {
 	log      *slog.Logger
 	pool     *pgxpool.Pool
 	audit    *audit.Writer
+	history  *recovery.Watcher
 	limits   *ratelimit.Limits
 	holder   *snapshot.Holder
 	keys     *keys.Manager
@@ -148,6 +153,13 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	if g.pool, err = OpenDatabase(ctx, c, log); err != nil {
 		return nil, err
 	}
+	// Before anything else, because everything else writes: this may be a backup in which a revoked token still works.
+	asking, cancel := context.WithTimeout(ctx, historyWait)
+	history, err := recovery.Open(asking, g.pool, log)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
 	box, err := Box(c)
 	if err != nil {
 		return nil, err
@@ -163,7 +175,8 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	}); err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	g.keeper = audit.NewKeeper(g.pool, g.keys, audit.KeeperOptions{Every: c.Audit.Checkpoint, Metrics: auditing, Log: log})
+	g.history = recovery.NewWatcher(recovery.WatchOptions{Pool: g.pool, Whole: g.audit.Whole, Audit: g.audit, Log: log, Metrics: a.reg}, history)
+	g.keeper = audit.NewKeeper(g.pool, g.keys, audit.KeeperOptions{Every: c.Audit.Checkpoint, Retention: c.Audit.Retention, Metrics: auditing, Log: log})
 	if g.streamer, err = a.newStreamer(g, auditing); err != nil {
 		return nil, fmt.Errorf("audit.stream: %w", err)
 	}
@@ -256,7 +269,10 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 	}); err != nil {
 		return nil, fmt.Errorf("public listener: %w", err)
 	}
-	a.reg.MustRegister(figures{policy: g.holder.Stats, pool: g.pool.Stat, streams: g.mcp.Streams, replicas: g.replicas.alive})
+	a.reg.MustRegister(figures{
+		policy: g.holder.Stats, pool: g.pool.Stat, streams: g.mcp.Streams, replicas: g.replicas.alive,
+		clock: func() time.Duration { return time.Duration(g.replicas.clock.Load()) }, public: g.front.CertificateEnds,
+	})
 	if err := g.first(ctx); err != nil {
 		return nil, err
 	}
@@ -301,6 +317,7 @@ func (g *gateway) first(ctx context.Context) error {
 
 // start runs what works beside the requests.
 func (g *gateway) start(work *group) {
+	work.Go("history of the database", g.history.Run)
 	work.Go("own keys", forever(g.keys.Run))
 	work.Go("audit checkpoints", forever(g.keeper.Run))
 	if g.streamer != nil {

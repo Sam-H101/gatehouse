@@ -1,0 +1,10 @@
+apiVersion: v2
+name: gatehouse
+description: An MCP server platform with permissions, an audit log and a sandbox for stored code
+type: application
+# The version of the chart. It changes with every change of the chart.
+version: 0.1.0
+# The version of the images that are used when image.tag is empty.
+appVersion: "0.1.0"
+# The versions that Kubernetes itself still cares for. The chart uses nothing that is not stable in the oldest one.
+kubeVersion: ">=1.35.0-0"

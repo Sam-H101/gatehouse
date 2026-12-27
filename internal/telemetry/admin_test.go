@@ -50,6 +50,31 @@ func TestAdminRoutes(t *testing.T) {
 	}
 }
 
+// A figure that moves without a restart would raise GatehouseRestarts for nothing.
+func TestStartStaysTheSame(t *testing.T) {
+	line := func(a http.Handler) string {
+		_, body := get(a, "GET", "/metrics")
+		for l := range strings.Lines(body) {
+			if v, ok := strings.CutPrefix(l, "gatehouse_start_timestamp_seconds "); ok {
+				return v
+			}
+		}
+		t.Fatal("the start of the process is not in the metrics")
+		return ""
+	}
+	synctest.Test(t, func(t *testing.T) {
+		a := NewAdmin(AdminOptions{Metrics: NewRegistry("")})
+		first := line(a)
+		time.Sleep(time.Hour)
+		if again := line(a); again != first {
+			t.Errorf("the start moved from %s to %s", first, again)
+		}
+		if later := line(NewAdmin(AdminOptions{Metrics: NewRegistry("")})); later == first {
+			t.Error("a new process has the start of the one before")
+		}
+	})
+}
+
 func TestReadiness(t *testing.T) {
 	var b bytes.Buffer
 	var down atomic.Bool

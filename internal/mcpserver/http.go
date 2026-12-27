@@ -50,6 +50,7 @@ type exchange struct {
 	rc      *http.ResponseController
 	limit   time.Duration
 	request context.Context // of the HTTP request, for bridging
+	arrived time.Time
 
 	token string // as presented, to check it again while a stream is open
 
@@ -68,9 +69,16 @@ func exchangeFrom(ctx context.Context) *exchange {
 	return x
 }
 
+func (x *exchange) arrival() time.Time {
+	if x == nil {
+		return time.Time{}
+	}
+	return x.arrived
+}
+
 func (s *Server) exchanging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		x := &exchange{w: w, rc: http.NewResponseController(w), limit: s.timing.write, request: r.Context()}
+		x := &exchange{w: w, rc: http.NewResponseController(w), limit: s.timing.write, request: r.Context(), arrived: time.Now()}
 		// Also for a request that is refused before its body is read: the HTTP server reads the rest of it afterwards.
 		_ = x.rc.SetReadDeadline(time.Now().Add(s.timing.body))
 		r = r.WithContext(context.WithValue(r.Context(), exchangeKey{}, x))
@@ -185,12 +193,31 @@ func (x *exchange) write(b []byte) (int, error) {
 }
 
 func (x *exchange) FlushError() error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.flush()
+}
+
+func (x *exchange) flush() error {
 	_ = x.rc.SetWriteDeadline(time.Now().Add(x.limit))
 	err := x.rc.Flush()
 	if err == nil {
 		_ = x.rc.SetWriteDeadline(time.Time{})
 	}
 	return err
+}
+
+// alive sends a comment of the event stream. Another event cannot be in the middle: the library writes each with a single call.
+func (x *exchange) alive() error {
+	if x == nil {
+		return nil
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if _, err := x.write([]byte(":\n\n")); err != nil {
+		return err
+	}
+	return x.flush()
 }
 
 // inJSON replaces the library's plain-text refusals. Their own words may quote the request, so ours are fixed.
@@ -333,7 +360,8 @@ func (s *Server) readBody(next http.Handler) http.Handler {
 		}
 		body, err := s.receive(x, r)
 		if err != nil {
-			if e, full := errors.AsType[*core.Error](err); full {
+			// What stands in front (httpx.LimitBody) also says with a core.Error why a body ended, and that is the fault of the app.
+			if e, _ := errors.AsType[*core.Error](err); e != nil && (e.Kind == core.Limited || e.Kind == core.Unavailable) {
 				out := tooMany(e)
 				if e.Kind != core.Limited {
 					s.log.WarnContext(r.Context(), "request refused", "err", err)

@@ -62,6 +62,7 @@ type valkeyConn struct {
 	closing  sync.Mutex    // no new client after close
 	closed   bool
 	seconds  func(time.Duration)
+	conns    atomic.Int32 // that are not closed yet
 }
 
 var errNotConnected = errors.New("not connected to Valkey")
@@ -69,9 +70,10 @@ var errNotConnected = errors.New("not connected to Valkey")
 func newValkeyConn(c config.Valkey) (*valkeyConn, error) {
 	o := valkey.ClientOption{
 		InitAddress: c.Addresses, Username: c.Username, Password: c.Password.Reveal(), ClientName: "gatehouse",
-		DisableCache: true, // it would need CLIENT TRACKING
-		DisableRetry: true, // a lost question goes to the limits in memory at once
-		Dialer:       net.Dialer{Timeout: time.Second, KeepAlive: 5 * time.Second}, ConnWriteTimeout: time.Second,
+		DisableCache:  true, // it would need CLIENT TRACKING
+		DisableRetry:  true, // a lost question goes to the limits in memory at once
+		ClusterOption: valkey.ClusterOption{MaxMovedRedirections: maxRedirects},
+		Dialer:        net.Dialer{Timeout: time.Second, KeepAlive: 5 * time.Second}, ConnWriteTimeout: time.Second,
 	}
 	if c.CA != "" && !c.TLS {
 		return nil, errors.New("valkey.ca is set, but valkey.tls is off")
@@ -89,11 +91,14 @@ func newValkeyConn(c config.Valkey) (*valkeyConn, error) {
 			}
 		}
 	}
-	return &valkeyConn{
-		option: o, admit: valkey.NewLuaScript(admitLua), renew: valkey.NewLuaScript(renewLua), lift: valkey.NewLuaScript(raiseLua),
+	v := &valkeyConn{
+		admit: valkey.NewLuaScript(admitLua), renew: valkey.NewLuaScript(renewLua), lift: valkey.NewLuaScript(raiseLua),
 		timeout: 50 * time.Millisecond, lease: 15 * time.Second, every: 5 * time.Second, retry: 500 * time.Millisecond,
 		tripped: make(chan struct{}, 1), seconds: func(time.Duration) {},
-	}, nil
+	}
+	o.DialCtxFn = dialer(&v.conns)
+	v.option = o
+	return v, nil
 }
 
 // connect makes the client. Later interruptions are repaired by the client itself.
@@ -279,9 +284,13 @@ func (l *Limits) valkeyLoop(ctx context.Context) {
 		}
 		if v.open.Load() {
 			if err := l.comeBack(ctx); err != nil {
+				if ctx.Err() == nil && l.away.Due(l.now()) {
+					l.log.Error("Valkey still does not answer: every replica applies its share of the limits from memory", "error", err)
+				}
 				t.Reset(v.retry)
 				continue
 			}
+			l.away.Over()
 			l.log.Info("Valkey answers again: the limits are shared")
 		} else if err := l.renewLeases(ctx); err != nil && ctx.Err() == nil {
 			l.valkeyFailed(err)

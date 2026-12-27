@@ -53,6 +53,8 @@ func New(t testing.TB) *DB {
 		App: as(admin, name, "gatehouse_app", "test-app"), MigrateURL: as(admin, name, "gatehouse_migrate", "test-migrate"),
 		Retention: as(admin, name, "gatehouse_retention", "test-retention"), Admin: as(admin, name, "", ""),
 	}
+	// A copy of a database is another one, and no gateway starts with it. This one is nobody's copy.
+	run(t, db.Admin, `UPDATE ops.lineage SET system_id = (SELECT n.system_id FROM ops.lineage_now() n)`)
 	pool, err := store.Open(ctx, db.App, 16)
 	if err != nil {
 		t.Fatal(err)

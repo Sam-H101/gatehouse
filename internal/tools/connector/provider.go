@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"uuid"
@@ -108,6 +110,25 @@ func (o *Operation) fingerprint() [32]byte {
 	return sha256.Sum256(b)
 }
 
+// binding covers everything that decides which request an approved call sends, to whom and as whom, and what the caller gets to see of the answer. The
+// ids are in it because a connector or an operation can be deleted and made again under the same name. Words, times and sizes are not.
+func (s *Settings) binding(o *Operation) string {
+	b, err := jsonv2.Marshal(struct {
+		Connector, Operation, Secret uuid.UUID
+		Method, Path, Input, Params  string
+		Keep                         []string
+		Mutates, Destructive         bool
+		BaseURL, CA                  string
+		Auth                         Auth
+		Networks                     []netip.Prefix
+	}{s.ID, o.ID, s.Secret, o.Method, o.Path, string(o.Input), string(o.Params), o.Keep, o.Mutates, o.Destructive, s.BaseURL, s.CA, s.Auth, s.Networks})
+	if err != nil {
+		return uuid.NewV7().String() // a text that is no UTF-8; PostgreSQL has none. No decision counts for it
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // settings opens the credential.
 func (r *Runtime) settings(ctx context.Context, c *db.ConnectorsRow) (*Settings, error) {
 	s := &Settings{
@@ -123,6 +144,7 @@ func (r *Runtime) settings(ctx context.Context, c *db.ConnectorsRow) (*Settings,
 	if c.SecretID == nil {
 		return s, nil
 	}
+	s.Secret = *c.SecretID
 	b, err := r.o.Box.Open(ctx, SecretLabel(*c.SecretID), c.Sealed)
 	if err != nil {
 		return nil, fmt.Errorf("the credential does not open: %w", err)
@@ -137,7 +159,7 @@ func (h *host) tool(o *Operation, op *operation) *catalog.Tool {
 		Name: ToolName(h.s.Slug, o.Slug), Title: cmp.Or(o.Title, strings.ReplaceAll(o.Slug, "_", " ")), Description: o.Description, Family: catalog.API,
 		Project: h.s.Project, InputSchema: o.Input, Input: op.input, Scopes: []string{core.ScopeAPICall}, Mutates: o.Mutates, Destructive: o.Destructive,
 		Idempotent: !o.Mutates || o.Method == http.MethodPut || o.Method == http.MethodDelete, OpenWorld: true, Audit: catalog.AuditArgs(o.AuditArgs),
-		Timeout: h.s.Timeout + margin,
+		Timeout: h.s.Timeout + margin, Binding: h.s.binding(o), Request: o.Method + " " + strings.TrimSuffix(h.s.BaseURL, "/") + o.Path,
 		Run: func(ctx context.Context, call *catalog.Call) (*catalog.Result, error) {
 			q, err := h.build(op, call.Args)
 			if err != nil {

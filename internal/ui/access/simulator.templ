@@ -118,7 +118,7 @@ templ whyBody(x explained) {
 		@ui.Facts() {
 			@ui.Fact("Decision") {
 				if x.Event.Decision == audit.Deny {
-					@ui.Badge(ui.Bad, "Refused")
+					@ui.Badge(ui.Bad, "Denied")
 				} else {
 					@ui.Badge(ui.Good, "Allowed")
 				}

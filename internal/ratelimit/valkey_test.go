@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -92,6 +93,16 @@ func command(t testing.TB, c valkey.Client, words ...string) valkey.ValkeyResult
 	}
 	return r
 }
+
+// buffer is a log that is read while others write.
+type buffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *buffer) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+
+func (s *buffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
 func eventually(t testing.TB, what string, within time.Duration, f func() bool) {
 	t.Helper()
@@ -618,6 +629,25 @@ func TestStartWithoutValkey(t *testing.T) {
 	admit(t, r.Limits, nil, s, nil)
 	if _, err := r.Admit(t.Context(), nil, s, nil); err == nil {
 		t.Error("the calls admitted from memory were forgotten")
+	}
+}
+
+// Whoever hears of a dead Valkey half an hour later finds the reason among the newest lines of the log.
+func TestValkeyThatStaysAway(t *testing.T) {
+	p := newProxy(t, valkeyAddr(t))
+	p.down.Store(true)
+	var log buffer
+	c := newClock()
+	r := start(t, p.addr, newFakeStore(), func(l *Limits) { l.now, l.log = c.now, slog.New(slog.NewTextHandler(&log, nil)) })
+	const away = "Valkey still does not answer"
+	says := func(n int) func() bool { return func() bool { return strings.Count(log.String(), away) >= n } }
+	eventually(t, "a line about it", 5*time.Second, says(1))
+	c.add(11 * time.Minute)
+	eventually(t, "another one eleven minutes later", 5*time.Second, says(2))
+	p.down.Store(false)
+	eventually(t, "Valkey in use", 5*time.Second, r.Shared)
+	if n := strings.Count(log.String(), away); n != 2 {
+		t.Errorf("%d lines in eleven minutes", n)
 	}
 }
 

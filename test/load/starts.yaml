@@ -1,0 +1,14 @@
+# 50 short programs at the same moment, every second. The slowest has waited for the start of the 49 others.
+url: https://gatehouse.localhost:8443/mcp
+streams: 1 # so that every app has a connection, and the first one of each burst does not wait for TLS
+stages:
+  - {name: warm, rate: 20, for: 5s, warmup: true}
+  - {name: bursts, rate: 50, for: 60s, burst: 50}
+calls:
+  - {tool: desk_sum, weight: 1, args: {a: 17, b: 25}}
+  - {tool: desk_sum_2, weight: 1, args: {a: 17, b: 25}}
+  - {tool: desk_sum_3, weight: 1, args: {a: 17, b: 25}}
+  - {tool: desk_sum_4, weight: 1, args: {a: 17, b: 25}}
+targets:
+  - {errors: 0}
+  - {p50: 50ms, p99: 50ms}

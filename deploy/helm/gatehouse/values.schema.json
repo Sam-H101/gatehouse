@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Values of the Gatehouse chart",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "name": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?)?$"},
+    "key": {"type": "string", "pattern": "^[-._a-zA-Z0-9]{1,253}$"},
+    "count": {"type": "integer", "minimum": 1, "maximum": 1000},
+    "strings": {"type": "object", "additionalProperties": {"type": "string"}},
+    "labels": {"type": "object", "additionalProperties": {"type": "string"}, "patternProperties": {"^(app[.]kubernetes[.]io|helm[.]sh)/|^checksum/config$": false}},
+    "objects": {"type": "array", "items": {"type": "object"}},
+    "ports": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
+    "duration": {"type": "string", "pattern": "^([0-9]+h)?([0-9]+m)?([0-9]+s)?$", "minLength": 2},
+    "cron": {"type": "string", "pattern": "^(@[a-z]+|\\S+ \\S+ \\S+ \\S+ \\S+)$"},
+    "size": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$"},
+    "cpu": {"type": ["string", "integer", "number"], "pattern": "^[0-9]+(\\.[0-9]+|m)?$", "exclusiveMinimum": 0},
+    "memory": {"type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi)$"},
+    "secretKey": {
+      "type": "object", "additionalProperties": false, "required": ["name", "key"],
+      "properties": {"name": {"$ref": "#/$defs/name"}, "key": {"$ref": "#/$defs/key"}}
+    },
+    "configMapKey": {
+      "type": "object", "additionalProperties": false, "required": ["configMap", "key"],
+      "properties": {"configMap": {"$ref": "#/$defs/name"}, "key": {"$ref": "#/$defs/key"}}
+    },
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["repository"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^([a-z0-9][-a-z0-9.]*(:[0-9]+)?(/[a-z0-9][-_.a-z0-9]*)*)?$"},
+        "tag": {"type": "string", "pattern": "^([a-zA-Z0-9_][-a-zA-Z0-9_.]{0,127})?$"},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
+      }
+    },
+    "resources": {
+      "type": "object", "additionalProperties": false, "required": ["requests", "limits"],
+      "properties": {
+        "requests": {
+          "type": "object", "required": ["cpu", "memory"],
+          "properties": {"cpu": {"$ref": "#/$defs/cpu"}, "memory": {"$ref": "#/$defs/memory"}}
+        },
+        "limits": {
+          "type": "object", "required": ["cpu", "memory"],
+          "properties": {"cpu": {"$ref": "#/$defs/cpu"}, "memory": {"$ref": "#/$defs/memory"}}
+        }
+      }
+    },
+    "autoscaling": {
+      "type": "object", "additionalProperties": false, "required": ["enabled", "minReplicas", "maxReplicas", "cpuPercent"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "minReplicas": {"$ref": "#/$defs/count"},
+        "maxReplicas": {"$ref": "#/$defs/count"},
+        "cpuPercent": {"type": "integer", "minimum": 10, "maximum": 1000},
+        "runningCalls": {
+          "type": "object", "additionalProperties": false, "required": ["enabled", "metric", "target"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "metric": {"type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$"},
+            "target": {"type": "integer", "minimum": 1}
+          }
+        },
+        "placesTaken": {
+          "type": "object", "additionalProperties": false, "required": ["enabled", "metric", "percent"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "metric": {"type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$"},
+            "percent": {"type": "integer", "minimum": 1, "maximum": 100}
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "global": {"type": "object"},
+    "publicUrl": {"type": "string"},
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["repository", "pullPolicy"],
+      "properties": {
+        "repository": {"$ref": "#/$defs/image/properties/repository"},
+        "tag": {"$ref": "#/$defs/image/properties/tag"},
+        "digest": {"$ref": "#/$defs/image/properties/digest"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"$ref": "#/$defs/name"}}}
+    },
+    "config": {"type": "object"},
+    "secrets": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "databaseUrl": {"$ref": "#/$defs/secretKey"},
+        "databaseListenUrl": {"$ref": "#/$defs/secretKey"},
+        "migrateUrl": {"$ref": "#/$defs/secretKey"},
+        "retentionUrl": {"$ref": "#/$defs/secretKey"},
+        "masterKeys": {"$ref": "#/$defs/secretKey"},
+        "valkeyPassword": {"$ref": "#/$defs/secretKey"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["file", "name", "key"],
+            "properties": {
+              "file": {"$ref": "#/$defs/key"},
+              "name": {"$ref": "#/$defs/name", "minLength": 1},
+              "key": {"$ref": "#/$defs/key"}
+            }
+          }
+        }
+      }
+    },
+    "trust": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "database": {"$ref": "#/$defs/configMapKey"},
+        "valkey": {"$ref": "#/$defs/configMapKey"},
+        "configMap": {"$ref": "#/$defs/name"}
+      }
+    },
+    "shutdown": {
+      "type": "object", "additionalProperties": false, "required": ["delaySeconds", "graceSeconds"],
+      "properties": {
+        "delaySeconds": {"type": "integer", "minimum": 5, "maximum": 120},
+        "graceSeconds": {"type": "integer", "minimum": 1, "maximum": 1800}
+      }
+    },
+    "gateway": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "replicas": {"$ref": "#/$defs/count"},
+        "autoscaling": {"allOf": [{"$ref": "#/$defs/autoscaling"}, {"properties": {"placesTaken": false}}]},
+        "databaseConnections": {"type": "integer", "minimum": 0},
+        "resources": {"$ref": "#/$defs/resources"},
+        "nodeSelector": {"$ref": "#/$defs/strings"},
+        "tolerations": {"$ref": "#/$defs/objects"},
+        "affinity": {"type": "object"},
+        "priorityClassName": {"$ref": "#/$defs/name"},
+        "podAnnotations": {"$ref": "#/$defs/labels"},
+        "podLabels": {"$ref": "#/$defs/labels"}
+      }
+    },
+    "executor": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "replicas": {"$ref": "#/$defs/count"},
+        "autoscaling": {"allOf": [{"$ref": "#/$defs/autoscaling"}, {"properties": {"runningCalls": false}}]},
+        "slots": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "runMemoryMiB": {"type": "integer", "minimum": 16, "maximum": 2048},
+        "manifestKeys": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}:[A-Za-z0-9+/]{43}=$"}
+        },
+        "config": {"type": "object"},
+        "resources": {
+          "type": "object", "additionalProperties": false, "required": ["requests", "limits"],
+          "properties": {
+            "requests": {
+              "type": "object", "required": ["cpu"],
+              "properties": {"cpu": {"$ref": "#/$defs/cpu"}, "memory": false}
+            },
+            "limits": {
+              "type": "object", "required": ["cpu"],
+              "properties": {"cpu": {"$ref": "#/$defs/cpu"}, "memory": false}
+            }
+          }
+        },
+        "runtimeClassName": {"$ref": "#/$defs/name"},
+        "nodeSelector": {"$ref": "#/$defs/strings"},
+        "tolerations": {"$ref": "#/$defs/objects"},
+        "affinity": {"type": "object"},
+        "priorityClassName": {"$ref": "#/$defs/name"},
+        "podAnnotations": {"$ref": "#/$defs/labels"},
+        "podLabels": {"$ref": "#/$defs/labels"}
+      }
+    },
+    "datanode": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {"$ref": "#/$defs/image"},
+        "volume": {
+          "type": "object", "additionalProperties": false, "required": ["size"],
+          "properties": {"size": {"$ref": "#/$defs/size"}, "storageClassName": {"$ref": "#/$defs/name"}}
+        },
+        "mounts": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "claim"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,55}[a-z0-9])?$"},
+              "claim": {"$ref": "#/$defs/name", "minLength": 1},
+              "readOnly": {"type": "boolean"},
+              "subPath": {"type": "string", "pattern": "^([^/.][^:]*)?$", "not": {"pattern": "(^|/)\\.\\.(/|$)"}}
+            }
+          }
+        },
+        "config": {"type": "object"},
+        "resources": {"$ref": "#/$defs/resources"},
+        "nodeSelector": {"$ref": "#/$defs/strings"},
+        "tolerations": {"$ref": "#/$defs/objects"},
+        "affinity": {"type": "object"},
+        "priorityClassName": {"$ref": "#/$defs/name"},
+        "podAnnotations": {"$ref": "#/$defs/labels"},
+        "podLabels": {"$ref": "#/$defs/labels"}
+      }
+    },
+    "migration": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "timeoutSeconds": {"type": "integer", "minimum": 30, "maximum": 86400}}
+    },
+    "retention": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "claim": {"$ref": "#/$defs/name"}
+      }
+    },
+    "internalTLS": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["job", "certManager", "existingSecret"]},
+        "job": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "image": {"$ref": "#/$defs/image", "properties": {"repository": {"minLength": 1}}},
+            "schedule": {"$ref": "#/$defs/cron"},
+            "validityDays": {"type": "integer", "minimum": 2, "maximum": 825},
+            "renewBeforeDays": {"type": "integer", "minimum": 1, "maximum": 824},
+            "settleSeconds": {"type": "integer", "minimum": 90, "maximum": 900}
+          }
+        },
+        "certManager": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "issuerRef": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"name": {"$ref": "#/$defs/name"}, "kind": {"type": "string"}, "group": {"type": "string"}},
+              "dependentRequired": {"kind": ["name"], "group": ["name"]}
+            },
+            "namesAreReserved": {"type": "boolean"},
+            "duration": {"$ref": "#/$defs/duration"},
+            "renewBefore": {"$ref": "#/$defs/duration"}
+          }
+        },
+        "existingSecrets": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"gateway": {"$ref": "#/$defs/name"}, "executor": {"$ref": "#/$defs/name"}, "datanode": {"$ref": "#/$defs/name"}}
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "ingressFrom": {"$ref": "#/$defs/objects"},
+        "monitoringFrom": {"$ref": "#/$defs/objects"},
+        "database": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"to": {"$ref": "#/$defs/objects"}, "ports": {"$ref": "#/$defs/ports"}}
+        },
+        "valkey": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"to": {"$ref": "#/$defs/objects"}, "ports": {"$ref": "#/$defs/ports"}}
+        },
+        "dns": {
+          "type": "object", "additionalProperties": false, "required": ["to"],
+          "properties": {"to": {"$ref": "#/$defs/objects", "minItems": 1}}
+        },
+        "gatewayEgress": {"$ref": "#/$defs/objects"},
+        "datanodeEgress": {"$ref": "#/$defs/objects"},
+        "kubernetesApi": {
+          "type": "object", "additionalProperties": false,
+          "properties": {"to": {"$ref": "#/$defs/objects"}, "ports": {"$ref": "#/$defs/ports"}}
+        }
+      }
+    },
+    "httpRoute": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "parentRefs": {"$ref": "#/$defs/objects"},
+        "annotations": {"$ref": "#/$defs/strings"}
+      }
+    },
+    "ingress": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"$ref": "#/$defs/name"},
+        "annotations": {"$ref": "#/$defs/strings"},
+        "tlsSecret": {"$ref": "#/$defs/name"}
+      }
+    },
+    "podMonitor": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "interval": {"$ref": "#/$defs/duration"},
+        "labels": {"$ref": "#/$defs/labels"}
+      }
+    },
+    "prometheusRule": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "labels": {"$ref": "#/$defs/labels"}}
+    },
+    "dashboards": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "labels": {"$ref": "#/$defs/labels"}, "annotations": {"$ref": "#/$defs/labels"}}
+    }
+  }
+}

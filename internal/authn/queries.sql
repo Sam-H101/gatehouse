@@ -76,10 +76,11 @@ WHERE issuer = @issuer::text AND claim_value = ANY(@claims::text[]);
 INSERT INTO iam.groups (name, issuer, claim_value) VALUES (@name, @issuer::text, @claim_value::text)
 ON CONFLICT DO NOTHING RETURNING id;
 
--- name: LeaveGroups :execrows
+-- name: LeaveGroups :many
 -- Only groups of this provider: the others are edited by hand.
 DELETE FROM iam.memberships m USING iam.groups g
-WHERE g.id = m.group_id AND g.issuer = @issuer::text AND m.user_id = @user_id AND NOT (g.id = ANY(@keep::uuid[]));
+WHERE g.id = m.group_id AND g.issuer = @issuer::text AND m.user_id = @user_id AND NOT (g.id = ANY(@keep::uuid[]))
+RETURNING m.group_id;
 
 -- name: GroupsToJoin :many
 -- Those of some groups in which the person is not yet.
@@ -91,8 +92,9 @@ ORDER BY g.id;
 -- What the sign-in before left out. This one finds out anew.
 DELETE FROM iam.left_out l USING iam.groups g WHERE g.id = l.group_id AND g.issuer = @issuer::text AND l.user_id = @user_id;
 
--- name: JoinGroups :execrows
-INSERT INTO iam.memberships (group_id, user_id) SELECT unnest(@groups::uuid[]), @user_id::uuid ON CONFLICT DO NOTHING;
+-- name: JoinGroups :many
+-- It returns the new ones: another sign-in of the same person can be a moment ahead.
+INSERT INTO iam.memberships (group_id, user_id) SELECT unnest(@groups::uuid[]), @user_id::uuid ON CONFLICT DO NOTHING RETURNING group_id;
 
 -- name: CreateSession :exec
 -- signed_in_at is when the person proved who they are to the provider. That can be before now, because of single sign-on.

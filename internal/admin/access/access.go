@@ -168,7 +168,7 @@ func (s *Service) change(ctx context.Context, p *core.Principal, c admin.Change,
 	return s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		x := &change{Service: s, ctx: ctx, tx: tx, q: db.New(tx), p: p, now: asStored(s.now()), c: c, names: c.Names}
 		var err error
-		if x.own, err = x.policyOf([]uuid.UUID{p.UserID}, []uuid.UUID{p.AgentID}); err != nil {
+		if x.own, err = Own(ctx, tx, p); err != nil {
 			return nil, err
 		}
 		if err := x.may(c.Action, c.Resource, c.Project); err != nil {

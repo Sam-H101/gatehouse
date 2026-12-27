@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/approvals"
+	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/snapshot"
 )
@@ -153,6 +154,57 @@ func TestClientOfACall(t *testing.T) {
 		if got := describe(snap, &approvals.Record{Client: id}); got.ClientName != want || got.Client != id {
 			t.Errorf("%q is shown as %q, want %q", id, got.ClientName, want)
 		}
+	}
+}
+
+// Whoever decides sees what the tool sends. When that has changed since the call was made, nobody can approve it, and denying it still works.
+func TestDecideAboutAToolThatChanged(t *testing.T) {
+	w := setup(t)
+	use := func(binding, request string) {
+		c, bad := catalog.New(8, []*catalog.Tool{{Name: "files_write", Family: catalog.API, Mutates: true, Binding: binding, Request: request}})
+		if len(bad) > 0 {
+			t.Fatal(bad)
+		}
+		w.snaps.mu.Lock()
+		defer w.snaps.mu.Unlock()
+		next := *w.snaps.snap
+		next.Catalog = c
+		w.snaps.snap = &next
+	}
+	use("first", "POST https://api.example.com/tickets")
+	open := func(args string) uuid.UUID {
+		p := &core.Principal{UserID: erin, AgentID: helper, Credential: core.AccessToken}
+		r, err := w.calls.Open(t.Context(), p, approvals.Request{Mode: core.ConfirmApproval, Project: one, Tool: "files_write", Version: "first", Args: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	call := open(secretArgs)
+	for name, x := range map[string]struct {
+		who  *core.Principal
+		want string
+	}{
+		"an approver": {session(carol), "POST https://api.example.com/tickets"}, "the person": {session(erin), "POST https://api.example.com/tickets"},
+		"an approver with a token": {token(carol, uuid.UUID{}), ""}, // who does not see the arguments either
+	} {
+		if r, err := w.Waiting(t.Context(), x.who, call); err != nil || r.Request != x.want || r.Changed {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+	}
+	use("second", "DELETE https://api.example.com/tickets")
+	if r, err := w.Waiting(t.Context(), session(carol), call); err != nil || !r.Changed || r.Request != "" {
+		t.Errorf("after the change: %+v, %v", r, err)
+	}
+	if _, err := w.Decide(t.Context(), session(carol), call, approvals.Decision{Approve: true}); !core.Is(err, core.Conflict) || w.status(call) != "pending" {
+		t.Errorf("approved a call of a tool that has changed: %v, %s", err, w.status(call))
+	}
+	if r, err := w.Decide(t.Context(), session(carol), call, approvals.Decision{}); err != nil || r.Status != approvals.Denied {
+		t.Errorf("deny it: %+v, %v", r, err)
+	}
+	use("first", "POST https://api.example.com/tickets") // and with the tool as it was, a decision counts again
+	if r, err := w.Decide(t.Context(), session(carol), open(`{"path":"b.txt"}`), approvals.Decision{Approve: true}); err != nil || r.Status != approvals.Approved {
+		t.Errorf("%+v, %v", r, err)
 	}
 }
 

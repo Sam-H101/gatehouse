@@ -103,6 +103,8 @@ func (c *cli) auditVerify(ctx context.Context, args []string) error {
 	to := f.String("to", "", "last `day`; default today")
 	anchor := f.String("anchor", "", "newest `checkpoint` that you know from the event stream or from the log of a gateway; without one nobody can "+
 		"see that the end of the log was removed")
+	var copies paths
+	f.Var(&copies, "copy", copyHelp+". Every event and every checkpoint of it has to be in the database")
 	file := f.String("file", "", "check this exported `file` instead of the database; needs --keys")
 	known := f.String("keys", "", "`file` with the public keys, as \"audit keys\" printed them; default: those in the database")
 	most := f.Duration("timeout", time.Hour, "give up after this time")
@@ -119,8 +121,8 @@ func (c *cli) auditVerify(ctx context.Context, args []string) error {
 		}
 	}
 	if *file != "" {
-		if trusted == nil || *from != "" || *to != "" || *anchor != "" {
-			return f.wrong("--file needs --keys, and --from, --to and --anchor do not go with it")
+		if trusted == nil || *from != "" || *to != "" || *anchor != "" || len(copies) > 0 {
+			return f.wrong("--file needs --keys, and --from, --to, --anchor and --copy do not go with it")
 		}
 		return c.verifyFile(*file, trusted)
 	}
@@ -167,7 +169,7 @@ func (c *cli) auditVerify(ctx context.Context, args []string) error {
 		return err
 	}
 	defer pool.Close()
-	v := &audit.Verifier{DB: pool, Keys: trusted}
+	v := &audit.Verifier{DB: pool, Keys: trusted, Every: cfg.Audit.Checkpoint}
 	if trusted == nil {
 		box, err := app.Box(cfg)
 		if err != nil {
@@ -183,26 +185,81 @@ func (c *cli) auditVerify(ctx context.Context, args []string) error {
 		return err
 	}
 	bad := c.report("checkpoints", r)
-	if outside == nil {
-		_, _ = fmt.Fprintln(c.stdout, "             no --anchor was given, so a removed end of the log would not show")
-	}
-	for day := first; !day.After(last); day = day.Add(24 * time.Hour) {
-		name := day.Format(time.DateOnly)
-		r, err := v.Day(ctx, day)
-		if core.Is(err, core.NotFound) {
-			_, _ = fmt.Fprintf(c.stdout, "%s   not in the database\n", name)
-			// Somebody who names a day wants to know about it. The default days do not exist in a new installation.
-			bad = bad || *from != "" || *to != ""
-			continue
-		} else if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+	if len(copies) > 0 {
+		x, err := compareCopy(ctx, v, copies)
+		if err != nil {
+			return fmt.Errorf("copy: %w", err)
 		}
-		bad = c.report(name, r) || bad
+		c.printCopy(x.Report)
+		bad = c.report("copy", &audit.Report{Rows: x.Report.Events + x.Report.Checkpoints + x.Report.Anchors, Chains: x.Report.Chains, Findings: x.Report.Findings, More: x.Report.MoreFindings}) || bad
+		bad = bad || len(x.Report.Holes)+x.Report.MoreHoles > 0
+	} else if outside == nil {
+		_, _ = fmt.Fprintln(c.stdout, "             neither --anchor nor --copy was given, so a removed end of the log would not show")
 	}
-	if bad {
+	holes, err := c.verifyDays(ctx, v, first, last)
+	if err != nil {
+		return err
+	}
+	// Somebody who names a day wants to know about it. The default days do not exist in a new installation.
+	named := *from != "" || *to != ""
+	if bad || holes.damaged || named && holes.unexplained {
 		return errors.New("the audit log is not as the gateway wrote it, or parts of it are missing")
 	}
+	if named && holes.checked == 0 {
+		return errors.New("the database has none of these days, so nothing in them was checked. An exported day is checked with --file")
+	}
 	return nil
+}
+
+type daysResult struct {
+	checked              int
+	damaged, unexplained bool
+}
+
+// verifyDays verifies each day that is there. The ones that are rightly missing get one line together: whoever asks for a year in a young installation
+// should not have to look for the one line that matters among hundreds.
+func (c *cli) verifyDays(ctx context.Context, v *audit.Verifier, first, last time.Time) (r daysResult, err error) {
+	var from, to time.Time // days in a row that are missing for the same reason
+	var why audit.Absence
+	tell := func() {
+		if from.IsZero() {
+			return
+		}
+		days := from.Format(time.DateOnly)
+		if !to.Equal(from) {
+			days += " to " + to.Format(time.DateOnly)
+		}
+		_, _ = fmt.Fprintf(c.stdout, "%s   not in the database: %s\n", days, map[audit.Absence]string{
+			audit.Earlier:     "older than the log in it. That is no damage",
+			audit.Dropped:     "dropped by \"audit retention\", which has written it to a file. That is no damage",
+			audit.Unexplained: "nobody has dropped it as \"audit retention\" does",
+		}[why])
+		from = time.Time{}
+	}
+	for day := first; !day.After(last); day = day.Add(24 * time.Hour) {
+		found, err := v.Day(ctx, day)
+		if core.Is(err, core.NotFound) {
+			now, err := v.Absent(ctx, day)
+			if err != nil {
+				return r, fmt.Errorf("%s: %w", day.Format(time.DateOnly), err)
+			}
+			if now != why {
+				tell()
+			}
+			if from.IsZero() {
+				from, why = day, now
+			}
+			to, r.unexplained = day, r.unexplained || now == audit.Unexplained
+			continue
+		} else if err != nil {
+			return r, fmt.Errorf("%s: %w", day.Format(time.DateOnly), err)
+		}
+		tell()
+		r.checked++
+		r.damaged = c.report(day.Format(time.DateOnly), found) || r.damaged
+	}
+	tell()
+	return r, nil
 }
 
 func (c *cli) verifyFile(path string, trusted published) error {
@@ -241,12 +298,17 @@ func (c *cli) report(what string, r *audit.Report) (bad bool) {
 
 func (c *cli) auditRetention(ctx context.Context, args []string) error {
 	f := c.flags("audit retention", "Closes finished days, writes each to audit.export_dir, and drops those that are older than audit.retention. "+
-		"Run it once a day. It needs database.retention_url. Exit code 1 means that a person has to look at something.", true)
+		"Let it stay with --every 24h, or run it once a day. It needs database.retention_url. Exit code 1 means that a person has to look at something.", true)
 	known := f.String("keys", "", "`file` with the public keys, as \"audit keys\" printed them; default: trust those of the first run")
 	accept := f.String("accept", "", "`days` with findings that a person has looked into, separated by commas; they may be dropped")
+	every := f.Duration("every", 0, "stay, and run again after this time, such as 24h. In between, the hashes of new checkpoints are written to audit.export_dir every "+
+		"few seconds, as the copy outside of the database that \"audit verify --copy\" compares with")
 	wait := f.Duration("seal-wait", 15*time.Minute, "how long to wait until a gateway has sealed a day that was just closed")
 	if err := f.parse(args); err != nil {
 		return err
+	}
+	if *every != 0 && *every < time.Minute {
+		return f.wrong("--every is shorter than a minute")
 	}
 	o := audit.RetentionOptions{SealWait: *wait}
 	for _, s := range list(*accept) {
@@ -271,17 +333,11 @@ func (c *cli) auditRetention(ctx context.Context, args []string) error {
 		return err
 	}
 	o.URL, o.Dir, o.Keep = cfg.Database.RetentionURL.Reveal(), cfg.Audit.ExportDir, cfg.Audit.Retention
-	r, err := audit.Retain(ctx, o)
-	if r != nil {
-		for _, x := range []struct {
-			what string
-			days []time.Time
-		}{{"closed", r.Closed}, {"exported", r.Exported}, {"dropped", r.Dropped}, {"not sealed yet", r.Unsealed}, {"with findings", r.WithFindings}} {
-			for _, d := range x.days {
-				_, _ = fmt.Fprintf(c.stdout, "%s %s\n", d.Format(time.DateOnly), x.what)
-			}
-		}
+	if *every > 0 {
+		return audit.Keep(ctx, audit.KeepOptions{RetentionOptions: o, Every: *every, Report: func(r *audit.RetentionReport, _ error) { c.reportRetention(r) }})
 	}
+	r, err := audit.Retain(ctx, o)
+	c.reportRetention(r)
 	if err != nil {
 		return err
 	}
@@ -289,4 +345,18 @@ func (c *cli) auditRetention(ctx context.Context, args []string) error {
 		return errors.New("days with findings stay in the database until somebody has looked into them: see \"audit verify\" and --accept")
 	}
 	return nil
+}
+
+func (c *cli) reportRetention(r *audit.RetentionReport) {
+	if r == nil {
+		return
+	}
+	for _, x := range []struct {
+		what string
+		days []time.Time
+	}{{"closed", r.Closed}, {"exported", r.Exported}, {"dropped", r.Dropped}, {"not sealed yet", r.Unsealed}, {"with findings", r.WithFindings}} {
+		for _, d := range x.days {
+			_, _ = fmt.Fprintf(c.stdout, "%s %s\n", d.Format(time.DateOnly), x.what)
+		}
+	}
 }

@@ -57,7 +57,7 @@ func child(file string) error {
 	if err := json.NewEncoder(os.Stdout).Encode(addresses{a.Addr().String(), a.AdminAddr().String()}); err != nil {
 		return errors.Join(err, a.Run(ctx))
 	}
-	return a.Run(ctx)
+	return errors.Join(a.Run(ctx), testworker.Leaked())
 }
 
 func options(cfg *config.Config, log *slog.Logger, name string) app.Options {

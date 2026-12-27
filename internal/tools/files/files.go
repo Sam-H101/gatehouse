@@ -156,7 +156,7 @@ func target(s *set, args map[string]any) (toolkit.Aim, error) {
 	if w == nil {
 		return toolkit.Aim{}, core.Missing("workspace")
 	}
-	return toolkit.Aim{Project: w.project, Args: args}, nil
+	return toolkit.Aim{Project: w.project, Args: args, Object: w.message.GetId()}, nil
 }
 
 // targetOfMove is for the tools with a second path. The policy decides about "path" in the engine, and about "to" in the handler.

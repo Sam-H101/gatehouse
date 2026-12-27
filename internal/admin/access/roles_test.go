@@ -179,6 +179,51 @@ func TestRolesOfAProject(t *testing.T) {
 	})
 }
 
+// The number of bindings that a role is shown with is the length of the list that the same person gets. More would tell somebody of one project how
+// many people of others have it.
+func TestCountOfBindings(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	ctx := t.Context()
+	w.bind(authz.UserSubject, bob, roleFiles, &p1, time.Time{})
+	w.bind(authz.UserSubject, bob, roleFiles, &p2, time.Time{})
+	w.bind(authz.UserSubject, frank, roleFiles, &p2, time.Time{})
+	w.bind(authz.GroupSubject, eng, roleFiles, nil, time.Time{})
+	w.role(id(0x60), "sees-roles", nil, `[{"action":"admin:read","resource":"roles"}]`)
+	w.bind(authz.UserSubject, frank, id(0x60), nil, time.Time{})
+	for name, c := range map[string]struct {
+		who  uuid.UUID
+		want int
+	}{"everywhere": {alice, 4}, "one project": {dave, 1}, "roles, and no bindings": {frank, 0}} {
+		roles, err := w.Roles(ctx, w.as(c.who), admin.Listing{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		found := false
+		for _, r := range roles.Items {
+			list, err := w.Bindings(ctx, w.as(c.who), admin.BindingFilter{Role: r.ID})
+			if err != nil && c.want > 0 {
+				t.Fatalf("%s: %v", name, err)
+			}
+			one, err := w.Role(ctx, w.as(c.who), r.ID)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if r.Bindings != len(list.Items) || one.Bindings != len(list.Items) {
+				t.Errorf("%s: %s has %d bindings in the list of roles, %d on its page and %d in the list of bindings", name, r.Name, r.Bindings, one.Bindings, len(list.Items))
+			}
+			if r.ID == roleFiles {
+				if found = true; r.Bindings != c.want {
+					t.Errorf("%s: %d bindings, want %d", name, r.Bindings, c.want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: the role is not in the list", name)
+		}
+	}
+}
+
 func TestNamesOfRoles(t *testing.T) {
 	t.Parallel()
 	w := setup(t)

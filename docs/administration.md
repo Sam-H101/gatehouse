@@ -6,8 +6,8 @@ This guide is for the people who decide who may do what in Gatehouse. It assumes
 [configuration.md](configuration.md).
 
 Which tools there are, and how to set them up, has a guide of its own for each kind: [workspaces with files](files.md),
-[repositories](repositories.md) and [internal APIs](connectors.md). The tool `whoami` is always there and tells an app for whom it acts. Tools from
-stored code come later, see [plan.md](../plan.md).
+[repositories](repositories.md), [internal APIs](connectors.md) and [tools that you write yourself](code.md). The tool `whoami` is always there and tells an app for
+whom it acts. Whoever installs Gatehouse and keeps it running has the [operator guide](operations.md).
 
 ## The idea in one minute
 
@@ -192,13 +192,14 @@ reading tools one by one in the first rule: `tool/files_read`, `tool/files_list`
 ### Try it before somebody else does
 
 - The **Simulator** answers "What happens if this agent makes this call for this person?", for a certain network and time as well, and shows every
-  rule that it looked at. It changes nothing and calls nothing.
+  rule that it looked at. It changes nothing and calls nothing. Only administrators see whether a thing is missing or not allowed: everybody else gets
+  one answer for both.
 - The **Permission matrix** shows people, groups or agents against tools. Each cell is about one side only: what a person may do there still needs an
   agent that may do it too.
 - The **Tool console** makes the call. You choose one of your agents and a tool, fill in the arguments, and see what the agent would get to read, or why
   it gets nothing. It is a real call with your rights and those of the agent: it does what the tool does, asks for a confirmation when a role demands
   one, and stands in the audit log. Everybody has this page, for the tools that they may use.
-- For a call that was refused, open it in the **Audit log**. The page says why, and leads to the rules that were looked at.
+- A call that was refused is in the **Audit log** as *Denied*. Its page says why, and leads to the rules that were looked at.
 
 A change of a role or of who has it works within about a second. It ends no connection, and the next call is decided by the new rules.
 
@@ -261,6 +262,10 @@ need the approval of another person. The page of such a call has a link that you
 Four things about this are on purpose. An app cannot answer for a person, because the page needs a signed-in browser. A person can never
 approve their own call. Decisions are not possible through the REST API. And a stored tool cannot call a tool that needs a decision, because its
 program cannot wait for a person: the app has to call that tool itself, or the rule demands the decision for the stored tool.
+
+*Their own call* includes the calls of an agent that acts on its own, when they have made a token or an app for it. Gatehouse does not notice when a token was given to somebody else.
+
+An approval no longer counts when the tool has changed since, or when the approver was disabled or may not approve any more. Then the call needs a new decision.
 
 Use confirmations sparingly. People who are asked twenty times a day stop reading. A good candidate changes something, cannot be undone and is rare.
 Everything else is better solved with fewer rights.
@@ -378,7 +383,7 @@ to the administration. A call that changes something is written down *before* it
 - **Export** writes the events as a file with one JSON object in each line, a million at most. The last line says whether it is complete.
 - **A project can be missing.** A role can forbid somebody to read the events of a project. Then the log, the page for the export and the dashboard
   name the project, and the last line of an export says `"complete":false` and names it under `left_out_projects`.
-- **A change** has what was there before: the old agent and scopes of a client, the old grants of a role, and the clients, tokens and roles that went
+- **A change** has what was there before: the old agent and scopes of an app, the old grants of a role, and the apps, tokens and roles that went
   with something that was deleted. Of a request that was refused, the log keeps about one kilobyte and a fingerprint of the rest.
 - **A refused API token** is named when Gatehouse knows it: it was used from a network that it is not meant for, it has ended, or its owner or agent
   is disabled. The action is `iam.token.refuse`. If you did not expect it, somebody may have a copy of the token.
@@ -388,9 +393,14 @@ to the administration. A call that changes something is written down *before* it
 One gap can only be closed outside: the owner of the database can cut off the *end* of the log. That shows only if somebody else has a copy of the
 signatures. Gatehouse gives them away in two ways: to the receiver of the event stream (`audit.stream` in [configuration.md](configuration.md)), and in
 the log of each gateway unless `log_level` is above `info`. *System* warns when it does neither. **That somebody collects the log and keeps it on
-another machine is up to you**, and Gatehouse cannot see whether it happens.
+another machine is up to you**, and Gatehouse cannot see whether it happens. A third way is the job for old days below, which writes the names of the signatures to
+its folder. With `gatehouse audit verify --copy`, whoever runs the servers compares such a copy with the log: see [operations.md](operations.md#the-audit-log).
 
-Old days leave the database only when `gatehouse audit retention` runs once a day. See [architecture.md](architecture.md#life-of-a-process).
+**After a restore of the database, or a failover,** *System* can say "The database has lost changes". Something that somebody took away shortly before, a token for
+example, may then be valid again. The [runbook](runbooks.md#gatehousehistorylost) for it needs somebody with access to the servers. Until it is done, look at what was revoked or disabled that day, and
+do it again. The event `system.restore` in the audit log says when things were put in order, and what was taken away again.
+
+Old days leave the database only when `gatehouse audit retention` runs. See [operations.md](operations.md#the-audit-log).
 
 ## Clocks
 
@@ -447,7 +457,7 @@ An administrator from the configuration keeps the role as long as the entry stan
 
 First stop it, then find out what happened. The steps that stop something work at once and need no fresh sign-in: revoking, blocking, disabling, signing
 out, deleting an agent. Two steps below ask for one when your last sign-in is more than 15 minutes ago, because they make something new: *a new secret*
-of a client, and *Replace at once* for a key. If you cannot sign in at that moment, block the client first.
+of an app, and *Replace at once* for a key. If you cannot sign in at that moment, block the app first.
 
 ### An API token
 
@@ -456,7 +466,7 @@ of a client, and *Replace at once* for a key. If you cannot sign in at that mome
    enable the agent or the person again, because enabling brings back those that have not expired.
 3. Look into the audit log: filter by the agent and the time since the leak, and look at the network addresses. Everything that the token did is
    there. What somebody still tries with it afterwards is there as well, under the action `iam.token.refuse`.
-4. If the token had the scope `admin`, look at every change since then: new roles, tokens, agents, clients, and who has which role. Somebody who had
+4. If the token had the scope `admin`, look at every change since then: new roles, tokens, agents, apps, and who has which role. Somebody who had
    it for a minute may have made themselves a second way in.
 5. Make a new token, with a shorter life and limited to a network. Put it into a secret store and not into the place where the old one leaked.
 
@@ -469,7 +479,7 @@ of a client, and *Replace at once* for a key. If you cannot sign in at that mome
 ### A browser session, or a lost computer
 
 1. Open the person under *People*, and use *Sign out everywhere*. They can do that themselves under *My account* as well.
-2. If programs on the computer were connected, withdraw what the person allowed them, and revoke the tokens that were stored there. If you are not
+2. If apps on the computer were connected, withdraw what the person allowed them, and revoke the tokens that were stored there. If you are not
    sure, disable the person: that stops all of it.
 3. If the password of the person may be known, change it at the sign-in provider **first**, or the thief signs in again.
 
@@ -479,9 +489,13 @@ If somebody could read the database together with the master key, or a backup of
 
 1. Under *System*, *Signing keys*, use *Replace at once* for each key. This ends what depends on the old ones: people have to connect their apps
    again, and calls that wait for a decision have to be made again. API tokens go on working, because the database has only their fingerprints.
-2. Replace the master key, as the section about `secrets` in [configuration.md](configuration.md) describes.
-3. Replace the passwords of the database, and the client secret at the sign-in provider if the configuration may be known as well.
-4. The key that signs the audit log can no longer prove that nothing was changed since the leak. Check the log against a signature from before the
+2. **The key of published code does not end by that.** Executors run whatever it has signed for as long as its line is in their settings, so whoever has
+   it can still sign code. Take the old line out of `executor.manifest_keys` of every executor (`executor.manifestKeys` in the chart), put the new one in,
+   and restart them. Tools that the old key has signed stop, and are published anew: [code.md](code.md#the-signing-key) has the steps under *When
+   somebody else has the key*.
+3. Replace the master key, as the section about `secrets` in [configuration.md](configuration.md) describes.
+4. Replace the passwords of the database, and the client secret at the sign-in provider if the configuration may be known as well.
+5. The key that signs the audit log can no longer prove that nothing was changed since the leak. Check the log against a signature from before the
    leak that was stored outside of the database: `gatehouse audit verify --from <day> --anchor <checkpoint>`. Compare what came later with the copy
    that your log system has.
 

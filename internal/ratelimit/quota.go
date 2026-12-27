@@ -66,7 +66,6 @@ func (l *Limits) totals(ctx context.Context, day int64, keys []string) ([]int64,
 func (l *Limits) writeLoop(ctx context.Context) {
 	t := time.NewTicker(writeEvery)
 	defer t.Stop()
-	failing := false
 	var pruned time.Time
 	for {
 		select {
@@ -81,13 +80,12 @@ func (l *Limits) writeLoop(ctx context.Context) {
 			return
 		case err != nil:
 			l.met.writeFailures.Inc()
-			if !failing {
+			if l.unwritten.Due(l.now()) {
 				l.log.Error("daily counts cannot be written", "error", err)
 			}
-		case failing:
+		case l.unwritten.Over():
 			l.log.Info("daily counts are written again")
 		}
-		failing = err != nil
 		if l.Shared() {
 			if err := l.raise(ctx); err != nil && ctx.Err() == nil {
 				l.valkeyFailed(err)

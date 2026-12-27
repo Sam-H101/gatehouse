@@ -192,7 +192,7 @@ func fill(v reflect.Value, name string) {
 		v.SetMapIndex(reflect.ValueOf("path"), one)
 	case reflect.Struct:
 		for f, field := range v.Fields() {
-			if f.Tag.Get("json") != "-" { // no part of an answer
+			if f.IsExported() && f.Tag.Get("json") != "-" { // else it is no part of an answer
 				fill(field, f.Name)
 			}
 		}

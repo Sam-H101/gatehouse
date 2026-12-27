@@ -1,0 +1,259 @@
+# What Gatehouse needs around it, as small as possible, for the test cluster only: a certificate authority, PostgreSQL with a standby, Valkey, an identity
+# provider, and the sample Git host and API of the local stack. scripts/cluster.sh makes the Secrets that are named here.
+#
+# All of it except for the database runs on the node of Kubernetes itself, so that the loss of one of the other two nodes takes parts of Gatehouse and of the
+# database with it, and nothing else.
+apiVersion: v1
+kind: Namespace
+metadata: {name: fixtures}
+---
+# Gatehouse lives here. The cluster itself refuses every pod that does not keep to the strictest Pod Security Standard.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gatehouse
+  labels: {pod-security.kubernetes.io/enforce: restricted, pod-security.kubernetes.io/enforce-version: v1.37, pod-security.kubernetes.io/warn: restricted}
+---
+# Where the apps are, and strangers who try what must not work.
+apiVersion: v1
+kind: Namespace
+metadata: {name: outside}
+---
+# An authority for the public address, the identity provider and the samples. It has nothing to do with the certificates between the roles.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: test-root}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: test-ca, namespace: cert-manager}
+spec: {isCA: true, commonName: Test authority, secretName: test-ca, duration: 8760h, privateKey: {algorithm: ECDSA, size: 256}, issuerRef: {name: test-root, kind: ClusterIssuer}}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata: {name: test-ca}
+spec: {ca: {secretName: test-ca}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: idp, namespace: fixtures}
+spec: {secretName: idp-tls, dnsNames: [idp.example.com], issuerRef: {name: test-ca, kind: ClusterIssuer}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: samples, namespace: fixtures}
+spec: {secretName: samples-tls, dnsNames: [git, mock-api, entries, entries.fixtures.svc], issuerRef: {name: test-ca, kind: ClusterIssuer}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: public, namespace: gatehouse}
+spec: {secretName: gatehouse-public, dnsNames: [gatehouse.example.com], issuerRef: {name: test-ca, kind: ClusterIssuer}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: public, namespace: envoy-gateway-system}
+spec: {secretName: gatehouse-public, dnsNames: [gatehouse.example.com], issuerRef: {name: test-ca, kind: ClusterIssuer}}
+---
+# For the days that leave the audit log.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: gatehouse-audit-export, namespace: gatehouse}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+# A primary and two standbys, each on a node of its own. A commit waits for one of the standbys, so with a single one it would wait for a dead one until the operator notices.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata: {name: database, namespace: fixtures}
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:ab3f69f6704b134a409636e74c0f7f6c6550826511687d9ae720ff0488612da0
+  enableSuperuserAccess: true # deploy/db/roles.sql needs it once
+  bootstrap: {initdb: {database: gatehouse, owner: nobody_uses_this}}
+  affinity: {podAntiAffinityType: required, tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]}
+  storage: {size: 2Gi}
+  resources: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 768Mi}}
+  postgresql:
+    synchronous: {method: any, number: 1, dataDurability: preferred}
+    parameters: {max_connections: "200"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: valkey, namespace: fixtures}
+spec:
+  selector: {matchLabels: {app: valkey}}
+  template:
+    metadata: {labels: {app: valkey}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{operator: Exists}]
+      securityContext: {runAsUser: 999, runAsGroup: 1000, fsGroup: 1000}
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+          command: [valkey-server, --aclfile, /run/secrets/users.acl, --save, "", --appendonly, "no", --maxmemory, 64mb, --maxmemory-policy, noeviction]
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 2}
+          volumeMounts: [{name: secrets, mountPath: /run/secrets, readOnly: true}, {name: data, mountPath: /data}]
+      volumes: [{name: secrets, secret: {secretName: valkey}}, {name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: valkey, namespace: fixtures}
+spec: {selector: {app: valkey}, ports: [{port: 6379}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: idp, namespace: fixtures}
+spec:
+  selector: {matchLabels: {app: idp}}
+  template:
+    metadata: {labels: {app: idp}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{operator: Exists}]
+      securityContext: {runAsUser: 1001, runAsGroup: 1001, fsGroup: 1001}
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+          command: [dex, serve, /etc/dex/dex.yaml]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: 5556, scheme: HTTPS}, periodSeconds: 2}
+          volumeMounts: [{name: config, mountPath: /etc/dex, readOnly: true}, {name: tls, mountPath: /tls, readOnly: true}]
+      volumes: [{name: config, secret: {secretName: idp}}, {name: tls, secret: {secretName: idp-tls}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: idp, namespace: fixtures}
+spec: {selector: {app: idp}, ports: [{port: 443, targetPort: 5556}]}
+---
+# The two samples have fixed addresses in a small network of their own, because a repository and a connector have to name the private network that they are in.
+# Their names in the namespace of Gatehouse are those of the local stack: their certificates and the checks of deploy/stackcheck know them.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: git, namespace: fixtures}
+spec:
+  selector: {matchLabels: {app: git}}
+  template:
+    metadata: {labels: {app: git}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{operator: Exists}]
+      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: git
+          image: gh-cluster-git:samples
+          args: [-names, git]
+          imagePullPolicy: Never
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tls, mountPath: /state/tls.crt, subPath: tls.crt, readOnly: true} # the samples keep a certificate that they find
+            - {name: tls, mountPath: /state/tls.key, subPath: tls.key, readOnly: true}
+      volumes: [{name: secrets, secret: {secretName: git}}, {name: state, emptyDir: {}}, {name: tls, secret: {secretName: samples-tls}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: git, namespace: fixtures}
+spec: {clusterIP: 10.96.200.2, selector: {app: git}, ports: [{port: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: git, namespace: gatehouse}
+spec: {type: ExternalName, externalName: git.fixtures.svc.cluster.local} # neutral:allow a name inside of the cluster
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mock-api, namespace: fixtures}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mock-api}}
+  template:
+    metadata: {labels: {app: mock-api}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {node-role.kubernetes.io/control-plane: ""}
+      tolerations: [{operator: Exists}]
+      securityContext: {runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}
+      containers:
+        - name: mock-api
+          image: gh-cluster-api:samples
+          args: [-names, mock-api]
+          imagePullPolicy: Never
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tls, mountPath: /state/tls.crt, subPath: tls.crt, readOnly: true} # the samples keep a certificate that they find
+            - {name: tls, mountPath: /state/tls.key, subPath: tls.key, readOnly: true}
+      volumes: [{name: secrets, secret: {secretName: mock-api}}, {name: state, emptyDir: {}}, {name: tls, secret: {secretName: samples-tls}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mock-api, namespace: fixtures}
+spec: {clusterIP: 10.96.200.3, selector: {app: mock-api}, ports: [{port: 8443}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mock-api, namespace: gatehouse}
+spec: {type: ExternalName, externalName: mock-api.fixtures.svc.cluster.local} # neutral:allow a name inside of the cluster
+---
+# Envoy Gateway with its strict defaults, among them the limit of 15 seconds on a request that a route does not switch off.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: inside, namespace: envoy-gateway-system}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment: {replicas: 2, pod: {nodeSelector: {node-role.kubernetes.io/control-plane: ""}, tolerations: [{operator: Exists}]}}
+      envoyService: {name: envoy, type: ClusterIP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: {name: envoy}
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: inside, namespace: envoy-gateway-system}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: public, namespace: envoy-gateway-system}
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls: {mode: Terminate, certificateRefs: [{name: gatehouse-public}]}
+      allowedRoutes: {namespaces: {from: Selector, selector: {matchLabels: {kubernetes.io/metadata.name: gatehouse}}}}
+---
+# What docs/kubernetes.md says about an ingress controller: a gateway that does not take a connection is left alone, and a request that never reached it goes to another one.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: {name: gatehouse, namespace: gatehouse}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: gatehouse-gateway}]
+  timeout: {tcp: {connectTimeout: 1s}}
+  retry: {numRetries: 3, retryOn: {triggers: [connect-failure, reset-before-request]}}
+  healthCheck: {passive: {splitExternalLocalOriginErrors: true, consecutiveLocalOriginFailures: 2, interval: 1s, baseEjectionTime: 10s, maxEjectionPercent: 50}}
+---
+# Envoy waits without an end for a request that never becomes whole. Traefik gives up after a minute by itself. docs/kubernetes.md allows as long as an upload may take.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata: {name: public, namespace: envoy-gateway-system}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: public}]
+  timeout: {http: {requestReceivedTimeout: 30s}}
+---
+# The same for Traefik. It repeats nothing that it has begun to send. It does not remember which gateway did not answer, so it needs more attempts.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: another-gateway, namespace: gatehouse}
+spec: {retry: {attempts: 8}}

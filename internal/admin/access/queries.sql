@@ -194,8 +194,10 @@ SELECT id, name, description, grants, count(*) OVER () AS total FROM policy.role
 -- ---- Roles ----
 
 -- name: Roles :many
+-- The number of bindings leaves out what the reader does not find in the list of them.
 SELECT r.id, r.name, r.description, r.built_in, r.grants, r.revision, r.updated_at, r.project_id, coalesce(p.slug, '')::text AS project_slug,
-  coalesce(p.name, '')::text AS project_name, (SELECT count(*) FROM policy.bindings b WHERE b.role_id = r.id) AS bindings
+  coalesce(p.name, '')::text AS project_name, (SELECT count(*) FROM policy.bindings b
+    WHERE b.role_id = r.id AND (@counts_everywhere::boolean OR b.project_id = ANY(@counts::uuid[]))) AS bindings
 FROM policy.roles r LEFT JOIN policy.projects p ON p.id = r.project_id
 WHERE (sqlc.narg('id')::uuid IS NULL OR r.id = sqlc.narg('id')::uuid)
   AND (@everywhere::boolean OR r.project_id IS NULL OR r.project_id = ANY(@visible::uuid[]))
@@ -314,6 +316,11 @@ WHERE (user_id = sqlc.narg('user_id')::uuid OR sqlc.narg('user_id')::uuid IS NUL
 
 -- name: CountTokensOfAgent :one
 SELECT count(*) FROM iam.api_tokens WHERE agent_id = @agent_id AND revoked_at IS NULL AND expires_at > @now::timestamptz;
+
+-- name: LimitsOfToken :one
+-- No row: the token has ended.
+SELECT scopes, networks, created_by, expires_at FROM iam.api_tokens
+WHERE id = @id AND revoked_at IS NULL AND expires_at > @now::timestamptz AND isfinite(expires_at);
 
 -- name: InsertToken :exec
 INSERT INTO iam.api_tokens (id, name, secret_hash, hint, agent_id, user_id, scopes, networks, created_by, created_at, expires_at)

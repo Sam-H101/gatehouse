@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sys/unix"
+
 	"example.com/gatehouse/internal/datanode"
 )
 
@@ -17,5 +20,37 @@ func datanodePart(ctx context.Context, r *room) (*part, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.reg.MustRegister(volume(c.Datanode.DataDir))
 	return &part{services: n.Services(), check: n.Check, close: n.Close}, nil
+}
+
+var (
+	volumeFree = gauge("gatehouse_datanode_free_bytes", "Room that is left on the data volume. Alert below a tenth of gatehouse_datanode_size_bytes: without room nothing can be written or synced.")
+	volumeSize = gauge("gatehouse_datanode_size_bytes", "Size of the data volume.")
+	filesFree  = gauge("gatehouse_datanode_free_files", "Files that the data volume can still take. Missing: its file system has no limit.")
+	filesMost  = gauge("gatehouse_datanode_max_files", "Files that the data volume can take in all.")
+)
+
+// volume tells how full the file system is that holds a directory. Quotas limit what a workspace has. Nothing else would show that all of them together are
+// too much for the disk, before a write fails.
+type volume string
+
+func (volume) Describe(ch chan<- *prometheus.Desc) {
+	for _, x := range []figure{volumeFree, volumeSize, filesFree, filesMost} {
+		ch <- x.desc
+	}
+}
+
+func (v volume) Collect(ch chan<- prometheus.Metric) {
+	var st unix.Statfs_t
+	if unix.Statfs(string(v), &st) != nil {
+		return // the health check of the datanode reports a volume that is gone
+	}
+	block := float64(st.Frsize)
+	ch <- volumeFree.of(float64(st.Bavail) * block)
+	ch <- volumeSize.of(float64(st.Blocks) * block)
+	if st.Files > 0 {
+		ch <- filesFree.of(float64(st.Ffree))
+		ch <- filesMost.of(float64(st.Files))
+	}
 }

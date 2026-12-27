@@ -9,6 +9,7 @@ import (
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"example.com/gatehouse/internal/audit/db"
 	"example.com/gatehouse/internal/core"
@@ -32,6 +33,9 @@ type Report struct {
 type Verifier struct {
 	DB   db.DBTX
 	Keys Keys
+
+	// Every is the setting audit.checkpoint, and only Copy needs it: for that long, the newest events of a copy have no signature although nothing is missing.
+	Every time.Duration
 }
 
 // Day verifies one day: every hash, every number, every head that a checkpoint signed, and the seal if there is one. It
@@ -84,6 +88,46 @@ func (v *Verifier) Watch(ctx context.Context, day time.Time, progress func(event
 	}
 	r.Findings, r.More = all.list, all.more
 	return r, nil
+}
+
+// Absence says why the database does not have a day.
+type Absence int
+
+const (
+	// Unexplained is a hole. Gateways make the room for each day a week ahead, so either none ran for longer than that, or somebody removed the day.
+	Unexplained Absence = iota
+	// Dropped by the retention job, and there is a genuine seal that says what the day had. Its events are in the exported file.
+	Dropped
+	// Earlier than everything that is there. Whether the log is whole from its beginning on is what Checkpoints finds out.
+	Earlier
+)
+
+// Absent says why a day is missing for which Day has found nothing.
+func (v *Verifier) Absent(ctx context.Context, day time.Time) (Absence, error) {
+	day = startOf(day)
+	q := db.New(v.DB)
+	days, err := listDays(ctx, q)
+	if err != nil {
+		return Unexplained, err
+	}
+	dropped, err := q.DroppedDays(ctx)
+	if err != nil {
+		return Unexplained, err
+	}
+	if slices.ContainsFunc(dropped, func(d pgtype.Date) bool { return d.Time.Equal(day) }) {
+		t, _, err := v.trust(ctx, q)
+		if err != nil {
+			return Unexplained, err
+		}
+		if seal, _, err := t.findSeal(ctx, q, day); err != nil || seal != nil {
+			return Dropped, err
+		}
+		return Unexplained, nil // whoever writes only that it was dropped has no signature of a gateway
+	}
+	if len(days) > 0 && day.Before(days[0].Day) {
+		return Earlier, nil
+	}
+	return Unexplained, nil
 }
 
 // trust returns all keys that count: those of the installation, and those that the newest checkpoint vouches for.

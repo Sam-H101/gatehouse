@@ -1,0 +1,41 @@
+{{- $name := include "gatehouse.name" . -}}
+{{- $in := printf "--namespace %s" .Release.Namespace -}}
+Gatehouse {{ .Values.image.tag | default .Chart.AppVersion }} is installed as "{{ .Release.Name }}". What to do next:
+
+1. Wait until everything is ready.
+     kubectl {{ $in }} rollout status deployment/{{ $name }}-gateway
+{{- if .Values.executor.enabled }}
+     kubectl {{ $in }} rollout status deployment/{{ $name }}-executor
+{{- end }}
+{{- if .Values.datanode.enabled }}
+     kubectl {{ $in }} rollout status statefulset/{{ $name }}-datanode
+{{- end }}
+   A process says in its log what it misses, such as a sandbox that the node does not offer:
+     kubectl {{ $in }} logs --selector app.kubernetes.io/instance={{ .Release.Name }} --prefix --tail 20
+
+2. Open {{ .Values.publicUrl }} and sign in.
+{{- if not (.Values.config.auth | default dict).administrators }}
+   NOBODY IS AN ADMINISTRATOR YET. Add yourself or a group to config.auth.administrators and upgrade.
+{{- end }}
+   Apps connect to {{ .Values.publicUrl }}{{ (.Values.config.mcp | default dict).path | default "/mcp" }}
+{{- if not (or .Values.httpRoute.enabled .Values.ingress.enabled) }}
+   There is no way in yet: neither httpRoute nor ingress is enabled. Lead your own to the Service {{ $name }}-gateway, port 80, without a limit on the
+   time of a request.
+{{- end }}
+{{- if and .Values.executor.enabled (not .Values.executor.manifestKeys) }}
+
+3. The executors know no key yet, so they run drafts and nothing that is published. As soon as the first gateway has started, read the key:
+     kubectl {{ $in }} create job --from=cronjob/{{ $name }}-code-keys code-keys-1
+     kubectl {{ $in }} logs --follow job/code-keys-1
+   Put it into executor.manifestKeys, and upgrade. A person or a delivery pipeline has to do this, because a gateway must not be able to.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+ATTENTION: network policies are off. Every pod in the cluster can reach the executors, the datanode and the port with the profiler.
+{{- end }}
+{{- if not .Values.retention.enabled }}
+
+ATTENTION: retention is off. The audit log grows until the disk of the database is full.
+{{- end }}
+
+Upgrades, sizing, the rotation of every secret and what this chart does not do: docs/kubernetes.md

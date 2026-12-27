@@ -1,0 +1,64 @@
+{{- $name := printf "%s-gateway" (include "gatehouse.name" .) }}
+{{- $id := list . "gateway" }}
+{{- $host := (urlParse .Values.publicUrl).host | splitList ":" | first }}
+{{- with .Values.httpRoute }}{{ if .enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with .annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs: {{- toYaml .parentRefs | nindent 4 }}
+  hostnames: [{{ $host }}]
+  rules:
+    - matches: [{path: {type: PathPrefix, value: /}}]
+      # Streams stay open for hours, and the program ends calls that take too long itself. Some products cut after 15 seconds without this.
+      timeouts: {request: 0s}
+      backendRefs: [{name: {{ $name }}, port: 80}]
+{{- end }}{{ end }}
+{{- with .Values.ingress }}{{ if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with .annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host }}]
+      {{- with .tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $host }}
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: {{ $name }}, port: {name: http}}}}]}
+{{- end }}{{ end }}
+{{- with .Values.podMonitor }}{{ if .enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "gatehouse.name" $ }}
+  labels:
+    {{- include "gatehouse.labels" (list $ "monitoring") | nindent 4 }}
+    {{- with .labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: gatehouse, app.kubernetes.io/instance: {{ $.Release.Name }}}
+    matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [gateway, executor, datanode]}]
+  podTargetLabels: [app.kubernetes.io/component]
+  podMetricsEndpoints:
+    - port: admin
+      interval: {{ .interval }}
+      relabelings: # the names that deploy/monitoring/rules.yaml looks for
+        - {sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_component], targetLabel: job, replacement: gatehouse-$1}
+{{- end }}{{ end }}

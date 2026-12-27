@@ -76,6 +76,15 @@ func TestUsage(t *testing.T) {
 		{"token create --agent a --networks 192.0.2.1/24", 2, "not a range"},
 		{"token create --agent a --user-role connect", 2, "--user-role needs --user"},
 		{"token create --agent a", 1, "database.url is required"},
+		{"audit verify --file x --copy y", 2, "--file needs --keys"},
+		{"audit retention --every 5s", 2, "--every is shorter"},
+		{"restore check", 1, "database.url is required"},
+		{"restore finish", 2, "name one of --copy"},
+		{"restore finish --keep-tokens --nothing-lost", 2, "name one of --copy"},
+		{"restore finish --copy x --nothing-lost", 2, "name one of --copy"},
+		{"restore finish --copy x --keep-tokens --revoke-tokens", 2, "name one of --copy"},
+		{"restore finish --copy x --revoke-tokens", 1, "database.url is required"},
+		{"restore finish --keep-tokens", 1, "database.url is required"},
 		{"admin restore", 2, "--person is missing"},
 		{"admin restore --person a@example.com", 1, "database.url is required"},
 		{"secrets rewrap", 1, "secrets.master_keys is required"},
@@ -141,7 +150,7 @@ func TestDocumentsNameRealCommands(t *testing.T) {
 	}
 	_, duties, _ := strings.Cut(string(b), "## What the operator has to do")
 	duties, _, _ = strings.Cut(duties, "\n## ")
-	for _, s := range []string{"`gatehouse audit retention`", "`database.retention_url`", "`gatehouse_audit_unsealed_days`"} {
+	for _, s := range []string{"`gatehouse audit retention --every 24h`", "`database.retention_url`", "`gatehouse_audit_unsealed_days`"} {
 		if !strings.Contains(duties, s) {
 			t.Errorf("the duties of the operator do not mention %s", s)
 		}
@@ -339,8 +348,12 @@ func TestCommandsTogether(t *testing.T) {
 			t.Errorf("audit verify %v: %d\n%s%s", args, code, out, errs)
 		}
 	}
-	if code, out, _ := verify("--from", "2020-01-01", "--to", "2020-01-01"); code != 1 || !strings.Contains(out, "not in the database") {
-		t.Errorf("a day that is not there: %d %s", code, out)
+	if code, out, errs := verify("--from", "2020-01-01", "--to", "2020-01-01"); code != 1 || !strings.Contains(out, "2020-01-01   not in the database") || !strings.Contains(errs, "none of these days") {
+		t.Errorf("a day that is not there: %d %s%s", code, out, errs)
+	}
+	// What the guide says after a restore, in an installation that is younger than the day.
+	if code, out, errs := verify("--from", "2020-01-01"); code != 0 || strings.Count(out, "not in the database") != 1 || !strings.Contains(out, "2020-01-01 to ") || !strings.Contains(out, "That is no damage") {
+		t.Errorf("days before the installation: %d %s%s", code, out, errs)
 	}
 	if code, _, errs := run(t, []string{"GATEHOUSE_DATABASE_RETENTION_URL=" + d.Retention, "GATEHOUSE_AUDIT_EXPORT_DIR=" + t.TempDir()}, "audit", "retention", "--keys", keys, "--seal-wait", "1s"); code != 0 {
 		t.Errorf("audit retention: %d %s", code, errs)
@@ -351,12 +364,22 @@ func TestCommandsTogether(t *testing.T) {
 		t.Errorf("serve ended with %d and wrote %q\n%s", code, out.String(), log.String())
 	}
 
-	// Somebody with all rights in the database changes one line of the log.
 	owner, err := pgx.Connect(t.Context(), d.Admin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer owner.Close(context.Background())
+	// There is an older day, and nothing between it and today.
+	day := time.Now().UTC().AddDate(0, 0, -20)
+	if _, err := owner.Exec(t.Context(), fmt.Sprintf(`CREATE TABLE audit.events_%s PARTITION OF audit.events FOR VALUES FROM ('%s 00:00+00') TO ('%s 00:00+00')`,
+		day.Format("20060102"), day.Format(time.DateOnly), day.AddDate(0, 0, 1).Format(time.DateOnly))); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := verify("--from", "2020-01-01"); code != 1 || strings.Count(out, "not in the database") != 2 || !strings.Contains(out, "nobody has dropped it") || !strings.Contains(errs, "parts of it are missing") {
+		t.Errorf("a hole between two days: %d %s%s", code, out, errs)
+	}
+
+	// Somebody with all rights in the database changes one line of the log.
 	for _, q := range []string{`SET session_replication_role = replica`, `UPDATE audit.events SET detail = replace(detail::text, 'connect', 'nothing')::json WHERE action = 'policy.binding.create' AND detail->>'agent' IS NOT NULL`} {
 		if tag, err := owner.Exec(t.Context(), q); err != nil || strings.HasPrefix(q, "UPDATE") && tag.RowsAffected() != 1 {
 			t.Fatal(tag, err)

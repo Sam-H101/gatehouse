@@ -1,14 +1,17 @@
 package ratelimit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -382,6 +385,42 @@ func TestPendingIsBounded(t *testing.T) {
 		t.Errorf("%d left", len(l.pending))
 	}
 	admit(t, l, nil, nil, []Quota{{Key: "a", Max: 3}})
+}
+
+// The database does not take the counts for half an hour. An alert asks for the metric, and whoever looks later finds the reason in the log.
+func TestCountsThatCannotBeWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		st, reg := newFakeStore(), prometheus.NewRegistry()
+		l := newLimits(st, time.Now)
+		l.log = slog.New(slog.NewTextHandler(&log, nil))
+		if err := l.met.register(reg, l); err != nil {
+			t.Fatal(err)
+		}
+		st.err = errors.New("no space left")
+		l.pending[counter{time.Now().Unix() / 86400, "a"}] = 1
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); l.Run(ctx) }()
+		time.Sleep(25*time.Minute + writeEvery/2)
+		synctest.Wait()
+		if n := gather(t, reg)["gatehouse_ratelimit_quota_write_failures_total"]; n != float64(25*time.Minute/writeEvery) {
+			t.Errorf("%v failures in 25 minutes", n)
+		}
+		if n := strings.Count(log.String(), "daily counts cannot be written"); n != 3 {
+			t.Errorf("the log says it %d times in 25 minutes:\n%s", n, log.String())
+		}
+		st.mu.Lock()
+		st.err = nil
+		st.mu.Unlock()
+		time.Sleep(writeEvery)
+		synctest.Wait()
+		if !strings.Contains(log.String(), "daily counts are written again") {
+			t.Error("the log does not say that it is over")
+		}
+		cancel()
+		<-done
+	})
 }
 
 func TestManyRates(t *testing.T) {

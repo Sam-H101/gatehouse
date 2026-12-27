@@ -3,13 +3,13 @@
 package deploy
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -209,7 +209,7 @@ func TestExecutorIsAlone(t *testing.T) {
 		}
 	}
 	for name, s := range c.Services {
-		if slices.Contains(s.joined(), "data") && !slices.Contains([]string{"postgres", "migrate", "valkey", "gateway", "gateway-2", "code-keys"}, name) {
+		if slices.Contains(s.joined(), "data") && !slices.Contains([]string{"postgres", "migrate", "valkey", "gateway", "gateway-2", "code-keys", "audit"}, name) {
 			t.Errorf("%s can reach the database", name)
 		}
 	}
@@ -311,6 +311,9 @@ func TestHealthChecksReadTheSameConfiguration(t *testing.T) {
 		if !strings.HasPrefix(s.Image, "gatehouse:") && !strings.HasPrefix(s.Image, "gatehouse-datanode:") || s.Restart == "no" {
 			continue
 		}
+		if name == "audit" { // it has no port: the gateways measure how old its copy of the checkpoints is, and there is an alert for it
+			continue
+		}
 		checked++
 		check := words(s.Healthcheck.Test)
 		if !slices.Contains(check, "healthcheck") {
@@ -404,7 +407,7 @@ func dockerfiles(t *testing.T) []string {
 func TestOneToolchain(t *testing.T) {
 	image := regexp.MustCompile(`golang:[0-9][^\s"}]*`)
 	seen := map[string][]string{}
-	for _, f := range append(dockerfiles(t), "../scripts/go.sh", "../scripts/stack-check.sh", "../test/clients/compose.yaml") {
+	for _, f := range append(dockerfiles(t), "../scripts/go.sh", "../scripts/stack-check.sh", "../scripts/restore-check.sh", "../scripts/cluster.sh", "../test/clients/compose.yaml") {
 		for _, i := range image.FindAllString(read(t, f), -1) {
 			seen[i] = append(seen[i], f)
 		}
@@ -427,6 +430,12 @@ func TestWorkflows(t *testing.T) {
 		t.Fatal(files)
 	}
 	byHash := regexp.MustCompile(`^[a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40}$`)
+	// The only jobs that may do more than read. They get files from the job before and never see the code, so what a dependency does during a build cannot
+	// use these rights.
+	more := map[string]string{
+		"release.yml publish": "map[attestations:write id-token:write packages:write]",
+		"release.yml release": "map[contents:write]",
+	}
 	for _, f := range files {
 		var w struct {
 			On          map[string]any    `yaml:"on"`
@@ -434,6 +443,8 @@ func TestWorkflows(t *testing.T) {
 			Jobs        map[string]struct {
 				Permissions map[string]string `yaml:"permissions"`
 				Timeout     int               `yaml:"timeout-minutes"`
+				Uses        string            `yaml:"uses"` // another workflow, whose jobs have time limits of their own
+				Environment string            `yaml:"environment"`
 				Steps       []struct {
 					Uses string         `yaml:"uses"`
 					Run  string         `yaml:"run"`
@@ -453,12 +464,24 @@ func TestWorkflows(t *testing.T) {
 			}
 		}
 		for name, j := range w.Jobs {
-			if len(j.Permissions) > 0 || j.Timeout == 0 {
-				t.Errorf("%s: %s has permissions of its own or no time limit", f, name)
+			id := filepath.Base(f) + " " + name
+			rights, writes := more[id]
+			if writes && fmt.Sprint(j.Permissions) != rights || !writes && len(j.Permissions) > 0 {
+				t.Errorf("%s: %s has the rights %v", f, name, j.Permissions)
+			}
+			delete(more, id)
+			if j.Uses != "" && !strings.HasPrefix(j.Uses, "./.github/workflows/") || j.Uses == "" && j.Timeout == 0 {
+				t.Errorf("%s: %s is somebody else's or has no time limit", f, name)
+			}
+			if _, signs := j.Permissions["id-token"]; signs && j.Environment == "" {
+				t.Errorf("%s: %s signs without an environment, so nobody can be asked first", f, name)
 			}
 			for _, s := range j.Steps {
 				if s.Uses != "" && !byHash.MatchString(s.Uses) {
 					t.Errorf("%s: %s is not pinned by a commit", f, s.Uses)
+				}
+				if writes && (strings.HasPrefix(s.Uses, "actions/checkout@") || strings.Contains(s.Run, "scripts/")) {
+					t.Errorf("%s: %s can write and runs the code of the repository", f, name)
 				}
 				if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["persist-credentials"] != false {
 					t.Errorf("%s: %s leaves the token on the disk", f, name)
@@ -468,6 +491,9 @@ func TestWorkflows(t *testing.T) {
 				}
 			}
 		}
+	}
+	if len(more) > 0 {
+		t.Errorf("no workflow has %v", more)
 	}
 	waits := regexp.MustCompile(`default-days: (\d+)`).FindAllStringSubmatch(read(t, "../.github/dependabot.yml"), -1)
 	if n := strings.Count(read(t, "../.github/dependabot.yml"), "package-ecosystem:"); len(waits) != n {
@@ -502,6 +528,7 @@ func TestUpdatesFindEverything(t *testing.T) {
 	}
 	kinds := map[string]string{"Dockerfile": "docker", "package-lock.json": "npm", "requirements.txt": "pip", "go.mod": "gomod", "compose.yaml": "docker-compose"}
 	want := map[string][]string{"github-actions": {"/"}}
+	hand, digest := read(t, "../docs/development.md"), regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 	err := filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -510,6 +537,10 @@ func TestUpdatesFindEverything(t *testing.T) {
 			return fs.SkipDir
 		}
 		kind := kinds[d.Name()]
+		if own := strings.TrimPrefix(filepath.ToSlash(p), "../"); !d.IsDir() && kind == "" && slices.Contains([]string{"", ".sh", ".yaml", ".yml"}, filepath.Ext(p)) &&
+			digest.MatchString(read(t, p)) && !strings.Contains(hand, "`"+own+"`") && !strings.Contains(hand, "`"+path.Dir(own)+"/`") {
+			t.Errorf("%s has versions that no robot raises, and docs/development.md does not say so", own)
+		}
 		if kind == "" || kind == "docker-compose" && !strings.Contains(read(t, p), "@sha256:") { // it names nothing that could be updated
 			return nil
 		}
@@ -682,8 +713,11 @@ func TestSettings(t *testing.T) {
 		for k, v := range s.Environment {
 			environ = append(environ, k+"="+here(v))
 		}
-		if name == "migrate" {
+		switch name {
+		case "migrate":
 			return config.LoadFor("", environ, "database.migrate_url")
+		case "audit":
+			return config.LoadFor("", environ, "database.retention_url", "audit.export_dir")
 		}
 		file := ""
 		if args, _ := s.Command.([]any); len(args) == 3 && args[1] == "--config" {
@@ -694,7 +728,7 @@ func TestSettings(t *testing.T) {
 		}
 		return config.Load(file, environ)
 	}
-	roles := map[string]string{"gateway": config.RoleGateway, "gateway-2": config.RoleGateway, "executor": config.RoleExecutor, "datanode": config.RoleDatanode, "migrate": ""}
+	roles := map[string]string{"gateway": config.RoleGateway, "gateway-2": config.RoleGateway, "executor": config.RoleExecutor, "datanode": config.RoleDatanode, "migrate": "", "audit": ""}
 	for name, role := range roles {
 		c, err := load(name)
 		if err != nil {
@@ -717,6 +751,10 @@ func TestSettings(t *testing.T) {
 	}
 
 	c, _ := load("gateway")
+	// The job for the audit log reads no file, so it could keep days for another time than the pages of the gateway say.
+	if job, _ := load("audit"); job.Audit.Retention != c.Audit.Retention {
+		t.Errorf("the job drops days after %s, and the gateway says %s", job.Audit.Retention, c.Audit.Retention)
+	}
 	if !c.OAuth.Enabled || c.OAuth.Registration || !strings.HasPrefix(c.PublicURL, "https://") {
 		t.Errorf("the authorization server: on %v, open to everybody %v, issuer %s", c.OAuth.Enabled, c.OAuth.Registration, c.PublicURL)
 	}
@@ -785,78 +823,5 @@ func TestValkeyRules(t *testing.T) {
 	}
 	if rest := strings.Join(other, " "); rest != "user gatehouse on #PASSWORD_SHA256 ~{gh}:* resetchannels -@all" {
 		t.Errorf("the other rules are %q", rest)
-	}
-}
-
-// A panel that asks for a metric nobody has stays empty and looks like "all is well".
-func TestDashboard(t *testing.T) {
-	sources := map[string]string{} // by package
-	err := filepath.WalkDir("../internal", func(p string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
-			sources[filepath.Base(filepath.Dir(p))] += read(t, p)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	exists := func(metric string) bool {
-		short := metric
-		for _, s := range []string{"_bucket", "_sum", "_count"} {
-			short = strings.TrimSuffix(short, s)
-		}
-		for pkg, text := range sources {
-			if strings.Contains(text, `"`+short+`"`) {
-				return true
-			}
-			// Some packages give the subsystem once and then only the rest of each name.
-			rest, ok := strings.CutPrefix(short, "gatehouse_"+pkg+"_")
-			if ok && strings.Contains(text, `Subsystem: "`+pkg+`"`) && strings.Contains(text, `"`+rest+`"`) {
-				return true
-			}
-		}
-		return false
-	}
-	if exists("gatehouse_audit_nothing_total") || !exists("gatehouse_audit_events_total") {
-		t.Fatal("this test cannot tell which metrics exist")
-	}
-	var board struct {
-		UID    string
-		Panels []struct {
-			Type, Title string
-			Datasource  struct{ UID string }
-			Targets     []struct{ Expr string }
-		}
-	}
-	if err := json.Unmarshal([]byte(read(t, "compose/telemetry/grafana/dashboards/gatehouse.json")), &board); err != nil {
-		t.Fatal(err)
-	}
-	sourcesFile := read(t, "compose/telemetry/grafana/provisioning/datasources/gatehouse.yaml")
-	names := regexp.MustCompile(`gatehouse_[a-z_]+`)
-	job := regexp.MustCompile(`job="([^"]+)"`)
-	queries := 0
-	for _, p := range board.Panels {
-		if p.Type == "row" {
-			continue
-		}
-		if !strings.Contains(sourcesFile, "uid: "+p.Datasource.UID) {
-			t.Errorf("%s: there is no data source %q", p.Title, p.Datasource.UID)
-		}
-		for _, q := range p.Targets {
-			queries++
-			for _, m := range names.FindAllString(q.Expr, -1) {
-				if !exists(m) {
-					t.Errorf("%s: nothing in internal/ has the metric %s", p.Title, m)
-				}
-			}
-			for _, m := range job.FindAllStringSubmatch(q.Expr, -1) {
-				if !strings.Contains(read(t, "compose/telemetry/prometheus.yaml"), "job_name: "+m[1]+"\n") {
-					t.Errorf("%s: Prometheus has no job %s", p.Title, m[1])
-				}
-			}
-		}
-	}
-	if queries < 10 {
-		t.Errorf("only %d queries were read", queries)
 	}
 }

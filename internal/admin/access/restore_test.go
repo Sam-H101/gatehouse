@@ -74,7 +74,11 @@ func TestRestore(t *testing.T) {
 	if len(r.Roles) != 0 || r.Activated || r.Bound || len(r.Removed) != 2 || len(r.Blocking) != 0 {
 		t.Errorf("%+v", r)
 	}
-	if err := w.guard.Covers(w.as(frank), everything, core.NoProject); err != nil {
+	now, err := w.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := now.Policy.Covers(w.as(frank), everything, core.NoProject, w.Now()); err != nil {
 		t.Errorf("the new administrator cannot do everything: %v", err)
 	}
 	if n := w.text(`SELECT count(*) FROM policy.bindings WHERE user_id = $1`, frank); n != "2" {

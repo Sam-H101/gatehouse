@@ -5,6 +5,8 @@ package catalog
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -63,6 +65,15 @@ type Tool struct {
 	Hidden bool
 	// Version of a stored tool: its content hash, for the audit log.
 	Version string
+	// Binding says as a hash what the tool does beyond its name and the arguments: the request that an operation of a connector sends, the version of a
+	// stored tool with all that it calls. What a person has decided about a call counts for this and not for what the tool becomes later. Empty: only
+	// another release of Gatehouse changes the tool.
+	Binding string
+	// Object names the very thing that a call is about, for arguments as Target returns them. The same slug can belong to something else tomorrow, and
+	// then a decision is not about that. nil: the tool is about no such thing.
+	Object func(args map[string]any) string
+	// Request is what an operation of a connector sends, for whoever decides about a call: "POST https://api.example.com/tickets/{id}".
+	Request string
 	// Declares limits what a stored tool may do through the capability API. nil: not a stored tool.
 	Declares *Capabilities
 
@@ -75,6 +86,14 @@ type Tool struct {
 	// TakesUpload: the content can come beside the arguments, as Call.Upload. An MCP client never sends one, so it is optional.
 	TakesUpload bool
 	Run         Handler
+}
+
+// Bound is all that a decision about a call with these arguments counts for, besides the name of the tool and the arguments themselves.
+func (t *Tool) Bound(args map[string]any) string {
+	if t.Object == nil {
+		return t.Binding
+	}
+	return t.Binding + "/" + t.Object(args)
 }
 
 // Validator checks arguments against a JSON Schema and fills in defaults.
@@ -188,27 +207,38 @@ func New(version int64, tools []*Tool) (*Catalog, []error) {
 
 // raise gives a stored tool the marks of the worst tool that it declares. People have looked at its own marks when it was published. The operation
 // of a connector that it calls can have become one that changes something since then, and policy, confirmations and apps go by these marks. It gets
-// their scopes as well: an app can ask for more before the program runs, but not from within it.
+// their scopes as well: an app can ask for more before the program runs, but not from within it. And what people decide about a call of it counts only
+// for as long as all that it can reach stays the same.
 func (c *Catalog) raise(t *Tool) *Tool {
 	if t.Declares == nil {
 		return t
 	}
+	reaches := sha256.New()
+	fmt.Fprintf(reaches, "%q %q\n", t.Version, t.Binding)
 	marks, scopes := [4]bool{t.Mutates, t.Destructive, t.OpenWorld, t.Idempotent}, slices.Clone(t.Scopes)
 	for _, name := range t.Declares.Tools {
 		d := c.byName[name]
 		if d == nil || d.Declares != nil { // not there, or stored code, which no other stored code can call
+			fmt.Fprintf(reaches, "%q\n", name)
 			continue
 		}
+		fmt.Fprintf(reaches, "%q %q", name, d.Binding)
+		if d.Object != nil {
+			for _, slug := range t.Declares.Workspaces {
+				fmt.Fprintf(reaches, " %q", d.Object(map[string]any{"workspace": slug}))
+			}
+			for _, slug := range t.Declares.Repos {
+				fmt.Fprintf(reaches, " %q", d.Object(map[string]any{"repo": slug}))
+			}
+		}
+		fmt.Fprintln(reaches)
 		marks = [4]bool{marks[0] || d.Mutates, marks[1] || d.Destructive, marks[2] || d.OpenWorld, marks[3] && (d.Idempotent || !d.Mutates)}
 		scopes = append(scopes, d.Scopes...)
 	}
 	slices.Sort(scopes)
-	scopes = slices.Compact(scopes)
-	if marks == [4]bool{t.Mutates, t.Destructive, t.OpenWorld, t.Idempotent} && len(scopes) == len(t.Scopes) {
-		return t
-	}
 	out := *t // the one of the provider can be part of another catalogue
-	out.Mutates, out.Destructive, out.OpenWorld, out.Idempotent, out.Scopes = marks[0], marks[1], marks[2], marks[3], scopes
+	out.Mutates, out.Destructive, out.OpenWorld, out.Idempotent, out.Scopes = marks[0], marks[1], marks[2], marks[3], slices.Compact(scopes)
+	out.Binding = hex.EncodeToString(reaches.Sum(nil))
 	return &out
 }
 

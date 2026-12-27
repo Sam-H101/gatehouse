@@ -430,7 +430,7 @@ func TestFromARefusalToTheRole(t *testing.T) {
 	denied := w.event(bob, w.agents[0].ID, "files_write", "deny", 7)
 	tab := open(t, newApp(t, w))
 	tab.Open(ui.WhyPath(denied))
-	tab.See("Why was this refused?", "What the roles of the agent say")
+	tab.See("Why was this denied?", "What the roles of the agent say")
 	tab.Follow("Try it in the simulator")
 	tab.See("Bob Example uses files_write with the agent Release notes.")
 	if got := tab.Value("Person") + ", " + tab.Value("Agent") + ", " + tab.Value("Tool"); got != "Bob Example, Release notes, files_write" {

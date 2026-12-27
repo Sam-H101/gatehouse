@@ -163,7 +163,7 @@ func (s *Server) listening(next mcp.MethodHandler) mcp.MethodHandler {
 					s.logPanic(ctx, methodListen, v)
 				}
 			}()
-			s.watch(ctx, p, st, *r.Params.Notifications, first, sessionNotices{r.Session})
+			s.watch(ctx, p, st, *r.Params.Notifications, first, sessionNotices{r.Session, exchangeFrom(ctx)})
 		}()
 		res, err := next(ctx, method, req)
 		stop()
@@ -177,9 +177,15 @@ type notices interface {
 	tools(context.Context) error
 	resources(context.Context) error
 	prompts(context.Context) error
+	alive() error // a sign of life that no client looks at
 }
 
-type sessionNotices struct{ s *mcp.ServerSession }
+type sessionNotices struct {
+	s *mcp.ServerSession
+	x *exchange
+}
+
+func (n sessionNotices) alive() error { return n.x.alive() }
 
 func (n sessionNotices) tools(ctx context.Context) error { return n.s.NotifyToolListChanged(ctx, nil) }
 
@@ -209,12 +215,19 @@ func (s *Server) watch(
 	defer expiry.Stop()
 	recheck := time.NewTicker(s.timing.recheck)
 	defer recheck.Stop()
+	beat := time.NewTicker(s.timing.beat)
+	defer beat.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-expiry.C:
 			return
+		case <-beat.C:
+			if tell.alive() != nil {
+				return
+			}
+			continue
 		case <-recheck.C:
 		case <-st.dirty:
 			pause := time.NewTimer(rand.N(s.timing.spread + 1)) //nolint:gosec // spreads load, protects nothing

@@ -16,6 +16,7 @@ const (
 	overviewLimit = 15 * time.Second
 	denialsLimit  = 3 * time.Second
 	topTools      = 10
+	mostTools     = 200 // from which each caller gets the ten that they may know
 	lastDenials   = 10
 	countMost     = 1000 // waiting calls and requests; more is as good as this
 )
@@ -23,8 +24,8 @@ const (
 // overview is the part of the dashboard that is the same for everybody.
 type overview struct {
 	hours    []db.HoursRow
-	now      time.Time // of the database
-	tools    []admin.ToolUse
+	now      time.Time       // of the database
+	tools    []admin.ToolUse // mostTools at most, see known
 	replicas []admin.Replica
 	notices  []admin.Notice
 	leftOut  []string // see health
@@ -33,7 +34,8 @@ type overview struct {
 
 // Dashboard needs admin:read for the resource "maintenance". What it has beyond that, the policy decides part by part: denied calls need
 // audit:read and are those that the caller could find in the log, calls that wait need admin:approvals, and requests of clients need
-// admin:clients or admin:read for "clients". A part without the permission is empty.
+// admin:clients or admin:read for "clients". A part without the permission is empty. Of the tools it names those that the caller finds in the list of
+// tools. The number of calls has all of them.
 //
 // The figures come from the hourly sums that Run keeps, and one replica makes the shared part once in 15 seconds, however many look at it.
 func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dashboard, error) {
@@ -44,8 +46,12 @@ func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dash
 	if err != nil {
 		return nil, unavailable(err)
 	}
+	tools, err := s.known(p, o.tools)
+	if err != nil {
+		return nil, err
+	}
 	d := &admin.Dashboard{
-		Hours: hoursOf(o.hours, o.now), Tools: o.tools, Denials: []admin.AuditEvent{}, Replicas: o.replicas, Notices: append([]admin.Notice{}, o.notices...), AsOf: o.asOf,
+		Hours: hoursOf(o.hours, o.now), Tools: tools, Denials: []admin.AuditEvent{}, Replicas: o.replicas, Notices: append([]admin.Notice{}, o.notices...), AsOf: o.asOf,
 	}
 	if err := s.denials(ctx, p, d); err != nil {
 		if ctx.Err() != nil {
@@ -71,6 +77,25 @@ func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dash
 		d.Requests = int(n)
 	}
 	return d, nil
+}
+
+// known picks the tools that were used most among those that the caller may see. The name of a tool can tell what others work on. Nobody knows any more in
+// which project a tool was that is gone, so only somebody who reads the tools of all projects hears of it.
+func (s *Service) known(p *core.Principal, used []admin.ToolUse) ([]admin.ToolUse, error) {
+	snap, sees, err := s.sees(p)
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	out := []admin.ToolUse{}
+	for _, u := range used {
+		if t := snap.Catalog.Get(u.Tool); t != nil && !sees(t) || t == nil && !s.guard.Can(p, core.AdminRead, "tool/"+u.Tool, core.NoProject) {
+			continue
+		}
+		if out = append(out, u); len(out) == topTools {
+			break
+		}
+	}
+	return out, nil
 }
 
 // denials adds the latest calls that did not run: the same ones that Hour counts as denied or refused. What else the log has as denied, such
@@ -118,7 +143,7 @@ func (s *Service) look(ctx context.Context) (o *overview, err error) {
 	if o.hours, err = s.q.Hours(ctx, since); err != nil {
 		return nil, err
 	}
-	top, err := s.q.TopTools(ctx, db.TopToolsParams{Since: since, Most: topTools})
+	top, err := s.q.TopTools(ctx, db.TopToolsParams{Since: since, Most: mostTools})
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package ops
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"strings"
 	"uuid"
 
@@ -105,12 +106,31 @@ func (s *Service) Waiting(ctx context.Context, p *core.Principal, id uuid.UUID) 
 	if err != nil {
 		return nil, unavailable(err)
 	}
+	w := describeOne(snap, &r)
 	own := p.UserID == r.User && (!p.HasAgent() || p.AgentID == r.Agent)
 	if !own && approvals.MayDecide(p) != nil {
-		r.Args = nil
+		w.Args, w.Request = nil, ""
 	}
-	w := describe(snap, &r)
 	return &w, nil
+}
+
+// describeOne adds to a call with its arguments what its tool would do now.
+func describeOne(snap *snapshot.Snapshot, r *approvals.Record) admin.Waiting {
+	w := describe(snap, r)
+	if snap.Catalog == nil {
+		return w
+	}
+	t := snap.Catalog.Get(r.Tool)
+	if t == nil {
+		return w
+	}
+	var args map[string]any
+	if err := json.Unmarshal(r.Args, &args); err != nil || !r.Fits(t.Bound(args)) {
+		w.Changed = true // and what the tool sends now is not what the call was about
+		return w
+	}
+	w.Request = t.Request
+	return w
 }
 
 // Decide approves or denies a call that waits and returns it as it is then. The audit log has the decision before it counts, and afterwards
@@ -145,6 +165,9 @@ func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d
 		return nil, s.refuse(ctx, p, what, err)
 	}
 	if err := s.logged(ctx, p, what, func(ctx context.Context) (any, error) {
+		if d.Approve && describeOne(snap, &r).Changed {
+			return nil, core.Errorf(core.Conflict, "the tool has changed since this call was made, so the call has to be made again")
+		}
 		if r, err = s.o.Approvals.Decide(ctx, p, id, d, may); err != nil {
 			return nil, unavailable(err)
 		}
@@ -155,6 +178,6 @@ func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d
 	}); err != nil {
 		return nil, err
 	}
-	w := describe(snap, &r)
+	w := describeOne(snap, &r)
 	return &w, nil
 }

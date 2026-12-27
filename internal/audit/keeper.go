@@ -23,19 +23,24 @@ const (
 	sealEvery       = time.Minute
 	sealTimeout     = 30 * time.Minute // a day of 26 million events takes about a minute
 	partitionsLow   = 3
+	// overdueAfter is how long the daily run of the retention job may take to come and drop a day that is old enough.
+	overdueAfter = 48 * time.Hour
 	// quietFor is how long a checkpoint may stay the newest one while nothing happens.
 	quietFor = time.Minute
 	// Every checkpoint that covers new events is named in the log of the process that wrote it. Logs are usually shipped somewhere else, and
 	// there the line is a proof against whoever owns the database. Whatever happened after the last line can vanish unseen, so none is left
 	// out. anchorEvery is how often every replica also names the newest one that it knows, when it wrote none itself or nothing happens.
 	anchorEvery = 10 * time.Minute
+	// anchorLine is the text of that line. Copy finds it in a log.
+	anchorLine = "audit checkpoint"
 )
 
 // KeeperOptions configure a Keeper.
 type KeeperOptions struct {
-	Every   time.Duration // between two checkpoints of the installation, default 5 s
-	Metrics *Metrics
-	Log     *slog.Logger
+	Every     time.Duration // between two checkpoints of the installation, default 5 s
+	Retention time.Duration // audit.retention. The keeper drops nothing, it only shows which days should be gone; 0: none
+	Metrics   *Metrics
+	Log       *slog.Logger
 }
 
 // Keeper does the regular work on the log: partitions for the next days, signed checkpoints, seals for closed days. Every replica
@@ -49,7 +54,7 @@ type Keeper struct {
 	// seen is the newest checkpoint that this process knows of. It outlives a deletion in the database.
 	seen   *Anchor
 	named  time.Time          // when a checkpoint was last written to the process log
-	sealed map[time.Time]bool // days whose seal was checked already
+	sealed map[time.Time]bool // days whose seal was checked already; false: with findings
 }
 
 func NewKeeper(pool *pgxpool.Pool, k Keys, o KeeperOptions) *Keeper {
@@ -138,7 +143,7 @@ func (k *Keeper) checkpoint(ctx context.Context) error {
 	}
 	if now.news || time.Since(k.named) > anchorEvery {
 		k.named = time.Now()
-		k.o.Log.Info("audit checkpoint", "anchor", now.String())
+		k.o.Log.Info(anchorLine, "anchor", now.String())
 	}
 	return nil
 }
@@ -264,14 +269,28 @@ func (k *Keeper) seal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	t, _, err := (&Verifier{k.pool, k.keys}).trust(ctx, k.q)
+	t, _, err := (&Verifier{DB: k.pool, Keys: k.keys}).trust(ctx, k.q)
 	if err != nil {
 		return err
 	}
-	open := 0
+	k.outside(ctx)
+	keep, err := k.keepFor(ctx)
+	if err != nil {
+		return err
+	}
+	open, damaged, overdue := 0, 0, 0
 	var errs []error
 	for _, d := range days {
-		if k.sealed[d.Day] || !d.Day.Before(startOf(now)) {
+		if !d.Day.Before(startOf(now)) {
+			continue
+		}
+		if keep > 0 && d.Day.AddDate(0, 0, 1).Add(keep+overdueAfter).Before(now) {
+			overdue++
+		}
+		if clean, known := k.sealed[d.Day]; known {
+			if !clean {
+				damaged++
+			}
 			continue
 		}
 		b, _, err := t.findSeal(ctx, k.q, d.Day)
@@ -291,11 +310,37 @@ func (k *Keeper) seal(ctx context.Context) error {
 		case b == nil:
 			open++
 		default:
-			k.sealed[d.Day] = true
+			if k.sealed[d.Day] = b.clean(); !b.clean() {
+				damaged++
+			}
 		}
 	}
 	k.o.Metrics.unsealed.Set(float64(open))
+	k.o.Metrics.damaged.Set(float64(damaged))
+	k.o.Metrics.overdue.Set(float64(overdue))
 	return errors.Join(errs...)
+}
+
+// keepFor is how long a day stays: the setting, or the floor that only the owner of the database can lower. 0: not known.
+func (k *Keeper) keepFor(ctx context.Context) (time.Duration, error) {
+	if k.o.Retention <= 0 {
+		return 0, nil
+	}
+	seconds, err := k.q.MinRetention(ctx)
+	return max(k.o.Retention, time.Duration(seconds)*time.Second), err
+}
+
+// outside finds out when somebody outside of the database last confirmed a checkpoint. Nobody can confirm that the log of a process is kept
+// somewhere, so that way does not count here.
+func (k *Keeper) outside(ctx context.Context) {
+	r, err := k.q.OutsideCopy(ctx)
+	if err != nil {
+		k.o.Metrics.fail("copy")
+		return // the age goes on growing
+	}
+	if r.Newest.Unix() > 0 {
+		k.o.Metrics.outside.Store(time.Now().Add(-r.Now.Sub(r.Newest)).UnixMicro())
+	}
 }
 
 func (k *Keeper) reportSeal(b *sealBody) {

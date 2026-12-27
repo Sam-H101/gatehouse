@@ -201,7 +201,7 @@ Gatehouse waits longer before it tries again: a minute, then two, then four, up 
 | "This installation has no place for files" | The role datanode is not set up, see [above](#what-you-need) |
 | "repositories are not served here at the moment" | The datanode runs, and its git is missing or too old, or its system cannot fence git in. Its log says which. Workspaces go on working |
 | "There is nothing to read yet" | The first sync has not ended. The overview says how it goes |
-| "Not found, or not allowed with these arguments" | The repository, the path, the branch or the right is missing, and Gatehouse does not say which. Look at the spelling, then ask the *Simulator* |
+| "Not found, or not allowed with these arguments" | The repository, the path, the branch or the right is missing, and Gatehouse does not say which. Look at the spelling, then ask the *Simulator*. Only administrators see there which of them it is |
 | The app does not see a repository | A role is missing on one side, or it names another repository |
 | The app sees no tool for repositories | No role allows one, or the token has no scope `repo:read` |
 | The app says something out of date | Look at when the last sync was. Then press *Sync now*, and ask again |

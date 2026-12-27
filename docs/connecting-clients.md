@@ -70,17 +70,17 @@ Calls that somebody else has to approve work the same way. You see them under *A
 ## Known apps
 
 The first table is about what was **tested**: apps on the official MCP libraries, which went through the whole sign-in against a running
-Gatehouse, without anybody handling a token. `make clients-check` repeats it.
+Gatehouse, without anybody handling a token. The only gateway was replaced under them in between: each of them went on by itself, with a new token.
+`make clients-check` repeats it.
 
 | Library | Connects and signs in | Stays connected | Asks for one more scope when a tool needs it | To know |
 |---|---|---|---|---|
-| Go SDK 1.9.1 | Yes | Yes | Not tested against Gatehouse as a whole, see below | Opens the browser a second time after somebody has refused |
-| TypeScript SDK 2.6.0 | Yes | Yes | The same | Speaks the newest version of MCP only with `versionNegotiation: { mode: "auto" }`, else an older one |
+| Go SDK 1.9.1 | Yes | Yes | Yes | Opens the browser a second time after somebody has refused |
+| TypeScript SDK 2.6.0 | Yes | Yes | Yes | Speaks the newest version of MCP only with `versionNegotiation: { mode: "auto" }`, else an older one |
 | TypeScript SDK 1.32.3 | Yes | Yes | **No, while it stays connected.** It renews its token, gets the same scopes, and gives up | Speaks MCP 2025-11-25. Give it all the scopes that it needs from the beginning |
-| Python SDK 2.4.1 | Yes | Yes | Not tested against Gatehouse as a whole, see below | – |
+| Python SDK 2.4.1 | Yes | Yes | Yes | – |
 
-Asking for one more scope could not be tried with a complete Gatehouse yet, because its only tool needs none. What each library does then was seen in
-a test of the libraries, see [test/clients](../test/clients/README.md).
+The scope was `code:run`, which every stored tool needs. How the libraries were tried is in [test/clients](../test/clients/README.md).
 
 **The apps that people use have not been tested yet.** What is known about them comes from their public descriptions. Apps change quickly, so
 try yours, and tell your administrator what you see.

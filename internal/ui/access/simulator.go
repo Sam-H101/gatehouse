@@ -147,14 +147,17 @@ func answerOf(a *admin.Answer, q *admin.Question, person, agent, tool string) *a
 		title string
 		none  string
 	}{
-		{authz.UserSubject, q.User != uuid.UUID{}, "What the roles of the person say", "No role of the person says anything about it. Without a role that allows it, it is refused."},
-		{authz.AgentSubject, q.Agent != uuid.UUID{}, "What the roles of the agent say", "No role of the agent says anything about it. Without a role that allows it, it is refused."},
+		{authz.UserSubject, q.User != uuid.UUID{}, "What the roles of the person say", "No role of the person says anything about it. Without a role that allows it, it is denied."},
+		{authz.AgentSubject, q.Agent != uuid.UUID{}, "What the roles of the agent say", "No role of the agent says anything about it. Without a role that allows it, it is denied."},
 	} {
 		if !x.is {
 			continue
 		}
-		if x.kind == authz.AgentSubject && a.AgentHidden {
+		switch {
+		case x.kind == authz.AgentSubject && a.AgentHidden:
 			x.none = "Only administrators see the roles of an agent."
+		case a.Reason == admin.NotThere:
+			x.none = "Only administrators see which of the two it is. Ask without arguments to see what your roles say about the tool."
 		}
 		d := side{Title: x.title, None: x.none}
 		for _, step := range a.Steps {
@@ -180,7 +183,7 @@ func answerOf(a *admin.Answer, q *admin.Question, person, agent, tool string) *a
 func (a *answer) verdict() (ui.Tone, string) {
 	switch {
 	case !a.Allowed:
-		return ui.Bad, "No, this is refused"
+		return ui.Bad, "No, this is denied"
 	case a.Confirm != core.ConfirmNone:
 		return ui.Wait, "Yes, after a person has agreed"
 	}
@@ -336,7 +339,7 @@ func (s *Screens) why(w http.ResponseWriter, r *http.Request, p *core.Principal)
 	}
 	title := "Why was this allowed?"
 	if e.Decision == audit.Deny {
-		title = "Why was this refused?"
+		title = "Why was this denied?"
 	}
 	return s.ui.Show(w, r, ui.View{
 		Title: title, Crumbs: []ui.Link{{Text: "Audit log", Path: ui.AuditPath}, {Text: "Event", Path: ui.EventPath(id)}}, In: ui.AuditPath, Body: whyBody(x),

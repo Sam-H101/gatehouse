@@ -60,7 +60,8 @@ func (s *Server) call(ctx context.Context, p *core.Principal, req *mcp.CallToolR
 	defer progress.end()
 	r := invoke.Request{
 		Principal: p, Tool: req.Params.Name, Args: args, ID: requestID(ctx), Via: "mcp",
-		TraceID: trace.SpanContextFromContext(ctx).TraceID(), IdempotencyKey: key, Progress: progress.report,
+		TraceID: trace.SpanContextFromContext(ctx).TraceID(), IdempotencyKey: key, Progress: progress.report, Received: exchangeFrom(ctx).arrival(),
+		Room: func(n int) bool { return s.room(ctx, n) == nil },
 	}
 	res, err := s.d.Invoker.Call(ctx, r)
 	progress.end()

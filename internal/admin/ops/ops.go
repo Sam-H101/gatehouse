@@ -67,6 +67,7 @@ type Options struct {
 
 	Stream *audit.Streamer // nil: audit.stream is not set
 	Peers  func() []Peer   // nil: there are none. It must answer from memory
+	Doubt  func() string   // nil: nobody watches the history of the database. Empty: nothing is missing in it. It must answer from memory
 }
 
 // Service implements admin.AuditLog, admin.AuditFollower, admin.AuditReach, admin.AuditProgress, admin.Decisions and admin.System.

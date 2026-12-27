@@ -610,7 +610,7 @@ func whyBody(x explained) templ.Component {
 					}
 					ctx = templ.InitializeContext(ctx)
 					if x.Event.Decision == audit.Deny {
-						templ_7745c5c3_Err = ui.Badge(ui.Bad, "Refused").Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = ui.Badge(ui.Bad, "Denied").Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}

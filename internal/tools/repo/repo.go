@@ -119,7 +119,7 @@ func target(s *set, args map[string]any) (toolkit.Aim, error) {
 	if r == nil {
 		return toolkit.Aim{}, core.Missing("repository")
 	}
-	return toolkit.Aim{Project: r.project, Args: args}, nil
+	return toolkit.Aim{Project: r.project, Args: args, Object: *r.id}, nil
 }
 
 // of finds the repository of a call that Target has seen.

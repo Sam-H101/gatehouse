@@ -73,8 +73,12 @@ func must[T any](v T, err error) func(*testing.T) T {
 	}
 }
 
+// take is a call for which everybody who has approved it may still do so, unless the request says something else.
 func take(t *testing.T, s *approvals.DB, p *core.Principal, r approvals.Request) bool {
 	t.Helper()
+	if r.StillMay == nil {
+		r.StillMay = anywhere
+	}
 	_, ok, err := s.Take(t.Context(), p, r)
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +284,167 @@ func TestWhoMayDecide(t *testing.T) {
 	}
 	if _, err := s.Decide(t.Context(), person(alice), uuid.NewV7(), yes, anywhere); !core.Is(err, core.NotFound) {
 		t.Errorf("a record that is not there: %v", err)
+	}
+}
+
+// The second person has to be a second person. An agent that works for nobody makes its calls with a token or an app, and whoever made that can have
+// made the call.
+func TestNobodyApprovesTheCallsOfTheirOwnAgent(t *testing.T) {
+	s, c, d := setup(t, approvals.Options{})
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := uuid.UUID{}
+	tokenOf := func(maker, agent, user uuid.UUID, life, ended time.Duration) {
+		t.Helper()
+		id := uuid.NewV7()
+		var u *uuid.UUID
+		if user != none {
+			u = &user
+		}
+		exec(`INSERT INTO iam.api_tokens (id, name, secret_hash, hint, agent_id, user_id, scopes, created_by, created_at, expires_at) VALUES ($1, 'n', sha256($2), 'h', $3, $4, '{mcp}', $5, $6, $7)`,
+			id, id[:], agent, u, maker, c.now(), c.now().Add(life))
+		if ended != 0 {
+			exec(`UPDATE iam.api_tokens SET revoked_at = $2 WHERE id = $1`, id, c.now().Add(ended))
+		}
+	}
+	client := func(name string, maker, agent uuid.UUID, issuer, grants string) {
+		t.Helper()
+		exec(`INSERT INTO oauth.clients (issuer, client_id, kind, name, agent_id, grant_types, created_by) VALUES ($1, $2, 'registered', 'n', $3, $4::text[], $5)`, issuer, name, agent, grants, maker)
+	}
+	const day, machine = 24 * time.Hour, "{client_credentials}"
+	i := 0
+	for _, x := range []struct {
+		name   string
+		app    string // with which the call came
+		make   func()
+		after  func() // the call
+		theirs bool   // alice can have made it
+		gone   bool
+	}{
+		{name: "nobody has anything"},
+		{name: "her token", make: func() { tokenOf(alice, helper, none, day, 0) }, theirs: true},
+		{name: "her token, and she ends it after the call", make: func() { tokenOf(alice, helper, none, day, time.Minute) }, theirs: true},
+		{name: "her token, which ends right after the call", make: func() { tokenOf(alice, helper, none, time.Minute, 0) }, theirs: true},
+		{name: "her token, long gone", make: func() { tokenOf(alice, helper, none, -2*day, 0); tokenOf(alice, helper, none, day, -2*day) }},
+		{name: "the token of somebody else", make: func() { tokenOf(bob, helper, none, day, 0) }},
+		{name: "her token for another agent", make: func() { tokenOf(alice, other, none, day, 0) }},
+		{name: "her token, with which the agent works for her", make: func() { tokenOf(alice, helper, alice, day, 0) }},
+		{name: "her app", app: "robot", make: func() { client("robot", alice, helper, "", machine) }, theirs: true},
+		{name: "her app, and the call came with another one", app: "their", make: func() { client("robot", alice, helper, "", machine); client("their", bob, helper, "", machine) }, theirs: true},
+		{
+			name: "her app, which is another agent since", app: "robot", make: func() { client("robot", alice, helper, "", machine) },
+			after: func() { exec(`UPDATE oauth.clients SET agent_id = $1`, other) }, theirs: true,
+		},
+		{name: "her app, of another authorization server", app: "robot", make: func() { client("robot", alice, helper, "https://login.example.com", "{}") }, theirs: true},
+		{name: "her app, with which people sign in", make: func() { client("robot", alice, helper, "", "{authorization_code}") }},
+		{name: "the app of somebody else", app: "robot", make: func() { client("robot", bob, helper, "", machine) }},
+		{name: "an app that is gone", app: "robot", make: func() { client("robot", alice, helper, "", machine) }, after: func() { exec(`DELETE FROM oauth.clients`) }, gone: true},
+	} {
+		exec(`DELETE FROM iam.api_tokens`)
+		exec(`DELETE FROM oauth.clients`)
+		exec(`DELETE FROM tools.approvals`)
+		if x.make != nil {
+			x.make()
+		}
+		i++
+		by := &core.Principal{AgentID: helper, AgentOnly: true, Credential: core.APIToken, ClientID: x.app}
+		call := approvals.Request{Mode: core.ConfirmApproval, Project: project, Tool: "files_delete", Args: json.RawMessage(`{"n":` + string(rune('0'+i%10)) + `}`)}
+		id := must(s.Open(t.Context(), by, call))(t)
+		if x.after != nil {
+			x.after()
+		}
+		c.advance(2 * time.Minute)
+
+		r, err := s.Get(t.Context(), person(alice), id, anywhere)
+		if err != nil || r.ByViewer != x.theirs || r.AppGone != x.gone {
+			t.Errorf("%s: hers %v, gone %v, %v", x.name, r.ByViewer, r.AppGone, err)
+		}
+		everywhere := approvals.Reach{Every: true}
+		list, _, err := s.Queue(t.Context(), person(alice), everywhere, approvals.Filter{Waiting: true})
+		n, err2 := s.CountToApprove(t.Context(), person(alice), everywhere, 10)
+		if err != nil || err2 != nil || (len(list) == 0) != x.theirs || n != len(list) {
+			t.Errorf("%s: %d calls in her queue, %d counted; %v, %v", x.name, len(list), n, err, err2)
+		}
+		if list, _, err := s.Queue(t.Context(), person(bob), everywhere, approvals.Filter{Waiting: true}); err != nil || x.app == "" && !strings.Contains(x.name, "somebody else") && len(list) != 1 {
+			t.Errorf("%s: %d calls in the queue of bob, %v", x.name, len(list), err)
+		}
+		_, err = s.Decide(t.Context(), person(alice), id, approvals.Decision{Approve: true}, anywhere)
+		switch {
+		case x.gone && !core.Is(err, core.Conflict), x.theirs && !core.Is(err, core.Forbidden), !x.gone && !x.theirs && err != nil:
+			t.Errorf("%s: she approves it: %v", x.name, err)
+		}
+		if ran := take(t, s, by, call); ran == (x.gone || x.theirs) {
+			t.Errorf("%s: it ran: %v", x.name, ran)
+		}
+	}
+}
+
+// Who has approved a call has to be able to stand by it when it runs.
+func TestAnApprovalNeedsItsApprover(t *testing.T) {
+	s, _, d := setup(t, approvals.Options{})
+	p := caller(alice, helper)
+	carol := uuid.MustParse("00000000-0000-7000-8000-000000000003")
+	for name, x := range map[string]struct {
+		change string
+		may    func(uuid.UUID) bool
+		runs   bool
+	}{
+		"nothing has changed":         {"", func(who uuid.UUID) bool { return who == carol }, true},
+		"disabled":                    {`UPDATE iam.users SET status = 'disabled' WHERE id = $1`, anywhere, false},
+		"deleted":                     {`DELETE FROM iam.users WHERE id = $1`, anywhere, false},
+		"has lost the right":          {"", func(who uuid.UUID) bool { return who != carol }, false},
+		"nobody can say who may":      {"", nil, false},
+		"disabled, a confirmation":    {`UPDATE iam.users SET status = 'disabled' WHERE id = $1`, nil, false},
+		"a confirmation needs no may": {"", nil, true},
+	} {
+		if _, err := d.Pool.Exec(t.Context(), `INSERT INTO iam.users (id, display_name) VALUES ($1, 'Carol') ON CONFLICT (id) DO UPDATE SET status = 'active'`, carol); err != nil {
+			t.Fatal(err)
+		}
+		r, by := request(), p
+		r.Args = json.RawMessage(`{"path":"` + name + `"}`)
+		if strings.Contains(name, "a confirmation") {
+			by = caller(carol, helper)
+		} else {
+			r.Mode = core.ConfirmApproval
+		}
+		id := must(s.Open(t.Context(), by, r))(t)
+		must(s.Decide(t.Context(), person(carol), id, approvals.Decision{Approve: true}, anywhere))(t)
+		if x.change != "" {
+			if _, err := d.Pool.Exec(t.Context(), x.change, carol); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.StillMay = x.may
+		if _, ran, err := s.Take(t.Context(), by, r); err != nil || ran != x.runs {
+			t.Errorf("%s: it ran: %v, %v", name, ran, err)
+			continue
+		}
+		if x.runs || by != p {
+			continue
+		}
+		// Somebody else can approve it: the old answer is not in the way.
+		again := must(s.Open(t.Context(), by, r))(t)
+		must(s.Decide(t.Context(), person(bob), again, approvals.Decision{Approve: true}, anywhere))(t)
+		r.StillMay = func(who uuid.UUID) bool { return who == bob }
+		if used, ran, err := s.Take(t.Context(), by, r); err != nil || !ran || used != again {
+			t.Errorf("%s: after another approval: %v, %v", name, ran, err)
+		}
+	}
+}
+
+// Whoever looks at a call hears whether the tool is still the one that it was made for.
+func TestFits(t *testing.T) {
+	s, _, _ := setup(t, approvals.Options{})
+	r := request()
+	r.Version = "of today"
+	id := must(s.Open(t.Context(), caller(alice, helper), r))(t)
+	got := must(s.Get(t.Context(), person(alice), id, nil))(t)
+	if !got.Fits("of today") || got.Fits("of tomorrow") || got.Fits("") {
+		t.Errorf("%+v", got)
 	}
 }
 

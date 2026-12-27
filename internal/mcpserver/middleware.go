@@ -266,6 +266,36 @@ func bodyShares(largest int64) (total, share int64) {
 	return total, max(total/8, largest)
 }
 
+// Answers on their way to the apps of a replica. An app that does not read keeps its answer here for as long as a write may take, and with calls that
+// it may make every second the next ones too, so without a bound a few of them could use up the memory of everybody.
+const (
+	answerMemory = 512 << 20
+	answerCopies = 2        // while an app reads there is one copy left, and a text can have twice its size in JSON
+	smallAnswer  = 16 << 10 // is always sent: large ones must not stand in the way of all others, and there is room for one to every call
+)
+
+// answerShares is what all answers may take together, and those for one caller: an eighth, or one of the largest size.
+func answerShares(largest int64) (total, share int64) {
+	one := answerCopies * max(largest, maxList)
+	total = max(answerMemory, 4*one)
+	return total, max(total/8, one)
+}
+
+// room sets memory aside for an answer of n bytes, until the app has it.
+func (s *Server) room(ctx context.Context, n int) error {
+	x := exchangeFrom(ctx)
+	if n <= smallAnswer || x == nil {
+		return nil
+	}
+	_, share := answerShares(s.d.Config.MaxOutput)
+	who, size := core.PrincipalFrom(ctx).Key(), min(answerCopies*int64(n), share) // one always fits
+	if s.answers.Take(who, size) != nil {
+		return &core.Error{Kind: core.Limited, Message: "too many large answers are on their way at once, ask again in a moment", RetryAfter: time.Second}
+	}
+	x.hold(func() { s.answers.Free(who, size) })
+	return nil
+}
+
 func (s *Server) limit(req mcp.Request) time.Duration {
 	limit := s.d.Config.CallTimeout
 	call, ok := req.(*mcp.CallToolRequest)

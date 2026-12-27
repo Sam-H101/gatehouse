@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lets the official MCP clients for Go, TypeScript and Python go through the whole OAuth flow against a stack of its own, without anybody
-# handling a token: connect, list the tools, call whoami, go on after the access token has ended, and ask for one more scope, which a stored tool
-# needs. Then once more with an agent that has to search for this tool.
+# handling a token: connect, list the tools, call whoami, go on after the access token has ended and the gateway was replaced meanwhile, and ask for one
+# more scope, which a stored tool needs. Then once more with an agent that has to search for this tool.
 # test/clients/README.md says what each client sends.
 #   bash scripts/clients-check.sh
 # Afterwards it removes its containers, networks, volumes and images; CLIENTS_KEEP=1 only stops them, to look at what failed.
@@ -103,6 +103,17 @@ for client in "${clients[@]}"; do
   REFRESH=yes container "$client" "$client" &
   started+=($!)
 done
+# While they wait, the only gateway is replaced, as every upgrade does. They have to go on without their person.
+busy() {
+  local i
+  for i in "${!clients[@]}"; do
+    if ! grep -q '^ok whoami' "$logs/${clients[i]}.log" && kill -0 "${started[i]}" 2>/dev/null; then return; fi
+  done
+  return 1
+}
+while busy; do sleep 1; done
+stack up -d --wait --no-deps --force-recreate gateway
+ok "the gateway was replaced under the clients"
 for i in "${!clients[@]}"; do
   client=${clients[i]}
   if wait "${started[i]}"; then

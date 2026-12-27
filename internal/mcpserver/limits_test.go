@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/catalog"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/invoke"
 	"example.com/gatehouse/internal/telemetry"
@@ -101,7 +103,8 @@ func (g *gate) nothingHeld(after string) {
 		g.s.running.mu.Lock()
 		defer g.s.running.mu.Unlock()
 		bytes, owners := g.s.bodies.Used()
-		return len(g.s.running.n) == 0 && bytes == 0 && owners == 0
+		answers, readers := g.s.answers.Used()
+		return len(g.s.running.n) == 0 && bytes == 0 && owners == 0 && answers == 0 && readers == 0
 	})
 }
 
@@ -216,6 +219,104 @@ func TestMemoryOfBodies(t *testing.T) {
 	close(hold)
 	wg.Wait()
 	g.nothingHeld("the call")
+}
+
+// An app that asks for large answers and does not read them holds memory of the replica. It gets a share, and all apps together have an end.
+// Small answers are sent whatever happens.
+func TestMemoryOfAnswers(t *testing.T) {
+	if total, share := answerShares(1 << 20); total != answerMemory || share != answerMemory/8 {
+		t.Errorf("%d in total, %d for one caller", total, share)
+	}
+	if total, share := answerShares(64 << 20); total != 512<<20 || share != 128<<20 {
+		t.Errorf("with large answers: %d in total, %d for one caller", total, share)
+	}
+	if _, share := answerShares(1 << 10); share < answerCopies*maxList {
+		t.Errorf("a page of a list does not fit into %d", share)
+	}
+
+	const size = 8 << 20 // more than the buffers of the kernel hold
+	const what = "code://a/b@1"
+	things := &shelf{words: strings.Repeat("x", smallAnswer)}
+	for _, who := range []string{"alice", "robot", "bob"} {
+		things.set(who, what)
+	}
+	g := start(t, func(d *Deps) { d.Resources, d.Prompts, d.Config.MaxOutput = things, things, size })
+	g.s.answers = httpx.NewBudget(3*answerCopies*size, 2*answerCopies*size)
+	large := func(_ context.Context, r invoke.Request) (*catalog.Result, error) {
+		if !r.Room(size) {
+			return nil, &core.Error{Kind: core.Limited, Message: "crowded", InTool: true}
+		}
+		return &catalog.Result{Text: strings.Repeat("x", size)}, nil
+	}
+	g.handle("files_read", large)
+	g.callers["tok-robot"].Scopes = append(g.callers["tok-robot"].Scopes, core.ScopeFilesRead)
+	g.grant("robot", "files_read")
+	g.grant("bob", "files_read")
+	read := func(token string) *message { return call(v2026, "files_read", "{}").as(token) }
+	held := func() int64 { n, _ := g.s.answers.Used(); return n / (answerCopies * size) }
+
+	leave := []func(){g.unread(read("tok-alice")), g.unread(read("tok-alice"))}
+	eventually(t, "the answers to be on their way", func() bool { return held() == 2 && g.ran("files_read") == 2 })
+	if r := g.send(read("tok-alice")); r.text() != "crowded" {
+		t.Errorf("more than the share: %d %.200s", r.status, r.raw)
+	}
+	leave = append(leave, g.unread(read("tok-robot")))
+	eventually(t, "another caller to get one", func() bool { return held() == 3 })
+	if r := g.send(read("tok-bob")); r.text() != "crowded" {
+		t.Errorf("more than there is: %d %.200s", r.status, r.raw)
+	}
+	for _, m := range []*message{
+		msg(v2026, "resources/list", ""), msg(v2026, "resources/templates/list", ""), msg(v2026, "prompts/list", ""),
+	} {
+		if r := g.send(m.as("tok-bob")); r.status != http.StatusTooManyRequests || r.code() != codeLimited || r.header.Get("Retry-After") != "1" {
+			t.Errorf("a long page, %s: %d %.200s", m.body, r.status, r.raw)
+		}
+	}
+	for _, m := range []*message{
+		msg(v2026, "tools/list", ""), msg(v2026, "resources/read", `"uri":"`+what+`"`), msg(v2026, "prompts/get", `"name":"`+what+`","arguments":{"a":"x"}`),
+	} {
+		if r := g.send(m.as("tok-bob")); r.status != http.StatusOK || r.Error != nil {
+			t.Errorf("a small answer, %s: %d %.200s", m.body, r.status, r.raw)
+		}
+	}
+	for _, f := range leave {
+		f()
+	}
+	g.nothingHeld("the apps left")
+	if r := g.send(read("tok-bob")); len(r.text()) != size {
+		t.Errorf("afterwards: %d %.200s", r.status, r.raw)
+	}
+	g.nothingHeld("the answer was read")
+
+	// Whatever is read counts as well.
+	things.text = strings.Repeat("x", smallAnswer+1)
+	g.s.answers = httpx.NewBudget(smallAnswer, smallAnswer)
+	for _, m := range []*message{msg(v2026, "resources/read", `"uri":"`+what+`"`), msg(v2026, "prompts/get", `"name":"`+what+`","arguments":{"a":"x"}`)} {
+		if r := g.send(m); r.status != http.StatusTooManyRequests {
+			t.Errorf("a long content, %s: %d %.200s", m.body, r.status, r.raw)
+		}
+	}
+	g.nothingHeld("the refusals")
+}
+
+// unread sends a request and reads nothing of the answer, until leave.
+func (g *gate) unread(m *message) (leave func()) {
+	g.t.Helper()
+	c, err := net.Dial("tcp", g.ts.Listener.Addr().String())
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.t.Cleanup(func() { _ = c.Close() })
+	_ = c.(*net.TCPConn).SetReadBuffer(4 << 10)
+	req, err := http.NewRequestWithContext(g.t.Context(), "POST", g.url, strings.NewReader(m.body))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	req.Header, req.Host = m.header.Clone(), "gatehouse.example.com"
+	if err := req.Write(c); err != nil {
+		g.t.Fatal(err)
+	}
+	return func() { _ = c.Close() }
 }
 
 // A client that goes away does not make room for its next request as long as the tool runs.

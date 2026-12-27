@@ -235,6 +235,9 @@ func TestCertificateReload(t *testing.T) {
 	if n := name(); n != "first.example.com" {
 		t.Fatal(n)
 	}
+	if left := time.Until(s.CertificateEnds()); left <= 0 || left > 2*time.Hour {
+		t.Errorf("the certificate ends in %s", left)
+	}
 	cert, key = ca.issue(t, "second.example.com")
 	write(certFile, cert) // the key is still the old one
 	until("the error is in the log", func() bool { return strings.Contains(log.String(), "cannot be read again") })

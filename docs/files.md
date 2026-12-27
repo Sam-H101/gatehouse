@@ -122,7 +122,7 @@ signs in through the browser may ask for them when it needs them.
 
 The page shows the tool, the workspace and the path. After you have allowed the call, the file is in the trash.
 
-If something is refused that should work, ask the *Simulator*: it says which rule was missing, and on which side.
+If something is refused that should work, ask the *Simulator*: it says which rule was missing, and on which side. Only administrators see there whether the thing is missing or not allowed.
 
 ## Roles that name paths
 
@@ -214,7 +214,7 @@ reads it again. An existing file is never replaced by accident: without `if_matc
 ## Backup, and deleting a workspace
 
 The files are on the volume of the datanode ([`datanode.data_dir`](configuration.md)), and **not in the database**. A backup of the database alone
-does not bring them back. Back up both, and the shares as you did before.
+does not bring them back. Back up both, and the shares as you did before. [operations.md](operations.md#backup) says in which order, and why.
 
 *Delete workspace* takes the workspace away from everybody at once. Its files are removed some minutes later, with the trash, and this cannot be
 undone. Roles are not changed. A new workspace with the same short name is empty, but **old roles count for it again**: look through them first, or
@@ -226,7 +226,7 @@ take another short name.
 |---|---|
 | "This installation has no place for files" | The role datanode is not set up, see [above](#what-you-need) |
 | "The files cannot be reached" | The datanode does not answer. Look at the page *System*, then at its log. Nothing is lost |
-| "Not found, or not allowed with these arguments" | The workspace, the path or the right is missing, and Gatehouse does not say which. Look at the spelling, also of capital letters, then ask the *Simulator* |
+| "Not found, or not allowed with these arguments" | The workspace, the path or the right is missing, and Gatehouse does not say which. Look at the spelling, also of capital letters, then ask the *Simulator*. Only administrators see there which of them it is |
 | The app does not see a workspace | A role is missing on one side, or it names another workspace. The page *Roles* of the agent and of the person say what they have |
 | The app sees no tool for files | No role allows one, or the token has no scope `files:read` |
 | The app can read a file, but not list the folder | The role names files and not the folder. Use `drafts/**` in place of `drafts/*.md` |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -66,7 +67,8 @@ func PeerRole(ctx context.Context) (string, error) {
 	if !ok {
 		return "", errors.New("the connection has no TLS")
 	}
-	return verifiedRole(ti.State)
+	_, role, err := verifiedName(ti.State) // the handshake has compared the domain
+	return role, err
 }
 
 // ServerOptions configure NewServer.
@@ -142,6 +144,7 @@ func Dial(target string, creds credentials.TransportCredentials, extra ...grpc.D
 	retry.MaxDelay = 5 * time.Second // the default of 2 minutes would outlast most restarts
 	return grpc.NewClient(target, append([]grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
+		grpc.WithResolvers(names{lookup: net.DefaultResolver.LookupHost}),
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithDisableServiceConfig(), // DNS does not get to change it
 		grpc.WithNoProxy(),              // HTTPS_PROXY is for the outside

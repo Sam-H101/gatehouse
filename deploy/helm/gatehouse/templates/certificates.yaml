@@ -1,0 +1,142 @@
+{{- $name := include "gatehouse.name" . }}
+{{- $roles := include "gatehouse.roles" . }}
+{{- $t := .Values.internalTLS }}
+{{- if and $roles (eq $t.mode "job") }}
+{{- $id := list . "certificates" }}
+{{- $names := list }}
+{{- range splitList "," $roles }}{{ $names = append $names (include "gatehouse.certificate" (list $ .)) }}{{ end }}
+# The job before an installation or an upgrade makes the certificates that are missing, and the other one renews them. Both are the only pods of the chart that
+# may talk to Kubernetes, and only about these Secrets. The right to create Secrets, which cannot be bound to names, exists only while the first one runs.
+{{- range $hook := list true false }}
+{{- $account := ternary (printf "%s-certificates-setup" $name) (printf "%s-certificates" $name) $hook }}
+{{- $note := "" }}
+{{- if $hook }}{{ $note = include "gatehouse.hook" (list "pre-install,pre-upgrade" -10) }}{{ end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $account }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with $note }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $account }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with $note }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
+rules:
+  - {apiGroups: [""], resources: [secrets], resourceNames: {{ toJson $names }}, verbs: [get, patch]}
+  {{- if $hook }}
+  - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $account }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with $note }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $account }}}
+subjects: [{kind: ServiceAccount, name: {{ $account }}, namespace: {{ $.Release.Namespace }}}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $account }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  {{- with $note }}
+  annotations: {{- . | nindent 4 }}
+  {{- end }}
+data:
+  certificates.sh: |
+    {{- $.Files.Get "files/certificates.sh" | nindent 4 }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-certificates-setup
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  annotations: {{- include "gatehouse.hook" (list "pre-install,pre-upgrade" -5) | nindent 4 }}
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: {{ add 600 (mul 2 (int64 $t.job.settleSeconds)) }}
+  template: {{- include "gatehouse.certificatePod" (list . (printf "%s-certificates-setup" $name)) | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-certificates
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  schedule: {{ $t.job.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 4
+      activeDeadlineSeconds: {{ add 600 (mul 2 (int64 $t.job.settleSeconds)) }}
+      template: {{- include "gatehouse.certificatePod" (list . (printf "%s-certificates" $name)) | nindent 8 }}
+{{- end }}
+{{- if and $roles (eq $t.mode "certManager") }}
+{{- $id := list . "certificates" }}
+{{- $issuer := $t.certManager.issuerRef }}
+{{- if not $issuer }}
+{{- $issuer = dict "name" (printf "%s-internal" $name) "kind" "Issuer" }}
+# An authority for this release only. Its Secret can make a certificate for every role, so nobody who reads Secrets here is a stranger.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $name }}-internal-root
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec: {selfSigned: {}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-internal
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  isCA: true
+  commonName: Gatehouse internal CA
+  secretName: {{ $name }}-internal-ca
+  duration: 87600h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {name: {{ $name }}-internal-root, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $name }}-internal
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec: {ca: {secretName: {{ $name }}-internal-ca}}
+{{- end }}
+{{- range splitList "," $roles }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-{{ . }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  secretName: {{ include "gatehouse.certificate" (list $ .) }}
+  uris: ["spiffe://{{ include "gatehouse.trustDomain" $ }}/role/{{ . }}"] # this is what the roles look at
+  dnsNames: [{{ . }}.{{ include "gatehouse.trustDomain" $ }}]
+  usages: [digital signature, server auth, client auth]
+  duration: {{ $t.certManager.duration }}
+  renewBefore: {{ $t.certManager.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  issuerRef: {{- toYaml $issuer | nindent 4 }}
+{{- end }}
+{{- end }}

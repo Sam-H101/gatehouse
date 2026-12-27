@@ -1,0 +1,93 @@
+{{- if .Values.datanode.enabled }}
+{{- $name := printf "%s-datanode" (include "gatehouse.name" .) }}
+{{- $id := list . "datanode" }}
+{{- $v := .Values.datanode }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+data:
+  gatehouse.yaml: |
+    {{- include "gatehouse.datanodeConfig" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "gatehouse.selector" $id | nindent 4 }}
+  ports:
+    - {name: grpc, port: 7443, targetPort: grpc}
+---
+# One replica, because the locks and the usage of workspaces are in its memory. It has no disruption budget: with one, nobody could empty its node.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  revisionHistoryLimit: 5
+  updateStrategy: {type: RollingUpdate}
+  persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
+  selector:
+    matchLabels: {{- include "gatehouse.selector" $id | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gatehouse.selector" $id | nindent 8 }}
+        {{- with $v.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        checksum/config: {{ include "gatehouse.datanodeConfig" . | sha256sum }}
+        {{- with $v.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      {{- include "gatehouse.pod" . | nindent 6 }}
+      {{- include "gatehouse.scheduling" (list . "datanode" $v) | nindent 6 }}
+      terminationGracePeriodSeconds: {{ add (int64 .Values.shutdown.graceSeconds) 25 }}
+      containers:
+        - name: datanode
+          image: {{ include "gatehouse.image" (list . $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve, --config, /etc/gatehouse/gatehouse.yaml]
+          {{- if .Values.trust.configMap }}
+          env:
+            - {name: SSL_CERT_DIR, value: /run/trust} # besides the usual authorities, which come from a file
+          {{- end }}
+          ports: [{name: grpc, containerPort: 7443}, {name: admin, containerPort: 9090}]
+          {{- include "gatehouse.probes" . | nindent 10 }}
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "gatehouse.container" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/gatehouse, readOnly: true}
+            - {name: certificates, mountPath: /run/certs, readOnly: true}
+            - {name: data, mountPath: /var/lib/gatehouse}
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.trust.configMap }}
+            - {name: trust, mountPath: /run/trust, readOnly: true}
+            {{- end }}
+            {{- range $v.mounts }}
+            - {name: mount-{{ .name }}, mountPath: /srv/{{ .name }}, readOnly: {{ .readOnly | default false }}{{ with .subPath }}, subPath: {{ . | quote }}{{ end }}}
+            {{- end }}
+      volumes:
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id }}, defaultMode: 0440}}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+        {{- with .Values.trust.configMap }}
+        - {name: trust, configMap: {name: {{ . }}}}
+        {{- end }}
+        {{- range $v.mounts }}
+        - {name: mount-{{ .name }}, persistentVolumeClaim: {claimName: {{ .claim }}, readOnly: {{ .readOnly | default false }}}}
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $v.volume.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: {requests: {storage: {{ $v.volume.size }}}}
+{{- end }}

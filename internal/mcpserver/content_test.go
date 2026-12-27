@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -18,6 +19,7 @@ type shelf struct {
 	version int
 	uris    map[string][]string
 	words   string // the description of each
+	text    string // the content of each; empty: something short
 }
 
 func (s *shelf) set(user string, uris ...string) {
@@ -77,7 +79,7 @@ func (s *shelf) ReadResource(_ context.Context, p *core.Principal, uri string) (
 	case strings.HasPrefix(uri, "empty:"):
 		return nil, nil
 	}
-	return []Content{{URI: uri, MIMEType: "text/plain", Data: []byte("text of " + uri)}}, nil
+	return []Content{{URI: uri, MIMEType: "text/plain", Data: []byte(cmp.Or(s.text, "text of "+uri))}}, nil
 }
 
 func (s *shelf) ResourcesVersion(_ context.Context, p *core.Principal) (string, error) {
@@ -103,7 +105,7 @@ func (s *shelf) GetPrompt(_ context.Context, p *core.Principal, name string, arg
 	}
 	return &PromptText{Messages: []PromptMessage{
 		{Text: "use " + args["a"]},
-		{FromAssistant: true, Attachment: &Content{URI: "code://a/b@1", MIMEType: "text/x-go", Data: []byte("package a")}},
+		{FromAssistant: true, Attachment: &Content{URI: "code://a/b@1", MIMEType: "text/x-go", Data: []byte(cmp.Or(s.text, "package a"))}},
 		{Attachment: &Content{MIMEType: "image/png", Data: []byte{1}}},
 		{Attachment: &Content{MIMEType: "audio/wav", Data: []byte{1}}},
 	}}, nil

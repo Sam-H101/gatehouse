@@ -84,9 +84,23 @@ type deadlineWriter struct {
 	d  time.Duration
 }
 
-func (w *deadlineWriter) Write(b []byte) (int, error) {
+// maxFrame is the largest frame of HTTP/2 in both directions, the smallest value that the protocol allows. The server keeps a buffer as large as the
+// largest frame that it has sent, and one as large as the largest that was announced to it, until the connection ends. The other side may allow
+// frames of megabytes, and an app keeps its connection for hours because of its listen stream: one large answer to each of a thousand apps took a
+// gigabyte. A piece of maxWrite and the head of its frame fill one TLS record, so small frames cost next to nothing.
+const (
+	maxFrame = 16 << 10
+	maxWrite = maxFrame - 9
+)
+
+func (w *deadlineWriter) Write(b []byte) (n int, err error) {
 	_ = w.rc.SetWriteDeadline(time.Now().Add(w.d))
-	n, err := w.ResponseWriter.Write(b)
+	for more := true; more && err == nil; more = len(b) > 0 { // once also for nothing, which sends the header
+		var wrote int
+		piece := b[:min(len(b), maxWrite)]
+		wrote, err = w.ResponseWriter.Write(piece)
+		n, b = n+wrote, b[len(piece):]
+	}
 	if err == nil {
 		_ = w.rc.SetWriteDeadline(time.Time{})
 	}

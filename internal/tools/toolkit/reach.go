@@ -19,12 +19,20 @@ const PathArg = "path"
 type Aim struct {
 	Project uuid.UUID
 	Args    map[string]any // in their one accepted spelling
+	Object  string         // the id of the workspace or the repository, see catalog.Tool.Object
 }
 
 func targetOf[S any](s S, f func(S, map[string]any) (Aim, error)) func(context.Context, map[string]any) (uuid.UUID, map[string]any, error) {
 	return func(_ context.Context, args map[string]any) (uuid.UUID, map[string]any, error) {
 		a, err := f(s, maps.Clone(args))
 		return a.Project, a.Args, err
+	}
+}
+
+func objectOf[S any](s S, f func(S, map[string]any) (Aim, error)) func(map[string]any) string {
+	return func(args map[string]any) string {
+		a, _ := f(s, maps.Clone(args)) // without the thing there is no id, and Target refuses the call
+		return a.Object
 	}
 }
 

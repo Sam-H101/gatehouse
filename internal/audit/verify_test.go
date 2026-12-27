@@ -467,7 +467,7 @@ func TestEveryChainIsCompared(t *testing.T) {
 		}
 		defer tx.Rollback(context.Background())
 		exec(t, tx, `DELETE FROM audit.events WHERE writer_id = $1 AND seq = 10`, chain+1)
-		v := &Verifier{tx, f.keys}
+		v := &Verifier{DB: tx, Keys: f.keys}
 		day, err := v.Day(t.Context(), today())
 		if err != nil {
 			t.Fatal(err)

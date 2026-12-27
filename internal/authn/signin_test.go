@@ -407,10 +407,30 @@ func TestGroupsFollowTheClaim(t *testing.T) {
 			t.Fatalf("%d %s", p.status, p.body)
 		}
 	}
+	// Whoever controls the groups at the provider controls who has which role here, so each step of it has to be in the audit log.
+	recorded := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, e := range g.audit.take() {
+			way, ok := map[string]string{"iam.membership.create": "+", "iam.membership.delete": "-"}[e.Action]
+			if !ok {
+				continue
+			}
+			id, _ := strings.CutPrefix(e.Resource, "groups/")
+			got = append(got, way+g.one(`SELECT name FROM iam.groups WHERE id = $1`, id))
+			if want := `{"asked":{"user":"` + g.userID("alice").String() + `"},"by":"sign-in"}`; string(e.Detail) != want || e.User != g.userID("alice") || e.Status != audit.OK || e.Decision != audit.Allow {
+				t.Errorf("%+v, detail %s", e, e.Detail)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("recorded: %q, want %q", got, want)
+		}
+	}
 	signIn(map[string]any{"teams": []string{"a", "b"}, "groups": []string{"not this claim"}})
 	if got := g.groupsOf("alice"); got != "a,b" {
 		t.Fatalf("groups: %s", got)
 	}
+	recorded("+a", "+b")
 	// A group that is kept here by hand is none of the provider's business.
 	g.exec(`INSERT INTO iam.groups (name) VALUES ('local')`)
 	g.exec(`INSERT INTO iam.memberships (group_id, user_id) SELECT g.id, u.id FROM iam.groups g, iam.users u WHERE g.name = 'local'`)
@@ -420,6 +440,7 @@ func TestGroupsFollowTheClaim(t *testing.T) {
 	if after := g.version(); after != before {
 		t.Errorf("a sign-in that changed nothing made policy version %s out of %s", after, before)
 	}
+	recorded()
 	signIn(map[string]any{"teams": []string{"b", "c"}})
 	if got := g.groupsOf("alice"); got != "b,c,local" {
 		t.Errorf("groups: %s", got)
@@ -427,14 +448,17 @@ func TestGroupsFollowTheClaim(t *testing.T) {
 	if g.version() == before {
 		t.Error("a change of the groups made no new policy version")
 	}
+	recorded("+c", "-a")
 	signIn(map[string]any{"teams": "b"}) // some providers send a single group as a text
 	if got := g.groupsOf("alice"); got != "b,local" {
 		t.Errorf("groups: %s", got)
 	}
+	recorded("-c")
 	signIn(nil) // no claim: in no group
 	if got := g.groupsOf("alice"); got != "local" {
 		t.Errorf("groups: %s", got)
 	}
+	recorded("-b")
 
 	before = g.version()
 	signIn(map[string]any{"name": "Alice Example", "email": nil})
@@ -502,9 +526,9 @@ func TestGroupIsLeftOut(t *testing.T) {
 	if got := g.groupsOf("alice"); got != "plain,trusted" || asked != 1 {
 		t.Errorf("groups: %s; asked %d times", got, asked)
 	}
-	events := g.audit.of("iam.membership.create")
-	if len(events) != 1 {
-		t.Fatalf("%d events about a membership", len(events))
+	events := slices.DeleteFunc(g.audit.of("iam.membership.create"), func(e audit.Event) bool { return e.Status == audit.OK })
+	if len(events) != 1 || len(g.audit.of("iam.membership.create")) != 3 { // the other two are "plain" and "trusted"
+		t.Fatalf("%d events about a membership that was refused", len(events))
 	}
 	if e := events[0]; e.Status != audit.Refused || e.Decision != audit.Deny || e.Reason != "last_administrator" || e.User != g.userID("alice") ||
 		e.Resource != "groups/"+g.one(`SELECT id::text FROM iam.groups WHERE name = 'restricted'`) {

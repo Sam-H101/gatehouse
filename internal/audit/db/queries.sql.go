@@ -93,6 +93,67 @@ func (q *Queries) AlarmCheckpoints(ctx context.Context, most int32) ([]AuditChec
 	return items, nil
 }
 
+const chainEnd = `-- name: ChainEnd :one
+SELECT count(*) AS events, coalesce(max(e.seq), 0)::bigint AS newest FROM audit.events e
+WHERE e.writer_id = $1 AND e.seq > $2::bigint AND e.logged_at >= $3::timestamptz
+`
+
+type ChainEndParams struct {
+	WriterID int64
+	After    int64
+	Since    time.Time
+}
+
+type ChainEndRow struct {
+	Events int64
+	Newest int64
+}
+
+func (q *Queries) ChainEnd(ctx context.Context, arg ChainEndParams) (ChainEndRow, error) {
+	row := q.db.QueryRow(ctx, chainEnd, arg.WriterID, arg.After, arg.Since)
+	var i ChainEndRow
+	err := row.Scan(&i.Events, &i.Newest)
+	return i, err
+}
+
+const chainEnds = `-- name: ChainEnds :many
+SELECT w.writer_id, e.seq FROM audit.writers w CROSS JOIN LATERAL (
+  SELECT e.seq FROM audit.events e WHERE e.writer_id = w.writer_id AND e.logged_at >= $1::timestamptz AND e.logged_at < $2::timestamptz
+  ORDER BY e.seq DESC LIMIT 1) e
+WHERE w.started_at >= $1::timestamptz - interval '2 days' ORDER BY w.writer_id
+`
+
+type ChainEndsParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type ChainEndsRow struct {
+	WriterID int64
+	Seq      int64
+}
+
+// The newest event of every chain in a time span.
+func (q *Queries) ChainEnds(ctx context.Context, arg ChainEndsParams) ([]ChainEndsRow, error) {
+	rows, err := q.db.Query(ctx, chainEnds, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ChainEndsRow{}
+	for rows.Next() {
+		var i ChainEndsRow
+		if err := rows.Scan(&i.WriterID, &i.Seq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chains = `-- name: Chains :many
 SELECT writer_id, replica, boot_id, lane, genesis FROM audit.writers ORDER BY writer_id
 `
@@ -147,6 +208,22 @@ func (q *Queries) CheckpointExists(ctx context.Context, arg CheckpointExistsPara
 	return exists, err
 }
 
+const checkpointID = `-- name: CheckpointID :one
+SELECT id FROM audit.checkpoints WHERE checkpoint_no = $1 AND sha256(convert_to(body, 'UTF8')) = $2::bytea ORDER BY id LIMIT 1
+`
+
+type CheckpointIDParams struct {
+	CheckpointNo int64
+	Hash         []byte
+}
+
+func (q *Queries) CheckpointID(ctx context.Context, arg CheckpointIDParams) (int64, error) {
+	row := q.db.QueryRow(ctx, checkpointID, arg.CheckpointNo, arg.Hash)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const checkpointPage = `-- name: CheckpointPage :many
 SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoints
 WHERE (checkpoint_no > $1::bigint OR checkpoint_no = $1 AND id > $2::bigint)
@@ -170,6 +247,42 @@ func (q *Queries) CheckpointPage(ctx context.Context, arg CheckpointPageParams) 
 		arg.ToTime,
 		arg.Most,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditCheckpoint{}
+	for rows.Next() {
+		var i AuditCheckpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.CheckpointNo,
+			&i.Body,
+			&i.KeyID,
+			&i.Signature,
+			&i.DbTime,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const checkpointsAfter = `-- name: CheckpointsAfter :many
+SELECT id, checkpoint_no, body, key_id, signature, db_time FROM audit.checkpoints WHERE id > $1::bigint ORDER BY id LIMIT $2::int
+`
+
+type CheckpointsAfterParams struct {
+	After int64
+	Most  int32
+}
+
+func (q *Queries) CheckpointsAfter(ctx context.Context, arg CheckpointsAfterParams) ([]AuditCheckpoint, error) {
+	rows, err := q.db.Query(ctx, checkpointsAfter, arg.After, arg.Most)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +335,20 @@ func (q *Queries) ConfirmExport(ctx context.Context, arg ConfirmExportParams) er
 		arg.Location,
 		arg.Sha256,
 	)
+	return err
+}
+
+const copied = `-- name: Copied :exec
+SELECT audit.copied($1::bigint, $2::timestamptz)
+`
+
+type CopiedParams struct {
+	CheckpointNo int64
+	StoredAt     time.Time
+}
+
+func (q *Queries) Copied(ctx context.Context, arg CopiedParams) error {
+	_, err := q.db.Exec(ctx, copied, arg.CheckpointNo, arg.StoredAt)
 	return err
 }
 
@@ -522,6 +649,26 @@ func (q *Queries) OpenChain(ctx context.Context, arg OpenChainParams) (int64, er
 	return writer_id, err
 }
 
+const outsideCopy = `-- name: OutsideCopy :one
+SELECT greatest(to_timestamp(0),
+  (SELECT max(p.db_time) FROM audit.cursors c JOIN audit.checkpoints p ON p.id = c.seq WHERE c.writer_id = 0),
+  (SELECT stored_at FROM audit.copies))::timestamptz AS newest, clock_timestamp()::timestamptz AS now
+`
+
+type OutsideCopyRow struct {
+	Newest time.Time
+	Now    time.Time
+}
+
+// When the newest checkpoint was stored that somebody outside has confirmed: a receiver of the stream, or the retention job with its file.
+// 1970: nobody has.
+func (q *Queries) OutsideCopy(ctx context.Context) (OutsideCopyRow, error) {
+	row := q.db.QueryRow(ctx, outsideCopy)
+	var i OutsideCopyRow
+	err := row.Scan(&i.Newest, &i.Now)
+	return i, err
+}
+
 const releaseStream = `-- name: ReleaseStream :exec
 SELECT audit.release_stream($1::text, $2::uuid)
 `
@@ -534,53 +681,6 @@ type ReleaseStreamParams struct {
 func (q *Queries) ReleaseStream(ctx context.Context, arg ReleaseStreamParams) error {
 	_, err := q.db.Exec(ctx, releaseStream, arg.Name, arg.Holder)
 	return err
-}
-
-const sealsBefore = `-- name: SealsBefore :many
-SELECT day, seal_no, body, key_id, signature FROM audit.seals
-WHERE day < $1 OR day = $1 AND seal_no > $2::bigint
-ORDER BY day DESC, seal_no LIMIT $3::int
-`
-
-type SealsBeforeParams struct {
-	Day   pgtype.Date
-	After int64
-	Most  int32
-}
-
-type SealsBeforeRow struct {
-	Day       pgtype.Date
-	SealNo    int64
-	Body      string
-	KeyID     string
-	Signature []byte
-}
-
-// Newest day first, a page at a time.
-func (q *Queries) SealsBefore(ctx context.Context, arg SealsBeforeParams) ([]SealsBeforeRow, error) {
-	rows, err := q.db.Query(ctx, sealsBefore, arg.Day, arg.After, arg.Most)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SealsBeforeRow{}
-	for rows.Next() {
-		var i SealsBeforeRow
-		if err := rows.Scan(
-			&i.Day,
-			&i.SealNo,
-			&i.Body,
-			&i.KeyID,
-			&i.Signature,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const sealsOfDay = `-- name: SealsOfDay :many

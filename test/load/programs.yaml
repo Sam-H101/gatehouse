@@ -1,0 +1,14 @@
+# Stored code: 50 programs at once. Each waits two seconds for the sample API, so its latency beyond that is its start, its checks and its end.
+url: https://gatehouse.localhost:8443/mcp
+streams: 1 # so that every app has a connection, and the first one of each burst does not wait for TLS
+stages:
+  - {name: warm, rate: 20, for: 10s, warmup: true}
+  - {name: held, rate: 20, for: 60s, burst: 50}
+calls:
+  - {tool: desk_wait, weight: 1, args: {seconds: 2}}
+  - {tool: desk_wait_2, weight: 1, args: {seconds: 2}}
+  - {tool: desk_wait_3, weight: 1, args: {seconds: 2}}
+  - {tool: desk_wait_4, weight: 1, args: {seconds: 2}}
+targets:
+  - {errors: 0}
+  - {p50: 2050ms, p99: 2050ms}

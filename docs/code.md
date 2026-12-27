@@ -506,6 +506,17 @@ direct one, under the name of the real tool. Three things to know:
 - An app that asks its person before risky calls asks before each `tool_invoke`, because it cannot know what is behind it.
 - Descriptions count twice here: a tool that says badly what it is for is not found.
 
+## While a tool is in use
+
+- **See how it does** in the *Audit log*, with the filter *Tool*. Each call has its version, its arguments, how it ended and what the run took, and leads to the calls that the program made.
+  Failures with the same arguments are a mistake in the program. Failures of the inner call are mostly a missing right.
+- **Look at the first calls of apps** after publishing. When models give it arguments that you did not expect, or do not use it at all, the description is the place to change, and not the program.
+- **Keep an older version published** until the new one has worked for some days. *Make it current* then brings it back in a second.
+- **After a restore of the database** from a backup, versions that were published after the backup are gone, and have to be written and reviewed again. Keep the text of important tools in your
+  own repository as well: the [REST API](api.md) can read and write them.
+- Whoever runs Gatehouse sees the most used tools and all errors on the dashboards, and gets an [alert](runbooks.md#gatehousehostilecode) when a program does what no program of Gatehouse does.
+  Such a program was not stopped by a mistake: somebody has tried to break out.
+
 ## The signing key
 
 The private key is in the gateway, sealed with the master key. Every executor has the public one in `executor.manifest_keys`. A key does not get

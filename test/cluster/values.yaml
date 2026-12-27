@@ -1,0 +1,58 @@
+# Values for the test cluster. An empty namespace "gatehouse" with the Secrets that scripts/cluster.sh makes is all that has to be there before.
+publicUrl: https://gatehouse.example.com
+image: {repository: docker.io/library/gh-cluster-gatehouse, pullPolicy: Never} # loaded into the nodes
+config:
+  log_level: info
+  auth:
+    issuers:
+      - name: Example login
+        issuer: https://idp.example.com
+        client_id: gatehouse
+        client_secret: file:/run/secrets/gatehouse/oidc-client-secret
+        allow_networks: [10.96.0.0/16] # neutral:allow the identity provider runs in the cluster
+    administrators: ["https://idp.example.com group:gatehouse-admins"]
+  http: {trusted_proxies: [10.244.0.0/16]} # neutral:allow the pods of the cluster
+  valkey: {addresses: ["valkey.fixtures.svc:6379"], username: gatehouse}
+  limits: {calls_per_minute: 6000, concurrent: 200} # one app makes all the load of the checks
+  egress: {private_networks: [10.96.200.0/28]} # neutral:allow the sample API and the sample Git host
+secrets:
+  databaseUrl: {name: gatehouse-database-app}
+  migrateUrl: {name: gatehouse-database-migrate}
+  retentionUrl: {name: gatehouse-database-retention}
+  masterKeys: {name: gatehouse-master-keys}
+  valkeyPassword: {name: gatehouse-valkey}
+  files: [{file: oidc-client-secret, name: gatehouse-oidc, key: client-secret}]
+trust:
+  database: {configMap: gatehouse-database-ca}
+  configMap: gatehouse-trust
+gateway:
+  autoscaling: {minReplicas: 2, maxReplicas: 3}
+  databaseConnections: 150
+  resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {cpu: "2", memory: 768Mi}}
+executor:
+  autoscaling: {minReplicas: 2, maxReplicas: 3}
+  slots: 16 # one caller gets half of them, and makes all the runs here: enough for it when one of two executors is gone
+  resources: {requests: {cpu: 250m}, limits: {cpu: "2"}}
+datanode:
+  image: {repository: docker.io/library/gh-cluster-datanode}
+  volume: {size: 1Gi}
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "2", memory: 1Gi}}
+retention:
+  claim: gatehouse-audit-export
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+  database: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: fixtures}}, podSelector: {matchLabels: {cnpg.io/cluster: database}}}]}
+  valkey: {to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: fixtures}}, podSelector: {matchLabels: {app: valkey}}}]}
+  # The identity provider and the samples are pods here, and policies see their addresses and not those of the Services.
+  gatewayEgress: [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: fixtures}}, podSelector: {matchExpressions: [{key: app, operator: In, values: [idp, mock-api, entries]}]}}]}]
+  datanodeEgress: [{to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: fixtures}}, podSelector: {matchLabels: {app: git}}}]}]
+httpRoute:
+  enabled: true
+  parentRefs: [{name: public, namespace: envoy-gateway-system, sectionName: https}]
+ingress:
+  enabled: true
+  className: traefik
+  tlsSecret: gatehouse-public
+  annotations: {traefik.ingress.kubernetes.io/router.middlewares: gatehouse-another-gateway@kubernetescrd}

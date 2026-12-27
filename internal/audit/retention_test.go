@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"example.com/gatehouse/internal/audit/db"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/keys"
 )
 
@@ -222,6 +223,42 @@ func TestDayWithFindingsIsKept(t *testing.T) {
 	if rep, err := Retain(t.Context(), o); err != nil || len(rep.Dropped) != 1 {
 		t.Errorf("%+v, %v", rep, err)
 	}
+}
+
+// Somebody who verifies a year must not hear of damage because the installation is younger than that, or because old days were dropped as they should be. A
+// hole that nobody can explain is something else, and so is a day that was dropped with a false seal.
+func TestWhyADayIsMissing(t *testing.T) {
+	h := newHistory(t)
+	for _, d := range []int{43, 42, 41, 3} {
+		h.add(t, ago(d), 30)
+	}
+	exec(t, h.Pool, forged(`logged_at + interval '1 minute', writer_id, 31`), one[int64](t, h.admin, `SELECT min(writer_id) FROM audit.events`), 30)
+	if rep, err := h.retain(t, nil); err != nil || len(rep.WithFindings) != 1 || len(rep.Dropped) != 2 {
+		t.Fatalf("%+v, %v", rep, err)
+	}
+	exec(t, h.admin, `WITH s AS (INSERT INTO audit.seals (day, body, key_id, signature) VALUES ($1, '{}', 'k1', 'x') RETURNING day, seal_no)
+		INSERT INTO audit.exports (day, seal_no, location, sha256) SELECT day, seal_no, 'x', sha256('') FROM s`, ago(20))
+	exec(t, h.admin, `INSERT INTO audit.dropped (day, dropped_by) VALUES ($1, 'gatehouse_retention')`, ago(20))
+	for _, c := range []struct {
+		day  time.Time
+		want Absence
+	}{
+		{ago(400), Earlier},
+		{ago(44), Earlier}, // the day 43 has a finding, so it is still there
+		{ago(42), Dropped},
+		{ago(41), Dropped},
+		{ago(40), Unexplained},
+		{ago(20), Unexplained},
+		{ago(-30), Unexplained},
+	} {
+		if _, err := h.verifier().Day(t.Context(), c.day); !core.Is(err, core.NotFound) {
+			t.Errorf("%s: %v", c.day.Format(time.DateOnly), err)
+		}
+		if got, err := h.verifier().Absent(t.Context(), c.day.Add(time.Hour)); err != nil || got != c.want {
+			t.Errorf("%s: %v, %v, want %v", c.day.Format(time.DateOnly), got, err, c.want)
+		}
+	}
+	noFindings(t, h.checkpoints(t))
 }
 
 // Whoever changes a day after it was sealed cannot get the change exported and confirmed.

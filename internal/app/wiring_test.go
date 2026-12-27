@@ -70,7 +70,7 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1", datanode_addr: "127.0.0.1
 `, filepath.Join(dir, "gateway"))), quiet)
 	beside := []string{
 		"audit checkpoints", "audit stream", "certificate of gateway", "checks of the audit log", "connection to datanode", "connection to executor",
-		"ended grants", "figures", "list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
+		"ended grants", "figures", "history of the database", "list of replicas", "own keys", "scheduled jobs", "sessions", "sign-in", "tokens",
 	}
 	for _, f := range a.gate.families { // each has a test of its own for what it needs
 		for _, one := range f.tasks {

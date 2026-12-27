@@ -23,7 +23,18 @@ func documents(t *testing.T) []string {
 	if err != nil || len(files) < 6 {
 		t.Fatal(files, err)
 	}
-	return append(files, "../plan.md")
+	return append(files, "../plan.md", "../README.md", "../CHANGELOG.md")
+}
+
+// Whoever finds the repository has to find every guide from its first page.
+func TestReadmeLeadsEverywhere(t *testing.T) {
+	text := read(t, "../README.md")
+	for _, f := range documents(t) {
+		name := strings.TrimPrefix(filepath.ToSlash(f), "../")
+		if name != "README.md" && !strings.Contains(text, "]("+name+")") {
+			t.Errorf("nothing in README.md leads to %s", name)
+		}
+	}
 }
 
 // testNames finds every test of the repository. The name of a package is its path without internal/, as in the documents.
@@ -251,5 +262,24 @@ func TestExamplesOfRoles(t *testing.T) {
 		if d.Reason != x.want || d.Allowed != (x.want == authz.Allowed) || d.Confirm != x.confirm {
 			t.Errorf("example %s: the policy says %+v", x.name, d)
 		}
+	}
+}
+
+// A password from a recipe that can give "/" or "+" breaks the address that it stands in, in most cases and not in all, so nobody sees why.
+func TestRecipesForPasswords(t *testing.T) {
+	book := read(t, "../docs/kubernetes.md")
+	for _, name := range []string{"MIGRATE", "APP", "RETENTION"} {
+		if !strings.Contains(book, name+"=$(openssl rand -hex 32)") || !strings.Contains(book, `sslmode=verify-full' "$`+name+`" > url`) {
+			t.Errorf("docs/kubernetes.md does not make the password %s from letters and digits, or does not write its address", name)
+		}
+	}
+	if !strings.Contains(read(t, "../docs/operations.md"), "`openssl rand -hex 32` makes a password.") {
+		t.Error("docs/operations.md does not say how to make a password")
+	}
+	// Everybody may use the schema public until this line, and it counts only for the database that psql is in.
+	roles := read(t, "db/roles.sql")
+	connect, begin, revoke := strings.Index(roles, "\n\\connect :\"db\"\n"), strings.Index(roles, "\nBEGIN;"), strings.Index(roles, "\nREVOKE ALL ON SCHEMA public FROM PUBLIC;")
+	if connect < 0 || begin < connect || revoke < begin || strings.Count(roles, "\\connect") != 1 {
+		t.Error("db/roles.sql closes the schema of whatever database the administrator is in")
 	}
 }

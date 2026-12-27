@@ -157,6 +157,12 @@ templ callPage(c *call, comment string) {
 				@ui.Badge(tone, text)
 			}
 		}
+		if c.Request != "" {
+			@ui.Fact("Sends") {
+				<code>{ ui.Visible(c.Request) }</code>
+				<p class="note">With the arguments below, to the API behind this tool.</p>
+			}
+		}
 		if c.ProjectName != "" {
 			@ui.Fact("Project") {
 				<bdi>{ ui.Visible(c.ProjectName) }</bdi>

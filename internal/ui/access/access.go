@@ -1,5 +1,5 @@
 // Package access holds the screens about who may do what: people, groups, agents, projects, roles, bindings and API tokens, the permission
-// matrix, and the simulator, which also explains why a call was refused.
+// matrix, and the simulator, which also explains why a call was denied.
 //
 // The screens ask the service layer as the person who looks at them and decide nothing themselves. What they add is words: nobody should have to
 // know the names of actions and scopes, or the form in which a grant is stored.

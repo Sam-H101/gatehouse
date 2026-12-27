@@ -851,6 +851,36 @@ func (q *Queries) LeaveOut(ctx context.Context, arg LeaveOutParams) error {
 	return err
 }
 
+const limitsOfToken = `-- name: LimitsOfToken :one
+SELECT scopes, networks, created_by, expires_at FROM iam.api_tokens
+WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2::timestamptz AND isfinite(expires_at)
+`
+
+type LimitsOfTokenParams struct {
+	ID  uuid.UUID
+	Now time.Time
+}
+
+type LimitsOfTokenRow struct {
+	Scopes    []string
+	Networks  []netip.Prefix
+	CreatedBy *uuid.UUID
+	ExpiresAt time.Time
+}
+
+// No row: the token has ended.
+func (q *Queries) LimitsOfToken(ctx context.Context, arg LimitsOfTokenParams) (LimitsOfTokenRow, error) {
+	row := q.db.QueryRow(ctx, limitsOfToken, arg.ID, arg.Now)
+	var i LimitsOfTokenRow
+	err := row.Scan(
+		&i.Scopes,
+		&i.Networks,
+		&i.CreatedBy,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const lockAgent = `-- name: LockAgent :one
 SELECT id, name, description, (status = 'active')::boolean AS active, headless, (tool_mode = 'discovery')::boolean AS discovery, revision
 FROM iam.agents WHERE slug = $1 FOR UPDATE
@@ -1601,23 +1631,26 @@ func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) error 
 const roles = `-- name: Roles :many
 
 SELECT r.id, r.name, r.description, r.built_in, r.grants, r.revision, r.updated_at, r.project_id, coalesce(p.slug, '')::text AS project_slug,
-  coalesce(p.name, '')::text AS project_name, (SELECT count(*) FROM policy.bindings b WHERE b.role_id = r.id) AS bindings
+  coalesce(p.name, '')::text AS project_name, (SELECT count(*) FROM policy.bindings b
+    WHERE b.role_id = r.id AND ($1::boolean OR b.project_id = ANY($2::uuid[]))) AS bindings
 FROM policy.roles r LEFT JOIN policy.projects p ON p.id = r.project_id
-WHERE ($1::uuid IS NULL OR r.id = $1::uuid)
-  AND ($2::boolean OR r.project_id IS NULL OR r.project_id = ANY($3::uuid[]))
-  AND ($4::text = '%' OR r.name ILIKE $4::text OR r.description ILIKE $4::text)
-  AND (r.name, r.id) > ($5::text, $6::uuid)
-ORDER BY r.name, r.id LIMIT $7
+WHERE ($3::uuid IS NULL OR r.id = $3::uuid)
+  AND ($4::boolean OR r.project_id IS NULL OR r.project_id = ANY($5::uuid[]))
+  AND ($6::text = '%' OR r.name ILIKE $6::text OR r.description ILIKE $6::text)
+  AND (r.name, r.id) > ($7::text, $8::uuid)
+ORDER BY r.name, r.id LIMIT $9
 `
 
 type RolesParams struct {
-	ID         *uuid.UUID
-	Everywhere bool
-	Visible    []uuid.UUID
-	Pattern    string
-	AfterName  string
-	AfterID    uuid.UUID
-	MaxRows    int32
+	CountsEverywhere bool
+	Counts           []uuid.UUID
+	ID               *uuid.UUID
+	Everywhere       bool
+	Visible          []uuid.UUID
+	Pattern          string
+	AfterName        string
+	AfterID          uuid.UUID
+	MaxRows          int32
 }
 
 type RolesRow struct {
@@ -1635,8 +1668,11 @@ type RolesRow struct {
 }
 
 // ---- Roles ----
+// The number of bindings leaves out what the reader does not find in the list of them.
 func (q *Queries) Roles(ctx context.Context, arg RolesParams) ([]RolesRow, error) {
 	rows, err := q.db.Query(ctx, roles,
+		arg.CountsEverywhere,
+		arg.Counts,
 		arg.ID,
 		arg.Everywhere,
 		arg.Visible,

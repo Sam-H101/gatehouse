@@ -27,7 +27,7 @@ func (s *Server) answering(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		switch r := req.(type) {
 		case *mcp.ListToolsRequest:
-			return result(s.listTools(p, cursorOf(r, func() string { return r.Params.Cursor }), modern(r.ProtocolVersion())))
+			return result(s.listTools(ctx, p, cursorOf(r, func() string { return r.Params.Cursor }), modern(r.ProtocolVersion())))
 		case *mcp.CallToolRequest:
 			return result(s.call(ctx, p, r))
 		case *mcp.ListResourcesRequest:
@@ -215,7 +215,7 @@ func (s *Server) visible(p *core.Principal) ([]*renderedTool, error) {
 
 // listTools answers one page. Pages stay right on every replica and across changes, because a cursor names the last tool sent
 // and the list is computed for the caller each time.
-func (s *Server) listTools(p *core.Principal, cursor string, modern bool) (*mcp.ListToolsResult, error) {
+func (s *Server) listTools(ctx context.Context, p *core.Principal, cursor string, modern bool) (*mcp.ListToolsResult, error) {
 	after, err := openCursor(cursor)
 	if err != nil {
 		return nil, err
@@ -233,7 +233,11 @@ func (s *Server) listTools(p *core.Principal, cursor string, modern bool) (*mcp.
 		from = i
 	}
 	page := tools[from:min(len(tools), from+s.d.PageSize)]
-	page = page[:fitting(page, func(t *renderedTool) int { return t.size })]
+	n, size := fitting(page, func(t *renderedTool) int { return t.size })
+	if err := s.room(ctx, size); err != nil {
+		return nil, err
+	}
+	page = page[:n]
 	res := &mcp.ListToolsResult{Cacheable: s.cacheable(), Tools: make([]*mcp.Tool, 0, len(page))}
 	if from+len(page) < len(tools) {
 		res.NextCursor = sealCursor(page[len(page)-1].tool.Name)
@@ -252,15 +256,16 @@ func (s *Server) listTools(p *core.Principal, cursor string, modern bool) (*mcp.
 // of them make an answer that apps do not read.
 const maxList = 1 << 20
 
-// fitting says how many of these entries go onto one page: at least one, so that a list comes to an end whatever is in it.
-func fitting[T any](list []T, size func(T) int) int {
-	total := 0
+// fitting says how many of these entries go onto one page, and how large it is: at least one, so that a list comes to an end whatever is in it.
+func fitting[T any](list []T, size func(T) int) (n, total int) {
 	for i, x := range list {
-		if total += size(x); total > maxList && i > 0 {
-			return i
+		next := size(x)
+		if total+next > maxList && i > 0 {
+			return i, total
 		}
+		total += next
 	}
-	return len(list)
+	return len(list), total
 }
 
 // sizeOf is the size of an entry in JSON. One that cannot be written fails with the answer.

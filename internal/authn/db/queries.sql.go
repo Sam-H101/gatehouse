@@ -454,8 +454,8 @@ func (q *Queries) GroupsToJoin(ctx context.Context, arg GroupsToJoinParams) ([]G
 	return items, nil
 }
 
-const joinGroups = `-- name: JoinGroups :execrows
-INSERT INTO iam.memberships (group_id, user_id) SELECT unnest($1::uuid[]), $2::uuid ON CONFLICT DO NOTHING
+const joinGroups = `-- name: JoinGroups :many
+INSERT INTO iam.memberships (group_id, user_id) SELECT unnest($1::uuid[]), $2::uuid ON CONFLICT DO NOTHING RETURNING group_id
 `
 
 type JoinGroupsParams struct {
@@ -463,12 +463,25 @@ type JoinGroupsParams struct {
 	UserID uuid.UUID
 }
 
-func (q *Queries) JoinGroups(ctx context.Context, arg JoinGroupsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, joinGroups, arg.Groups, arg.UserID)
+// It returns the new ones: another sign-in of the same person can be a moment ahead.
+func (q *Queries) JoinGroups(ctx context.Context, arg JoinGroupsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, joinGroups, arg.Groups, arg.UserID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var group_id uuid.UUID
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const joinsRole = `-- name: JoinsRole :one
@@ -493,9 +506,10 @@ func (q *Queries) JoinsRole(ctx context.Context, arg JoinsRoleParams) (bool, err
 	return exists, err
 }
 
-const leaveGroups = `-- name: LeaveGroups :execrows
+const leaveGroups = `-- name: LeaveGroups :many
 DELETE FROM iam.memberships m USING iam.groups g
 WHERE g.id = m.group_id AND g.issuer = $1::text AND m.user_id = $2 AND NOT (g.id = ANY($3::uuid[]))
+RETURNING m.group_id
 `
 
 type LeaveGroupsParams struct {
@@ -505,12 +519,24 @@ type LeaveGroupsParams struct {
 }
 
 // Only groups of this provider: the others are edited by hand.
-func (q *Queries) LeaveGroups(ctx context.Context, arg LeaveGroupsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, leaveGroups, arg.Issuer, arg.UserID, arg.Keep)
+func (q *Queries) LeaveGroups(ctx context.Context, arg LeaveGroupsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, leaveGroups, arg.Issuer, arg.UserID, arg.Keep)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var group_id uuid.UUID
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSessions = `-- name: ListSessions :many

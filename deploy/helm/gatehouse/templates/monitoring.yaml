@@ -1,0 +1,32 @@
+{{- $id := list . "monitoring" }}
+{{- $name := include "gatehouse.name" . }}
+{{- with .Values.prometheusRule }}{{ if .enabled }}
+# The alerts of deploy/monitoring/rules.yaml. Each has a section in docs/runbooks.md. They look at all installations that one Prometheus knows.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "gatehouse.labels" $id | nindent 4 }}
+    {{- with .labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  {{- $.Files.Get "files/monitoring/rules.yaml" | nindent 2 }}
+{{- end }}{{ end }}
+{{- with .Values.dashboards }}{{ if .enabled }}
+{{- range $path, $_ := $.Files.Glob "files/monitoring/*.json" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-dashboard-{{ base $path | trimSuffix ".json" | trimPrefix "gatehouse" | trimPrefix "-" | default "overview" }}
+  labels:
+    {{- include "gatehouse.labels" $id | nindent 4 }}
+    {{- with $.Values.dashboards.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- with $.Values.dashboards.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  {{ base $path }}: |
+    {{- $.Files.Get $path | nindent 4 }}
+{{- end }}
+{{- end }}{{ end }}

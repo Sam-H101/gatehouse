@@ -45,6 +45,9 @@ func (p *programs) get(ctx context.Context, e *entry) (*program, error) {
 		return x, nil
 	}
 	c := p.flight.DoChan(key, func() (any, error) {
+		if x := p.kept(key); x != nil { // the reading before this one ended after the look above
+			return x, nil
+		}
 		// Whoever came first can leave, and the others still wait for it.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loading)
 		defer cancel()

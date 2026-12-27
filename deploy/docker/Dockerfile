@@ -18,11 +18,12 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
       go build -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" -o "/out/usr/local/bin/$program" "./cmd/$program"; \
     done
 # A new volume takes its owner from the directory in the image, so the directories have to exist here.
-RUN mkdir -p /out/certs/gateway /out/certs/executor /out/certs/datanode /out/certs/server /out/var/lib/gatehouse \
- && chmod 0700 /out/certs/* /out/var/lib/gatehouse
+RUN mkdir -p /out/certs/gateway /out/certs/executor /out/certs/datanode /out/certs/server /out/var/lib/gatehouse /out/exports \
+ && chmod 0700 /out/certs/* /out/var/lib/gatehouse /out/exports
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS gatehouse
 COPY --from=build --chown=65532:65532 /out/certs /certs
+COPY --from=build --chown=65532:65532 /out/exports /exports
 COPY --from=build /out/usr /usr
 USER 65532:65532
 EXPOSE 8080 7443 9090

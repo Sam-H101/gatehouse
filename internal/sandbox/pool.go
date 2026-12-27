@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
+
+	"example.com/gatehouse/internal/telemetry"
 )
 
 // Options configure a Pool.
@@ -43,6 +45,8 @@ type Pool struct {
 	broken atomic.Pointer[error] // why the last process did not start; nil: it did, or none was started yet
 	known  chan struct{}         // closed after the first try
 	once   sync.Once
+
+	trouble telemetry.Reminder // the same as broken, for the log
 }
 
 // NewPool makes a pool. It starts nothing, so that a container whose worker program is missing says so in its health check and does not
@@ -117,10 +121,14 @@ func (p *Pool) start(ctx context.Context, memory int64, longest time.Duration) (
 	}
 	if err == nil {
 		if p.broken.Swap(nil) != nil {
+			p.trouble.Over()
 			p.o.Log.InfoContext(ctx, "processes for stored code can be started again")
 		}
-	} else if p.broken.Swap(&err) == nil {
-		p.o.Log.ErrorContext(ctx, "a process for stored code cannot be started", "error", err)
+	} else {
+		p.broken.Store(&err)
+		if p.trouble.Due(time.Now()) {
+			p.o.Log.ErrorContext(ctx, "a process for stored code cannot be started", "error", err)
+		}
 	}
 	p.once.Do(func() { close(p.known) })
 	return c, err

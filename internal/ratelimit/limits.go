@@ -16,6 +16,7 @@ import (
 
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/telemetry"
 )
 
 const (
@@ -45,6 +46,8 @@ type Limits struct {
 	store    quotaStore
 	valkey   *valkeyConn // nil: everything in memory
 	met      *metrics
+
+	away, unwritten telemetry.Reminder // Valkey does not answer; the daily counts cannot be written
 
 	// gate lets reads of daily counts run side by side, but never beside a write: what is just being written is neither in
 	// the database nor in pending for certain, and would be counted twice or not at all.
@@ -101,6 +104,7 @@ func New(opts Options) (*Limits, error) {
 	if l.valkey != nil {
 		if err := l.valkey.connect(); err != nil {
 			l.valkey.trip()
+			l.away.Due(l.now())
 			l.log.Error("Valkey cannot be reached: every replica applies its share of the limits from memory", "error", err)
 		}
 	}
@@ -381,6 +385,7 @@ func (l *Limits) valkeyFailed(err error) {
 		l.mu.Unlock()
 	}
 	if n >= maxFailures && l.valkey.trip() {
+		l.away.Due(l.now())
 		l.log.Error("Valkey does not answer: every replica applies its share of the limits from memory", "error", err)
 	}
 }

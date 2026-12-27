@@ -1,0 +1,17 @@
+# The test cluster of scripts/cluster.sh: one node for Kubernetes itself and two for everything else, in two "zones".
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  apiServerAddress: 127.0.0.1 # and a free port
+nodes:
+  - role: control-plane
+  - role: worker
+    labels: {topology.kubernetes.io/zone: zone-a}
+  - role: worker
+    labels: {topology.kubernetes.io/zone: zone-b}
+kubeadmConfigPatches:
+  # The limit on processes that docs/kubernetes.md asks for. Kubernetes has none by itself.
+  - |
+    kind: KubeletConfiguration
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    podPidsLimit: 1024

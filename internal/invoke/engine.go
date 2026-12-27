@@ -142,6 +142,7 @@ const (
 	tooLargeResult   reason = "result_too_large"
 	notJSON          reason = "result_not_json"
 	schemaMismatch   reason = "result_schema"
+	noRoom           reason = "no_room"  // too many large results are on their way to their callers
 	replayed         reason = "replayed" // the outcome of an earlier call with the same idempotency key
 	internal         reason = "internal"
 )
@@ -170,14 +171,15 @@ type call struct {
 	taken   uuid.UUID // the decision that was used
 
 	reason    reason
-	invalid   string // what the schema of the tool says about the arguments
-	logged    bool   // the cause of the failure is in the log
-	noted     bool   // argsDetail and argsSHA are set
-	begun     bool   // the audit log took the started event, so it must also get an end
-	announced bool   // the started event is stored
-	ran       bool   // the handler was entered
-	frame     *frame // set when it was
-	replay    bool   // the outcome is that of an earlier call
+	invalid   string        // what the schema of the tool says about the arguments
+	logged    bool          // the cause of the failure is in the log
+	noted     bool          // argsDetail and argsSHA are set
+	begun     bool          // the audit log took the started event, so it must also get an end
+	announced bool          // the started event is stored
+	ran       bool          // the handler was entered
+	frame     *frame        // set when it was
+	own       time.Duration // what the handler took
+	replay    bool          // the outcome is that of an earlier call
 	out       output
 
 	argsDetail json.RawMessage
@@ -198,6 +200,9 @@ func (e *Engine) Call(ctx context.Context, r Request) (*catalog.Result, error) {
 	}
 
 	res, err := c.guarded(ctx)
+	if err == nil {
+		err = c.room(res)
+	}
 	public := c.public(ctx, err)
 	if err := c.finish(ctx, span, public); err != nil {
 		return nil, err
@@ -557,7 +562,7 @@ func (c *call) confirm(ctx context.Context) error {
 	if c.fromProgram() {
 		return core.Errorf(core.Forbidden, "a person has to decide about each call of %s, and a stored tool cannot wait for that: call %[1]s itself", c.tool.Name)
 	}
-	r := approvals.Request{Mode: mode, Project: c.project, Tool: c.tool.Name, Version: c.tool.Version, Args: c.bound}
+	r := approvals.Request{Mode: mode, Project: c.project, Tool: c.tool.Name, Version: c.tool.Bound(c.args), Args: c.bound, StillMay: c.approves}
 	id, ok, err := c.e.o.Decisions.Take(ctx, c.p, r)
 	if err != nil {
 		c.reason = noDecision
@@ -581,6 +586,12 @@ func (c *call) confirm(ctx context.Context) error {
 		Kind: core.NeedsDecision, Message: text + ", then make the same call again",
 		Decision: &core.Pending{ID: id.String(), Mode: mode, URL: c.e.o.PublicURL + "/confirm/" + id.String()},
 	}
+}
+
+// approves reports whether somebody may approve calls of this project now. Under which conditions their right counts was asked when they decided.
+func (c *call) approves(who uuid.UUID) bool {
+	q := authz.Query{Action: core.AdminApprovals, Resource: "approvals", Project: c.project, Now: c.start}
+	return c.snap.Policy.Decide(&core.Principal{UserID: who, Credential: core.Session}, &q).Visible
 }
 
 func (c *call) timeout() time.Duration { return cmp.Or(c.tool.Timeout, c.e.o.MCP.CallTimeout) }
@@ -641,6 +652,8 @@ func (c *call) handle(ctx context.Context, inner *catalog.Call) (res *catalog.Re
 			res, err = nil, c.panicked(ctx, v)
 		}
 	}()
+	start := time.Now()
+	defer func() { c.own = time.Since(start) }()
 	return c.tool.Run(ctx, inner)
 }
 
@@ -701,6 +714,23 @@ func (c *call) filter(r *catalog.Result) (*catalog.Result, error) {
 		c.reason = toolError
 	}
 	return o.result, nil
+}
+
+// room drops a result that the replica cannot hold until the caller has read it. It comes after keep, so with an idempotency key the result is not lost.
+func (c *call) room(r *catalog.Result) error {
+	if c.r.Room == nil || c.r.Room(size(r)) {
+		return nil
+	}
+	c.reason, c.out = noRoom, output{found: c.out.found}
+	const crowded = "too many large results are on their way at once"
+	switch {
+	case c.claim != nil && c.ran, c.replay:
+		return core.Errorf(core.TooLarge, "the call was carried out, but its result has to wait, because %s. Repeat the call with the same idempotency key in a moment "+
+			"to get it", crowded)
+	case c.changed():
+		return core.Errorf(core.TooLarge, "the call was carried out, but its result was dropped, because %s", crowded)
+	}
+	return &core.Error{Kind: core.Limited, Message: crowded + ", ask for less", RetryAfter: time.Second}
 }
 
 // keep stores what became of a call under its idempotency key and returns err. From the moment the handler was entered the

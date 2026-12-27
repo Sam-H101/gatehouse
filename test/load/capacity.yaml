@@ -1,0 +1,30 @@
+# The mix of a working day: 1,000 connected apps with listen streams, and calls at a constant rate. docs/capacity.md has the results.
+url: https://gatehouse.localhost:8443/mcp
+streams: 1 # each app has one
+stages:
+  - {name: warm, rate: 100, for: 20s, warmup: true}
+  - {name: sustained, rate: 300, for: 5m}
+  - {name: peak, rate: 1000, for: 1m}
+calls:
+  - {tool: whoami, weight: 10}
+  - {tool: files_read, weight: 16, args: {workspace: "files-${1-20}", path: docs/orders.md}}
+  - {tool: files_list, weight: 8, args: {workspace: "files-${1-20}", path: docs}}
+  - {tool: files_stat, weight: 4, args: {workspace: "files-${1-20}", path: data/numbers.csv}}
+  - {tool: files_search, weight: 4, args: {workspace: "files-${1-20}", path: docs, query: toner}}
+  - {tool: files_write, weight: 10, key: true, args: {workspace: "files-${1-20}", path: "notes/app-${app}.md", content: "Note ${call}\n", overwrite: true}}
+  - {tool: repo_read, weight: 3, args: {repo: handbook, path: docs/first-week.md}}
+  - {tool: repo_search, weight: 2, args: {repo: handbook, query: laptop}}
+  - {tool: api_tickets_list_tickets, weight: 14, args: {search: printer, limit: 5}}
+  - {tool: api_tickets_update_ticket, weight: 4, args: {id: T-1001, priority: high}}
+  - {tool: desk_sum, weight: 6, args: {a: 17, b: 25}}
+  - {tool: desk_brief, weight: 2, args: {workspace: "files-${1-3}"}}
+  - {method: tools/list, weight: 4}
+  - {tool: tool_search, weight: 3, args: {query: "invoices of service ${1-20}"}}
+  - {tool: files_delete, weight: 1, apps: "person-*", expect: decision, args: {workspace: "files-${1-20}", path: docs/welcome.md}}
+  - {name: refused, tool: files_purge, weight: 2, expect: refused, args: {workspace: files-1, id: none}}
+  - {name: no such file, tool: files_read, weight: 2, expect: failed, args: {workspace: files-1, path: "missing/${call}"}}
+targets:
+  - {errors: 0.001}
+  - {watch: "gateway*", histogram: gatehouse_tool_call_added_seconds, p50: 3ms, p99: 20ms}
+  - {stage: sustained, call: whoami, p99: 50ms}
+  - {watch: "gateway*", cpu: 0.6}

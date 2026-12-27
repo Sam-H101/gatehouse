@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -28,6 +30,7 @@ type listener struct {
 	cancel context.CancelFunc
 	lines  chan string // JSON-RPC messages
 	ended  chan struct{}
+	signs  atomic.Int64 // of life
 }
 
 func (g *gate) listen(token, version, want string) *listener {
@@ -68,6 +71,8 @@ func (g *gate) tryListen(m *message) (*listener, reply) {
 		for sc.Scan() {
 			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
 				l.lines <- d
+			} else if sc.Text() == ":" {
+				l.signs.Add(1)
 			}
 		}
 	}()
@@ -253,8 +258,10 @@ func TestListenEndsWithTheToken(t *testing.T) {
 
 // counter plays the client in tests of watch.
 type counter struct {
-	n    atomic.Int64
-	fail bool
+	n     atomic.Int64
+	beats atomic.Int64
+	gone  atomic.Bool
+	fail  bool
 }
 
 func (c *counter) told(context.Context) error {
@@ -267,6 +274,33 @@ func (c *counter) told(context.Context) error {
 func (c *counter) tools(ctx context.Context) error     { return c.told(ctx) }
 func (c *counter) resources(ctx context.Context) error { return c.told(ctx) }
 func (c *counter) prompts(ctx context.Context) error   { return c.told(ctx) }
+
+func (c *counter) alive() error {
+	c.beats.Add(1)
+	if c.gone.Load() {
+		return errors.New("gone")
+	}
+	return nil
+}
+
+// A proxy closes a connection on which nothing comes, and then nobody tells the app about a change.
+func TestSilentStreamShowsLife(t *testing.T) {
+	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
+		g := startTimed(t, newWorld(), proto, timing{body: 10 * time.Second, write: 10 * time.Second, recheck: time.Minute, beat: time.Millisecond}, nil)
+		l, r := g.tryListen(msg(v2026, "subscriptions/listen", `"notifications":{`+allLists+`}`).as("tok-bob"))
+		if l == nil {
+			t.Fatalf("%s: %d %s", proto, r.status, r.raw)
+		}
+		if first, _ := l.next(5 * time.Second); !strings.Contains(first, "acknowledged") {
+			t.Errorf("%s: the acknowledgement is not the first event: %s", proto, first)
+		}
+		eventually(t, "signs of life", func() bool { return l.signs.Load() > 20 })
+		g.grant("bob", "whoami") // an event in between is still whole
+		if !l.sees("notifications/tools/list_changed", 5*time.Second) {
+			t.Errorf("%s: no notice", proto)
+		}
+	}
+}
 
 // TestWatch runs the loop of a stream on a fake clock: hours pass at once.
 func TestWatch(t *testing.T) {
@@ -312,6 +346,30 @@ func TestWatch(t *testing.T) {
 			synctest.Wait()
 			if !ended() {
 				t.Error("goes on after the token expired")
+			}
+		})
+	})
+	t.Run("shows life, and ends when nobody is there", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			_, st, tell, ended := setup(t)
+			time.Sleep(30 * time.Second)
+			synctest.Wait()
+			if tell.beats.Load() != 0 {
+				t.Error("something came before the acknowledgement")
+			}
+			close(st.open)
+			for want := range 3 {
+				time.Sleep(25 * time.Second)
+				synctest.Wait()
+				if n := tell.beats.Load(); n != int64(want+1) || ended() {
+					t.Fatalf("%d signs of life, ended=%v", n, ended())
+				}
+			}
+			tell.gone.Store(true)
+			time.Sleep(25 * time.Second)
+			synctest.Wait()
+			if !ended() {
+				t.Error("goes on although nobody is there")
 			}
 		})
 	})
@@ -557,4 +615,28 @@ func readUntil(t *testing.T, conns []net.Conn, what string) {
 		})
 	}
 	wg.Wait()
+}
+
+// The guide has a command that shows whether a proxy lets streams through. It has to be a request that Gatehouse takes.
+func TestStreamOfTheGuide(t *testing.T) {
+	book, err := os.ReadFile("../../docs/kubernetes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(book), "\n### Does a stream stay open?\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	_, body, _ := strings.Cut(section, " -d '")
+	body, _, _ = strings.Cut(body, "'")
+	m := &message{"POST", http.Header{}, body}
+	for _, h := range regexp.MustCompile(` -H '([^:]+): ([^']+)'`).FindAllStringSubmatch(section, -1) {
+		m.header.Set(h[1], h[2])
+	}
+	l, r := start(t, nil).tryListen(m.as("tok-alice"))
+	if l == nil {
+		t.Fatalf("%d %s", r.status, r.raw)
+	}
+	defer l.close()
+	if first, _ := l.next(5 * time.Second); !strings.Contains(first, "acknowledged") {
+		t.Errorf("the first line is %s", first)
+	}
 }

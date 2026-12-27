@@ -91,7 +91,11 @@ func (s *Service) CreateClient(ctx context.Context, p *core.Principal, e admin.C
 	}
 	err = s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		q := db.New(tx)
-		if err := s.covers(ctx, q, p, e.Agent); err != nil {
+		own, err := s.again(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.covers(ctx, q, own, p, e.Agent); err != nil {
 			return nil, err
 		}
 		if err := q.Insert(ctx, db.InsertParams{
@@ -162,6 +166,10 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 	var after *admin.Client
 	err = s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		q := db.New(tx)
+		own, err := s.again(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
 		now, err := lock(ctx, q, id)
 		if err != nil {
 			return nil, err
@@ -174,13 +182,14 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 			return nil, core.Errorf(core.Conflict, "somebody has changed this in the meantime; load it again")
 		}
 		if len(d.gives) > 0 {
-			if err := s.covers(ctx, q, p, e.Agent); err != nil {
+			if err := s.covers(ctx, q, own, p, e.Agent); err != nil {
 				return nil, err
 			}
 		}
 		if err := q.Update(ctx, db.UpdateParams{
 			ID: id, Name: e.Name, AgentID: e.Agent, Status: status(e.Approved), Scopes: e.Scopes, RedirectUris: e.RedirectURIs, GrantTypes: e.GrantTypes,
 			AuthMethod: e.AuthMethod, Jwks: e.JWKS, JwksUri: optional(e.JWKSURI), KeepSecret: hasSecret(e.AuthMethod),
+			ProvesAnew: d.proof(), By: person(p),
 		}); err != nil {
 			return nil, fmt.Errorf("store a client: %w", err)
 		}
@@ -215,6 +224,10 @@ func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uui
 	secret, stored := grants.NewSecret()
 	err := s.guard.Change(ctx, p, c, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		q := db.New(tx)
+		own, err := s.again(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
 		now, err := lock(ctx, q, id)
 		if err != nil {
 			return nil, err
@@ -224,10 +237,10 @@ func (s *Service) NewClientSecret(ctx context.Context, p *core.Principal, id uui
 			return nil, core.Errorf(core.Invalid, "it does not sign in with a secret")
 		}
 		// Whoever has the secret can act as the client, and the caller is about to see it.
-		if err := s.covers(ctx, q, p, now.Agent); err != nil {
+		if err := s.covers(ctx, q, own, p, now.Agent); err != nil {
 			return nil, err
 		}
-		if err := q.SetSecret(ctx, db.SetSecretParams{ID: id, SecretHash: stored}); err != nil {
+		if err := q.SetSecret(ctx, db.SetSecretParams{ID: id, SecretHash: stored, By: person(p)}); err != nil {
 			return nil, fmt.Errorf("store a client secret: %w", err)
 		}
 		var out outcome
@@ -305,9 +318,21 @@ func (s *Service) DismissClientRequest(ctx context.Context, p *core.Principal, c
 
 // ---- Rules about what is stored ----
 
+// again asks once more whether the caller manages clients, now that the policy cannot change any more, and returns their rights for covers.
+func (s *Service) again(ctx context.Context, tx pgx.Tx, p *core.Principal) (authz.Authorizer, error) {
+	own, err := s.own(ctx, tx, p)
+	if err != nil {
+		return nil, err
+	}
+	_, err = admin.Ask(own, p, core.AdminClients, resource, core.NoProject, s.now())
+	return own, err
+}
+
 // covers holds the caller to the rule that nobody gives away more than they have. An agent that needs a person behind it gives a client
 // nothing that this person does not have, so it is about headless agents only. Making an agent headless later needs a check of its own.
-func (s *Service) covers(ctx context.Context, q *db.Queries, p *core.Principal, agent uuid.UUID) error {
+//
+// An API token cannot give such an agent to a client at all: the token has an end and perhaps networks, and a client has neither.
+func (s *Service) covers(ctx context.Context, q *db.Queries, own authz.Authorizer, p *core.Principal, agent uuid.UUID) error {
 	a, err := q.LockAgent(ctx, agent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return invalid("agent", "there is no such agent")
@@ -318,6 +343,10 @@ func (s *Service) covers(ctx context.Context, q *db.Queries, p *core.Principal, 
 	if !a.Headless {
 		return nil
 	}
+	if p.Credential == core.APIToken {
+		return core.Errorf(core.Forbidden, "%s acts on its own, so an app for it could do more than the token that asks for this: it has no end and works from everywhere. "+
+			"Sign in to Gatehouse in a browser to do this", a.Slug)
+	}
 	roles, err := q.AgentGrants(ctx, db.AgentGrantsParams{AgentID: &agent, Now: s.now()})
 	if err != nil {
 		return fmt.Errorf("read the roles of an agent: %w", err)
@@ -327,31 +356,18 @@ func (s *Service) covers(ctx context.Context, q *db.Queries, p *core.Principal, 
 		if err != nil { // it allows nothing now, but would when somebody repairs it
 			return core.Errorf(core.Conflict, "the role %s of the agent %s cannot be read, so nobody can say what this would give away", r.Name, a.Slug).Because(err)
 		}
-		if err := s.guard.Covers(p, list, value(r.ProjectID)); err != nil {
-			return err
-		}
 		// Somebody whose own role ends must not keep it through a client that goes on.
 		until := authz.Forever
 		if r.ExpiresAt != nil {
 			until = *r.ExpiresAt
 		}
-		if err := s.coversAt(p, list, value(r.ProjectID), until); err != nil {
-			return err
+		for _, at := range []time.Time{s.now(), until} {
+			if err := own.Covers(p, list, value(r.ProjectID), at); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
-}
-
-func (s *Service) coversAt(p *core.Principal, list []authz.Grant, project uuid.UUID, at time.Time) error {
-	snap, err := s.guard.Snapshots.Get()
-	if err != nil {
-		return err
-	}
-	c, ok := snap.Policy.(admin.Coverage)
-	if !ok {
-		return errors.New("clients: the policy cannot compare grants")
-	}
-	return c.Covers(p, list, project, at)
 }
 
 // difference says what an edit gives to whoever runs the client, and what it takes away. An exchange is both.
@@ -367,6 +383,11 @@ func (d *difference) list(field string, old, to []string) (more, fewer bool) {
 		d.takes = append(d.takes, field)
 	}
 	return more, fewer
+}
+
+// proof reports whether the client proves itself with something else than before.
+func (d *difference) proof() bool {
+	return slices.ContainsFunc(d.gives, func(field string) bool { return field == "auth_method" || field == "jwks" || field == "jwks_uri" })
 }
 
 // changed says what the values were that an edit changes. The names are those in about.

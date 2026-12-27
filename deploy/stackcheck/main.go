@@ -36,6 +36,9 @@ func main() {
 	gitNetwork := flag.String("git-network", "", "subnet of the sample Git host")
 	apiNetwork := flag.String("api-network", "", "subnet of the sample API")
 	document := flag.String("document", "", "file with the OpenAPI document of the sample API")
+	phase := flag.String("phase", "", "only this step of scripts/restore-check.sh: before, after, revoke or check")
+	file := flag.String("memory", "", "file in which one step tells the next one what it has made")
+	alive, dead := flag.String("alive", "", "tokens that have to work"), flag.String("dead", "", "tokens that must not work")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -52,6 +55,14 @@ func main() {
 			os.Exit(2)
 		}
 		c.samples = &samples{*gitNetwork, *apiNetwork, os.Getenv("GIT_PASSWORD"), os.Getenv("API_TOKEN"), text}
+	}
+	if *phase != "" {
+		if err := c.remembered(ctx, *phase, *file, names(*alive), names(*dead)); err != nil {
+			fmt.Fprintln(os.Stderr, *phase+":", err)
+			cancel()
+			os.Exit(1)
+		}
+		return
 	}
 	if !c.run(ctx) {
 		cancel()

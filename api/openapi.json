@@ -365,6 +365,10 @@
           "arguments": {
             "description": "Exactly what will run. Lists leave it out."
           },
+          "client_gone": {
+            "description": "The client that made the call is not registered any more, so nobody can approve it. Lists leave it out.",
+            "type": "boolean"
+          },
           "client_id": {
             "description": "The program that made the call. Without it, the call came with an API token.",
             "type": "string"
@@ -403,6 +407,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "may_be_yours": {
+            "description": "The agent acts on its own, and you have made a token or registered a client for it, so somebody else has to approve the call. Lists leave it out.",
+            "type": "boolean"
+          },
           "mode": {
             "description": "user: the person for whom the call is made confirms it. approval: somebody else approves it.",
             "enum": [
@@ -414,6 +422,10 @@
           "project": {
             "$ref": "#/components/schemas/Ref",
             "description": "Without it, the call belongs to no project."
+          },
+          "request": {
+            "description": "Method and address of what the call sends to an API, for whoever sees the arguments. Lists leave it out, and so does a tool that sends nothing to an API.",
+            "type": "string"
           },
           "status": {
             "enum": [
@@ -428,6 +440,10 @@
           },
           "tool": {
             "type": "string"
+          },
+          "tool_changed": {
+            "description": "The tool has changed since the call was made, so nobody can approve it and an approval no longer counts. The call has to be made again. Lists leave it out.",
+            "type": "boolean"
           },
           "used_at": {
             "description": "When the call was made.",

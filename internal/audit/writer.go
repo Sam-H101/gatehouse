@@ -113,6 +113,7 @@ type Writer struct {
 	giveUp context.CancelFunc
 	lanes  sync.WaitGroup
 	lost   atomic.Int64
+	all    []*lane // never changes after Open
 }
 
 var _ Recorder = (*Writer)(nil)
@@ -133,15 +134,15 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Writer, error) {
 		w.giveUp()
 		return nil, fmt.Errorf("audit partitions: %w", err)
 	}
-	all := make([]*lane, o.Lanes)
-	for i := range all {
-		all[i] = &lane{w: w, q: w.sync, no: i}
+	w.all = make([]*lane, o.Lanes)
+	for i := range w.all {
+		w.all[i] = &lane{w: w, q: w.sync, no: i}
 		if i == o.Lanes-1 {
-			all[i].q = w.async
+			w.all[i].q = w.async
 		}
 	}
 	o.Metrics.capacity.Set(float64(o.Buffer))
-	for _, l := range all {
+	for _, l := range w.all {
 		w.lanes.Go(l.run)
 	}
 	return w, nil
@@ -261,6 +262,7 @@ type lane struct {
 	no    int
 	chain chain
 	buf   []byte
+	known atomic.Pointer[chain] // as far as the database has confirmed it, for others to read
 }
 
 func (l *lane) openChain(ctx context.Context) error {
@@ -384,6 +386,8 @@ func (l *lane) store(batch []item) {
 	if stuck {
 		l.q.stuck.Add(-1)
 	}
+	confirmed := l.chain
+	l.known.Store(&confirmed)
 	answer(nil)
 	m.commit.Observe(time.Since(start).Seconds())
 	m.batches.Inc()

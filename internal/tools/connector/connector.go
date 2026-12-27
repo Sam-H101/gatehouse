@@ -77,7 +77,8 @@ type Settings struct {
 	BaseURL     string
 	Auth        Auth
 	Credential  Credential
-	CA          string // PEM
+	Secret      uuid.UUID // the id under which the credential is stored; zero: none
+	CA          string    // PEM
 	Networks    []netip.Prefix
 	Timeout     time.Duration
 	MaxRequest  int

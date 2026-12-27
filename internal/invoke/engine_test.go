@@ -483,7 +483,7 @@ func TestMissingScopeNamesAll(t *testing.T) {
 }
 
 func TestDecision(t *testing.T) {
-	tool := &catalog.Tool{Name: "probe", Project: project, Version: "v1", InputSchema: json.RawMessage(`{"type":"object","properties":{"n":{"default":5}}}`)}
+	tool := &catalog.Tool{Name: "probe", Project: project, Version: "of the log", Binding: "v1", InputSchema: json.RawMessage(`{"type":"object","properties":{"n":{"default":5}}}`)}
 	b := newBench(t, `[{"action":"tool:call","resource":"tool/*","confirm":"approval"}]`, tool)
 	_, err := b.call("probe", `{"b":1.0, "a":9007199254740993}`)
 	if err == nil || err.Decision == nil {
@@ -505,6 +505,38 @@ func TestDecision(t *testing.T) {
 	}
 	if _, d := b.last(); d.Approval != record.String() {
 		t.Error("the event does not name the decision that was used")
+	}
+}
+
+// A decision counts for the tool as it was and for the very thing that the call was about, and only while whoever approved it could do so again.
+func TestDecisionIsBoundToTheTool(t *testing.T) {
+	const grants = `[{"action":"tool:call","resource":"tool/*","confirm":"approval"},{"action":"admin:approvals","resource":"approvals"}]`
+	workspace := "1"
+	tool := &catalog.Tool{
+		Name: "probe", Project: project, Version: "of the log", Binding: "v1",
+		Target: func(_ context.Context, args map[string]any) (uuid.UUID, map[string]any, error) {
+			return project, map[string]any{"workspace": strings.TrimSpace(args["workspace"].(string))}, nil
+		},
+		Object: func(args map[string]any) string { return args["workspace"].(string) + " is " + workspace },
+	}
+	b := newBench(t, grants, tool)
+	ask := func() approvals.Request {
+		t.Helper()
+		if _, err := b.call("probe", `{"workspace":" drafts "}`); err == nil || err.Decision == nil {
+			t.Fatal(err)
+		}
+		return b.decisions.asked[len(b.decisions.asked)-1]
+	}
+	first := ask()
+	if first.Version != "v1/drafts is 1" {
+		t.Errorf("bound to %q", first.Version)
+	}
+	workspace = "2"
+	if again := ask(); again.Version == first.Version {
+		t.Error("another workspace with the same slug is taken for the old one")
+	}
+	if !first.StillMay(alice) || first.StillMay(bob) || first.StillMay(uuid.UUID{}) || first.StillMay(uuid.NewV7()) {
+		t.Error("the right of whoever approved the call is not what the policy says")
 	}
 }
 
@@ -656,7 +688,7 @@ func TestSecretsStayInside(t *testing.T) {
 func TestAuditEvent(t *testing.T) {
 	tool := &catalog.Tool{Name: "probe", Family: catalog.Stored, Declares: &catalog.Capabilities{}, Project: project, Version: "sha-1"}
 	b := newBench(t, allTools, tool)
-	tool.Run = func(_ context.Context, c *catalog.Call) (*catalog.Result, error) {
+	b.snapshots.snap.Catalog.Get("probe").Run = func(_ context.Context, c *catalog.Call) (*catalog.Result, error) {
 		b.now = b.now.Add(3 * time.Second)
 		c.Args["n"] = "changed by the handler"
 		return &catalog.Result{Text: "12345", Truncated: true}, nil
@@ -754,4 +786,52 @@ func TestNewChecksItsParts(t *testing.T) {
 			t.Errorf("%s: an engine without it", name)
 		}
 	}
+}
+
+// The time that Gatehouse adds is without the time of the tool, and with what came before the call: the token had to be checked.
+func TestTimeAdded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := func(context.Context, *catalog.Call) (*catalog.Result, error) {
+			time.Sleep(3 * time.Second)
+			return &catalog.Result{}, nil
+		}
+		b := newBench(
+			t, allTools, &catalog.Tool{Name: "look", Project: project, Run: slow}, &catalog.Tool{Name: "change", Project: project, Mutates: true, Run: slow},
+			&catalog.Tool{Name: "hidden", Project: uuid.MustParse("00000000-0000-7000-8000-0000000000f9")},
+		)
+		const metric = "gatehouse_tool_call_added_seconds"
+		arrived := func(tool string, before time.Duration) {
+			r := b.request(tool, `{}`)
+			r.Received = time.Now().Add(-before)
+			_, _ = b.do(t.Context(), r)
+		}
+		arrived("look", 4*time.Millisecond)
+		arrived("look", 7*time.Millisecond)
+		arrived("change", 12*time.Millisecond)
+		arrived("hidden", time.Millisecond) // it did not run
+		if _, err := b.call("look", `{}`); err != nil {
+			t.Error(err)
+		}
+		if got := b.count(metric, "waited=false"); got != 2 {
+			t.Errorf("%v calls that waited for nothing", got)
+		}
+		if got := b.count(metric, "waited=true"); got != 1 {
+			t.Errorf("%v calls that waited for the audit log", got)
+		}
+		families, err := b.metrics.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := 0.0
+		for _, f := range families {
+			for _, m := range f.GetMetric() {
+				if f.GetName() == metric {
+					got += m.GetHistogram().GetSampleSum()
+				}
+			}
+		}
+		if got < .0229 || got > .0231 {
+			t.Errorf("the three calls took %v s more than their tools", got)
+		}
+	})
 }

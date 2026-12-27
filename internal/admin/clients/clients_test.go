@@ -79,6 +79,8 @@ type world struct {
 	asked  []string  // what Covers was asked about: "resource, in the project?, when"
 	lacks  string    // Covers refuses a grant for this resource
 	until  time.Time // when the rights of the caller end, for Covers; zero: never
+
+	stored func(context.Context, pgx.Tx, *core.Principal) (authz.Authorizer, error) // what New has put into own
 }
 
 func (w *world) Get() (*snapshot.Snapshot, error) { return &snapshot.Snapshot{Policy: w.policy}, nil }
@@ -135,6 +137,8 @@ func setup(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Most tests have their policy in w and not in the database.
+	w.stored, w.own = w.own, func(context.Context, pgx.Tx, *core.Principal) (authz.Authorizer, error) { return w.policy, nil }
 	return w
 }
 
@@ -615,6 +619,114 @@ func TestHeadlessAgent(t *testing.T) {
 }
 
 // A client that registered itself has its registration as its id. Approving that id approves this and nothing else.
+// A replica can be some seconds behind. What counts is what the caller may do when the change is made.
+func TestRightsAreReadAgain(t *testing.T) {
+	const manages, uses = `{"action":"admin:clients","resource":"clients"}`, `{"action":"tool:call","resource":"tool/a"}`
+	for name, take := range map[string]string{
+		"nothing":                  ``,
+		"the binding is gone":      `DELETE FROM policy.bindings WHERE user_id = $1`,
+		"the binding has expired":  `UPDATE policy.bindings SET expires_at = '2026-01-01' WHERE user_id = $1`,
+		"the person is disabled":   `UPDATE iam.users SET status = 'disabled' WHERE id = $1`,
+		"a new deny":               `WITH r AS (INSERT INTO policy.roles (name, grants) VALUES ('stop', '[{"action":"admin:*","resource":"**","effect":"deny"}]') RETURNING id) INSERT INTO policy.bindings (role_id, user_id) SELECT id, $1 FROM r`,
+		"only the tools are taken": `UPDATE policy.roles SET grants = '[` + manages + `]' WHERE id = (SELECT role_id FROM policy.bindings WHERE user_id = $1)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			w.own = w.stored
+			w.bind(t, robot, "robot", `[`+uses+`]`, nil, nil)
+			w.exec(t, `WITH r AS (INSERT INTO policy.roles (name, grants) VALUES ('manager', $2) RETURNING id) INSERT INTO policy.bindings (role_id, user_id) SELECT id, $1 FROM r`,
+				dave, `[`+manages+`,`+uses+`]`)
+			c, err := w.CreateClient(t.Context(), w.session(dave), linked(machine(), robot))
+			if err != nil {
+				t.Fatalf("with every right: %v", err)
+			}
+			if take != "" {
+				w.exec(t, take, dave)
+			}
+			if err := w.guard.May(w.session(dave), core.AdminClients, "clients", core.NoProject); err != nil {
+				t.Fatalf("the test needs a snapshot that is behind: %v", err)
+			}
+			state := func() string { return w.text(t, `SELECT string_agg(c::text, ' ' ORDER BY id) FROM oauth.clients c`) }
+			before, more := state(), edit(&c.Client)
+			more.Scopes = []string{core.ScopeMCP, core.ScopeCodeRun}
+			for what, call := range map[string]func() error{
+				"create": func() error {
+					_, err := w.CreateClient(t.Context(), w.session(dave), linked(machine(), robot))
+					return err
+				},
+				"update":       func() error { _, err := w.update(t.Context(), w.session(dave), c.ID, more); return err },
+				"a new secret": func() error { _, err := w.NewClientSecret(t.Context(), w.session(dave), c.ID); return err },
+			} {
+				if err := call(); take == "" && err != nil || take != "" && !core.Is(err, core.Forbidden) {
+					t.Errorf("%s: %v", what, err)
+				}
+			}
+			if changed := state() != before; changed != (take == "") {
+				t.Errorf("the clients have changed: %v", changed)
+			}
+		})
+	}
+}
+
+// A client has no end and works from everywhere, so whoever has a token with limits must not get one for an agent that acts on its own.
+func TestTokensMakeNoClientOfAnAgentOnItsOwn(t *testing.T) {
+	w := setup(t)
+	token := &core.Principal{UserID: alice, Credential: core.APIToken, CredentialID: id(0x70), Scopes: core.TokenScopes}
+	c := w.create(t, linked(machine(), robot))
+	more, fewer := edit(&c.Client), edit(&c.Client)
+	more.Scopes, fewer.Approved = []string{core.ScopeMCP, core.ScopeCodeRun}, false
+	for name, call := range map[string]func() error{
+		"create": func() error { _, err := w.CreateClient(t.Context(), token, linked(machine(), robot)); return err },
+		"more":   func() error { _, err := w.update(t.Context(), token, c.ID, more); return err },
+		"secret": func() error { _, err := w.NewClientSecret(t.Context(), token, c.ID); return err },
+	} {
+		if err := call(); !core.Is(err, core.Forbidden) || !strings.Contains(err.Error(), "in a browser") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := w.update(t.Context(), token, c.ID, fewer); err != nil {
+		t.Errorf("block it: %v", err)
+	}
+	// With a person behind the agent, the client can do nothing that this person did not allow it.
+	plain, err := w.CreateClient(t.Context(), token, linked(machine(), helper))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.NewClientSecret(t.Context(), token, plain.ID); err != nil {
+		t.Error(err)
+	}
+}
+
+// created_by is whoever can act as the client, because that person must not approve its calls.
+func TestWhoKnowsTheProof(t *testing.T) {
+	w := setup(t)
+	c := w.create(t, linked(machine(), robot))
+	by := func() string { return w.text(t, `SELECT created_by FROM oauth.clients WHERE id = $1`, c.ID) }
+	e := edit(&c.Client)
+	step := func(what string, want uuid.UUID, change func() error) {
+		t.Helper()
+		if err := change(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if got := by(); got != want.String() {
+			t.Errorf("%s: it is %s, want %s", what, got, want)
+		}
+	}
+	save := func(who uuid.UUID) func() error {
+		return func() error { _, err := w.update(t.Context(), w.session(who), c.ID, e); return err }
+	}
+	step("made", alice, func() error { return nil })
+	e.Scopes, e.Name = []string{core.ScopeMCP, core.ScopeCodeRun}, "Another name"
+	step("other scopes", alice, save(dave))
+	step("a new secret", dave, func() error { _, err := w.NewClientSecret(t.Context(), w.session(dave), c.ID); return err })
+	e.AuthMethod, e.JWKS = authKey, json.RawMessage(publicKeys(t))
+	step("keys", alice, save(alice))
+	e.JWKS = json.RawMessage(publicKeys(t))
+	step("other keys", dave, save(dave))
+	e.Approved = false
+	step("blocked", dave, save(alice))
+}
+
 func TestSelfRegistered(t *testing.T) {
 	w := setup(t)
 	self := func(name string, redirects ...string) string {

@@ -17,6 +17,7 @@ import (
 	adminops "example.com/gatehouse/internal/admin/ops"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/rpcrole"
+	"example.com/gatehouse/internal/telemetry"
 	"example.com/gatehouse/internal/tlsid"
 )
 
@@ -99,6 +100,8 @@ type peer struct {
 	up   prometheus.Gauge
 	log  *slog.Logger
 
+	away telemetry.Reminder
+
 	mu    sync.Mutex
 	since time.Time // of the last change; zero: nobody has asked it yet
 	good  bool
@@ -112,10 +115,10 @@ func (p *peer) state() (state adminops.Peer, known bool) {
 	return adminops.Peer{Role: p.role, Up: p.good, Seen: p.seen, Since: p.since}, !p.since.IsZero()
 }
 
-func (p *peer) found(up bool) {
+func (p *peer) found(up bool, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.good, p.seen, p.since = up, p.seen || up, time.Now()
+	p.good, p.seen, p.since = up, p.seen || up, now
 }
 
 // peers makes the connections of the gateway. They connect by themselves, now and after every failure, so a role that is away does
@@ -168,26 +171,33 @@ func closeAll(ps []*peer) {
 // watch asks the peer for its health until ctx ends. It decides nothing: a call finds out by itself. The gauge and the log are for
 // people.
 func (p *peer) watch(ctx context.Context) {
-	known, was := false, false
 	for {
 		err := p.ask(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if up := err == nil; !known || up != was {
-			p.found(up)
-			if up {
-				p.up.Set(1)
-				p.log.InfoContext(ctx, "the peer answers", "peer", p.role)
-			} else {
-				p.up.Set(0)
-				p.log.WarnContext(ctx, "the peer does not answer", "peer", p.role, "error", err)
-			}
-			known, was = true, up
-		}
+		p.heard(ctx, time.Now(), err)
 		if !sleep(ctx, probeEvery) {
 			return
 		}
+	}
+}
+
+// heard notes what a look at the peer found: nil when it answered.
+func (p *peer) heard(ctx context.Context, now time.Time, err error) {
+	up := err == nil
+	if last, known := p.state(); !known || up != last.Up {
+		p.found(up, now)
+		if up {
+			p.away.Over()
+			p.up.Set(1)
+			p.log.InfoContext(ctx, "the peer answers", "peer", p.role)
+		} else {
+			p.up.Set(0)
+		}
+	}
+	if !up && p.away.Due(now) {
+		p.log.WarnContext(ctx, "the peer does not answer", "peer", p.role, "error", err)
 	}
 }
 

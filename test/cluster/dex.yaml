@@ -1,0 +1,20 @@
+# The identity provider of the test cluster, with the people of the local stack and their public password "password". scripts/cluster.sh fills in the secret.
+issuer: https://idp.example.com
+storage: {type: memory}
+web: {https: 0.0.0.0:5556, tlsCert: /tls/tls.crt, tlsKey: /tls/tls.key}
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: [code]
+  pkce: {enforce: true, codeChallengeMethodsSupported: [S256]}
+expiry: {idTokens: 10m}
+signer: {type: local, config: {keysRotationPeriod: 6h}}
+enablePasswordDB: true
+staticClients:
+  - id: gatehouse
+    name: Gatehouse
+    secret: CLIENT_SECRET
+    redirectURIs: [https://gatehouse.example.com/auth/callback]
+staticPasswords:
+  # Alice administers Gatehouse, because the values of the test name her group.
+  - {email: alice@example.com, username: alice, userID: 00000000-0000-4000-8000-000000000001, hash: "$2y$10$gkUL4rht9bNiTTJ6xFiD5.pTZhqKoRui74dDcFn3YlyGuKUFSKjTa", groups: [gatehouse-admins, engineering]}
+  - {email: bob@example.com, username: bob, userID: 00000000-0000-4000-8000-000000000002, hash: "$2y$10$gkUL4rht9bNiTTJ6xFiD5.pTZhqKoRui74dDcFn3YlyGuKUFSKjTa", groups: [support]}

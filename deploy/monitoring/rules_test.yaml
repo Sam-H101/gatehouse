@@ -1,0 +1,714 @@
+# Every alert fires here, and only where it should: each case names all alerts that fire at that moment. "make lint-files" runs it, and deploy.TestAlerts
+# looks that no alert is missing.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: a healthy installation is quiet
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x1800}
+      - {series: 'up{job="gatehouse-gateway",instance="b"}', values: 1x1800}
+      - {series: 'up{job="gatehouse-executor",instance="c"}', values: 1x1800}
+      - {series: 'gatehouse_start_timestamp_seconds{job="gatehouse-gateway",instance="a"}', values: 0x600 36000x1200}
+      - {series: 'process_cpu_seconds_total{job="gatehouse-gateway",instance="a"}', values: 0+60x1800}
+      - {series: 'go_sched_gomaxprocs_threads{job="gatehouse-gateway",instance="a"}', values: 4x1800}
+      - {series: 'gatehouse_replicas{instance="a"}', values: 2x1800}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="2xx",instance="a"}', values: 0+1000x1800}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="4xx",instance="a"}', values: 0+300x1800}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="5xx",instance="a"}', values: 0x900 3x900} # three on one evening
+      - {series: 'gatehouse_http_requests_total{area="web",status="5xx",instance="a"}', values: 0+100x1800} # another area, and not the objective of apps
+      - {series: 'gatehouse_tool_calls_total{family="files",tool="files_read",result="ok",instance="a"}', values: 0+900x1800}
+      - {series: 'gatehouse_tool_calls_refused_total{reason="limited",instance="a"}', values: 0+100x1800} # the caller's own doing
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="false",le="0.002",instance="a"}', values: 0+890x1800}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="false",le="0.015",instance="a"}', values: 0+899x1800}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="false",le="+Inf",instance="a"}', values: 0+900x1800}
+      - {series: 'gatehouse_tool_call_added_seconds_count{waited="false",instance="a"}', values: 0+900x1800}
+      - {series: 'gatehouse_tool_panics_total{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_peer_up{role="executor",instance="a"}', values: 1x1800}
+      - {series: 'gatehouse_stored_tools_missing{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_stored_runs_total{tool="code_x",outcome="ok",instance="a"}', values: 0+100x1800}
+      - {series: 'gatehouse_stored_runs_total{tool="code_x",outcome="not_run",instance="a"}', values: 0+1x1800}
+      - {series: 'gatehouse_code_places{instance="c"}', values: 4x1800}
+      - {series: 'gatehouse_code_places_taken{instance="c"}', values: 4x1800} # full, so no process is ready, and that is right
+      - {series: 'gatehouse_code_processes_ready{instance="c"}', values: 0x1800}
+      - {series: 'gatehouse_code_run_seconds_count{outcome="hostile",instance="c"}', values: 0x1800}
+      - {series: 'gatehouse_datanode_free_bytes{instance="d"}', values: 50x1800}
+      - {series: 'gatehouse_datanode_size_bytes{instance="d"}', values: 100x1800}
+      - {series: 'gatehouse_datanode_free_files{instance="d"}', values: 50x1800}
+      - {series: 'gatehouse_datanode_max_files{instance="d"}', values: 100x1800}
+      - {series: 'gatehouse_connector_paused{connector="crm",instance="a"}', values: 0x100 1x4 0x1696} # it came back by itself
+      - {series: 'gatehouse_ratelimit_valkey_up{instance="a"}', values: 1x1800}
+      - {series: 'gatehouse_ratelimit_quota_write_failures_total{instance="a"}', values: 0x100 1x1700}
+      - {series: 'gatehouse_job_runs_total{exported_job="oauth",result="ok",instance="a"}', values: 0+1x1800}
+      - {series: 'gatehouse_job_runs_total{exported_job="oauth",result="failed",instance="a"}', values: 0x100 3x1700}
+      - {series: 'gatehouse_policy_age_seconds{instance="a"}', values: 1x1800}
+      - {series: 'gatehouse_policy_version{instance="a"}', values: 7x500 8x1300}
+      - {series: 'gatehouse_policy_version{instance="b"}', values: 7x502 8x1298}
+      - {series: 'gatehouse_policy_listening{instance="a"}', values: 1x1800}
+      - {series: 'gatehouse_database_doubt{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_database_standbys{instance="a"}', values: 0x1800} # there has never been one
+      - {series: 'gatehouse_database_standby_lag_bytes{instance="a"}', values: 1000000x1800}
+      - {series: 'gatehouse_database_wait_seconds_total{instance="a"}', values: 0+3x1800}
+      - {series: 'gatehouse_clock_behind_seconds{instance="a"}', values: -0.2x1800}
+      - {series: 'gatehouse_audit_alarms_total{kind="foreign_row",instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_audit_damaged_days{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_audit_checkpoint_age_seconds{instance="a"}', values: 4x1800}
+      - {series: 'gatehouse_audit_checkpoint_age_seconds{instance="b"}', values: 900x1800} # it cannot read, and the others sign
+      - {series: 'gatehouse_audit_refused_total{reason="closed",instance="a"}', values: 0+1x1800} # a gateway that stops
+      - {series: 'gatehouse_audit_buffer_events{instance="a"}', values: 10x1800}
+      - {series: 'gatehouse_audit_buffer_capacity_events{instance="a"}', values: 100x1800}
+      - {series: 'gatehouse_audit_partitions_left{instance="a"}', values: 0x5 7x1795} # a gateway counts them a moment after its start
+      - {series: 'gatehouse_audit_unsealed_days{instance="a"}', values: 1x1800}
+      - {series: 'gatehouse_audit_overdue_days{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_audit_outside_copy_age_seconds{instance="a"}', values: 30x1800}
+      - {series: 'gatehouse_audit_stream_lag_seconds{instance="a"}', values: 2x1800}
+      - {series: 'gatehouse_code_refused_versions_total{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_oauth_revoke_failures_total{instance="a"}', values: 0x1800}
+      - {series: 'gatehouse_certificate_expires_timestamp_seconds{role="gateway",instance="a"}', values: 7776000x1800}
+      - {series: 'gatehouse_public_certificate_expires_timestamp_seconds{instance="a"}', values: 7776000x1800}
+    promql_expr_test:
+      - {expr: &firing 'count by (alertname) (ALERTS{alertstate="firing"})', eval_time: 20m, exp_samples: []}
+      - {expr: *firing, eval_time: 3h, exp_samples: []}
+      - {expr: *firing, eval_time: 10h30m, exp_samples: []}
+      - {expr: *firing, eval_time: 16h, exp_samples: []}
+      - {expr: *firing, eval_time: 29h, exp_samples: []}
+  - name: no gateway answers
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x10 0x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 11m, exp_samples: []}
+      - expr: *firing
+        eval_time: 13m
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown"}', value: 1}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown"}', value: 1}
+          - {labels: '{alertname="GatehouseProcessDown"}', value: 1}
+  - name: Prometheus knows no gateway at all
+    interval: 1m
+    input_series: []
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 5m
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown"}', value: 1}
+  # Whoever removes the pods of an installation removes their "up" as well. The other installation still has its own, so nothing is absent.
+  - name: all gateways of one of two installations are removed
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",namespace="one",instance="a"}', values: 1x2000}
+      - {series: 'up{job="gatehouse-gateway",namespace="two",instance="b"}', values: 1x20}
+      - {series: 'up{job="gatehouse-gateway",namespace="two",instance="c"}', values: 1x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 20m, exp_samples: []}
+      - expr: &where 'count by (alertname, namespace) (ALERTS{alertstate="firing"})'
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown",namespace="two"}', value: 1}
+      - expr: *where
+        eval_time: 20h
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown",namespace="two"}', value: 1}
+      - {expr: *firing, eval_time: 25h, exp_samples: []} # it was meant
+  - name: all gateways of the only installation are removed
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",namespace="one",instance="a"}', values: 1x20}
+    promql_expr_test:
+      - expr: *where
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown",namespace="one"}', value: 1}
+      - expr: *where # nothing that it could name is left, and there is still no gateway
+        eval_time: 25h
+        exp_samples:
+          - {labels: '{alertname="GatehouseDown"}', value: 1}
+  - name: an executor is gone
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'up{job="gatehouse-executor",instance="c"}', values: 0x30}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseProcessDown"}', value: 1}
+  - name: two of three gateways are gone
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_replicas{instance="a"}', values: 3x60 1x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 70m, exp_samples: []}
+      - expr: *firing
+        eval_time: 90m
+        exp_samples:
+          - {labels: '{alertname="GatehouseLastReplica"}', value: 1}
+  - name: a gateway starts again and again
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_start_timestamp_seconds{job="gatehouse-gateway",instance="a"}', values: 0x5 300x5 600x5 900x60}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseRestarts"}', value: 1}
+  - name: one request in twenty fails
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="2xx"}', values: 0+95x200}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="5xx"}', values: 0+5x200}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 4m, exp_samples: []}
+      - expr: *firing
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="GatehouseErrorsNow"}', value: 1}
+      - expr: *firing
+        eval_time: 3h
+        exp_samples:
+          - {labels: '{alertname="GatehouseErrorsNow"}', value: 1}
+          - {labels: '{alertname="GatehouseErrorsSlowly"}', value: 1}
+  - name: an outage of ten minutes, two hours ago
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="2xx"}', values: 0+100x400}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="5xx"}', values: 0x60 0+100x10 1000x330}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 66m
+        exp_samples:
+          - {labels: '{alertname="GatehouseErrorsNow"}', value: 1}
+      - expr: *firing
+        eval_time: 3h20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseErrorsSlowly"}', value: 1}
+  - name: one request in five hundred fails
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="2xx"}', values: 0+998x400}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="5xx"}', values: 0+2x400}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 3h
+        exp_samples:
+          - {labels: '{alertname="GatehouseErrorsSlowly"}', value: 1}
+  - name: three requests on a quiet day, and one of them failed
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="2xx"}', values: 0x10 2x200}
+      - {series: 'gatehouse_http_requests_total{area="mcp",status="5xx"}', values: 0x10 1x200}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: []}
+  - name: the audit log cannot be written
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_tool_calls_total{result="ok"}', values: 0+60x60}
+      - {series: 'gatehouse_tool_calls_refused_total{reason="audit_unavailable"}', values: 0+6x60}
+      - {series: 'gatehouse_audit_refused_total{reason="unavailable"}', values: 0+6x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 2m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditRefuses"}', value: 1}
+          - {labels: '{alertname="GatehouseCallsNotServed"}', value: 1}
+  - name: one call in ten is slow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="0.002"}', values: 0+90x90}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="0.02"}', values: 0+90x90}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="0.05"}', values: 0+100x90}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="+Inf"}', values: 0+100x90}
+      - {series: 'gatehouse_tool_call_added_seconds_count{waited="true"}', values: 0+100x90}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 20m, exp_samples: []}
+      - expr: *firing
+        eval_time: 40m
+        exp_samples:
+          - {labels: '{alertname="GatehouseCallsSlow"}', value: 1}
+  - name: most calls are a little slow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="0.002"}', values: 0+10x90}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="0.005"}', values: 0+100x90}
+      - {series: 'gatehouse_tool_call_added_seconds_bucket{waited="true",le="+Inf"}', values: 0+100x90}
+      - {series: 'gatehouse_tool_call_added_seconds_count{waited="true"}', values: 0+100x90}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 40m
+        exp_samples:
+          - {labels: '{alertname="GatehouseCallsSlow"}', value: 1}
+  - name: a gateway has nothing left
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'process_cpu_seconds_total{job="gatehouse-gateway",instance="a"}', values: 0+96x90}
+      - {series: 'go_sched_gomaxprocs_threads{job="gatehouse-gateway",instance="a"}', values: 2x90}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 20m, exp_samples: []}
+      - expr: *firing
+        eval_time: 50m
+        exp_samples:
+          - {labels: '{alertname="GatehouseNoHeadroom"}', value: 1}
+  - name: a panic
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_tool_panics_total', values: 0x5 1x90}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehousePanic"}', value: 1}
+      - {expr: *firing, eval_time: 80m, exp_samples: []}
+  - name: the datanode is away
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_peer_up{role="datanode"}', values: 1x5 0x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 10m, exp_samples: []}
+      - expr: *firing
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="GatehousePeerDown"}', value: 1}
+  - name: two published tools are damaged
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_stored_tools_missing', values: 2x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseToolsMissing"}', value: 1}
+  - name: the executors are full
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_stored_runs_total{outcome="ok"}', values: 0+90x40}
+      - {series: 'gatehouse_stored_runs_total{outcome="not_run"}', values: 0+10x40}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 25m
+        exp_samples:
+          - {labels: '{alertname="GatehouseExecutorsFull"}', value: 1}
+  - name: no executor can be reached, so no run finds a place
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_peer_up{role="executor",instance="a"}', values: 1x5 0x40}
+      - {series: 'gatehouse_peer_up{role="executor",instance="b"}', values: 1x5 0x40}
+      - {series: 'gatehouse_stored_runs_total{outcome="ok"}', values: 0+90x5 450x40}
+      - {series: 'gatehouse_stored_runs_total{outcome="not_run"}', values: 0x5 0+90x40}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 40m
+        exp_samples:
+          - {labels: '{alertname="GatehousePeerDown"}', value: 1}
+  - name: no process for stored code starts
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_code_places{instance="c"}', values: 4x20}
+      - {series: 'gatehouse_code_places_taken{instance="c"}', values: 1x20}
+      - {series: 'gatehouse_code_processes_ready{instance="c"}', values: 0x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 1m, exp_samples: []}
+      - expr: *firing
+        eval_time: 5m
+        exp_samples:
+          - {labels: '{alertname="GatehouseNoSandbox"}', value: 1}
+  - name: the volume is full
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_datanode_free_bytes', values: 5x20}
+      - {series: 'gatehouse_datanode_size_bytes', values: 100x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseVolumeFull"}', value: 1}
+  - name: the volume takes no more files
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_datanode_free_bytes', values: 90x20}
+      - {series: 'gatehouse_datanode_size_bytes', values: 100x20}
+      - {series: 'gatehouse_datanode_free_files', values: 5x20}
+      - {series: 'gatehouse_datanode_max_files', values: 100x20}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseVolumeFull"}', value: 1}
+  - name: an API is down
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_connector_paused{connector="crm"}', values: 1x30}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseApiPaused"}', value: 1}
+  - name: Valkey is down
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_ratelimit_valkey_up', values: 1x5 0x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 9m, exp_samples: []}
+      - expr: *firing
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="GatehouseLimitsNotShared"}', value: 1}
+  - name: counts are not written
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_ratelimit_quota_write_failures_total', values: 0+1x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 10m, exp_samples: []}
+      - expr: *firing
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="GatehouseQuotasNotStored"}', value: 1}
+  - name: a job fails
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_job_runs_total{exported_job="trash",result="failed"}', values: 0x10 1x60 2x60}
+      - {series: 'gatehouse_job_runs_total{exported_job="kv",result="ok"}', values: 0+1x130}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 15m, exp_samples: []}
+      - expr: *firing
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{alertname="GatehouseJobFails"}', value: 1}
+  - name: one gateway is cut off from the database
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_policy_age_seconds{instance="a"}', values: 1x90}
+      - {series: 'gatehouse_policy_age_seconds{instance="b"}', values: 1x5 20+60x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 6m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehousePolicyStale"}', value: 1}
+  - name: one gateway believes an old primary
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_policy_version{instance="a"}', values: 7x5 9x60}
+      - {series: 'gatehouse_policy_version{instance="b"}', values: 7x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 10m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehousePoliciesDiffer"}', value: 1}
+  - name: a pooler swallows the notices
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_policy_listening', values: 0x30}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehousePolicyNotListening"}', value: 1}
+  - name: a failover lost commits
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_database_doubt', values: 0x5 1x30 0x30}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 6m
+        exp_samples:
+          - {labels: '{alertname="GatehouseHistoryLost"}', value: 1}
+      - {expr: *firing, eval_time: 50m, exp_samples: []}
+  - name: the standby is gone
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_database_standbys', values: 2x30 0x60}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 35m, exp_samples: []}
+      - expr: *firing
+        eval_time: 1h
+        exp_samples:
+          - {labels: '{alertname="GatehouseStandbyGone"}', value: 1}
+  - name: the standby is slow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_database_standby_lag_bytes', values: 200000000x30}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseStandbyBehind"}', value: 1}
+  - name: the pool is too small
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_database_wait_seconds_total', values: 0+120x40}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 30m
+        exp_samples:
+          - {labels: '{alertname="GatehouseConnectionsShort"}', value: 1}
+  - name: a clock is ahead
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_clock_behind_seconds', values: -8x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseClockWrong"}', value: 1}
+  - name: the log was changed
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_alarms_total{kind="foreign_row"}', values: 0x10 1x2000}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 9m, exp_samples: []}
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditTampered"}', value: 1}
+      - expr: *firing
+        eval_time: 20h
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditTampered"}', value: 1}
+      - {expr: *firing, eval_time: 30h, exp_samples: []}
+  - name: an alarm that Prometheus sees for the first time
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_alarms_total{kind="checkpoint"}', values: _x10 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditTampered"}', value: 1}
+  - name: a day has findings
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_damaged_days', values: 1x20}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 5m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditDayDamaged"}', value: 1}
+  - name: nobody signs
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_checkpoint_age_seconds', values: 0+60x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 6m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditNotSigned"}', value: 1}
+  - name: the database is slow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_buffer_events', values: 60x20}
+      - {series: 'gatehouse_audit_buffer_capacity_events', values: 100x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditBufferFills"}', value: 1}
+  - name: no new partitions
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_partitions_left', values: 2x30}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 10m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditNoRoom"}', value: 1}
+  - name: the retention job does not run
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_unsealed_days', values: 3x90}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: []}
+      - expr: *firing
+        eval_time: 70m
+        exp_samples:
+          - {labels: '{alertname="GatehouseRetentionStopped"}', value: 1}
+  - name: the retention job drops nothing
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_overdue_days', values: 1x90}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: []}
+      - expr: *firing
+        eval_time: 70m
+        exp_samples:
+          - {labels: '{alertname="GatehouseRetentionFailed"}', value: 1}
+  - name: nothing has ever left the database
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_outside_copy_age_seconds', values: Inf+0x30}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 5m, exp_samples: []}
+      - expr: *firing
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditNoCopy"}', value: 1}
+  - name: the copy has stopped
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_outside_copy_age_seconds', values: 0+60x60}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 40m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditNoCopy"}', value: 1}
+  - name: the receiver is behind
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_audit_stream_lag_seconds', values: 400x20}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 3m, exp_samples: []}
+      - expr: *firing
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{alertname="GatehouseAuditStreamBehind"}', value: 1}
+  - name: the gateway sees a hostile run
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_stored_runs_total{tool="code_x",outcome="hostile"}', values: _x10 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseHostileCode"}', value: 1}
+  - name: the executor sees a hostile run
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_code_run_seconds_count{outcome="hostile"}', values: 0x10 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseHostileCode"}', value: 1}
+  - name: a version was changed before the gateway started
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_code_refused_versions_total', values: 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 5m
+        exp_samples:
+          - {labels: '{alertname="GatehouseCodeAltered"}', value: 1}
+  - name: the executor refuses a signature
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_stored_runs_total{tool="code_x",outcome="bad_signature"}', values: _x10 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseCodeAltered"}', value: 1}
+  - name: a grant was not revoked
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_oauth_revoke_failures_total', values: 0x10 1x100}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 11m
+        exp_samples:
+          - {labels: '{alertname="GatehouseRevocationFailed"}', value: 1}
+  - name: an internal certificate ends in ten days
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_certificate_expires_timestamp_seconds{role="executor"}', values: 864000x120}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: []}
+      - expr: *firing
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{alertname="GatehouseCertificateEnds"}', value: 1}
+  - name: the public certificate ends in ten days
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_public_certificate_expires_timestamp_seconds', values: 864000x120}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 30m, exp_samples: []}
+      - expr: *firing
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{alertname="GatehousePublicCertificateEnds"}', value: 1}
+  - name: an internal certificate ends tomorrow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_certificate_expires_timestamp_seconds{role="executor"}', values: 86400x120}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{alertname="GatehouseCertificateEnds"}', value: 1}
+          - {labels: '{alertname="GatehouseCertificateEndsNow"}', value: 1}
+  - name: the public certificate ends tomorrow
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_public_certificate_expires_timestamp_seconds', values: 86400x120}
+    promql_expr_test:
+      - expr: *firing
+        eval_time: 2h
+        exp_samples:
+          - {labels: '{alertname="GatehouseCertificateEndsNow"}', value: 1}
+          - {labels: '{alertname="GatehousePublicCertificateEnds"}', value: 1}

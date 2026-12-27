@@ -463,7 +463,7 @@ func start(t testing.TB, change func(*Deps)) *gate {
 
 func startWith(t testing.TB, w *world, proto string, change func(*Deps)) *gate {
 	t.Helper()
-	return startTimed(t, w, proto, timing{body: 10 * time.Second, write: 10 * time.Second, recheck: time.Minute}, change)
+	return startTimed(t, w, proto, timing{body: 10 * time.Second, write: 10 * time.Second, recheck: time.Minute, beat: time.Minute}, change)
 }
 
 func startTimed(t testing.TB, w *world, proto string, times timing, change func(*Deps)) *gate {

@@ -1,0 +1,24 @@
+# The capacity mix without repositories and stored code. They need the processors of the datanode and the executors, which are the first to run out on one
+# machine. Without them, a rising rate finds the limit of the gateways and of the database: compare GATEWAYS=1, 2 and 3.
+url: https://gatehouse.localhost:8443/mcp
+streams: 1
+stages:
+  - {name: warm, rate: 200, for: 15s, warmup: true}
+  - {rate: 1000, for: 30s}
+  - {rate: 2000, for: 30s}
+  - {rate: 3000, for: 30s}
+calls:
+  - {tool: whoami, weight: 12}
+  - {tool: files_read, weight: 20, args: {workspace: "files-${1-20}", path: docs/orders.md}}
+  - {tool: files_list, weight: 9, args: {workspace: "files-${1-20}", path: docs}}
+  - {tool: files_stat, weight: 6, args: {workspace: "files-${1-20}", path: data/numbers.csv}}
+  - {tool: files_write, weight: 11, key: true, args: {workspace: "files-${1-20}", path: "notes/app-${app}.md", content: "Note ${call}\n", overwrite: true}}
+  - {tool: api_tickets_list_tickets, weight: 18, args: {search: printer, limit: 5}}
+  - {tool: api_tickets_update_ticket, weight: 5, args: {id: T-1001, priority: high}}
+  - {method: tools/list, weight: 5}
+  - {tool: tool_search, weight: 4, args: {query: "invoices of service ${1-20}"}}
+  - {name: refused, tool: files_purge, weight: 3, expect: refused, args: {workspace: files-1, id: none}}
+targets:
+  - {errors: 0.001}
+  - {watch: "gateway*", histogram: gatehouse_tool_call_added_seconds, p50: 3ms, p99: 20ms}
+  - {watch: "gateway*", cpu: 0.6}

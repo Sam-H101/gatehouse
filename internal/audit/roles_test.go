@@ -43,6 +43,9 @@ func TestApplicationRoleOnlyInserts(t *testing.T) {
 		`INSERT INTO audit.exports (day, seal_no, location, sha256) VALUES (current_date, 1, 'x', sha256('x'))`,
 		`UPDATE audit.settings SET min_retention = '1 day'`,
 		`DELETE FROM audit.cursors`,
+		`INSERT INTO audit.copies (checkpoint_no, stored_at) VALUES (1, now())`,
+		`SELECT audit.copied(1, now())`,
+		`DELETE FROM ops.lineage`,
 		`UPDATE audit.streams SET since = now() + interval '1 day'`,
 		`UPDATE audit.streams SET leased_until = '-infinity'`,
 		`INSERT INTO audit.streams (name, holder, leased_until) VALUES ('x', gen_random_uuid(), now())`,
@@ -119,7 +122,8 @@ func TestRetentionRoleIsLimited(t *testing.T) {
 		`DELETE FROM audit.events`, `UPDATE audit.events SET status = 'x'`, `DROP TABLE audit.events_` + old.Format("20060102"),
 		`INSERT INTO audit.seals (day, body, key_id, signature) VALUES (current_date, '{}', 'k1', 'x')`, `DELETE FROM audit.checkpoints`,
 		`UPDATE audit.settings SET min_retention = '1 day'`, `INSERT INTO audit.dropped (day, dropped_by) VALUES ('2020-01-01', 'x')`,
-		`SELECT audit.close_day(current_date)`, `SELECT * FROM ops.keys`, `SELECT * FROM iam.users`, `SET ROLE gatehouse_owner`,
+		`SELECT audit.close_day(current_date)`, `INSERT INTO audit.copies (checkpoint_no, stored_at) VALUES (1, now())`, `UPDATE audit.copies SET stored_at = now()`,
+		`SELECT audit.skip_chains(5)`, `SELECT * FROM ops.lineage`, `SELECT * FROM ops.keys`, `SELECT * FROM iam.users`, `SET ROLE gatehouse_owner`,
 	} {
 		if _, err := ret.Exec(t.Context(), q); err == nil {
 			t.Errorf("allowed: %s", q)

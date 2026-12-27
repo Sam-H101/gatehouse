@@ -3,6 +3,7 @@ package access
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -207,6 +208,10 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 	out := &admin.CreatedToken{}
 	err := s.change(ctx, p, c, func(x *change) (any, error) {
 		x.names.Token, x.names.Until = &admin.Ref{ID: id, Name: n.Name}, n.Expires
+		maker, err := x.within(&n)
+		if err != nil {
+			return nil, err
+		}
 		agent, err := x.q.LockAgentByID(ctx, n.Agent)
 		if agent, err = found(agent, err, "agent"); core.Is(err, core.NotFound) {
 			return nil, invalid("agent", "there is no such agent")
@@ -250,7 +255,7 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 		}
 		if err := x.q.InsertToken(ctx, db.InsertTokenParams{
 			ID: id, Name: n.Name, SecretHash: secret.Hash[:], Hint: secret.Hint, AgentID: agent.ID, UserID: user, Scopes: n.Scopes, Networks: n.Networks,
-			CreatedBy: person(p), CreatedAt: x.now, ExpiresAt: n.Expires,
+			CreatedBy: maker, CreatedAt: x.now, ExpiresAt: n.Expires,
 		}); err != nil {
 			return nil, fmt.Errorf("store: %w", err)
 		}
@@ -274,6 +279,56 @@ func (s *Service) createToken(ctx context.Context, p *core.Principal, c admin.Ch
 	}
 	out.Text = secret.Text // not before the token is there, and nowhere else
 	return out, nil
+}
+
+// within keeps what an API token makes inside its own limits. Else whoever gets hold of a token that works until tomorrow from one network could make
+// one of it that works for a year from everywhere, and it would stay when the first one is revoked.
+//
+// maker is who counts as having made the new token. For an agent on its own it is whoever made its token: that person can act as the agent, so they can
+// have the new token as well, and must not approve what is done with it (internal/approvals).
+func (x *change) within(n *admin.NewToken) (maker *uuid.UUID, err error) {
+	if x.p.Credential != core.APIToken {
+		return person(x.p), nil
+	}
+	own, err := x.q.LimitsOfToken(x.ctx, db.LimitsOfTokenParams{ID: x.p.CredentialID, Now: x.now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, core.Errorf(core.Forbidden, "the token that asks for this has ended")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the token of the caller: %w", err)
+	}
+	refuse := func(field, format string, args ...any) (*uuid.UUID, error) {
+		e := core.Errorf(core.Forbidden, "a token that is made with another one "+format, args...)
+		e.Field = field
+		return nil, e
+	}
+	if maker = person(x.p); maker == nil {
+		maker = own.CreatedBy
+	}
+	if n.Expires.After(own.ExpiresAt) {
+		field := "expires_at"
+		if n.Life != 0 {
+			field = "life"
+		}
+		return refuse(field, "cannot live longer than that one, which ends at %s", own.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	for _, scope := range n.Scopes {
+		if !slices.Contains(own.Scopes, scope) {
+			return refuse("scopes", "cannot have the scope %s, which that one lacks", scope)
+		}
+	}
+	if len(own.Networks) == 0 {
+		return maker, nil
+	}
+	if len(n.Networks) == 0 {
+		return refuse("networks", "needs networks, because that one works from some networks only")
+	}
+	for _, to := range n.Networks {
+		if !slices.ContainsFunc(own.Networks, func(o netip.Prefix) bool { return o.Bits() <= to.Bits() && o.Contains(to.Addr()) }) {
+			return refuse("networks", "cannot work from %s, because that one does not", to)
+		}
+	}
+	return maker, nil
 }
 
 // opensAdministration is the rule for the scope admin: only an administrator gives it, and not beyond the end of their own role. When an agent acts for

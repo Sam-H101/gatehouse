@@ -131,6 +131,47 @@ func TestTools(t *testing.T) {
 	}
 }
 
+// What a person has approved is a request. Whatever makes another one of it, or shows more of the answer, ends the approval.
+func TestBinding(t *testing.T) {
+	base := func() (*Settings, *Operation) {
+		return &Settings{ID: uuid.MustParse("00000000-0000-7000-8000-000000000001"), Slug: "crm", Name: "CRM", BaseURL: "https://crm.example.com/v1/", Auth: Auth{Kind: Header, Header: "X-Api-Key"}, Secret: uuid.MustParse("00000000-0000-7000-8000-000000000002"), Timeout: 1},
+			&Operation{ID: uuid.MustParse("00000000-0000-7000-8000-000000000003"), Slug: "book", Method: "POST", Path: "/tickets/{id}", Input: json.RawMessage(`{"type":"object"}`), Params: json.RawMessage(`{}`), Mutates: true}
+	}
+	s, o := base()
+	was := s.binding(o)
+	for name, change := range map[string]func(*Settings, *Operation){
+		"method": func(_ *Settings, o *Operation) { o.Method = "DELETE" },
+		"path":   func(_ *Settings, o *Operation) { o.Path = "/tickets/{id}/everything" },
+		"input schema": func(_ *Settings, o *Operation) {
+			o.Input = json.RawMessage(`{"type":"object","properties":{"all":{"default":true}}}`)
+		},
+		"places of the arguments":  func(_ *Settings, o *Operation) { o.Params = json.RawMessage(`{"id":{"in":"query"}}`) },
+		"what is kept":             func(_ *Settings, o *Operation) { o.Keep = []string{"/name"} },
+		"whether it changes":       func(_ *Settings, o *Operation) { o.Mutates = false },
+		"whether it destroys":      func(_ *Settings, o *Operation) { o.Destructive = true },
+		"made again":               func(_ *Settings, o *Operation) { o.ID = uuid.NewV7() },
+		"the connector made again": func(s *Settings, _ *Operation) { s.ID = uuid.NewV7() },
+		"address":                  func(s *Settings, _ *Operation) { s.BaseURL = "https://other.example.com/v1/" },
+		"authorities":              func(s *Settings, _ *Operation) { s.CA = "another" },
+		"networks":                 func(s *Settings, _ *Operation) { s.Networks = loopback },
+		"way to sign in":           func(s *Settings, _ *Operation) { s.Auth.Header = "X-Other" },
+		"credential":               func(s *Settings, _ *Operation) { s.Secret = uuid.NewV7() },
+	} {
+		s, o := base()
+		if change(s, o); s.binding(o) == was {
+			t.Errorf("%s: an approval still counts", name)
+		}
+	}
+	s, o = base()
+	s.Name, s.Timeout, s.MaxResponse, o.Title, o.Description = "Customers", 2, 3, "x", "y"
+	if s.binding(o) != was {
+		t.Error("an approval ends with a change of words, times or sizes")
+	}
+	if got := (&host{s: s}).tool(o, &operation{}); got.Binding != was || got.Request != "POST https://crm.example.com/v1/tickets/{id}" {
+		t.Errorf("%q, %q", got.Binding, got.Request)
+	}
+}
+
 func TestSigningClash(t *testing.T) {
 	s := &Settings{Auth: Auth{Kind: Header, Header: "X-Api-Key"}}
 	for in, want := range map[string]string{`{"k":{"in":"header","name":"x-api-key"}}`: "k", `{"k":{"in":"query","name":"x-api-key"}}`: "", `{`: ""} {

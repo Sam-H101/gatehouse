@@ -27,6 +27,13 @@ func (x *change) policyOf(people, agents []uuid.UUID) (*authz.Policy, error) {
 	return p, nil
 }
 
+// Own is what the caller of a change may do at this moment, as its transaction sees it, for changes in other packages that give away something which
+// lasts. The transaction should hold the lock of the policy (admin.Change.Policy), or the answer can be old by the time it commits.
+func Own(ctx context.Context, tx pgx.Tx, p *core.Principal) (*authz.Policy, error) {
+	x := &change{ctx: ctx, tx: tx, q: db.New(tx)}
+	return x.policyOf([]uuid.UUID{p.UserID}, []uuid.UUID{p.AgentID})
+}
+
 func (x *change) load(people, agents []uuid.UUID) (*authz.Policy, error) {
 	users, err := x.q.PolicyUsers(x.ctx, people)
 	if err != nil {

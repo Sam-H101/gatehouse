@@ -48,10 +48,12 @@ once postgres/app-password "$value" # last, because the check at the top looks f
 
 app=$(cat postgres/app-password)
 migrate=$(cat postgres/migrate-password)
+retention=$(cat postgres/retention-password)
 valkey=$(cat valkey/password)
 client=$(cat gateway/oidc-client-secret)
 write gateway/database-url "$(address gatehouse_app "$app")"
 write migrate/database-url "$(address gatehouse_migrate "$migrate")"
+write audit/database-url "$(address gatehouse_retention "$retention")"
 write gateway/valkey-password "$valkey"
 write idp/oidc-client-secret "$client"
 

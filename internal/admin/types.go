@@ -246,6 +246,10 @@ type Question struct {
 	At       time.Time      `json:"at,omitzero"` // default: now
 }
 
+// NotThere is the reason of an Answer for somebody who asks about themselves and names a thing in the arguments that does not exist or that their
+// roles do not allow. Which of the two it is, they are not told.
+const NotThere authz.Reason = "not_there_or_not_allowed"
+
 // Answer is a decision with everything that led to it.
 type Answer struct {
 	Allowed       bool             `json:"allowed"`
@@ -455,6 +459,11 @@ type Waiting struct {
 	UserName, AgentName, ProjectName string
 	DeciderName                      string // of DecidedBy
 	ClientName                       string // of Client, as an administrator has called it; its id when nobody can say
+
+	// Of one call only, and not in a list. Request is what the call sends to an API, for somebody who sees the arguments: "POST https://api.example.com/tickets/{id}".
+	// Changed: the tool is not what it was when the call was made, so a decision would count for nothing.
+	Request string
+	Changed bool
 }
 
 // Decisions is the queue of calls that wait for an approval, with admin:approvals, and the caller's own confirmations.
@@ -469,7 +478,7 @@ type Decisions interface {
 // Dashboard is the start page of administrators, for the last 24 hours.
 type Dashboard struct {
 	Hours    []Hour       `json:"hours"`    // 24, the oldest first
-	Tools    []ToolUse    `json:"tools"`    // the ten that were used most
+	Tools    []ToolUse    `json:"tools"`    // the ten that were used most, of those that the caller may see
 	Denials  []AuditEvent `json:"denials"`  // the latest calls that did not run, denied or refused
 	Waiting  int          `json:"waiting"`  // approvals that the caller can decide
 	Requests int          `json:"requests"` // clients that wait to be approved

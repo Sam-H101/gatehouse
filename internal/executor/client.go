@@ -22,6 +22,7 @@ import (
 const (
 	longestRun      = 11 * time.Minute // executor.timeout is ten at most
 	longestCheck    = time.Minute
+	longestEnd      = time.Second // for an executor to end a process. It takes milliseconds, and the caller waits
 	longestDocument = 2 * time.Minute
 )
 
@@ -131,6 +132,8 @@ func (c *Client) converse(ctx context.Context, start *executorv1.RunRequest, r *
 		}
 		a, err := answerTo(calls, v, err)
 		if err != nil {
+			_ = stream.CloseSend() // ends the run there
+			in.last(ctx)
 			return nil, true, err
 		}
 		if err := stream.Send(executorv1.RunRequest_builder{Result: a}.Build()); err != nil && !errors.Is(err, io.EOF) {
@@ -202,6 +205,18 @@ func (in *inbox) next(ctx context.Context) (*executorv1.RunResponse, error) {
 		return h.m, h.err
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// last waits until the executor has ended a run that was given up here. Whoever hears of the end may come back at once, and would be told that all places
+// are taken, because this very run still has one.
+func (in *inbox) last(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, longestEnd)
+	defer cancel()
+	for {
+		if _, err := in.next(ctx); err != nil {
+			return
+		}
 	}
 }
 

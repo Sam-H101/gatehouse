@@ -98,6 +98,7 @@ func asHostile(w *world) {
 	for i := range w.waiting {
 		x := &w.waiting[i]
 		x.AgentName, x.UserName, x.Tool = evil, long, "stored_"+strings.Repeat("very_long_name_", 7)+"x"
+		x.Request = "POST https://api.example.com/" + evil + strings.Repeat("/part", 60)
 		x.Args = json.RawMessage(`{"` + "\u202e" + `path":"` + strings.Repeat("no-space-", 60) + `","text":"\u200b\u2066</script><script>alert(1)</script>","\u00a0":"` + "\u2800" + `"}`)
 		if i%2 == 0 {
 			x.Project, x.ProjectName = docs, evil
@@ -177,6 +178,16 @@ func asDamaged(w *world) {
 func asDenied(w *world) {
 	x := &w.waiting[3]
 	x.Status, x.DecidedAt, x.DecidedBy, x.DeciderName, x.Comment = approvals.Denied, w.now().Add(-time.Minute), bob, "Bob Example", "Use the test project instead."
+}
+
+// asRequests has calls of a tool that asks an API: one to decide about, one that somebody else has to decide about, and two that nobody can approve.
+func asRequests(w *world) {
+	for i := range 4 {
+		w.waiting[i].Request = "POST https://api.example.com/v2/tickets/{id}/comments"
+	}
+	w.waiting[1].ByViewer = true
+	w.waiting[2].Changed, w.waiting[2].Request = true, ""
+	w.waiting[3].AppGone = true
 }
 
 // asBusy has more of everything than a page holds.

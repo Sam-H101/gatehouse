@@ -1,9 +1,11 @@
 package ops
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -135,7 +137,8 @@ func hoursOf(rows []db.HoursRow, now time.Time) []admin.Hour {
 	return out
 }
 
-// toolsOf makes the list of the tools that were used most. Refused calls count as calls and have no part in the time, because they did not run.
+// toolsOf makes the list of the tools that were used most, the most used first. Refused calls count as calls and have no part in the time, because they
+// did not run.
 func toolsOf(rows []db.TopToolsRow) []admin.ToolUse {
 	out := []admin.ToolUse{}
 	for start := 0; start < len(rows); {
@@ -162,5 +165,6 @@ func toolsOf(rows []db.TopToolsRow) []admin.ToolUse {
 		}
 		out, start = append(out, u), end
 	}
+	slices.SortStableFunc(out, func(a, b admin.ToolUse) int { return cmp.Compare(b.Calls, a.Calls) }) // they come by name
 	return out
 }

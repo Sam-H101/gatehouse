@@ -272,9 +272,6 @@ func TestMay(t *testing.T) {
 	if err := down.May(person(alice), core.AdminRead, "agents", core.NoProject); !core.Is(err, core.Unavailable) {
 		t.Errorf("without a policy: %v", err)
 	}
-	if err := down.Covers(person(alice), nil, core.NoProject); !core.Is(err, core.Unavailable) {
-		t.Errorf("Covers without a policy: %v", err)
-	}
 }
 
 // decided is a policy that answers everything in the same way.
@@ -295,17 +292,6 @@ func TestConditionsOfToolCalls(t *testing.T) {
 		if !core.Is(err, core.Forbidden) || got.Allowed || got.Reason == authz.Allowed {
 			t.Errorf("%s: %+v, %v", name, got, err)
 		}
-	}
-}
-
-func TestGuardCovers(t *testing.T) {
-	g := &Guard{Snapshots: fixed{policy: compile(t)}}
-	all := []authz.Grant{{Action: "admin:read", Resource: "**"}}
-	if err := g.Covers(&core.Principal{UserID: bob, Credential: core.Session}, all, project); err != nil {
-		t.Errorf("in the project: %v", err)
-	}
-	if err := g.Covers(&core.Principal{UserID: bob, Credential: core.Session}, all, core.NoProject); !core.Is(err, core.Forbidden) {
-		t.Errorf("everywhere: %v", err)
 	}
 }
 

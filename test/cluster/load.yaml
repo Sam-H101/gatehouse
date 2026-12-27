@@ -1,0 +1,20 @@
+# The load that runs while something fails: the mix of test/load/capacity.yaml for a smaller installation. failures.sh says how fast and how long.
+url: https://gatehouse.example.com/mcp
+streams: 1
+reload: true
+stages:
+  - {name: all, rate: 40, for: 1m}
+calls:
+  - {tool: whoami, weight: 14}
+  - {tool: files_read, weight: 14, args: {workspace: "files-${1-3}", path: docs/orders.md}}
+  - {tool: files_list, weight: 8, args: {workspace: "files-${1-3}", path: docs}}
+  - {tool: files_write, weight: 10, key: true, args: {workspace: "files-${1-3}", path: "notes/app-${app}.md", content: "Note ${call}\n", overwrite: true}}
+  - {tool: repo_search, weight: 3, args: {repo: handbook, query: laptop}}
+  - {tool: api_tickets_list_tickets, weight: 14, args: {search: printer, limit: 5}}
+  - {tool: api_tickets_update_ticket, weight: 4, args: {id: T-1001, priority: high}}
+  - {tool: desk_sum, weight: 10, args: {a: 17, b: 25}}
+  - {tool: desk_brief, weight: 3, args: {workspace: "files-${1-3}"}}
+  - {method: tools/list, weight: 4}
+  - {name: refused, tool: files_purge, weight: 2, expect: refused, args: {workspace: files-1, id: none}}
+targets:
+  - {errors: 1} # a report: the limits of each case are in failures.sh

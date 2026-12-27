@@ -122,6 +122,15 @@ func (f *fakeAudit) Log(_ context.Context, e audit.Event) error {
 func (f *fakeAudit) LogSync(ctx context.Context, e audit.Event) error { return f.Log(ctx, e) }
 func (f *fakeAudit) setFail(err error)                                { f.mu.Lock(); f.fail = err; f.mu.Unlock() }
 
+// take returns the events since the last time.
+func (f *fakeAudit) take() []audit.Event {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.events
+	f.events = nil
+	return out
+}
+
 // of returns the events with this action.
 func (f *fakeAudit) of(action string) (out []audit.Event) {
 	f.mu.Lock()

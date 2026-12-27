@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/invoke/db"
@@ -468,6 +469,53 @@ func TestCallOnce(t *testing.T) {
 }
 
 // The key is free again when the call was refused after it had been claimed.
+// A replica that has no memory for the result says what became of the call. With a key, the same call brings the result later.
+func TestNoRoomForTheResult(t *testing.T) {
+	runs := 0
+	run := func(context.Context, *catalog.Call) (*catalog.Result, error) {
+		runs++
+		return &catalog.Result{Text: "done"}, nil
+	}
+	b := newBench(t, allTools, &catalog.Tool{Name: "look", Project: project, Run: run}, &catalog.Tool{Name: "change", Project: project, Mutates: true, Run: run})
+	b.engine.o.Idempotency = newKeyBench(t)
+	call := func(tool, key string, room bool) (*catalog.Result, *core.Error) {
+		t.Helper()
+		r := b.request(tool, `{}`)
+		r.IdempotencyKey = key
+		r.Room = func(n int) bool {
+			if n != len("done") {
+				t.Errorf("%s asks for room for %d bytes", tool, n)
+			}
+			return room
+		}
+		return b.do(t.Context(), r)
+	}
+	for _, c := range []struct {
+		tool, key, says string
+		kind            core.Kind
+		runs            int
+	}{
+		{"look", "", "ask for less", core.Limited, 1},
+		{"change", "", "the call was carried out, but its result was dropped", core.TooLarge, 2},
+		{"change", "k", "with the same idempotency key", core.TooLarge, 3},
+		{"change", "k", "with the same idempotency key", core.TooLarge, 3},
+	} {
+		res, err := call(c.tool, c.key, false)
+		if err == nil || res != nil || err.Kind != c.kind || !strings.Contains(err.Message, c.says) || runs != c.runs {
+			t.Fatalf("%s with the key %q: %v, %v after %d runs", c.tool, c.key, res, err, runs)
+		}
+		if err.Kind == core.Limited && (err.RetryAfter <= 0 || !err.InTool) {
+			t.Errorf("the app does not hear when to come back: %+v", err)
+		}
+		if e, _ := b.last(); e.Reason != "no_room" || e.Status != audit.Failed || e.BytesOut != 0 {
+			t.Errorf("%s was audited as %s, %q, with %d bytes", c.tool, e.Status, e.Reason, e.BytesOut)
+		}
+	}
+	if res, err := call("change", "k", true); err != nil || res.Text != "done" || runs != 3 {
+		t.Errorf("the result of the first call: %v, %v after %d runs", res, err, runs)
+	}
+}
+
 func TestRefusedCallsKeepNoKey(t *testing.T) {
 	k := newKeyBench(t)
 	b := newBench(t, `[{"action":"tool:call","resource":"tool/*","confirm":"user"}]`, &catalog.Tool{Name: "probe", Project: project, Mutates: true})

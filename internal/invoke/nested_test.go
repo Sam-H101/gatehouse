@@ -40,6 +40,7 @@ func newNest(t *testing.T, grants string, declares *catalog.Capabilities) *nest 
 	}
 	n.bench = newBench(t, grants, n.script, relay, inner("files_read", catalog.Files), inner("repo_search", catalog.Repo), inner("api_crm_get", catalog.API),
 		inner("undeclared", catalog.API), &catalog.Tool{Name: "other_script", Family: catalog.Stored, Project: project, Declares: &catalog.Capabilities{Tools: []string{"api_crm_get", "undeclared"}}})
+	n.script = n.snapshots.snap.Catalog.Get("script") // the catalogue has a copy
 	return n
 }
 

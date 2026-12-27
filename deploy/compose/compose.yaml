@@ -157,6 +157,20 @@ services:
     profiles: [ha]
     ports: ["127.0.0.1:${GATEHOUSE_PORT_2:-8444}:${GATEHOUSE_PORT:-8443}"]
 
+  # Closes, exports and drops the old days of the audit log, once a day. In between it writes the hash of every signed checkpoint to a file. That is the copy
+  # outside of the database, which "gatehouse audit verify --copy" compares with: in production the volume belongs on another machine than the database.
+  # audit.retention counts here and in gatehouse.yaml, so change it in both.
+  audit:
+    <<: [*hardened, *gatehouse]
+    command: [audit, retention, --every, 24h]
+    environment: {GATEHOUSE_DATABASE_RETENTION_URL: "file:/run/secrets/database-url", GATEHOUSE_AUDIT_EXPORT_DIR: /exports}
+    networks: [data]
+    volumes: ["${GATEHOUSE_SECRETS:-./secrets}/audit:/run/secrets:ro", "audit-exports:/exports"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 200
+    depends_on: {migrate: {condition: service_completed_successfully}}
+
   # Runs once and writes the public keys of published code for the executor, but only while it has none. After that a person changes the file: see
   # docs/code.md, "The signing key". It reads what a gateway has, because the keys are in the database, sealed with the master key. No gateway can
   # write into the folder, so whoever takes one over later cannot add a key.
@@ -284,7 +298,10 @@ services:
     command: [--config.file=/etc/prometheus/prometheus.yaml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=7d]
     profiles: [telemetry]
     networks: [telemetry]
-    volumes: ["./telemetry/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro", "prometheus-data:/prometheus"]
+    volumes:
+      - ./telemetry/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ../monitoring/rules.yaml:/etc/prometheus/rules.yaml:ro
+      - prometheus-data:/prometheus
     healthcheck: {test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"], interval: 10s, timeout: 3s, retries: 3, start_period: 30s, start_interval: 500ms}
 
   # http://localhost:3000. Everybody may look; changing something needs the user admin and secrets/grafana/admin-password.
@@ -307,7 +324,7 @@ services:
     tmpfs: ["/tmp:uid=472,gid=0", "/var/lib/grafana:uid=472,gid=0,size=256m"]
     volumes:
       - ./telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./telemetry/grafana/dashboards:/etc/grafana/dashboards:ro
+      - ../monitoring/dashboards:/etc/grafana/dashboards:ro
       - ${GATEHOUSE_SECRETS:-./secrets}/grafana:/run/secrets:ro
     healthcheck: {test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/api/health"], interval: 10s, timeout: 3s, retries: 6, start_period: 60s, start_interval: 1s}
     depends_on:
@@ -327,6 +344,7 @@ networks:
 
 volumes:
   postgres-data:
+  audit-exports:
   datanode-data:
   gateway-tls:
   executor-tls:

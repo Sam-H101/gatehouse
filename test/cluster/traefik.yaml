@@ -1,0 +1,10 @@
+# Values of the chart of Traefik for the test cluster. Everything that is not here keeps its default, because people will have those.
+service: {spec: {type: ClusterIP}}
+providers:
+  kubernetesGateway: {enabled: true}
+  kubernetesIngress: {enabled: true}
+gateway: {enabled: false} # the test makes its own
+ingressClass: {enabled: true, isDefaultClass: false}
+nodeSelector: {node-role.kubernetes.io/control-plane: ""} # as everything around Gatehouse: see fixtures.yaml
+tolerations: [{operator: Exists}]
+additionalArguments: [--serversTransport.forwardingTimeouts.dialTimeout=500ms] # it waits for 30 seconds otherwise, for a gateway whose node is gone

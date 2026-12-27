@@ -65,6 +65,9 @@ Nobody can give away more than they have. An agent that gives a role to others t
 token with the scope `admin` can only be made by a holder of the role `administrator`. Everything below `/me` is for a person at a browser. A
 token is refused there, also one that acts for the person: it must not be able to make itself another one.
 
+What a token makes stays within its own limits. A token that it makes through `POST /tokens` ends no later, has no scope that it lacks and works from no other networks. So a script that gives out tokens for
+`mcp` needs a token with the scopes `admin` and `mcp`, and a life that is long enough. It cannot make a client for a headless agent: a person does that.
+
 Treat the token like the password of an administrator. Give it a short life, and the networks from which it will be used. Do not write it on a
 command line, where other users of the machine can see it.
 

@@ -43,6 +43,7 @@ type health struct {
 	replicas      []admin.Replica
 	valkey        bool
 	verifiedStore bool     // the connection to the database checks whom it talks to
+	doubt         string   // commits of the database are lost, and nobody has looked into it
 	leftOut       []string // people and the groups that they were not put into
 }
 
@@ -52,6 +53,9 @@ func (s *Service) notices(ctx context.Context, o *overview) []admin.Notice {
 		now: o.now, asOf: o.asOf, checkpoint: c.Audit.Checkpoint, streaming: s.o.Stream != nil, logsAnchors: c.LogLevel == "info" || c.LogLevel == "debug",
 		keys: s.o.Keys.List(), rotation: c.OAuth.KeyRotation, replicas: o.replicas, valkey: len(c.Valkey.Addresses) > 0, verifiedStore: s.verifiedStore(),
 		leftOut: o.leftOut,
+	}
+	if s.o.Doubt != nil {
+		h.doubt = s.o.Doubt()
 	}
 	h.state, h.stateErr = s.inspector.State(ctx)
 	if h.streaming {
@@ -144,6 +148,9 @@ func (h *health) log(add adder) {
 
 // parts is about everything else.
 func (h *health) parts(add adder) {
+	if h.doubt != "" {
+		add("error", "commits_lost", "The database lost commits: %s. What was taken away then, such as a token or a role, may be valid again. Look with `gatehouse restore check`, and end the matter with `gatehouse restore finish`.", h.doubt)
+	}
 	if len(h.broken) > 0 {
 		names := make([]string, len(h.broken))
 		for i, r := range h.broken {

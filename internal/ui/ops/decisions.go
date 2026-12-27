@@ -71,8 +71,8 @@ type call struct {
 
 func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting, comment string) (ui.View, error) {
 	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, Actor: actor(p, x), ByMe: x.DecidedBy == p.UserID}
-	c.CanDecide = x.Status == approvals.Pending && c.Own == (x.Mode == core.ConfirmUser)
-	if forOthers(p, x) {
+	c.CanDecide = x.Status == approvals.Pending && c.Own == (x.Mode == core.ConfirmUser) && !x.ByViewer && !x.AppGone && !x.Changed
+	if (forOthers(p, x) || x.Status == approvals.Pending && x.ByViewer) && !x.AppGone && !x.Changed { // else nobody can approve it
 		c.Address = s.address(ui.ConfirmPath(x.ID))
 	}
 	t, err := s.o.System.Tool(r.Context(), p, x.Tool)
@@ -196,11 +196,20 @@ func (c *call) state() string {
 		switch {
 		case c.CanDecide:
 			return "This call waits for your decision."
+		case c.Changed:
+			return "The tool has changed since this call was made, so nobody can approve the call any more. " + c.anew()
+		case c.AppGone:
+			return "The app that made this call is not registered any more, so nobody can decide about the call."
+		case c.ByViewer:
+			return "This call waits for somebody else: you have made a token or an app for this agent, so you cannot approve its calls. Send the link below to somebody who may."
 		case c.Own:
 			return "This call waits for somebody else: you cannot approve a call that is made for you. Send the link below to somebody who may."
 		}
 		return "This call waits for a decision."
 	case approvals.Approved:
+		if c.Changed {
+			return "This call was allowed, but the tool has changed since, so it does not run. " + c.anew()
+		}
 		if byHand(c.Waiting) {
 			return "This call was allowed. Whoever began it on a page of Gatehouse can do it there again now, and it runs once."
 		}
@@ -218,10 +227,15 @@ func (c *call) state() string {
 	case approvals.Withdrawn:
 		return "This call is no longer wanted."
 	}
+	return "It is too late for a decision about this call. " + c.anew()
+}
+
+// anew says how somebody is asked again.
+func (c *call) anew() string {
 	if byHand(c.Waiting) {
-		return "It is too late for a decision about this call. To be asked again, begin it on its page once more."
+		return "To be asked again, begin it on its page once more."
 	}
-	return "It is too late for a decision about this call. The app can ask again."
+	return "The app can ask again."
 }
 
 // commentHint says who reads a comment. A page tells the person nothing about it.

@@ -190,6 +190,83 @@ func TestHowManyTokens(t *testing.T) {
 }
 
 // The scope admin opens the administration to a token, which has no sign-in that could be asked for again.
+// issued stores the token of a caller, as if Alice had made it, and gives the caller its id.
+func (w *world) issued(p *core.Principal, until time.Time, networks ...string) *core.Principal {
+	w.t.Helper()
+	p.Credential, p.CredentialID = core.APIToken, uuid.NewV7()
+	var user *uuid.UUID
+	if p.HasUser() {
+		user = &p.UserID
+	}
+	w.exec(`INSERT INTO iam.api_tokens (id, name, secret_hash, hint, agent_id, user_id, scopes, networks, created_by, expires_at) VALUES ($1, 'mine', sha256($1::uuid::text::bytea), 'abcd', $2, $3, $4, $5, $6, $7)`,
+		p.CredentialID, p.AgentID, user, p.Scopes, append([]netip.Prefix{}, nets(networks...)...), alice, until)
+	return p
+}
+
+// What a token makes cannot do more than the token: it ends no later, has no other scope and works from no other network.
+func TestTokenOfAToken(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	ctx, end := t.Context(), w.Now().Add(10*24*time.Hour)
+	w.bind(authz.AgentSubject, helper, w.builtIn(administrator), nil, time.Time{})
+	w.bind(authz.AgentSubject, robot, w.builtIn(administrator), nil, time.Time{})
+	scopes := []string{core.ScopeAdmin, core.ScopeMCP}
+	bound := w.issued(&core.Principal{UserID: alice, AgentID: helper, Scopes: scopes}, end, "192.0.2.0/24", "2001:db8::/32")
+	free := w.issued(&core.Principal{UserID: alice, AgentID: helper, Scopes: scopes}, end)
+	create := func(p *core.Principal, change func(*admin.NewToken)) (*admin.CreatedToken, error) {
+		n := admin.NewToken{Name: "t", Agent: robot, Scopes: []string{core.ScopeMCP}, Expires: end, Networks: nets("192.0.2.0/24")}
+		if change != nil {
+			change(&n)
+		}
+		return w.CreateToken(ctx, p, n)
+	}
+	for name, change := range map[string]func(*admin.NewToken){
+		"the same limits": nil,
+		"narrower ones": func(n *admin.NewToken) {
+			n.Networks, n.Expires = nets("192.0.2.128/25", "2001:db8:1::/48"), end.Add(-time.Hour)
+		},
+		"every scope it has": func(n *admin.NewToken) { n.Scopes = scopes },
+	} {
+		_, err := create(bound, change)
+		w.done(name, err)
+	}
+	_, err := create(free, func(n *admin.NewToken) { n.Networks = nil })
+	w.done("without networks, like the token that asks", err)
+	for name, c := range map[string]struct {
+		field  string
+		change func(*admin.NewToken)
+	}{
+		"a later end":        {"expires_at", func(n *admin.NewToken) { n.Expires = end.Add(time.Second) }},
+		"a longer life":      {"life", func(n *admin.NewToken) { n.Life = 11 * 24 * time.Hour }},
+		"another scope":      {"scopes", func(n *admin.NewToken) { n.Scopes = []string{core.ScopeMCP, core.ScopeFilesRead} }},
+		"from everywhere":    {"networks", func(n *admin.NewToken) { n.Networks = nil }},
+		"another network":    {"networks", func(n *admin.NewToken) { n.Networks = nets("198.51.100.0/24") }},
+		"a larger network":   {"networks", func(n *admin.NewToken) { n.Networks = nets("192.0.2.0/23") }},
+		"one network of two": {"networks", func(n *admin.NewToken) { n.Networks = nets("192.0.2.0/24", "198.51.100.0/24") }},
+	} {
+		if e := w.refused(name, core.Forbidden, func() error { _, err := create(bound, c.change); return err }); e.Field != c.field {
+			t.Errorf("%s: the field is %q", name, e.Field)
+		}
+	}
+	// At a browser there is no such limit.
+	w.bind(authz.UserSubject, bob, w.builtIn(administrator), nil, time.Time{})
+	_, err = create(w.as(bob), func(n *admin.NewToken) { n.Networks, n.Expires = nil, end.Add(24*time.Hour) })
+	w.done("a person at a browser", err)
+
+	// Whoever made the token of an agent on its own also has what that token makes.
+	alone := w.issued(&core.Principal{AgentID: robot, AgentOnly: true, Scopes: scopes}, end)
+	made, err := create(alone, nil)
+	w.done("an agent on its own", err)
+	if by := w.text(`SELECT created_by FROM iam.api_tokens WHERE id = $1`, made.ID); by != alice.String() {
+		t.Errorf("the token of an agent made one, and %s counts as its maker", by)
+	}
+
+	w.exec(`UPDATE iam.api_tokens SET revoked_at = now() WHERE id = $1`, bound.CredentialID)
+	w.refused("a token that was revoked", core.Forbidden, func() error { _, err := create(bound, nil); return err })
+	w.exec(`UPDATE iam.api_tokens SET expires_at = $2 WHERE id = $1`, free.CredentialID, w.Now())
+	w.refused("a token that has expired", core.Forbidden, func() error { _, err := create(free, nil); return err })
+}
+
 func TestScopeAdmin(t *testing.T) {
 	t.Parallel()
 	w := setup(t)
@@ -223,12 +300,12 @@ func TestScopeAdmin(t *testing.T) {
 	w.done("through a group", create(w.as(frank))())
 
 	// An agent that acts for an administrator needs the role itself, or its tokens could give more than it has.
-	both := &core.Principal{UserID: alice, AgentID: helper, Credential: core.APIToken, Scopes: core.TokenScopes}
+	both := w.issued(&core.Principal{UserID: alice, AgentID: helper, Scopes: core.TokenScopes}, w.Now().Add(40*24*time.Hour))
 	w.bind(authz.AgentSubject, helper, id(0x60), nil, time.Time{})
 	w.refused("an agent without the role", core.Forbidden, create(both))
 	w.bind(authz.AgentSubject, helper, w.builtIn(administrator), nil, time.Time{})
 	w.done("an agent with the role", create(both)())
-	alone := &core.Principal{AgentID: robot, AgentOnly: true, Credential: core.APIToken, Scopes: core.TokenScopes}
+	alone := w.issued(&core.Principal{AgentID: robot, AgentOnly: true, Scopes: core.TokenScopes}, w.Now().Add(40*24*time.Hour))
 	w.bind(authz.AgentSubject, robot, id(0x60), nil, time.Time{})
 	w.refused("an agent on its own", core.Forbidden, create(alone))
 }

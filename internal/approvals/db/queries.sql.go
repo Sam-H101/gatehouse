@@ -12,6 +12,54 @@ import (
 	"uuid"
 )
 
+const approvers = `-- name: Approvers :many
+SELECT DISTINCT a.decided_by::uuid AS who FROM tools.approvals a
+WHERE a.status = 'approved' AND a.expires_at > $1::timestamptz AND a.kind = $2::text AND a.tool = $3::text
+  AND a.arguments_sha = $4::bytea AND a.decided_by IS NOT NULL
+  AND a.user_id IS NOT DISTINCT FROM $5::uuid
+  AND a.agent_id IS NOT DISTINCT FROM $6::uuid
+  AND a.project_id IS NOT DISTINCT FROM $7::uuid
+`
+
+type ApproversParams struct {
+	Now       time.Time
+	Kind      string
+	Tool      string
+	Digest    []byte
+	UserID    *uuid.UUID
+	AgentID   *uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+// Who has approved a call that waits to be made.
+func (q *Queries) Approvers(ctx context.Context, arg ApproversParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, approvers,
+		arg.Now,
+		arg.Kind,
+		arg.Tool,
+		arg.Digest,
+		arg.UserID,
+		arg.AgentID,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var who uuid.UUID
+		if err := rows.Scan(&who); err != nil {
+			return nil, err
+		}
+		items = append(items, who)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clean = `-- name: Clean :execrows
 DELETE FROM tools.approvals WHERE id IN (SELECT a.id FROM tools.approvals a WHERE a.expires_at < $1::timestamptz LIMIT 1000)
 `
@@ -48,14 +96,17 @@ const countToApprove = `-- name: CountToApprove :one
 SELECT count(*) FROM (SELECT FROM tools.approvals
   WHERE kind = 'approval' AND status = 'pending' AND expires_at > $1::timestamptz
     AND (user_id IS DISTINCT FROM $2::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM $3::uuid)
-    AND ($4::bool AND (project_id IS NULL OR project_id <> ALL($5::uuid[])) OR project_id = ANY($6::uuid[]))
-  LIMIT $7::int) x
+    AND (user_id IS NOT NULL OR agent_id <> ALL($4::uuid[]) AND (client_id IS NULL OR client_id <> ALL($5::text[])))
+    AND ($6::bool AND (project_id IS NULL OR project_id <> ALL($7::uuid[])) OR project_id = ANY($8::uuid[]))
+  LIMIT $9::int) x
 `
 
 type CountToApproveParams struct {
 	Now          time.Time
 	UserID       *uuid.UUID
 	AgentID      *uuid.UUID
+	HeldAgents   []uuid.UUID
+	HeldClients  []string
 	EveryProject bool
 	Except       []uuid.UUID
 	Projects     []uuid.UUID
@@ -67,6 +118,8 @@ func (q *Queries) CountToApprove(ctx context.Context, arg CountToApproveParams) 
 		arg.Now,
 		arg.UserID,
 		arg.AgentID,
+		arg.HeldAgents,
+		arg.HeldClients,
 		arg.EveryProject,
 		arg.Except,
 		arg.Projects,
@@ -81,19 +134,22 @@ const decide = `-- name: Decide :execrows
 UPDATE tools.approvals
 SET status = $1, decided_at = $2::timestamptz, decided_by = $3::uuid, comment = $4, expires_at = $5
 WHERE id = $6 AND status = 'pending' AND expires_at > $2::timestamptz
-  AND (kind = 'confirm' AND user_id = $3::uuid OR kind = 'approval' AND user_id IS DISTINCT FROM $3::uuid)
+  AND (kind = 'confirm' AND user_id = $3::uuid OR kind = 'approval' AND user_id IS DISTINCT FROM $3::uuid
+    AND (user_id IS NOT NULL OR agent_id <> ALL($7::uuid[]) AND (client_id IS NULL OR client_id <> ALL($8::text[]))))
 `
 
 type DecideParams struct {
-	Status    string
-	Now       time.Time
-	By        uuid.UUID
-	Comment   *string
-	ExpiresAt time.Time
-	ID        uuid.UUID
+	Status      string
+	Now         time.Time
+	By          uuid.UUID
+	Comment     *string
+	ExpiresAt   time.Time
+	ID          uuid.UUID
+	HeldAgents  []uuid.UUID
+	HeldClients []string
 }
 
-// Who may decide is checked before; the last line keeps a mistake there from approving one's own call.
+// Who may decide is checked before; the last lines keep a mistake there from approving one's own call.
 func (q *Queries) Decide(ctx context.Context, arg DecideParams) (int64, error) {
 	result, err := q.db.Exec(ctx, decide,
 		arg.Status,
@@ -102,6 +158,8 @@ func (q *Queries) Decide(ctx context.Context, arg DecideParams) (int64, error) {
 		arg.Comment,
 		arg.ExpiresAt,
 		arg.ID,
+		arg.HeldAgents,
+		arg.HeldClients,
 	)
 	if err != nil {
 		return 0, err
@@ -185,28 +243,33 @@ func (q *Queries) FindPending(ctx context.Context, arg FindPendingParams) (uuid.
 }
 
 const get = `-- name: Get :one
-SELECT id, kind, status, project_id, user_id, agent_id, client_id, tool, arguments, created_at, expires_at, decided_at, decided_by, comment, used_at
-FROM tools.approvals WHERE id = $1
+SELECT a.id, a.kind, a.status, a.project_id, a.user_id, a.agent_id, a.client_id, a.tool, a.arguments, a.arguments_sha, a.created_at, a.expires_at, a.decided_at,
+  a.decided_by, a.comment, a.used_at,
+  (a.user_id IS NULL AND a.client_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM oauth.clients c WHERE c.client_id = a.client_id))::boolean AS gone
+FROM tools.approvals a WHERE a.id = $1
 `
 
 type GetRow struct {
-	ID        uuid.UUID
-	Kind      string
-	Status    string
-	ProjectID *uuid.UUID
-	UserID    *uuid.UUID
-	AgentID   *uuid.UUID
-	ClientID  *string
-	Tool      string
-	Arguments []byte
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	DecidedAt *time.Time
-	DecidedBy *uuid.UUID
-	Comment   *string
-	UsedAt    *time.Time
+	ID           uuid.UUID
+	Kind         string
+	Status       string
+	ProjectID    *uuid.UUID
+	UserID       *uuid.UUID
+	AgentID      *uuid.UUID
+	ClientID     *string
+	Tool         string
+	Arguments    []byte
+	ArgumentsSha []byte
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	DecidedAt    *time.Time
+	DecidedBy    *uuid.UUID
+	Comment      *string
+	UsedAt       *time.Time
+	Gone         bool
 }
 
+// gone: an agent has made the call on its own, with an app that is not registered any more. Nobody can say then who that was.
 func (q *Queries) Get(ctx context.Context, id uuid.UUID) (GetRow, error) {
 	row := q.db.QueryRow(ctx, get, id)
 	var i GetRow
@@ -220,14 +283,55 @@ func (q *Queries) Get(ctx context.Context, id uuid.UUID) (GetRow, error) {
 		&i.ClientID,
 		&i.Tool,
 		&i.Arguments,
+		&i.ArgumentsSha,
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.DecidedAt,
 		&i.DecidedBy,
 		&i.Comment,
 		&i.UsedAt,
+		&i.Gone,
 	)
 	return i, err
+}
+
+const held = `-- name: Held :many
+SELECT t.agent_id, ''::text AS client_id FROM iam.api_tokens t
+WHERE t.created_by = $1::uuid AND t.user_id IS NULL AND t.expires_at > $2::timestamptz AND (t.revoked_at IS NULL OR t.revoked_at > $2::timestamptz)
+UNION
+SELECT c.agent_id, c.client_id FROM oauth.clients c WHERE c.created_by = $1::uuid AND (c.issuer <> '' OR 'client_credentials' = ANY(c.grant_types))
+`
+
+type HeldParams struct {
+	Who   uuid.UUID
+	Since time.Time
+}
+
+type HeldRow struct {
+	AgentID  uuid.UUID
+	ClientID string
+}
+
+// The agents as which somebody could have made a call on its own since a moment: they have made a token for it, or an app that signs in by itself.
+// created_by of an app is whoever has seen or chosen last what it proves itself with (admin/clients).
+func (q *Queries) Held(ctx context.Context, arg HeldParams) ([]HeldRow, error) {
+	rows, err := q.db.Query(ctx, held, arg.Who, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HeldRow{}
+	for rows.Next() {
+		var i HeldRow
+		if err := rows.Scan(&i.AgentID, &i.ClientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insert = `-- name: Insert :one
@@ -407,12 +511,13 @@ WHERE (kind = 'confirm' AND $1::bool AND user_id = $2::uuid
       AND ($3::uuid IS NULL OR agent_id = $3::uuid)
     OR kind = 'approval' AND $4::bool
       AND (user_id IS DISTINCT FROM $2::uuid OR user_id IS NULL AND agent_id IS DISTINCT FROM $3::uuid)
-      AND ($5::bool AND (project_id IS NULL OR project_id <> ALL($6::uuid[])) OR project_id = ANY($7::uuid[]))
-    OR kind = 'approval' AND $8::bool AND user_id IS NOT DISTINCT FROM $2::uuid
+      AND (user_id IS NOT NULL OR agent_id <> ALL($5::uuid[]) AND (client_id IS NULL OR client_id <> ALL($6::text[])))
+      AND ($7::bool AND (project_id IS NULL OR project_id <> ALL($8::uuid[])) OR project_id = ANY($9::uuid[]))
+    OR kind = 'approval' AND $10::bool AND user_id IS NOT DISTINCT FROM $2::uuid
       AND ($2::uuid IS NOT NULL AND $3::uuid IS NULL OR agent_id = $3::uuid))
-  AND (NOT $9::bool OR status = 'pending' AND expires_at > $10::timestamptz)
-  AND ($11::uuid IS NULL OR id < $11::uuid)
-ORDER BY id DESC LIMIT $12
+  AND (NOT $11::bool OR status = 'pending' AND expires_at > $12::timestamptz)
+  AND ($13::uuid IS NULL OR id < $13::uuid)
+ORDER BY id DESC LIMIT $14
 `
 
 type QueueParams struct {
@@ -420,6 +525,8 @@ type QueueParams struct {
 	UserID       *uuid.UUID
 	AgentID      *uuid.UUID
 	Approves     bool
+	HeldAgents   []uuid.UUID
+	HeldClients  []string
 	EveryProject bool
 	Except       []uuid.UUID
 	Projects     []uuid.UUID
@@ -455,6 +562,8 @@ func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error
 		arg.UserID,
 		arg.AgentID,
 		arg.Approves,
+		arg.HeldAgents,
+		arg.HeldClients,
 		arg.EveryProject,
 		arg.Except,
 		arg.Projects,
@@ -506,6 +615,8 @@ WHERE id = (
     AND a.user_id IS NOT DISTINCT FROM $5::uuid
     AND a.agent_id IS NOT DISTINCT FROM $6::uuid
     AND a.project_id IS NOT DISTINCT FROM $7::uuid
+    AND (a.kind = 'confirm' OR a.decided_by = ANY($8::uuid[]))
+    AND EXISTS (SELECT 1 FROM iam.users u WHERE u.id = a.decided_by AND u.status = 'active')
   ORDER BY a.created_at, a.id LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING id
 `
@@ -518,9 +629,11 @@ type TakeParams struct {
 	UserID    *uuid.UUID
 	AgentID   *uuid.UUID
 	ProjectID *uuid.UUID
+	Approvers []uuid.UUID
 }
 
-// One statement, so of several calls at once each approved record serves one.
+// One statement, so of several calls at once each approved record serves one. The decision of somebody who was disabled since then does not count:
+// whoever has taken over an account may have made it.
 func (q *Queries) Take(ctx context.Context, arg TakeParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, take,
 		arg.Now,
@@ -530,6 +643,7 @@ func (q *Queries) Take(ctx context.Context, arg TakeParams) (uuid.UUID, error) {
 		arg.UserID,
 		arg.AgentID,
 		arg.ProjectID,
+		arg.Approvers,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

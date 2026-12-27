@@ -185,8 +185,46 @@ func TestSimulateForOneself(t *testing.T) {
 			t.Errorf("%v: a hidden tool says %s, and one that does not exist %s", args, known, unknown)
 		}
 	}
-	w.bind(authz.UserSubject, frank, roleFiles, nil, time.Time{})
+	// A workspace of another project is like one that does not exist, whatever the question says beside its name.
 	w.exec(`UPDATE iam.agents SET status = 'active' WHERE id = $1`, helper)
+	w.exec(`DELETE FROM policy.bindings WHERE agent_id = $1`, helper)
+	w.bind(authz.AgentSubject, helper, roleEvery, nil, time.Time{})
+	w.bind(authz.UserSubject, frank, roleFiles, &p1, time.Time{})
+	for _, project := range []uuid.UUID{core.NoProject, p1, p2} {
+		for _, agent := range []uuid.UUID{{}, helper} {
+			for _, scopes := range [][]string{nil, {core.ScopeMCP}} {
+				for _, tool := range []string{"files_read", "files_real"} {
+					ask := func(workspace string) *admin.Answer {
+						a, err := w.Simulate(ctx, w.as(frank), admin.Question{
+							User: frank, Agent: agent, Project: project, Scopes: scopes, Resource: "tool/" + tool, Args: map[string]any{"workspace": workspace, "path": "a"},
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+						return a
+					}
+					acme, _ := json.Marshal(ask("merger-with-acme"))
+					initech, _ := json.Marshal(ask("merger-with-initech"))
+					if string(acme) != string(initech) {
+						t.Errorf("project %v, agent %v, scopes %q, %s: a workspace of others says %s, and one that does not exist %s", project, agent, scopes, tool, acme, initech)
+					}
+					if tool != "files_read" {
+						continue
+					}
+					if a := ask("merger-with-acme"); a.Allowed || a.Reason != admin.NotThere || len(a.Steps) > 0 || a.Text == "" {
+						t.Errorf("a workspace of others: %+v", a)
+					}
+					if a := ask("one"); a.Allowed != (scopes == nil) || scopes != nil && a.Reason != authz.ScopeMissing || len(a.Steps) == 0 { // their own is explained
+						t.Errorf("project %v: their own workspace: %+v", project, a)
+					}
+				}
+			}
+		}
+	}
+	if a, err := w.Simulate(ctx, w.as(erin), admin.Question{User: frank, Resource: "tool/files_read", Args: map[string]any{"workspace": "merger-with-acme"}}); err != nil || a.Reason != authz.NoUserGrant || len(a.Steps) == 0 {
+		t.Errorf("an auditor hears why: %+v, %v", a, err)
+	}
+	w.bind(authz.UserSubject, frank, roleFiles, nil, time.Time{})
 	for name, c := range map[string]struct {
 		p    *core.Principal
 		q    admin.Question

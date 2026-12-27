@@ -1,0 +1,108 @@
+{{- if .Values.executor.enabled }}
+{{- $name := printf "%s-executor" (include "gatehouse.name" .) }}
+{{- $id := list . "executor" }}
+{{- $v := .Values.executor }}
+{{- $memory := printf "%sMi" (include "gatehouse.executorMemory" .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+data:
+  gatehouse.yaml: |
+    {{- include "gatehouse.executorConfig" . | nindent 4 }}
+---
+# Without an address of its own: its name gives those of all replicas, and the gateway sends each run to the one that has the fewest.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "gatehouse.selector" $id | nindent 4 }}
+  ports:
+    - {name: grpc, port: 7443, targetPort: grpc}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  {{- if not $v.autoscaling.enabled }}
+  replicas: {{ $v.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  # The next old replica goes only when this one was ready for so long. The DNS of a cluster often keeps an answer for 30 seconds, so if all old replicas
+  # went within that time, a gateway would know only addresses at which nobody is left.
+  minReadySeconds: 40
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector:
+    matchLabels: {{- include "gatehouse.selector" $id | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gatehouse.selector" $id | nindent 8 }}
+        {{- with $v.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        checksum/config: {{ include "gatehouse.executorConfig" . | sha256sum }}
+        {{- with $v.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      {{- include "gatehouse.pod" . | nindent 6 }}
+      {{- include "gatehouse.scheduling" (list . "executor" $v) | nindent 6 }}
+      {{- with $v.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ add (int64 .Values.shutdown.graceSeconds) 25 }}
+      containers:
+        - name: executor
+          image: {{ include "gatehouse.image" (list . .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve, --config, /etc/gatehouse/gatehouse.yaml]
+          ports: [{name: grpc, containerPort: 7443}, {name: admin, containerPort: 9090}]
+          {{- include "gatehouse.probes" . | nindent 10 }}
+          resources:
+            # Memory for all slots, and asked for in full: a node that has less would end runs that did nothing wrong.
+            requests: {{- toYaml (merge (dict "memory" $memory) $v.resources.requests) | nindent 14 }}
+            limits: {{- toYaml (merge (dict "memory" $memory) $v.resources.limits) | nindent 14 }}
+          securityContext: {{- include "gatehouse.container" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/gatehouse, readOnly: true}
+            - {name: certificates, mountPath: /run/certs, readOnly: true}
+      volumes: # nothing secret but its own certificate
+        - {name: config, configMap: {name: {{ $name }}}}
+        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id }}, defaultMode: 0440}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels: {{- include "gatehouse.selector" $id | nindent 6 }}
+{{- if $v.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $name }}}
+  minReplicas: {{ $v.autoscaling.minReplicas }}
+  maxReplicas: {{ $v.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: {{ $v.autoscaling.cpuPercent }}}}
+    {{- with $v.autoscaling.placesTaken }}{{ if .enabled }}
+    - type: Pods
+      pods: {metric: {name: {{ .metric }}}, target: {type: AverageValue, averageValue: {{ max 1 (div (mul $v.slots .percent) 100) | quote }}}}
+    {{- end }}{{ end }}
+  behavior:
+    scaleDown: {stabilizationWindowSeconds: 300, policies: [{type: Pods, value: 1, periodSeconds: 120}]}
+{{- end }}
+{{- end }}

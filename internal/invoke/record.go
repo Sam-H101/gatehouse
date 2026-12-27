@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -182,6 +183,7 @@ type metrics struct {
 	refused *prometheus.CounterVec   // reason
 	masked  *prometheus.CounterVec   // kind
 	panics  prometheus.Counter
+	added   *prometheus.HistogramVec // waited
 }
 
 func newMetrics(r prometheus.Registerer) (*metrics, error) {
@@ -205,11 +207,16 @@ func newMetrics(r prometheus.Registerer) (*metrics, error) {
 		panics: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gatehouse_tool_panics_total", Help: "Tool calls that ended in a panic.",
 		}),
+		added: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "gatehouse_tool_call_added_seconds",
+			Help:    "What Gatehouse adds to a call that ran, from the arrival of its request to the end of the call without the time of the tool itself. waited: whether the audit log had to have the start of the call first.",
+			Buckets: []float64{.0005, .001, .002, .003, .005, .0075, .01, .015, .02, .03, .05, .1, .25, 1},
+		}, []string{"waited"}),
 	}
 	if r == nil {
 		return m, nil
 	}
-	for _, c := range []prometheus.Collector{m.calls, m.seconds, m.running, m.refused, m.masked, m.panics} {
+	for _, c := range []prometheus.Collector{m.calls, m.seconds, m.running, m.refused, m.masked, m.panics, m.added} {
 		if err := r.Register(c); err != nil {
 			return nil, err
 		}
@@ -229,5 +236,8 @@ func (m *metrics) done(c *call, status audit.Status, took time.Duration) {
 	}
 	if c.ran {
 		m.seconds.WithLabelValues(family, tool).Observe(took.Seconds())
+		if !c.r.Received.IsZero() {
+			m.added.WithLabelValues(strconv.FormatBool(c.announced)).Observe((time.Since(c.r.Received) - c.own).Seconds())
+		}
 	}
 }

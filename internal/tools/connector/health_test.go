@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"example.com/gatehouse/internal/core"
 )
 
@@ -42,6 +44,13 @@ func TestBreaker(t *testing.T) {
 			t.Fatalf("call %d: %+v %v", i, r, err)
 		}
 	}
+	paused := func(want float64) { // an alert asks for it
+		t.Helper()
+		if got := testutil.ToFloat64(w.metrics.paused.WithLabelValues(h.s.Slug)); got != want {
+			t.Errorf("gatehouse_connector_paused is %v, want %v", got, want)
+		}
+	}
+	paused(1)
 	_, err := run(t.Context(), tool, `{}`)
 	e := core.Public(err)
 	if e.Kind != core.Limited || e.RetryAfter != firstPause || !strings.Contains(e.Message, "nothing was sent") || asked.Load() != trips {
@@ -82,6 +91,7 @@ func TestBreaker(t *testing.T) {
 	if s := h.breaker.health(); s != (Health{State: Working}) || asked.Load() != before+3 {
 		t.Errorf("it is back: %+v", s)
 	}
+	paused(0)
 }
 
 // One operation that always fails or takes too long, or a caller who sends nonsense, must not take the API away from everybody else.

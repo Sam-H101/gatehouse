@@ -166,6 +166,19 @@ func TestShares(t *testing.T) {
 		<-waits
 		<-waits
 	}
+	broken := errors.New("broken")
+	for range 50 { // also when the gateway gives up the run
+		_, err := r.Do(t.Context(), Run{
+			Program: draft(source), Functions: []string{"files.read"}, Shares: []string{"tool a"},
+			Call: func(context.Context, string, jsontext.Value) (jsontext.Value, error) { return nil, broken },
+		})
+		r.srv.shares.mu.Lock()
+		n := len(r.srv.shares.taken)
+		r.srv.shares.mu.Unlock()
+		if !errors.Is(err, broken) || n != 0 {
+			t.Fatalf("%v, and %d names are left", err, n)
+		}
+	}
 	if n := len(r.srv.shares.taken); n != 0 {
 		t.Errorf("%d names stay behind", n)
 	}

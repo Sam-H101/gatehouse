@@ -56,6 +56,7 @@ type world struct {
 	next     int
 
 	hideAgents bool // the visitor may not know what the roles of an agent say
+	notThere   bool // what the arguments of a question name does not exist, or is not for the visitor
 }
 
 func newWorld() *world {
@@ -771,6 +772,9 @@ func (w *world) Simulate(_ context.Context, _ *core.Principal, q admin.Question)
 		if "tool/"+t.Name == q.Resource {
 			x.Scopes = t.Scopes
 		}
+	}
+	if w.notThere {
+		return &admin.Answer{Reason: admin.NotThere, Text: "This is the sentence of the service.", PolicyVersion: 7, Steps: []admin.Step{}, AgentHidden: q.Agent != uuid.UUID{}}, nil
 	}
 	e := w.policy().Explain(p, &x)
 	out := &admin.Answer{Allowed: e.Decision.Allowed, Reason: e.Decision.Reason, Text: "This is the sentence of the policy.", MissingScopes: e.Decision.MissingScopes, Confirm: e.Decision.Confirm, PolicyVersion: 7}

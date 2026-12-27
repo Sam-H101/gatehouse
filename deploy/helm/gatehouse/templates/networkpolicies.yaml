@@ -1,0 +1,132 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $name := include "gatehouse.name" . }}
+{{- $p := .Values.networkPolicy }}
+{{- $roles := include "gatehouse.roles" . }}
+# Nothing is allowed for any pod of the release, and the policies below add what each of them needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" (list . "network") | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: gatehouse, app.kubernetes.io/instance: {{ .Release.Name }}}}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "gatehouse.labels" (list . "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list . "gateway") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: {{- toYaml $p.ingressFrom | nindent 8 }}
+      ports: [{port: http, protocol: TCP}]
+    {{- include "gatehouse.monitoring" . | nindent 4 }}
+  egress:
+    {{- include "gatehouse.toDNS" . | nindent 4 }}
+    {{- include "gatehouse.toDatabase" . | nindent 4 }}
+    {{- if $p.valkey.to }}
+    - to: {{- toYaml $p.valkey.to | nindent 8 }}
+      ports: {{- include "gatehouse.ports" $p.valkey.ports | nindent 8 }}
+    {{- end }}
+    {{- if $roles }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: gatehouse, app.kubernetes.io/instance: {{ .Release.Name }}}
+            matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [executor, datanode]}]
+      ports: [{port: 7443, protocol: TCP}]
+    {{- end }}
+    {{- with $p.gatewayEgress }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- if .Values.executor.enabled }}
+---
+# It answers gateways and starts nothing itself, not even a question to the DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-executor
+  labels: {{- include "gatehouse.labels" (list . "executor") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list . "executor") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "gatehouse.fromGateway" . | nindent 4 }}
+    {{- include "gatehouse.monitoring" . | nindent 4 }}
+  egress: []
+{{- end }}
+{{- if .Values.datanode.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-datanode
+  labels: {{- include "gatehouse.labels" (list . "datanode") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list . "datanode") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "gatehouse.fromGateway" . | nindent 4 }}
+    {{- include "gatehouse.monitoring" . | nindent 4 }}
+  egress:
+    {{- include "gatehouse.toDNS" . | nindent 4 }}
+    {{- with $p.datanodeEgress }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- end }}
+---
+# The jobs that only need the database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-jobs
+  labels: {{- include "gatehouse.labels" (list . "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: gatehouse, app.kubernetes.io/instance: {{ .Release.Name }}}
+    matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [retention, code-keys]}]
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "gatehouse.toDNS" . | nindent 4 }}
+    {{- include "gatehouse.toDatabase" . | nindent 4 }}
+{{- if .Values.migration.enabled }}
+---
+# Part of the hook, because it has to be there before the job, and before anything else of the release.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-migrate
+  labels: {{- include "gatehouse.labels" (list . "migrate") | nindent 4 }}
+  annotations: {{- include "gatehouse.hook" (list "pre-install,pre-upgrade" -10) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list . "migrate") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "gatehouse.toDNS" . | nindent 4 }}
+    {{- include "gatehouse.toDatabase" . | nindent 4 }}
+{{- end }}
+{{- if and $roles (eq .Values.internalTLS.mode "job") }}
+{{- range $hook := list true false }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-certificates{{ if $hook }}-setup{{ end }}
+  labels: {{- include "gatehouse.labels" (list $ "certificates") | nindent 4 }}
+  {{- if $hook }}
+  annotations: {{- include "gatehouse.hook" (list "pre-install,pre-upgrade" -10) | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list $ "certificates") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: {{- include "gatehouse.ports" $p.kubernetesApi.ports | nindent 8 }}
+      {{- with $p.kubernetesApi.to }}
+      to: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

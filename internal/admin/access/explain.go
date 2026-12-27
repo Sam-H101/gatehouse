@@ -83,9 +83,10 @@ func (s *Service) Simulate(ctx context.Context, p *core.Principal, q admin.Quest
 		return nil, err
 	}
 	question := authz.Query{Action: q.Action, Resource: q.Resource, Project: q.Project, Args: q.Args, Scopes: q.Action.Scopes(), Now: q.At}
+	aimed := someObject
 	if tool, ok := strings.CutPrefix(q.Resource, "tool/"); ok && q.Action == core.ToolCall {
 		if t := snap.Catalog.Get(tool); t != nil && (reader == nil || s.shows(snap, q.User, tool)) {
-			if err := aim(ctx, t, &question); err != nil {
+			if aimed, err = aim(ctx, t, &question); err != nil {
 				return nil, err
 			}
 		}
@@ -97,6 +98,13 @@ func (s *Service) Simulate(ctx context.Context, p *core.Principal, q admin.Quest
 	own := q
 	own.Agent = uuid.UUID{}
 	out := s.answer(snap, &own, &question)
+	if aimed == noObject || aimed == oneObject && !out.Allowed && out.Reason != authz.ScopeMissing {
+		// One answer for a thing that does not exist and for one of others, as in the path of a call. The steps would tell the two apart.
+		return &admin.Answer{
+			Reason: admin.NotThere, Text: "What the arguments name does not exist, or the roles of the person do not allow this for it.",
+			PolicyVersion: out.PolicyVersion, Steps: []admin.Step{}, AgentHidden: q.Agent != uuid.UUID{},
+		}, nil
+	}
 	out.AgentHidden = q.Agent != uuid.UUID{}
 	if !out.Allowed || !out.AgentHidden {
 		return out, nil
@@ -115,19 +123,28 @@ func (s *Service) shows(snap *snapshot.Snapshot, user uuid.UUID, tool string) bo
 	return slices.Contains(snap.Policy.VisibleTools(p, s.now()), tool)
 }
 
+// object says what became of the thing that the arguments of a question name.
+type object int
+
+const (
+	someObject object = iota // the question names none
+	noObject                 // there is no such thing
+	oneObject
+)
+
 // aim fills in what the path of a call finds out from the tool: scopes, project and arguments in the form that the policy compares.
-func aim(ctx context.Context, t *catalog.Tool, q *authz.Query) error {
+func aim(ctx context.Context, t *catalog.Tool, q *authz.Query) (object, error) {
 	q.Scopes = t.Scopes
 	if t.Project != core.NoProject {
 		q.Project = t.Project
 	}
 	if q.Args == nil {
-		return nil // then conditions on arguments are not met, and the steps say so
+		return someObject, nil // then conditions on arguments are not met, and the steps say so
 	}
 	if t.Input != nil {
 		raw, err := json.Marshal(q.Args)
 		if err != nil {
-			return invalid("args", "cannot be written as JSON")
+			return someObject, invalid("args", "cannot be written as JSON")
 		}
 		args, err := t.Input.Decode(raw)
 		if err != nil {
@@ -135,22 +152,25 @@ func aim(ctx context.Context, t *catalog.Tool, q *authz.Query) error {
 			if e.Kind == core.Invalid {
 				e.Field = strings.TrimSuffix("args/"+strings.TrimPrefix(e.Field, "/"), "/")
 			}
-			return &e
+			return someObject, &e
 		}
 		q.Args = args
 	}
-	if t.Target != nil {
-		project, args, err := t.Target(ctx, q.Args)
-		if e := core.Public(err); err != nil && e.Kind != core.NotFound && e.Kind != core.Forbidden {
-			return err
-		} else if err == nil { // else there is no such object, and the project of the question counts
-			q.Project = project
-			if args != nil {
-				q.Args = args
-			}
-		}
+	if t.Target == nil {
+		return someObject, nil
 	}
-	return nil
+	project, args, err := t.Target(ctx, q.Args)
+	if core.Is(err, core.NotFound) || core.Is(err, core.Forbidden) {
+		return noObject, nil // the project of the question counts
+	}
+	if err != nil {
+		return someObject, err
+	}
+	q.Project = project
+	if args != nil {
+		q.Args = args
+	}
+	return oneObject, nil
 }
 
 // answer asks the policy for somebody else.

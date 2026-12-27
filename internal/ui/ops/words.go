@@ -45,6 +45,8 @@ var deeds = map[string]string{ //nolint:gosec // G101: names of actions and no c
 	"policy.project.update":        "Project changed",
 	"policy.project.delete":        "Project deleted",
 	"policy.restore":               "Administrator made from the command line",
+	"system.failover":              "Another database server took over",
+	"system.restore":               "Installation put in order after the database went back in time",
 	"code.collection.create":       "New collection",
 	"code.collection.update":       "Collection changed",
 	"code.collection.review_off":   "Review of a collection switched off",
@@ -120,6 +122,7 @@ func deed(action string) string {
 
 // reasons are why something was refused or failed, as sentences. Those of the policy come first.
 var reasons = map[string]string{ //nolint:gosec // G101: sentences about tokens, and no tokens
+	string(admin.NotThere):         "It does not exist, or the person's roles do not allow it.",
 	string(authz.NoUserGrant):      "None of the person's roles allows it.",
 	string(authz.NoAgentGrant):     "None of the agent's roles allows it.",
 	string(authz.UserCondition):    "A role of the person allows it, but not with these arguments, from this network or at this time.",
@@ -159,6 +162,7 @@ var reasons = map[string]string{ //nolint:gosec // G101: sentences about tokens,
 	"no_result":            "The tool gave no answer.",
 	"tool_error":           "The tool reported an error.",
 	"result_too_large":     "The answer was too large.",
+	"no_room":              "Too many large answers were on their way at once.",
 	"result_not_json":      "The answer was not what the tool promises.",
 	"result_schema":        "The answer was not what the tool promises.",
 	"replayed":             "The answer of the same call before was given again.",

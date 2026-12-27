@@ -116,7 +116,11 @@ func (s *Server) listResources(ctx context.Context, p *core.Principal, cursor st
 			URI: r.URI, Name: r.Name, Title: r.Title, Description: r.Description, MIMEType: r.MIMEType, Size: r.Size,
 		})
 	}
-	if n := fitting(res.Resources, sizeOf); n > 0 && (more || n < len(page)) {
+	n, size := fitting(res.Resources, sizeOf)
+	if err := s.room(ctx, size); err != nil {
+		return nil, err
+	}
+	if n > 0 && (more || n < len(page)) {
 		res.Resources, res.NextCursor = res.Resources[:n], sealCursor(page[n-1].URI)
 	}
 	return res, nil
@@ -137,7 +141,11 @@ func (s *Server) listTemplates(ctx context.Context, p *core.Principal, cursor st
 			URITemplate: t.URITemplate, Name: t.Name, Title: t.Title, Description: t.Description, MIMEType: t.MIMEType,
 		})
 	}
-	if n := fitting(res.ResourceTemplates, sizeOf); n > 0 && (more || n < len(page)) {
+	n, size := fitting(res.ResourceTemplates, sizeOf)
+	if err := s.room(ctx, size); err != nil {
+		return nil, err
+	}
+	if n > 0 && (more || n < len(page)) {
 		res.ResourceTemplates, res.NextCursor = res.ResourceTemplates[:n], sealCursor(page[n-1].URITemplate)
 	}
 	return res, nil
@@ -159,6 +167,13 @@ func (s *Server) readResource(ctx context.Context, p *core.Principal, req *mcp.R
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
 	if err != nil {
+		return nil, err
+	}
+	size := 0
+	for _, c := range contents {
+		size += len(c.Data)
+	}
+	if err := s.room(ctx, size); err != nil {
 		return nil, err
 	}
 	res := &mcp.ReadResourceResult{Cacheable: s.cacheable(), Contents: make([]*mcp.ResourceContents, 0, len(contents))}
@@ -195,7 +210,11 @@ func (s *Server) listPrompts(ctx context.Context, p *core.Principal, cursor stri
 		}
 		res.Prompts = append(res.Prompts, out)
 	}
-	if n := fitting(res.Prompts, sizeOf); n > 0 && (more || n < len(page)) {
+	n, size := fitting(res.Prompts, sizeOf)
+	if err := s.room(ctx, size); err != nil {
+		return nil, err
+	}
+	if n > 0 && (more || n < len(page)) {
 		res.Prompts, res.NextCursor = res.Prompts[:n], sealCursor(page[n-1].Name)
 	}
 	return res, nil
@@ -210,6 +229,15 @@ func (s *Server) getPrompt(ctx context.Context, p *core.Principal, req *mcp.GetP
 		return nil, lerr
 	}
 	if err != nil {
+		return nil, err
+	}
+	size := 0
+	for _, m := range text.Messages {
+		if size += len(m.Text); m.Attachment != nil {
+			size += len(m.Attachment.Data)
+		}
+	}
+	if err := s.room(ctx, size); err != nil {
 		return nil, err
 	}
 	res := &mcp.GetPromptResult{Description: text.Description, Messages: make([]*mcp.PromptMessage, 0, len(text.Messages))}

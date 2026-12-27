@@ -11,8 +11,13 @@ make test        # all tests with the race detector
 make test PKG=./internal/authz/...
 make screens     # open every page in the browser and check it; the pictures go to dist/screens
 make clients-check   # let the official MCP clients sign in to a stack of their own
+make restore-check   # lose an installation twice, and bring it back from its backup
 make lint vet neutral
-make generate    # after changing *.sql, *.proto or *.templ
+make chart           # render the Helm chart with every combination of values that matters
+make cluster-check   # install the chart into a small cluster in containers, and try it
+make cluster-failures  # kill and cut off parts of an installation there while apps work, and attack it
+make generate    # after changing *.sql, *.proto, *.templ, or an alert or a dashboard
+make ci          # everything that CI runs
 ```
 
 `bash scripts/go.sh go test -run TestName ./internal/authz/` runs any Go command in the pinned toolchain.
@@ -57,6 +62,48 @@ make generate    # after changing *.sql, *.proto or *.templ
   sets up a workspace, the sample repositories, the sample API and a stored tool with its review, and uses them. It also checks which service reaches
   which. `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
   [test/clients](../test/clients/README.md). On a host whose address pools are used up, name a Compose file with subnets in `STACK_OVERRIDE`.
+- A build that ends with `parent snapshot ... does not exist` has a fault of Docker and none of ours: Docker 29 with its containerd image store did that once in some fifty builds here. The same command worked right after it.
+- `make restore-check` has a backup, loses the disks, and later the database server, and follows [the runbook](runbooks.md#restore). A token that was revoked in between must stay
+  revoked. `RESTORE_EVENTS=3000000` fills the audit log first, to see how long it takes.
+- `make cluster-check` starts Kubernetes in containers, with a database that has two standbys, two ingress products and cert-manager. While apps call tools all the time, it upgrades, goes back, renews certificates and empties a node.
+  `PARTS="policies drain"` runs only these parts. CI leaves out the parts that take long, and runs them once a week.
+  [test/cluster](../test/cluster) has what it installs, and `scripts/cluster.sh down` removes everything.
+- `make cluster-failures` uses the same cluster. While `cmd/loadgen` plays a hundred apps, it kills gateways, executors, the datanode and the primary of the database, takes a node off the network, cuts connections, and more. A second program keeps a
+  ledger of what each call was told and what was really done, and compares it with the audit log. Then come attacks from inside the pods. CI runs it once a week, because it takes more than an hour. With a cluster that is there, one case takes some minutes:
+  `scripts/cluster.sh failures VERSION node_gone`, `scripts/cluster.sh attacks VERSION withdrawal`. The cases are in `test/cluster/failures.sh` and `attacks.sh`, and each names the failed calls that it allows.
+- `make load` starts the Compose stack with three gateways and fills it with a thousand people. `cmd/loadgen` is what plays them, with a plan of `test/load`. `test/load/run.sh` does each step alone. It is no part of CI: its numbers say something only on a computer that does nothing else.
+  [capacity.md](capacity.md#measure-your-own-installation) says how.
+- `deploy/monitoring/rules_test.yaml` makes each alert fire. `make lint-files` runs it. A new metric that an operator should watch gets an alert there, its case in the test, and its section in
+  [runbooks.md](runbooks.md). `make stack-check` compares every name in rules and dashboards with what a running gateway shows.
 - Fixtures and documentation use neutral names: `example.com`, `alice@example.com`, and the address ranges reserved for
   documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). `scripts/check-neutral.sh` refuses local paths, private
   addresses and host names. A line that needs such a value (an SSRF test) ends with `neutral:allow <reason>`.
+
+## What nobody raises for you
+
+Dependabot raises Go modules, actions, and the images in Dockerfiles and Compose files, one week after they came out. It does not find these. Look at them once a month, and change the version together with its checksum:
+
+| Where | What |
+|---|---|
+| `Makefile` | golangci-lint |
+| `scripts/go.sh`, `scripts/stack-check.sh`, `scripts/restore-check.sh`, `scripts/cluster.sh` | The Go image, the same one as in the Dockerfiles. A test compares them |
+| `scripts/cluster.sh` | kind, the version of Kubernetes, `kubectl`, Helm, cert-manager, Envoy Gateway, Traefik, CloudNativePG and the metrics server |
+| `test/cluster/` | PostgreSQL, Valkey and Dex in the cluster for tests. The same as in `deploy/compose/compose.yaml` |
+| `deploy/helm/gatehouse/values.yaml` | **curl, which every installation in the mode `job` runs with a token for its Secrets.** A flaw in it concerns the people who use the chart, so read its advisories |
+| `.github/workflows/release.yml` | `cosign-release` |
+
+Afterwards run `make lint chart cluster-check`.
+
+## Releasing
+
+1. In `CHANGELOG.md`, give *Unreleased* the number and the day, such as `## 1.2.3 - 2026-01-31`, and begin a new *Unreleased* above it. Whatever somebody has to do by hand stands first, under
+   *Before you upgrade*. A migration that an older program does not understand needs a new major version, and a release before it that already does without the old form.
+2. Merge that into `main`, and wait for CI.
+3. `git tag --sign v1.2.3 && git push origin v1.2.3`.
+4. Agree to the job `publish`, when everything before it has passed.
+5. Check what came out, with the commands that [operations.md](operations.md#releases) gives to everybody.
+
+`scripts/release.sh check` and `scripts/release.sh pack` are what the workflow runs before it asks, and both work on every computer.
+
+**Once for a repository,** in its settings: a rule for tags `v*` that only maintainers can make one and nobody can move it, and an environment `release` that needs the agreement of a second person and accepts only such tags. The workflow cannot check
+that these are there. The packages in the registry have to be made public by hand after the first release, if they should be.

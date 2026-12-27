@@ -1,0 +1,20 @@
+# Only builds images, for scripts/cluster.sh. Compose has BuildKit without a plugin of Docker. The names are not those of the local stack.
+name: gh-cluster
+x-build: &build
+  context: ../..
+  dockerfile: deploy/docker/Dockerfile
+  args: {VERSION: "${VERSION:?}", COMMIT: cluster}
+services:
+  gatehouse: {image: "gh-cluster-gatehouse:${VERSION}", build: {<<: *build, target: gatehouse}}
+  datanode: {image: "gh-cluster-datanode:${VERSION}", build: {<<: *build, target: datanode}}
+  git: {image: "gh-cluster-git:${VERSION}", build: {context: ../.., dockerfile: test/fixtures/gitserver/Dockerfile}}
+  api: {image: "gh-cluster-api:${VERSION}", build: {context: ../.., dockerfile: test/fixtures/mockapi/Dockerfile}}
+  # The apps that call Gatehouse in the test, already built. "scratch" has no version that could get old.
+  programs:
+    image: gh-cluster-programs:${VERSION}
+    build:
+      context: ../../dist/cluster/programs
+      dockerfile_inline: |
+        FROM scratch
+        COPY . /
+        USER 65532:65532

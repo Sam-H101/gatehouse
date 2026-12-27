@@ -17,8 +17,11 @@ type Request struct {
 	Mode    core.ConfirmMode
 	Project uuid.UUID
 	Tool    string
-	Version string          // of a stored tool: a decision about one version does not cover the next one
+	Version string          // what the tool is now, see catalog.Tool.Bound: a decision does not cover what the tool becomes later
 	Args    json.RawMessage // canonical encoding of the normalised arguments
+	// StillMay says whether somebody may approve calls of the project now. The approval of a person who has lost that right since is not used. Only Take
+	// asks, and only for core.ConfirmApproval. nil: nobody may.
+	StillMay func(who uuid.UUID) bool
 }
 
 // Status of a record.
@@ -39,7 +42,8 @@ var ErrDenied = errors.New("denied by a person")
 // Store is what the invoker and the MCP server need. All methods bind a record to the person AND the agent, so another
 // agent of the same person cannot use it.
 type Store interface {
-	// Take uses up an approved record for exactly this caller, tool and arguments. ok is false when there is none.
+	// Take uses up an approved record for exactly this caller, tool and arguments. ok is false when there is none, or when whoever approved it is
+	// disabled or may not approve such calls any more.
 	Take(ctx context.Context, p *core.Principal, r Request) (id uuid.UUID, ok bool, err error)
 	// Open returns the pending record for this caller, tool and arguments, or makes one. When a person has denied the same call, the answer
 	// is that refusal, with ErrDenied as its cause, until the time for the decision would have been over. So the caller hears of it, and

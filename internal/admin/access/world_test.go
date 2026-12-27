@@ -243,7 +243,7 @@ func tools(t testing.TB) *catalog.Catalog {
 		switch args["workspace"] {
 		case "one":
 			return p1, map[string]any{"workspace": "one", "path": strings.ToLower(fmt.Sprint(args["path"]))}, nil
-		case "two":
+		case "two", "merger-with-acme":
 			return p2, nil, nil
 		}
 		return uuid.UUID{}, nil, core.Missing("workspace")

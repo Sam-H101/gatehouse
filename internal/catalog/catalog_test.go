@@ -81,7 +81,65 @@ func TestStoredToolsAreAsBadAsWhatTheyCall(t *testing.T) {
 	if !slices.Equal(run.Scopes, []string{"files:read", "code:run"}) || &order[0] != &run.Scopes[0] {
 		t.Error("the scopes of the provider's tool were changed")
 	}
-	if mine.Mutates || c.Get("ops_order") == mine {
+	if mine.Mutates || mine.Binding != "" || c.Get("ops_order") == mine {
 		t.Error("the tool of the provider was changed: it can be part of another catalogue")
+	}
+}
+
+// A decision about a call of a stored tool is one about all that the program can reach.
+func TestBindingOfStoredTools(t *testing.T) {
+	ids := map[string]string{"drafts": "1", "plans": "2"}
+	object := func(arg string) func(map[string]any) string {
+		return func(args map[string]any) string { slug, _ := args[arg].(string); return ids[slug] }
+	}
+	list := func() []*Tool {
+		return []*Tool{
+			{Name: "ops_run", Version: "v1", Declares: &Capabilities{Tools: []string{"api_shop_order", "files_write", "repo_read", "gone"}, Workspaces: []string{"drafts"}, Repos: []string{"plans"}}},
+			{Name: "api_shop_order", Binding: "POST /orders"},
+			{Name: "api_shop_other", Binding: "GET /"},
+			{Name: "files_write", Object: object("workspace")},
+			{Name: "repo_read", Object: object("repo")},
+		}
+	}
+	bound := func(tools []*Tool) string {
+		t.Helper()
+		c, problems := New(1, tools)
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		return c.Get("ops_run").Bound(nil)
+	}
+	was := bound(list())
+	if was == "" || bound(list()) != was {
+		t.Fatal("two snapshots of the same tools do not agree")
+	}
+	for name, x := range map[string]struct {
+		change func(tools []*Tool) []*Tool
+		same   bool
+	}{
+		"another version":             {func(l []*Tool) []*Tool { l[0].Version = "v2"; return l }, false},
+		"an operation has changed":    {func(l []*Tool) []*Tool { l[1].Binding = "DELETE /orders"; return l }, false},
+		"an operation is gone":        {func(l []*Tool) []*Tool { return append(l[:1:1], l[2:]...) }, false},
+		"a missing one is there":      {func(l []*Tool) []*Tool { return append(l, &Tool{Name: "gone"}) }, false},
+		"another workspace":           {func(l []*Tool) []*Tool { ids["drafts"] = "3"; return l }, false},
+		"another repository":          {func(l []*Tool) []*Tool { ids["plans"] = "3"; return l }, false},
+		"something it does not reach": {func(l []*Tool) []*Tool { l[2].Binding = "DELETE /"; ids["more"] = "4"; return l }, true},
+		"other words":                 {func(l []*Tool) []*Tool { l[0].Description, l[1].Description = "x", "y"; return l }, true},
+	} {
+		ids["drafts"], ids["plans"] = "1", "2"
+		if got := bound(x.change(list())); (got == was) != x.same {
+			t.Errorf("%s: a decision still counts: %v", name, !x.same)
+		}
+	}
+}
+
+func TestBound(t *testing.T) {
+	x := &Tool{Binding: "b"}
+	if x.Bound(nil) != "b" {
+		t.Error(x.Bound(nil))
+	}
+	x.Object = func(args map[string]any) string { return args["workspace"].(string) + " is 7" }
+	if got := x.Bound(map[string]any{"workspace": "drafts"}); got != "b/drafts is 7" {
+		t.Error(got)
 	}
 }

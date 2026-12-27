@@ -58,6 +58,9 @@ type FrontOptions struct {
 	Log *slog.Logger
 	// TrustedProxies are the only peers whose X-Forwarded-For counts.
 	TrustedProxies []netip.Prefix
+	// Answered hears of every answer, for the metrics: the pattern that matched ("" or "/": none) and the status (0: the connection ended before one).
+	// It must not block.
+	Answered func(route string, status int)
 }
 
 // Front is the outermost handler: it gives the request an id, finds the client's address, turns a panic into an answer, and writes
@@ -90,8 +93,14 @@ func Front(o FrontOptions) func(http.Handler) http.Handler {
 				i.log.Log(ctx, level, "request", "method", shorten(r.Method, 16), "path", logPath(r, route), "route", route,
 					"status", sw.status, "bytes", sw.bytes, "ms", time.Since(start).Milliseconds(), "client", i.client.String(), "proto", r.Proto,
 					"aborted", aborted)
+				if o.Answered != nil {
+					o.Answered(route, sw.status)
+				}
 			}()
 			aborted = !serve(next, sw, r, i.log)
+			if !aborted && sw.status == 0 {
+				sw.status = http.StatusOK // this is what net/http sends for a handler that writes nothing
+			}
 			if aborted {
 				panic(http.ErrAbortHandler) // ends the connection, so that the client sees a broken answer and not a short one
 			}

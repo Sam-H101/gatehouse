@@ -50,7 +50,7 @@ func (g *gateway) services(w web) (s services, err error) {
 	c := w.c
 	s.guard = &admin.Guard{Pool: g.pool, Snapshots: g.holder, Audit: g.audit, Fresh: c.Auth.FreshSignIn, CatchUp: g.holder.CatchUp, Log: g.log}
 	if s.ops, err = adminops.New(adminops.Options{
-		Guard: s.guard, Config: c, Approvals: w.waiting, Keys: g.keys, Stream: g.streamer, Peers: g.peerStates,
+		Guard: s.guard, Config: c, Approvals: w.waiting, Keys: g.keys, Stream: g.streamer, Peers: g.peerStates, Doubt: g.history.Doubt,
 	}); err != nil {
 		return s, err
 	}
@@ -136,7 +136,7 @@ func (g *gateway) handler(w web) (http.Handler, error) {
 		return nil, err
 	}
 	inner := httpx.SecurityHeaders(public.Scheme == "https")(hosts(httpx.Routes(t.mux)))
-	return httpx.Front(httpx.FrontOptions{Log: g.log, TrustedProxies: c.HTTP.TrustedProxies})(
+	return httpx.Front(httpx.FrontOptions{Log: g.log, TrustedProxies: c.HTTP.TrustedProxies, Answered: answers(w.reg, c.MCP.Path)})(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// The id that the client sees in X-Request-Id is the one in every log line and in the audit log.
 			inner.ServeHTTP(w, r.WithContext(telemetry.WithRequestID(r.Context(), httpx.RequestID(r.Context()))))

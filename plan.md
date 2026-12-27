@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 5. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 6. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -12,7 +12,7 @@ Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 5. "Gateh
 | 3. Authorization server | OAuth 2.1 for MCP clients, with consent and per-agent client approval | L | Done, as far as one machine can show it: the official MCP libraries for three languages connect through it. See [phase 3](#3-authorization-server). |
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Done, as far as one machine can show it: every "Done when" item has a passing test. The complete tests of the datanode have not run with the version of `git` in its image. See [phase 4](#4-built-in-tools). |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 5](#5-code-storage-and-execution). |
-| 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Not started |
+| 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Done, as far as one machine can show it, except the review by somebody from outside: that is open, and so is version 1.0. See [phase 6](#6-kubernetes-scale-and-security-review). |
 | 7. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
 
 Sizes are relative guesses for one engineer (S about a week, M two to three, L four to six), not commitments.
@@ -103,8 +103,8 @@ These readings of the request change the design. Correct any that are wrong.
 | Packaging | Images that run as non-root, distroless except for the datanode, which needs `git`; and a Helm chart | – | Kustomize |
 
 Every version is pinned. Advisory databases are not enough to keep them safe: on the day of the check they did not know
-three security fixes in `pgx` and the latest ones in `go-jose`. So besides the scanners, a scheduled job lists new releases
-and GitHub advisories for a person to read. Updates wait seven days unless they fix a security problem.
+three security fixes in `pgx` and the latest ones in `go-jose`. So besides the scanners, Dependabot proposes new releases every week, and a person goes through the
+list in [development.md](docs/development.md) once a month. Updates wait seven days unless they fix a security problem.
 
 ## The protocol today, and what it does to the design
 
@@ -209,12 +209,12 @@ thread. The work is in keeping that safe and bounded.
   change something. If the buffer is full, calls fail. Events are never dropped silently.
 - **Shutdown is graceful.** A replica stops accepting, finishes or cancels calls within the grace period, ends its
   listen streams with a final result and flushes the audit buffer.
-- **Checked by tooling.** The race detector runs on every test run. Soak tests read the runtime's goroutine leak
-  profile. Everything that expires is tested with a fake clock or `testing/synctest`.
+- **Checked by tooling.** The race detector runs on every test run. The tests that run complete gateways, executors and datanodes end with the
+  runtime's goroutine leak profile and fail when it finds one: `testutil/testworker.TestLeaked`. Everything that expires is tested with a fake clock or `testing/synctest`.
 
 ### Capacity targets
 
-These are targets to be measured in phase 6, not measurements.
+These are targets and not measurements. What was measured is under [phase 6](#6-kubernetes-scale-and-security-review) and in [capacity.md](docs/capacity.md), all of it on one machine.
 
 | Measure | Target |
 |---|---|
@@ -228,7 +228,7 @@ These are targets to be measured in phase 6, not measurements.
 
 At the sustained rate the audit log grows by about 26 million rows a day; calls that change something write two. At a
 measured 664 bytes a row that is 17 GB a day, 1.5 TB for 90 days, plus about 25 GB of write-ahead log and 6 GB of
-compressed export a day.
+compressed export a day. The hour in phase 6 took more: 24 GB a day, and 60 GB of write-ahead log, because its events are longer and more calls write two.
 
 ## Authentication
 
@@ -580,12 +580,12 @@ toolchain is needed on the host.
 The stack serves HTTPS, because the OAuth library publishes no metadata for a plain HTTP address.
 
 Optional profiles add telemetry (collector, metrics, dashboards, traces) and a second gateway. `make up`, `make test`, `make screens`,
-`make stack-check` and `make clients-check` are the entry points. The load generator comes in phase 6.
+`make stack-check` and `make clients-check` are the entry points. `test/load/run.sh` starts a stack of its own for the load generator.
 
 ### Production: Kubernetes
 
-- A Helm chart: Deployments for `gateway` and `executor`, a StatefulSet for `datanode`, a Job for migrations and a CronJob for
-  audit retention.
+- A Helm chart: Deployments for `gateway`, `executor` and the retention of the audit log, a StatefulSet for `datanode`, and a Job for
+  migrations.
 - Autoscaling on CPU and on calls in flight, disruption budgets, and spreading across nodes and zones.
 - Pods run as non-root with a read-only root filesystem, no capabilities, the default seccomp profile and no service
   account token. Nodes need a limit on processes per pod, and Linux 6.12 for the datanode.
@@ -617,7 +617,7 @@ Optional profiles add telemetry (collector, metrics, dashboards, traces) and a s
 | Secret leakage | Logs, audit, tool output, UI | Marker secrets are planted and all output is searched for them |
 | UI | Main flows and accessibility | A headless browser driven from Go |
 | Load and soak | The capacity targets, leaks | `cmd/loadgen`, a Go program that acts as many MCP clients |
-| Failure | Losing a gateway under load, database failover, Valkey outage, a datanode restart | Run against Kubernetes in phase 6 |
+| Failure | Losing a gateway under load, database failover, Valkey outage, a datanode restart | `test/cluster/failures.sh`, on a small cluster under load |
 
 CI runs formatting, vet, lint, unit tests with the race detector, a short fuzz, the integration tests, the image
 build, a vulnerability scan and the browser tests. Tagged builds are signed and get a bill of materials.
@@ -699,9 +699,8 @@ The conformance suite passes for 2026-07-28 and 2025-11-25, except for the scena
 Not shown yet:
 
 - The CI workflows were checked with a linter and never ran on a server. The commands that they call were run by hand.
-- "Under load" means 24 callers on one machine. The capacity targets belong to phase 6.
+- "Under load" means 24 callers on one machine. More came in [phase 6](#6-kubernetes-scale-and-security-review).
 - Clients other than the official library's were not tried, and external access tokens only with a test provider.
-- `gatehouse audit retention` works and is tested, but the Compose stack does not schedule it.
 
 ### 2. Web UI and admin API
 
@@ -971,6 +970,133 @@ Not shown yet:
 **Done when:** the capacity targets are met and written down with the measurements, the failure tests pass, and no
 high-severity finding is open. This is version 1.0.
 
+**Result, 2026-12-26.** The chart, the load, the failures, the restore and the guides are there and were tried. Everything ran on one computer: the load with Docker
+Compose, the rest in a Kubernetes cluster of three nodes in containers. **So no target is shown to be met on a real cluster**, and the review by somebody from outside has not
+happened. Both are needed before this can be called version 1.0.
+
+| Item | Shown by |
+|---|---|
+| Capacity targets, measured | `test/load/run.sh` with `cmd/loadgen`: the table below, and all of it in [capacity.md](docs/capacity.md) |
+| The failure tests | `test/cluster/failures.sh`: 13 kinds of failures while a hundred apps work, the second table below. `test/cluster/attacks.sh`: 15 attacks on an installation. After each, a second program compares what apps were told with what was done and with the audit log |
+| The Helm chart: network policies, autoscaling, budgets, probes, certificates in three ways, secrets | `test/cluster/check.sh` in the cluster, with two ingress products and streams of six minutes; `deploy.TestChartClosesTheNetwork`, `deploy.TestChartIsHardened` and the other tests of the chart with every combination of values that matters |
+| An upgrade, a rollback, a node that is emptied and new certificates, while apps work | `test/cluster/check.sh`, numbers below |
+| Backup and restore | `scripts/restore-check.sh` loses an installation twice and brings it back as the runbook says; `integration.TestTakenAwayStaysAwayAfterARestore`, `recovery.TestTokensOfAnEarlierRestore`, `recovery.TestFinishNeedsACopyWithoutHoles` |
+| Dashboards, alerts, runbooks | Three dashboards and 43 alerts, each with a runbook. `promtool` plays the rules, `deploy.TestAlerts` wants a case and a runbook for each, and `deploy.TestChartBringsTheMonitoring` keeps the copy in the chart the same |
+| No high-severity finding is open | None was found by three reviews of our own, see below. **The review by somebody from outside is open** |
+| The guides | [kubernetes.md](docs/kubernetes.md), [operations.md](docs/operations.md), [runbooks.md](docs/runbooks.md), [capacity.md](docs/capacity.md), [administration.md](docs/administration.md), [code.md](docs/code.md). `test/guides` follows the short one in a browser |
+
+**The capacity targets**, with three gateways that had two processors each, 1,000 people and 2,000 tools in the database, and a mix of calls that is a guess at a working day. The database, Valkey, the sample APIs and the
+program that made the load shared the 16 processors of the same computer, and there was no network between them:
+
+| Target | Measured |
+|---|---|
+| 1,000 apps connected, each with an open listen stream | 1,050 |
+| 300 calls a second sustained, 1,000 for one minute | 300 for an hour, 1,000 for a minute. Every call was answered, seven of the 60,000 in that minute with "try again". The clock of the computer was 4.4 % slow, so the real rates were 287 and 956 |
+| Added by the gateway: median under 3 ms, 99th percentile under 20 ms | Under 1 ms and under 10 ms during the hour, under 1 ms and under 15 ms at 1,000 a second |
+| 50 runs of stored code at once on two executors, each starting in under 50 ms | 50 at the same moment every second, with two processors for each executor. An app waited 19 ms in the median, 30 ms at the 99th percentile and 44 ms at most, for the run and everything around it. Before the last repairs it was 27, 52 and 57 ms. With one processor for both executors it is 43, 73 and 87 ms |
+| Three gateways, each under 60 % of its processors at the sustained rate | 11 %, and 30 % at 1,000 calls a second |
+| Losing a gateway, an executor or their node causes no outage | A gateway or an executor killed: 2 of 7,020 and 3 of 6,480 calls failed, those that ran on it. Their node gone: 27 of 12,960 |
+
+One gateway alone kept the times at 1,000 calls a second, with 68 % of its processors, and missed them at 2,000, where all of them were busy. Three missed the 99th percentile at 3,000 and still answered every call at 4,000. In the hour nothing grew that should not:
+memory, goroutines, files and connections were the same at the end, and the audit log was complete. One in a thousand of the calls that write took 0.2 to 1.7 seconds, and the reason was not found.
+The repairs of the reviews below came after these runs. The last run, with the final code, was nine minutes at 300 calls a second and one at 1,000: all of its 222,000 calls had the right outcome, with 11 % and 29 % of the processors of each
+gateway, and no write took longer than 73 ms.
+
+**In the cluster**, with about 20 calls a second through both ingress products. These are the calls that failed out of all, those of the datanode apart:
+
+| What happens | Gateways and executors | Datanode |
+|---|---|---|
+| Upgrade, 98 seconds | 0 of 3,840 | 36 of 960, within 11 seconds |
+| Rollback, 91 seconds | 0 of 3,840 | 25 of 960, within 12 seconds |
+| New certificates from the chart's own job, and from cert-manager | 0 of 5,920, 0 of 3,520 | 0 of 1,480, 0 of 880 |
+| A node is emptied | 0 of 3,840 | 0 of 960 |
+| The same in an earlier run, where the primary of the database had to move with it | 20 of 3,840, within 2 seconds | 3 of 960 |
+
+Ten listen streams stayed open for 380 seconds through each of the two ingress products. The upgrade and the rollback were repeated with the final code: again 0 of 3,840 failed, and 23 and 29
+of the 960 calls of the datanode, within 11 seconds each.
+
+**When something fails.** The same cluster, with a hundred and one apps, a hundred streams and 54 calls a second. The table with all of it, and what apps saw, is in [kubernetes.md](docs/kubernetes.md#what-was-tried). The
+main numbers: calls that failed, and the longest time in which one kind of call got no good answer.
+
+| What happens | Calls that failed | Longest time |
+|---|---|---|
+| A gateway is killed, an executor is killed twice | 2 of 7,020, 3 of 6,480 | 1 second |
+| Their node goes off the network. Kubernetes notices it after 49 seconds | 27 of 12,960 | 2 seconds |
+| The primary of the database is killed, and a standby takes over after 2 seconds | 39 of 9,720 | 7 seconds |
+| The node of the primary goes off the network, and a standby takes over after 54 seconds | 3,036 of 14,040 | 60 seconds |
+| Valkey goes away and comes back empty, or something else answers with nonsense in its place | 0 of 6,480, 0 of 4,860 | 1 second |
+| The datanode is killed three times in a minute | 944 of 9,180, all of them for files and repositories | 27 seconds |
+| An upgrade and the way back, with the same load | 338 of 14,040, all of them for files and repositories | 9 seconds |
+
+No rule was broken in any case: nothing was done twice, nothing that an app took for done was missing, every change had its events, and the hashes of the audit log were whole. A revoked token never worked again after the answer,
+except where a gateway could not hear of it: then for at most 4 seconds, and 5 is the limit. The attacks from inside the pods, with revoked tokens at three gateways, a forged address, programs that take all they can get and an old database
+under running gateways, reached nothing in the end. Two of them found faults, which are repaired: see below.
+
+After the third review `make cluster-failures` ran again from start to end in one call, 74 minutes with all 13 failures and 15 attacks, and everything was as it should be. The numbers were alike, with two exceptions. The killed primary cost
+124 calls instead of 39, within the same 7 seconds. And a case that the table leaves out showed something new: with 400 ms more on the way to the database, tools work slowly, but no token can be made.
+
+**A restore** with 3 million audit events (1.9 GB): 20 seconds to unpack the base backup, 1.3 to start and catch up, 2.5 for `gatehouse restore finish`, 1.5 for the gateways and 6 to check the whole
+audit log. A standby that takes over answers again after 3 seconds.
+
+**The first two reviews of our own**, one of identity and rights and one of everything around the program, found 15 defects: six of medium weight, nine small ones. All are repaired. These were the medium ones:
+
+| What was wrong | Test that holds the repair |
+|---|---|
+| An approved call of a connector ran as another request when the connector had been changed in between | `tools/connector.TestBinding`, `admin/ops.TestDecideAboutAToolThatChanged`, `test/security.TestAnApprovalIsForWhatWasSeen` |
+| Somebody could approve their own call by making it with a token of an agent that acts on its own. When they give the token away first, that is still possible, and the threat model says so | `approvals.TestNobodyApprovesTheCallsOfTheirOwnAgent`, `admin/clients.TestWhoKnowsTheProof` |
+| Whoever had taken over Valkey could end every gateway with four bytes, again and again | `ratelimit.TestHostileValkey`, `ratelimit.FuzzHostileValkey` |
+| `gatehouse restore finish` said that it had taken a right away again, and left it in force when the role also forbids something | `recovery.TestRefusalsStay` |
+| The commands for a restore accepted a copy of the audit log with holes, so a revoked token worked again | `audit.TestCopyWithHoles`, `recovery.TestFinishNeedsACopyWithoutHoles` |
+| Joining and leaving a group at the sign-in left no trace in the audit log | `authn.TestGroupsFollowTheClaim`, `authn.TestGroupIsLeftOut` |
+
+**A third review**, of the repaired tree, found 14 more: four of medium weight, ten small ones, nearly all of them in the documents, the alerts and the chart, and none in the rules about rights. All are repaired. The medium ones:
+
+| What was wrong | What holds the repair |
+|---|---|
+| The recipe of the guide made passwords with characters that break the URL of a database, so an installation could fail by chance | `deploy.TestRecipesForPasswords` |
+| No alert came when all gateways of one of several installations were gone, because the others kept the rule quiet | A case for `GatehouseDown` in `deploy/monitoring/rules_test.yaml` |
+| When the executors were full, the runbook named settings that do not help, and the autoscaler, which looks at processors, saw nothing of runs that wait | `deploy.TestChartKeepsCallsAlive`. The chart can also scale by the places that are taken |
+| The steps after a restore needed files from a volume whose container has no shell | `scripts/restore-check.sh` and the part `hardened` of `test/cluster/check.sh` run the commands of the runbook as they are written there |
+
+**The last run of all tests found two more in the program.** An executor kept the place of a run for a moment after its caller had been told that it was given up, so the next call could be refused with "too many": `executor.TestShares`.
+And a copy of the audit log with one hole was reported to have two: `audit.TestCopyWithHoles`.
+
+**At the end** these ran on the repaired tree, on the same computer: all tests three times in random order with the race detector, each of the 92 fuzz tests for four seconds, the linters, the search for known vulnerabilities in the code and in both images,
+the MCP conformance suite with its known exceptions, the stack, the official clients with a further scope, the restore, the chart in the cluster with all failures and attacks, and the ten minutes of load. All of them passed.
+
+What turned out differently from the plan:
+
+- **The retention of the audit log is a process that stays, and not a job at night.** It also copies the names of the checkpoints out of the database every ten seconds. Without a fresh copy, a database that lost
+  its last minutes cannot be told from a whole one.
+- **After a restore nothing works until somebody has said so.** Gateways see that the database has forgotten what they know, and do not start. `gatehouse restore finish` takes away again what was taken away after the backup, out of a copy of
+  the audit log. The copy has to be without holes and has to reach the end, or it is refused.
+- **Helm does not make certificates.** A job of the chart makes them, or cert-manager, or the operator. Two installations under one authority have different names.
+- **The chart brings alerts and dashboards**, copies of those that the Compose stack uses.
+- **The gateways look up the names of the other parts themselves.** The library asks again only after 30 seconds, or later when a part was away, so an upgrade kept the datanode from its callers for up to 14 seconds. Now a gateway
+  asks at most every two seconds, and only when somebody wants to know.
+- **Cutting off the primary showed a fault.** When the database had stored that a failover happened and its answer got lost, no gateway wrote the event, and the audit log missed it. A gateway now remembers
+  what it was about to say: `recovery.TestFailoverIsToldWhenTheAnswerGetsLost`.
+- **Putting an old copy into the same server showed another.** The gateways stopped, as they should. Kubernetes started them again, and then they knew nothing and trusted the old content, with the tokens that had been revoked since.
+  Now a gateway marks the database before it stops, and also knows a copy by the numbers of its database and its tables: `recovery.TestRestoreUnderAGateway`, `recovery.TestCopyOnTheSameServer`, and the attack `old_database`.
+- **A slow or broken request got a 503,** which tells an app to send the same once more. It is a 400 now: `mcpserver.TestBodyBehindTheServer`.
+- **Kubernetes takes 45 seconds to notice a dead node, and an ingress controller has to be told to give up sooner.** The guide has the settings.
+- **No page of the administration tests whether a stream stays open.** The guide has a check with `curl` instead, and `mcpserver.TestStreamOfTheGuide` runs its request.
+- **Goroutines that nobody can wake any more are looked for at the end of the integration tests,** with the profile that Go has for it, and not in runs of an hour: `testutil/testworker.TestLeaked`.
+- **No job looks for new versions of what we depend on every night.** Dependabot does it for modules, images and actions, and a monthly list has what it does not see.
+
+Not shown yet:
+
+- The targets on several machines with a network between them, a standby that confirms every commit, and an ingress in front.
+- The two target rates in full. The clock of the computer was slow, so the runs were 4 % short of 300 and 1,000 calls a second.
+- The loss of the node with the datanode, and several failures at once.
+- The review from outside. Three inner reviews are not one.
+- The release workflow. It was checked with a linter, and its step for publishing ran against a registry on the same machine. It has never signed anything, and images are only built for amd64. The workflows for CI and for the weekly runs have not run on a server either.
+- A cluster of a cloud provider with its load balancers, storage and network plugin, more than one zone, and other versions of Kubernetes than 1.37. Executors under gVisor or Kata.
+- `PrometheusRule` with a real operator: the chart renders it, and nothing has applied it.
+- Kubernetes notices a node that dies only after about 45 seconds, and an ingress controller sends requests there until then. The guide has settings for two of them that were tried. What a cloud provider's load balancer does
+  is not known.
+- Autoscaling by the number of calls or of taken places, with something that brings these metrics to Kubernetes. A cluster accepts what the chart makes, and has never had such a number to scale by.
+
 ### 7. Later
 
 WebAssembly tools. Semantic search. An object-storage driver for workspaces. The tasks extension for long calls.
@@ -987,7 +1113,7 @@ Enterprise-managed authorization. Collections synchronised from Git. Sender-cons
 | The sandbox depends on seccomp, Landlock and the kernel below them. | A kernel flaw lets a script out into a pod without secrets or network | Two layers, a read-only pod without network, current nodes |
 | The datanode is a single replica in 1.0. | File and repository tools pause during its restart | Fast restart, replicated storage, a documented recovery time. Phase 7 removes it. |
 | Prompt injection has no complete fix. | An assistant misuses what it is allowed to do | Narrow defaults, confirmation, the profile warning, and saying so plainly in the administrator guide. |
-| Streaming through an ingress or proxy is often misconfigured. | Listen streams drop | Ship tested settings and a self-test in the UI. |
+| Streaming through an ingress or proxy is often misconfigured. | Listen streams drop | Settings for two ingress products that were tried, a sign of life every 25 seconds, and [a check with `curl`](docs/kubernetes.md#does-a-stream-stay-open) that shows whether a stream arrives and stays. |
 | The scope is large. | Late delivery | Phases 1 to 4 are useful without phase 5. Phase 7 is optional. |
 
 ## What is proven and what is open
@@ -1024,11 +1150,12 @@ written from those, and every attack becomes a test of the product.
 1. How the programs that people use behave: their revision, questions with a link, the full OAuth flow, reopening a listen
    stream. The official libraries for Go, TypeScript and Python complete the flow, see phase 3. Nobody has tried a client with
    registration by itself, with a secret or with a key of its own from another maker.
-2. The capacity targets as a whole. Network distance, a synchronous standby and a real failover were only simulated.
+2. The capacity targets on several machines, with a network between them, a standby that confirms every commit and an ingress in front. One computer reaches them, and failures were tried
+   in a cluster on that computer with little load. See phase 6.
 3. Access tokens of a real external authorization server. Phase 1 tests them from end to end, but only with a test provider.
-4. Daily quotas, the certificate hook job and replacing the internal certificate authority with cert-manager: designed, not tried.
+4. The release workflow and the other workflows on a server, and a cluster of a cloud provider with its storage, network plugin and several zones.
 5. Ingress products other than the two that were tested, and load balancers of cloud providers.
 6. The sandbox on arm64 and under gVisor or Kata. Repositories that use SHA-256.
 7. The UI in Firefox and Safari and with a screen reader. The browser tests use Chromium and rules for accessibility that a
    program can check.
-8. The outside security review. An internal attack is not one.
+8. The outside security review. The three reviews in phase 6 and our own attacks are not one.

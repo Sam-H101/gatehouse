@@ -102,38 +102,50 @@ func frame(kind, flags byte, stream uint32, payload ...byte) []byte {
 	return append(binary.BigEndian.AppendUint32(append(b, flags), stream), payload...)
 }
 
+// arrived is what a download saw.
+type arrived struct {
+	bytes, largest int    // of the answer, and of the largest frame with a part of it
+	accepts        uint32 // the largest frame that the server wants to get
+}
+
 // download asks for / as curl does it: with a window so large that nothing has to be said to the server until the end, but every ping is answered.
-// It returns how much of the answer came.
-func download(c net.Conn) (n int, err error) {
-	const data, headers, settings, ping, windowUpdate, endStream, endHeaders, ack = 0, 1, 4, 6, 8, 1, 4, 1
+// It allows frames of a megabyte, as Go does.
+func download(c net.Conn) (got arrived, err error) {
+	const data, headers, settings, ping, windowUpdate, endStream, endHeaders, ack, frameSize = 0, 1, 4, 6, 8, 1, 4, 1, 5
 	hello := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-	hello = append(hello, frame(settings, 0, 0, 0, 4, 0x40, 0, 0, 0)...) // the window of a stream
+	hello = append(hello, frame(settings, 0, 0, 0, 4, 0x40, 0, 0, 0, 0, frameSize, 0, 0x10, 0, 0)...) // the window of a stream, and the size of a frame
 	hello = append(hello, frame(windowUpdate, 0, 0, 0x40, 0, 0, 0)...)
 	hello = append(hello, frame(headers, endStream|endHeaders, 1, append([]byte{0x82, 0x84, 0x86, 0x41, 21}, "gatehouse.example.com"...)...)...)
 	if _, err := c.Write(hello); err != nil {
-		return 0, err
+		return got, err
 	}
 	for {
 		var head [9]byte
 		if _, err := io.ReadFull(c, head[:]); err != nil {
-			return n, err
+			return got, err
 		}
 		payload := make([]byte, binary.BigEndian.Uint32(head[:4])>>8)
 		if _, err := io.ReadFull(c, payload); err != nil {
-			return n, err
+			return got, err
 		}
 		switch kind, flags := head[3], head[4]; {
 		case kind == data:
-			if n += len(payload); flags&endStream != 0 {
-				return n, nil
+			got.largest = max(got.largest, len(payload))
+			if got.bytes += len(payload); flags&endStream != 0 {
+				return got, nil
 			}
 		case kind == ping && flags&ack == 0:
 			if _, err := c.Write(frame(ping, ack, 0, payload...)); err != nil {
-				return n, err
+				return got, err
 			}
 		case kind == settings && flags&ack == 0:
+			for ; len(payload) >= 6; payload = payload[6:] {
+				if binary.BigEndian.Uint16(payload) == frameSize {
+					got.accepts = binary.BigEndian.Uint32(payload[2:])
+				}
+			}
 			if _, err := c.Write(frame(settings, ack, 0)); err != nil {
-				return n, err
+				return got, err
 			}
 		}
 	}
@@ -152,20 +164,49 @@ func TestSlowReaderOverHTTP2(t *testing.T) {
 				}
 			}
 		})})
-		s.http.Protocols = new(http.Protocols)
-		s.http.Protocols.SetUnencryptedHTTP2(true)
-		down, up := newRoad(buffered, rate), newRoad(buffered, rate)
-		l := &only{conns: make(chan net.Conn, 1)}
-		l.conns <- end{in: up, out: down}
-		go func() { _ = s.http.Serve(l) }()
 		began := time.Now()
-		if n, err := download(end{in: down, out: up}); n != size || err != nil {
-			t.Errorf("%d of %d bytes after %v: %v", n, size, time.Since(began), err)
+		if got, err := downloadFrom(s, buffered, rate); got.bytes != size || err != nil {
+			t.Errorf("%d of %d bytes after %v: %v", got.bytes, size, time.Since(began), err)
 		}
-		_ = s.http.Close()
-		s.Close()
-		down.close()
-		up.close()
-		time.Sleep(time.Minute) // the server finishes with the connection
+	})
+}
+
+// downloadFrom connects to the server over a road of its own.
+func downloadFrom(s *Server, buffered, rate int) (arrived, error) {
+	s.http.Protocols = new(http.Protocols)
+	s.http.Protocols.SetUnencryptedHTTP2(true)
+	down, up := newRoad(buffered, rate), newRoad(buffered, rate)
+	l := &only{conns: make(chan net.Conn, 1)}
+	l.conns <- end{in: up, out: down}
+	go func() { _ = s.http.Serve(l) }()
+	got, err := download(end{in: down, out: up})
+	_ = s.http.Close()
+	s.Close()
+	down.close()
+	up.close()
+	time.Sleep(time.Minute) // the server finishes with the connection
+	return got, err
+}
+
+// The server keeps buffers of the size of the largest frame as long as a connection lives. An app that allows large frames, asks for one large answer
+// and then only listens must not cost a megabyte from then on.
+func TestFramesStaySmall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const size = 3<<20 + 17
+		s := newServer(t, ServerOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if n, err := w.Write(make([]byte, size)); n != size || err != nil { // in one piece, as the MCP library does
+				t.Errorf("wrote %d bytes: %v", n, err)
+			}
+		})})
+		got, err := downloadFrom(s, 4<<20, 1<<30)
+		if got.bytes != size || err != nil {
+			t.Fatalf("%d of %d bytes: %v", got.bytes, size, err)
+		}
+		if got.largest+9 > 16<<10 {
+			t.Errorf("a frame of %d bytes was sent. With its head it does not fit into a TLS record", got.largest)
+		}
+		if got.accepts != 16<<10 {
+			t.Errorf("the server accepts frames of %d bytes", got.accepts)
+		}
 	})
 }

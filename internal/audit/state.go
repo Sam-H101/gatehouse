@@ -34,7 +34,7 @@ type Inspector struct {
 }
 
 func NewInspector(pool *pgxpool.Pool, k Keys) *Inspector {
-	return &Inspector{v: Verifier{pool, k}, q: db.New(pool), ok: map[time.Time]bool{}}
+	return &Inspector{v: Verifier{DB: pool, Keys: k}, q: db.New(pool), ok: map[time.Time]bool{}}
 }
 
 // maxAlarms bounds how many checkpoints with an alarm State reads. One is reason enough to look closer.

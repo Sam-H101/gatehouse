@@ -1,0 +1,163 @@
+# Publishes a version when somebody pushes a tag such as v1.2.3. docs/development.md says how to make one, and docs/operations.md how to check one.
+#
+# The jobs are apart so that no job has both the code of the repository and a right to write. "build" runs the code and can only read. "publish" gets files from
+# it, runs none of them, and has the identity that signs. "release" can only write the page of the release.
+name: Release
+on:
+  push: {tags: ["v[0-9]*"]}
+
+permissions: {contents: read}
+
+concurrency: {group: "release-${{ github.ref }}", cancel-in-progress: false}
+
+jobs:
+  # Everything that a pull request has to pass, once more and for exactly this commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0} # the whole history, to see whether main has the commit
+      - run: bash scripts/release.sh check "$GITHUB_REF_NAME"
+      - run: bash scripts/release.sh pack "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: release, path: dist/release, if-no-files-found: error, retention-days: 7, compression-level: 0}
+
+  publish:
+    needs: [ci, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release # The settings of the repository can demand that a person agrees here
+    permissions:
+      packages: write # the images and the chart
+      id-token: write # the identity that signs them
+      attestations: write # the provenance and the bills of materials
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: release, path: release}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.7}
+      - name: Sign in to the registry
+        env: {TOKEN: "${{ github.token }}"}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push the images and the chart
+        id: push
+        working-directory: release
+        env: {REGISTRY: ghcr.io}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v} home=$REGISTRY/${GITHUB_REPOSITORY_OWNER,,}
+          # What was pushed here is written outside of the folder that "build" has filled, and nothing else is signed.
+          list=$RUNNER_TEMP/images.txt
+          : >"$list"
+
+          # Prints the digest of what the registry has under a name, or nothing when it says that there is no such thing. Every other answer ends the release: a
+          # registry that is busy must not look like an empty one, or a version that people have checked would change behind their back.
+          there() { # name, command that asks for it
+            local name=$1 answer
+            shift
+            if answer=$("$@" 2>&1); then
+              grep -oE -m 1 'sha256:[0-9a-f]{64}' <<<"$answer" && return
+            elif [[ $answer == *"$name: not found"* ]]; then
+              return
+            fi
+            echo "the registry does not say whether $name exists: $answer" >&2
+            return 1
+          }
+          content() { docker image inspect --format '{{.Architecture}} {{json .RootFS}} {{json .Config}}' "$1"; }
+          other() { echo "$1 exists and is something else. Release a new version" >&2 && exit 1; }
+          # All questions come before the first push, or a version could end half new and half old.
+          declare -A has
+          for image in gatehouse gatehouse-datanode; do
+            name=$home/$image:$version
+            docker load --quiet --input "$image.tar.gz"
+            has[$image]=$(there "$name" docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$name")
+            if [ -n "${has[$image]}" ]; then
+              docker pull --quiet "$home/$image@${has[$image]}"
+              old=$(content "$home/$image@${has[$image]}")
+              new=$(content "$image:$version")
+              [ "$old" = "$new" ] || other "$name"
+            fi
+          done
+          name=$home/charts/gatehouse:$version
+          has[chart]=$(there "$name" helm show chart "oci://$home/charts/gatehouse" --version "$version")
+          if [ -n "${has[chart]}" ]; then
+            old=$RUNNER_TEMP/old new=$RUNNER_TEMP/new
+            mkdir "$old" "$new"
+            helm pull "oci://$home/charts/gatehouse" --version "$version" --untar --untardir "$old"
+            tar -xzf "gatehouse-$version.tgz" -C "$new" # the archives differ in the time when they were made
+            diff -r "$old" "$new" || other "$name"
+          fi
+
+          for image in gatehouse gatehouse-datanode; do
+            digest=${has[$image]}
+            if [ -z "$digest" ]; then
+              docker tag "$image:$version" "$home/$image:$version"
+              docker push --quiet "$home/$image:$version"
+              digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$home/$image:$version" | sed -n "s|^$home/$image@||p")
+            fi
+            echo "$image=$digest" >>"$GITHUB_OUTPUT"
+            echo "$home/$image@$digest" >>"$list"
+          done
+          chart=${has[chart]}
+          if [ -z "$chart" ]; then
+            helm push "gatehouse-$version.tgz" "oci://$home/charts" >"$RUNNER_TEMP/helm.txt" 2>&1 || { cat "$RUNNER_TEMP/helm.txt" && exit 1; }
+            chart=$(sed -n 's/^Digest: //p' "$RUNNER_TEMP/helm.txt")
+          fi
+          echo "$home/charts/gatehouse@$chart" >>"$list"
+          echo "home=$home" >>"$GITHUB_OUTPUT"
+          if [ "$(grep -cxE "$home/(gatehouse|gatehouse-datanode|charts/gatehouse)@sha256:[0-9a-f]{64}" "$list")" != 3 ] || [ "$(wc -l <"$list")" != 3 ]; then
+            echo "this is not what a release consists of:" >&2 && cat "$list" >&2 && exit 1
+          fi
+      - name: Sign the images and the chart
+        run: xargs -n 1 cosign sign --yes <"$RUNNER_TEMP/images.txt"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: {subject-name: "${{ steps.push.outputs.home }}/gatehouse", subject-digest: "${{ steps.push.outputs.gatehouse }}", push-to-registry: true, create-storage-record: false}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: {subject-name: "${{ steps.push.outputs.home }}/gatehouse-datanode", subject-digest: "${{ steps.push.outputs.gatehouse-datanode }}", push-to-registry: true, create-storage-record: false}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.home }}/gatehouse
+          subject-digest: ${{ steps.push.outputs.gatehouse }}
+          sbom-path: release/gatehouse.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.home }}/gatehouse-datanode
+          subject-digest: ${{ steps.push.outputs.gatehouse-datanode }}
+          sbom-path: release/gatehouse-datanode.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      # What was signed is checked once more with the command that docs/operations.md gives to everybody.
+      - name: Check the signatures
+        run: |
+          xargs -n 1 cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" <"$RUNNER_TEMP/images.txt" >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: images, path: "${{ runner.temp }}/images.txt", if-no-files-found: error, retention-days: 7}
+
+  release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: write} # the page of the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: release, path: release}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: images, path: release}
+      - name: Write the page of the release
+        working-directory: release
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: |
+          set -euo pipefail
+          { cat notes.md && printf '\n## Images and chart\n\nCheck them before you use them, as docs/operations.md says under "Releases".\n\n```text\n' && cat images.txt && printf '```\n'; } >page.md
+          files=(images.txt ./*.spdx.json "gatehouse-${GITHUB_REF_NAME#v}.tgz")
+          sha256sum "${files[@]}" >SHA256SUMS
+          kind=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Gatehouse ${GITHUB_REF_NAME#v}" --notes-file page.md "${kind[@]}" "${files[@]}" SHA256SUMS

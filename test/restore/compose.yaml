@@ -1,0 +1,46 @@
+# On top of deploy/compose/compose.yaml, for scripts/restore-check.sh: the database archives its write-ahead log, a standby can join it, and the gateways send
+# the events of the audit log to their standard output, where a real installation has a receiver on another machine.
+x-gateway: &gateway
+  environment: {GATEHOUSE_AUDIT_STREAM: stdout}
+  logging: {driver: json-file, options: {max-size: 50m, max-file: "4"}}
+
+services:
+  postgres: &postgres
+    command: [postgres, -c, archive_mode=on, -c, "archive_command=test ! -f /backup/wal/%f && cp %p /backup/wal/%f", -c, max_wal_size=4GB]
+    volumes: ["backup:/backup"]
+    mem_limit: 4g
+    pids_limit: 500
+
+  # A second server that follows the first one. Its volume begins empty, and then it copies what the first one has.
+  standby:
+    <<: *postgres
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    profiles: [standby]
+    user: "70:70"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: !override
+      - bash
+      - -ec
+      - |
+        export PGPASSFILE=/tmp/pgpass
+        (umask 077 && printf 'postgres:5432:*:follower:%s\n' "$$(cat /run/secrets/admin-password)" >/tmp/pgpass)
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h postgres -U follower -D "$$PGDATA" --write-recovery-conf --wal-method stream --checkpoint fast
+        fi
+        exec postgres
+    networks: [data]
+    tmpfs: [/tmp, "/var/run/postgresql:uid=70,gid=70,mode=0775"]
+    volumes: !override
+      - standby-data:/var/lib/postgresql
+      - backup:/backup:ro
+      - ${GATEHOUSE_SECRETS:-./secrets}/postgres:/run/secrets:ro
+    healthcheck: {test: [CMD, pg_isready, -q, -h, 127.0.0.1], interval: 2s, timeout: 3s, retries: 60}
+
+  gateway: *gateway
+  gateway-2: *gateway
+
+volumes:
+  backup:
+  standby-data:

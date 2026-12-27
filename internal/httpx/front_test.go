@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,10 @@ func TestFront(t *testing.T) {
 	copying := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // as authentication does
 		Routes(mux).ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), "k", "v"))) //nolint:revive,staticcheck // a test
 	})
-	h := Front(FrontOptions{Log: jsonLog(&out), TrustedProxies: prefixes("10.0.0.0/8")})(copying)
+	var answered []string
+	h := Front(FrontOptions{Log: jsonLog(&out), TrustedProxies: prefixes("10.0.0.0/8"), Answered: func(route string, status int) {
+		answered = append(answered, fmt.Sprint(route, " ", status))
+	}})(copying)
 	do := func(path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, path, strings.NewReader("a body"))
 		r.RemoteAddr = "10.0.0.1:99"
@@ -174,6 +178,11 @@ func TestFront(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Errorf("no %q in the log", want)
 		}
+	}
+	// The metrics hear of each request once and never of what a client chose, or anybody could make new lines in them.
+	want := []string{"GET /items/{id} 418", "GET /files/{path...} 200", " 404", "GET /panic 500", "GET /index 500"}
+	if !slices.Equal(answered, want) {
+		t.Errorf("answered %q, want %q", answered, want)
 	}
 }
 

@@ -188,9 +188,19 @@ func (s *SignIn) admit(ctx context.Context, tx pgx.Tx, p *person, issuerName str
 		}
 	}
 
-	groups, err := syncGroups(ctx, q, p, user, issuerName)
+	groups, gone, err := syncGroups(ctx, q, p, user, issuerName)
 	if err != nil {
 		return user, nil, err
+	}
+	// With the groups come and go rights. The form is that of the same change by an administrator: package recovery reads it, and repeats a departure that a
+	// restore has lost.
+	member := func(action string, group uuid.UUID) *audit.Event {
+		b, _ := json.Marshal(map[string]any{"asked": map[string]string{"user": user.String()}, "by": "sign-in"}, json.Deterministic(true))
+		events = append(events, audit.Event{Action: action, Resource: "groups/" + group.String(), Decision: audit.Allow, Status: audit.OK, Detail: b})
+		return &events[len(events)-1]
+	}
+	for _, id := range gone {
+		member("iam.membership.delete", id)
 	}
 
 	if s.admins.subjects[[2]string{p.issuer, p.subject}] {
@@ -212,10 +222,12 @@ func (s *SignIn) admit(ctx context.Context, tx pgx.Tx, p *person, issuerName str
 		}
 	}
 
-	left, err := s.join(ctx, tx, p, user, groups) // last: by now everybody whom the configuration names is an administrator
+	joined, left, err := s.join(ctx, tx, p, user, groups) // last: by now everybody whom the configuration names is an administrator
+	for _, id := range joined {
+		member("iam.membership.create", id)
+	}
 	for _, id := range left {
-		event("iam.membership.create", "groups/"+id.String(), map[string]string{"user": user.String(), "by": "sign-in"})
-		e := &events[len(events)-1]
+		e := member("iam.membership.create", id)
 		e.Decision, e.Status, e.Reason = audit.Deny, audit.Refused, "last_administrator"
 		s.o.Log.WarnContext(ctx, "somebody was left out of a group of the provider: a role of the group would refuse something to the last administrator who is allowed everything",
 			"user", user, "group", id)
@@ -294,8 +306,9 @@ func (s *SignIn) unbindUnlisted(ctx context.Context) error {
 	return err
 }
 
-// syncGroups takes the person out of the groups of this provider that the claim does not name, and returns those that it does by claim value.
-func syncGroups(ctx context.Context, q *db.Queries, p *person, user uuid.UUID, issuerName string) (map[string]uuid.UUID, error) {
+// syncGroups takes the person out of the groups of this provider that the claim does not name. It returns those that it does name, by claim value, and those that
+// the person left.
+func syncGroups(ctx context.Context, q *db.Queries, p *person, user uuid.UUID, issuerName string) (groups map[string]uuid.UUID, gone []uuid.UUID, err error) {
 	find := func(claims []string) (map[string]uuid.UUID, error) {
 		rows, err := q.GroupsByClaim(ctx, db.GroupsByClaimParams{Issuer: p.issuer, Claims: claims})
 		out := make(map[string]uuid.UUID, len(rows))
@@ -304,11 +317,10 @@ func syncGroups(ctx context.Context, q *db.Queries, p *person, user uuid.UUID, i
 		}
 		return out, err
 	}
-	groups := map[string]uuid.UUID{}
+	groups = map[string]uuid.UUID{}
 	if len(p.groups) > 0 {
-		var err error
 		if groups, err = find(p.groups); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for _, claim := range p.groups {
@@ -317,7 +329,7 @@ func syncGroups(ctx context.Context, q *db.Queries, p *person, user uuid.UUID, i
 		}
 		id, err := createGroup(ctx, q, p.issuer, issuerName, claim, find)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		groups[claim] = id
 	}
@@ -326,21 +338,19 @@ func syncGroups(ctx context.Context, q *db.Queries, p *person, user uuid.UUID, i
 		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
-	if _, err := q.LeaveGroups(ctx, db.LeaveGroupsParams{Issuer: p.issuer, UserID: user, Keep: ids}); err != nil {
-		return nil, err
-	}
-	return groups, nil
+	gone, err = q.LeaveGroups(ctx, db.LeaveGroupsParams{Issuer: p.issuer, UserID: user, Keep: ids})
+	return groups, gone, err
 }
 
-// join puts the person into those of the groups in which they are not yet, and returns those that it leaves out (SignInOptions.Join).
-func (s *SignIn) join(ctx context.Context, tx pgx.Tx, p *person, user uuid.UUID, groups map[string]uuid.UUID) (left []uuid.UUID, err error) {
+// join puts the person into those of the groups in which they are not yet, and returns these and those that it leaves out (SignInOptions.Join).
+func (s *SignIn) join(ctx context.Context, tx pgx.Tx, p *person, user uuid.UUID, groups map[string]uuid.UUID) (joined, left []uuid.UUID, err error) {
 	q := db.New(tx)
 	if err := q.ForgetLeftOut(ctx, db.ForgetLeftOutParams{Issuer: p.issuer, UserID: user}); err != nil || len(groups) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := q.GroupsToJoin(ctx, db.GroupsToJoinParams{Groups: slices.Collect(maps.Values(groups)), UserID: user})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var plain, withRoles []uuid.UUID
 	for _, g := range rows {
@@ -351,14 +361,22 @@ func (s *SignIn) join(ctx context.Context, tx pgx.Tx, p *person, user uuid.UUID,
 		}
 	}
 	if len(plain) > 0 {
-		if _, err := q.JoinGroups(ctx, db.JoinGroupsParams{Groups: plain, UserID: user}); err != nil {
-			return nil, err
+		if joined, err = q.JoinGroups(ctx, db.JoinGroupsParams{Groups: plain, UserID: user}); err != nil {
+			return nil, nil, err
 		}
 	}
 	if len(withRoles) == 0 {
-		return nil, nil
+		return joined, nil, nil
 	}
-	return s.o.Join(ctx, tx, user, withRoles, s.o.Now())
+	if left, err = s.o.Join(ctx, tx, user, withRoles, s.o.Now()); err != nil {
+		return nil, nil, err
+	}
+	for _, id := range withRoles {
+		if !slices.Contains(left, id) {
+			joined = append(joined, id)
+		}
+	}
+	return joined, left, nil
 }
 
 // createGroup makes a group for a claim value. Names are unique in the installation, so when the plain one belongs to a local

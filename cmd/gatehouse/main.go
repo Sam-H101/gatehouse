@@ -53,6 +53,8 @@ var commands = []command{
 	{"token create", "Make an API token for an agent, directly in the database", (*cli).tokenCreate},
 	{"admin restore", "Make somebody an administrator when nobody is any more", (*cli).adminRestore},
 	{"secrets rewrap", "Seal everything again after a change of the master key", (*cli).secretsRewrap},
+	{"restore check", "Say what a restored database has lost", (*cli).restoreCheck},
+	{"restore finish", "Put the installation in order after a restore of the database", (*cli).restoreFinish},
 	{"config check", "Read the configuration and report every mistake", (*cli).configCheck},
 	{"version", "Print the version", (*cli).version},
 }

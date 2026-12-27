@@ -1,6 +1,5 @@
 # New versions wait for seven days, because a release that was taken over is usually noticed within that time. Security updates do not
-# wait. Some references are not found here and are changed by hand: the images in the Makefile, in scripts/go.sh and in
-# scripts/stack-check.sh.
+# wait. Some versions are not found here: docs/development.md lists them under "What nobody raises for you".
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -22,7 +21,7 @@ updates:
     cooldown: {default-days: 7}
     groups: {images: {patterns: ["*"]}}
   - package-ecosystem: docker-compose
-    directories: [/deploy/compose, /scripts, /test/clients, /test/services]
+    directories: [/deploy/compose, /scripts, /test/clients, /test/load, /test/restore, /test/services]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups: {services: {patterns: ["*"]}}

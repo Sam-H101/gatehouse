@@ -1,0 +1,22 @@
+# What takes too long for every change: all parts of the test on a small cluster, and the failures and attacks there. Failures are about time, so a run that was
+# late on a busy machine says little. Look at the log before you look for a bug.
+name: Cluster
+on:
+  schedule: [{cron: "11 2 * * 6"}]
+  workflow_dispatch:
+
+permissions: {contents: read}
+
+concurrency: {group: cluster}
+
+jobs:
+  cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: {target: [cluster-check, cluster-failures]}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: make ${{ matrix.target }}

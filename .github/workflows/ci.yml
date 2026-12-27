@@ -4,6 +4,7 @@ name: CI
 on:
   push: {branches: [main]}
   pull_request:
+  workflow_call: # by release.yml
   schedule: [{cron: "23 4 * * 1"}] # new vulnerabilities become known without a change here
 
 permissions: {contents: read}
@@ -18,7 +19,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: {target: [fmt-check, vet, lint, lint-files, neutral, check-generate, vuln, conformance]}
+      matrix: {target: [fmt-check, vet, lint, lint-files, neutral, check-generate, vuln, conformance, chart]}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -77,10 +78,27 @@ jobs:
         with: {persist-credentials: false}
       - run: make clients-check
 
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: make restore-check
+
+  # Without the parts that take long: streams of six minutes, the change of certificates, and a node that is emptied.
+  cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: make cluster-check PARTS="policies hardened upgrade rollback"
+
   # The one job that a rule for the branch has to require, whatever the jobs above are called.
   ci:
     if: always()
-    needs: [check, test, fuzz, image, stack, clients]
+    needs: [check, test, fuzz, image, stack, clients, restore, cluster]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

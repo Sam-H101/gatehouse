@@ -49,9 +49,11 @@ func (s *Service) Roles(ctx context.Context, p *core.Principal, l admin.Listing)
 	if err != nil {
 		return admin.Page[admin.Role]{}, err
 	}
-	rows, err := s.q.Roles(ctx, db.RolesParams{
-		Everywhere: everywhere, Visible: visible, Pattern: at.pattern, AfterName: at.name, AfterID: at.id, MaxRows: at.rows(),
-	})
+	q := db.RolesParams{Everywhere: everywhere, Visible: visible, Pattern: at.pattern, AfterName: at.name, AfterID: at.id, MaxRows: at.rows()}
+	if q.CountsEverywhere, q.Counts, err = s.counts(p); err != nil {
+		return admin.Page[admin.Role]{}, err
+	}
+	rows, err := s.q.Roles(ctx, q)
 	if err != nil {
 		return admin.Page[admin.Role]{}, fmt.Errorf("list roles: %w", err)
 	}
@@ -64,11 +66,26 @@ func (s *Service) Role(ctx context.Context, p *core.Principal, id uuid.UUID) (*a
 	if err != nil {
 		return nil, err
 	}
-	return s.role(ctx, s.q, id, everywhere, visible)
+	return s.role(ctx, s.q, p, id, everywhere, visible)
 }
 
-func (s *Service) role(ctx context.Context, q *db.Queries, id uuid.UUID, everywhere bool, visible []uuid.UUID) (*admin.Role, error) {
-	rows, err := q.Roles(ctx, db.RolesParams{ID: &id, Everywhere: everywhere, Visible: visible, Pattern: "%", MaxRows: 1})
+// counts says which bindings count for the number that a role is shown with: those that the caller finds in the list of bindings. More would tell
+// somebody of one project how others use the role.
+func (s *Service) counts(p *core.Principal) (everywhere bool, projects []uuid.UUID, err error) {
+	everywhere, projects, err = s.readable(p, "bindings")
+	if core.Is(err, core.Forbidden) {
+		return false, []uuid.UUID{}, nil
+	}
+	return everywhere, projects, err
+}
+
+func (s *Service) role(ctx context.Context, q *db.Queries, p *core.Principal, id uuid.UUID, everywhere bool, visible []uuid.UUID) (*admin.Role, error) {
+	asked := db.RolesParams{ID: &id, Everywhere: everywhere, Visible: visible, Pattern: "%", MaxRows: 1}
+	var err error
+	if asked.CountsEverywhere, asked.Counts, err = s.counts(p); err != nil {
+		return nil, err
+	}
+	rows, err := q.Roles(ctx, asked)
 	if err != nil {
 		return nil, fmt.Errorf("read a role: %w", err)
 	}
@@ -122,7 +139,7 @@ func (s *Service) CreateRole(ctx context.Context, p *core.Principal, e admin.Rol
 		}); err != nil {
 			return nil, taken(err, "name", "there is a role with this name already")
 		}
-		out, err = x.role(ctx, x.q, id, true, nil)
+		out, err = x.role(ctx, x.q, p, id, true, nil)
 		return about{ID: &id}, err
 	})
 	if err != nil {
@@ -155,7 +172,7 @@ func (s *Service) lookUpRole(ctx context.Context, p *core.Principal, id uuid.UUI
 	if err != nil {
 		return nil, err
 	}
-	return s.role(ctx, s.q, id, everywhere, visible)
+	return s.role(ctx, s.q, p, id, everywhere, visible)
 }
 
 // lockRole reads a role again and makes sure that it is still the one that the caller was asked about.
@@ -237,7 +254,7 @@ func (s *Service) UpdateRole(ctx context.Context, p *core.Principal, id uuid.UUI
 		}); err != nil {
 			return nil, err
 		}
-		out, err = x.role(ctx, x.q, id, true, nil)
+		out, err = x.role(ctx, x.q, p, id, true, nil)
 		before := map[string]any{"name": now.Name, "description": now.Description, "revision": now.Revision}
 		if len(gifts) > 0 { // the grants are others now
 			before["grants"] = now.Grants
@@ -559,7 +576,7 @@ func (s *Service) Unbind(ctx context.Context, p *core.Principal, id uuid.UUID) e
 		return core.Missing("binding")
 	}
 	seen := bindingOf(&rows[0])
-	role, err := s.role(ctx, s.q, seen.Role.ID, true, nil)
+	role, err := s.role(ctx, s.q, p, seen.Role.ID, true, nil)
 	if err != nil {
 		return err
 	}

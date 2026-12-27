@@ -10,13 +10,14 @@ STACK := docker compose -f deploy/compose/compose.yaml
 PKG      ?= ./...
 PART     ?= 1/1
 FUZZTIME ?= 10s
+LOAD     ?= capacity
 JOBS     ?= 4
 VERSION  ?= dev
 export GATEHOUSE_VERSION ?= $(VERSION)
 export GATEHOUSE_COMMIT  ?= $(shell git describe --always --dirty --exclude '*' 2>/dev/null || echo unknown)
 
 .PHONY: help up down tools generate check-generate fmt fmt-check vet lint lint-files neutral vuln env env-down test test-short screens \
-	fuzz conformance image scan stack-check clients-check ci
+	fuzz conformance load image scan stack-check clients-check restore-check chart cluster-check cluster-failures ci
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sort | awk -F ':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -33,6 +34,7 @@ tools: ## Build the image with the code generators
 generate: tools ## Run every code generator
 	bash scripts/sqlc.sh
 	$(TOOLS) sh -ec 'buf generate; templ generate -path internal'
+	cp deploy/monitoring/rules.yaml deploy/monitoring/dashboards/*.json deploy/helm/gatehouse/files/monitoring/
 
 check-generate: tools ## Fail when generated code is not up to date
 	GO_DOCKER_ARGS="--tmpfs /work:exec,mode=1777" $(TOOLS) bash scripts/check-generate.sh /work
@@ -53,9 +55,12 @@ lint-files: ## Check scripts, Dockerfiles, workflows and Compose files
 	$(CHECK) shellcheck $$(git ls-files -co --exclude-standard '*.sh')
 	$(CHECK) hadolint $$(git ls-files -co --exclude-standard '*Dockerfile')
 	$(CHECK) actionlint -color
+	$(CHECK) promtool check rules --lint=all deploy/monitoring/rules.yaml
+	$(CHECK) promtool test rules deploy/monitoring/rules_test.yaml
 	$(STACK) --profile '*' config --quiet
 	CLIENTS_CHECK=/tmp docker compose -f deploy/compose/compose.yaml -f deploy/compose/check.yaml -f test/clients/compose.yaml \
 	  --profile '*' config --quiet
+	LOAD_DIR=/tmp docker compose -f deploy/compose/compose.yaml -f test/load/compose.yaml --profile '*' config --quiet
 	docker compose -f test/services/compose.yaml --profile '*' config --quiet
 	docker compose -f tools/compose.yaml --profile '*' config --quiet
 
@@ -87,6 +92,11 @@ fuzz: env ## Run every fuzz test for FUZZTIME
 conformance: ## Run the official MCP conformance suite
 	bash scripts/conformance.sh
 
+# Its numbers say something only on a computer that does nothing else, so it is no part of CI.
+load: ## Play a thousand apps against a stack of its own; LOAD="gateway -stage 500:60s" chooses the plan and the options
+	bash test/load/run.sh start
+	status=0; bash test/load/run.sh play $(LOAD) || status=$$?; bash test/load/run.sh stop; exit $$status
+
 image: ## Build both images
 	$(STACK) build certs datanode
 
@@ -99,13 +109,29 @@ stack-check: ## Start the whole stack under a name of its own and check it
 clients-check: ## Let the official MCP clients sign in to a stack of their own through OAuth
 	bash scripts/clients-check.sh
 
+restore-check: ## Lose an installation twice and bring it back from its backup, as docs/runbooks.md says
+	bash scripts/restore-check.sh $(GATEHOUSE_VERSION)
+
+chart: ## Check the Helm chart with every combination of values that matters
+	bash scripts/cluster.sh tools
+	VERSION=check docker compose -f test/cluster/compose.yaml config --quiet
+	GO_DOCKER_ARGS="-e HELM=/src/dist/cluster/bin/helm" $(GO) go test -count=1 -run '^TestChart' ./deploy
+
+cluster-check: ## Install the chart into a small cluster in containers and try it; PARTS="policies drain" runs only these after the first two
+	bash scripts/cluster.sh test $(PARTS)
+
+cluster-failures: ## Kill and cut off parts of an installation in such a cluster while many apps work, and attack it from inside. Takes more than an hour
+	bash scripts/cluster.sh test-failures
+
 # The parts that can run side by side do. Fuzzing and the stacks come later, because each of them uses the whole machine.
 ci: ## Run everything that CI runs
 	$(MAKE) tools env
-	$(MAKE) -j$(JOBS) --keep-going --output-sync=target fmt-check vet lint lint-files neutral check-generate vuln conformance scan ci-test-1 ci-test-2
+	$(MAKE) -j$(JOBS) --keep-going --output-sync=target fmt-check vet lint lint-files neutral check-generate vuln conformance chart scan ci-test-1 ci-test-2
 	$(MAKE) fuzz
 	$(MAKE) stack-check
 	$(MAKE) clients-check
+	$(MAKE) restore-check
+	$(MAKE) cluster-check PARTS="policies hardened upgrade rollback"
 
 ci-test-%:
 	$(MAKE) test PART=$*/2

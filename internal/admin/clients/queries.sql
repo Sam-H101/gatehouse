@@ -45,14 +45,16 @@ VALUES (@id, @issuer, @client_id, @kind, @name, @agent_id, @status, @scopes, @re
   @jwks, @jwks_uri, @created_by);
 
 -- name: Update :exec
--- A secret stays only while the client signs in with one.
+-- A secret stays only while the client signs in with one. created_by is whoever chose last what the client proves itself with: that person can act as
+-- the client, so they do not approve its calls (internal/approvals).
 UPDATE oauth.clients SET name = @name, agent_id = @agent_id, status = @status, scopes = @scopes, redirect_uris = @redirect_uris,
   grant_types = @grant_types, auth_method = @auth_method, jwks = @jwks, jwks_uri = @jwks_uri, updated_at = now(), revision = revision + 1,
-  secret_hash = CASE WHEN @keep_secret::boolean THEN secret_hash END
+  secret_hash = CASE WHEN @keep_secret::boolean THEN secret_hash END, created_by = CASE WHEN @proves_anew::boolean THEN sqlc.narg('by')::uuid ELSE created_by END
 WHERE id = @id;
 
 -- name: SetSecret :exec
-UPDATE oauth.clients SET secret_hash = @secret_hash::text, updated_at = now() WHERE id = @id;
+-- Whoever asked for the secret sees it: see Update.
+UPDATE oauth.clients SET secret_hash = @secret_hash::text, created_by = sqlc.narg('by')::uuid, updated_at = now() WHERE id = @id;
 
 -- name: Delete :exec
 DELETE FROM oauth.clients WHERE id = @id;

@@ -247,6 +247,15 @@ func (a *administrator) do(ctx context.Context, method, path string, body map[st
 		}
 	}
 	status, answer, err := a.browser.Call(ctx, method, a.gateway+"/api/v1"+path, a.token, b)
+	// The executor has only just started, and a gateway needs up to two seconds to find it. The answer asks to try again.
+	for again := 0; err == nil && status == http.StatusServiceUnavailable && again < 5; again++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		status, answer, err = a.browser.Call(ctx, method, a.gateway+"/api/v1"+path, a.token, b)
+	}
 	if err != nil {
 		return err
 	}

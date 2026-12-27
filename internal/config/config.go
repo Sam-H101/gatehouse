@@ -275,9 +275,10 @@ type Audit struct {
 	// one that covers new events is also named in the log of the process, at the level info, and sent with audit.stream. Keep one of the
 	// two outside the database: without a copy there, its owner can remove the end of the audit log together with its checkpoints.
 	Checkpoint time.Duration `yaml:"checkpoint" range:"1s..1h"`
-	// Retention is how old events must be before `gatehouse audit retention` drops them. No gateway does that by itself: run the
-	// command once a day, with database.retention_url and audit.export_dir. Without it no day is ever closed, sealed or dropped, and
-	// every event stays. The database has a lower limit of its own (audit.settings).
+	// Retention is how old events must be before `gatehouse audit retention` drops them. No gateway does that by itself: a process
+	// of its own runs `gatehouse audit retention --every 24h`, with database.retention_url and audit.export_dir. The Compose stack and
+	// the Helm chart have one. Without it no day is ever closed, sealed or dropped, and every event stays. The database has a lower
+	// limit of its own (audit.settings).
 	Retention time.Duration `yaml:"retention" range:"24h..87600h"`
 	// ExportDir is where `gatehouse audit retention` writes finished days before they leave the database.
 	ExportDir string `yaml:"export_dir"`

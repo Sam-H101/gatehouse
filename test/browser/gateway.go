@@ -95,6 +95,7 @@ auth:
   issuers:
     - {name: Example, issuer: %q, client_id: gatehouse, client_secret: gatehouse-test-secret, allow_networks: %s}
   administrators: ["%s group:gatehouse-admins"]
+  fresh_sign_in: 12h # a test that follows a guide takes longer than the usual 15 minutes when all of them share a busy browser
 limits: {calls_per_minute: 100000, concurrent: 200, sign_ins_per_minute: 100000, failures_per_minute: 100000}
 `, Origin, dir, dir, in.DB.App, valkey, base64.StdEncoding.EncodeToString(master), idp, list, idp)
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {

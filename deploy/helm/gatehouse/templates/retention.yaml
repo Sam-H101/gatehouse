@@ -1,0 +1,46 @@
+{{- if .Values.retention.enabled }}
+{{- $name := printf "%s-retention" (include "gatehouse.name" .) }}
+{{- $id := list . "retention" }}
+{{- $s := .Values.secrets }}
+# Once a day it closes the days that are over, writes them to the claim and drops the old ones. In between it writes the name of every new checkpoint there. It
+# stays for that: a copy that left the database once a night would leave a day in which somebody could shorten the log. Its login is the only one that can drop
+# a day, and no gateway knows it. Whether it works is seen in the metrics of the gateways: see the alerts about the audit log in docs/runbooks.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy: {type: Recreate} # never two of them, and most volumes can be mounted by one node only
+  selector:
+    matchLabels: {{- include "gatehouse.selector" $id | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gatehouse.selector" $id | nindent 8 }}
+    spec:
+      {{- include "gatehouse.pod" . | nindent 6 }}
+      containers:
+        - name: retention
+          image: {{ include "gatehouse.image" (list . .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [audit, retention, --every, 24h]
+          env:
+            - {name: GATEHOUSE_DATABASE_RETENTION_URL, value: "file:/run/secrets/gatehouse/database-url"}
+            - {name: GATEHOUSE_AUDIT_EXPORT_DIR, value: /var/lib/gatehouse-audit}
+            {{- with (.Values.config.audit | default dict).retention }}
+            - {name: GATEHOUSE_AUDIT_RETENTION, value: {{ . | quote }}}
+            {{- end }}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "2", memory: 1Gi}}
+          securityContext: {{- include "gatehouse.container" . | nindent 12 }}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets/gatehouse, readOnly: true}
+            - {name: export, mountPath: /var/lib/gatehouse-audit}
+            {{- include "gatehouse.databaseTrustMount" . | nindent 12 }}
+      volumes:
+        - name: secrets
+          {{- include "gatehouse.secretVolume" (list (dict "file" "database-url" "name" $s.retentionUrl.name "key" $s.retentionUrl.key)) | nindent 10 }}
+        - {name: export, persistentVolumeClaim: {claimName: {{ .Values.retention.claim }}}}
+        {{- include "gatehouse.databaseTrustVolume" . | nindent 8 }}
+{{- end }}

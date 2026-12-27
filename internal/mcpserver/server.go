@@ -72,9 +72,10 @@ type timing struct {
 	write   time.Duration // for one write to a client that reads slowly
 	spread  time.Duration // over which the streams look at a change, so that not all clients reload at once
 	recheck time.Duration // of open streams, for what changes without a new snapshot: hours in grants, expiring bindings
+	beat    time.Duration // between signs of life on a silent stream. Many proxies close a connection after a minute without a byte
 }
 
-var normalTiming = timing{body: 10 * time.Second, write: 30 * time.Second, spread: time.Second, recheck: time.Minute}
+var normalTiming = timing{body: 10 * time.Second, write: 30 * time.Second, spread: time.Second, recheck: time.Minute, beat: 25 * time.Second}
 
 const defaultInstructions = "Gatehouse gives access to files, repositories, internal APIs and stored tools of this organisation. " +
 	"You see only the tools you may use. Some calls need a person's decision first: show them the link you receive, and repeat the " +
@@ -126,6 +127,7 @@ type Server struct {
 	waits    *slots
 	running  *slots // requests of each caller
 	bodies   *httpx.Budget
+	answers  *httpx.Budget
 	pace     *ratelimit.Limits
 	claims   sync.Map // ids of approvals that a retry is using right now
 
@@ -172,6 +174,7 @@ func New(d Deps) (*Server, error) {
 		d: d, log: d.Log, timing: normalTiming, hub: newHub(d.Config.StreamsPerUser), waits: newSlots(waitsPerCaller),
 		running: newSlots(requestsPerCall * d.Limits.Concurrent), pace: ratelimit.NewMemory(d.Now),
 		bodies:   httpx.NewBudget(bodyShares(d.Config.MaxBody)),
+		answers:  httpx.NewBudget(answerShares(d.Config.MaxOutput)),
 		metadata: public.Scheme + "://" + public.Host + "/.well-known/oauth-protected-resource" + d.Config.Path,
 	}
 	s.http = s.chain(s.library())

@@ -450,7 +450,7 @@ func lost[T any](t *testing.T, convert func(T) any, but ...string) {
 	var walk func(reflect.Value)
 	walk = func(x reflect.Value) {
 		for f, field := range x.Fields() {
-			if slices.Contains(but, f.Name) {
+			if slices.Contains(but, f.Name) || !f.IsExported() {
 				continue
 			}
 			if f.Anonymous {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/catalog"
@@ -120,7 +121,7 @@ func TestPartsOfTheRoles(t *testing.T) {
 	c.Datanode.DataDir = t.TempDir()
 	for roles, want := range map[string]string{"gateway": "", "gateway datanode": "datanode", "datanode executor": "executor datanode"} {
 		c.Roles = strings.Fields(roles)
-		ps, err := parts(t.Context(), &room{c: c, log: quiet})
+		ps, err := parts(t.Context(), &room{c: c, log: quiet, reg: prometheus.NewRegistry()})
 		if err != nil {
 			t.Fatal(err)
 		}

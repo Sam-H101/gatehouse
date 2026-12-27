@@ -50,7 +50,8 @@ type installation struct {
 	file   string // configuration
 	roots  *x509.CertPool
 	change func(*config.Config)
-	parts  *parts // see installWithParts
+	parts  *parts    // see installWithParts
+	stream io.Writer // gets what audit.stream sends to stdout; nil: the output of the test
 }
 
 func service(t *testing.T, name string) string {
@@ -230,7 +231,11 @@ func (in *installation) start(name string) *replica {
 	if err != nil {
 		in.t.Fatal(err)
 	}
-	if r.app, err = app.New(in.t.Context(), options(cfg, log, name)); err != nil {
+	o := options(cfg, log, name)
+	if in.stream != nil {
+		o.Stdout = in.stream
+	}
+	if r.app, err = app.New(in.t.Context(), o); err != nil {
 		in.t.Fatal(err, "\n", r.log)
 	}
 	r.addr, r.admin = r.app.Addr().String(), r.app.AdminAddr().String()

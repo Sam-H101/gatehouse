@@ -71,7 +71,7 @@ func TestPages(t *testing.T) {
 		ui.MatrixPath + "?kind=user&tools=repo": {"Bob Example", "repo_search: Not allowed"},
 		ui.MatrixPath + "?kind=group":           {"Engineering"},
 		ui.SimulatorPath:                        {"Ask what would happen"},
-		ui.WhyPath(denied):                      {"Why was this refused?", "No, this is refused", "What the roles of the person say", "What the roles of the agent say"},
+		ui.WhyPath(denied):                      {"Why was this denied?", "No, this is denied", "What the roles of the person say", "What the roles of the agent say"},
 		ui.WhyPath(allowed):                     {"Why was this allowed?"},
 		ui.NewPath("binding") + "?who=agent:nightly&role=" + w.named("file-reader").ID.String() + "&project=data": {"Nightly report", "file-reader", "Data platform"},
 		ui.NewPath("token") + "?agent=nightly":                              {"Nightly report", "90 days"},
@@ -665,7 +665,7 @@ func TestSimulator(t *testing.T) {
 	if strings.Contains(a.header.Get("Location"), "docs") {
 		t.Error("the arguments are in an address")
 	}
-	v.change(page, ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "private/a.md"})...).has("No, this is refused", "Bob Example uses files_read.")
+	v.change(page, ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "private/a.md"})...).has("No, this is denied", "Bob Example uses files_read.")
 	v.change(page, ui.SimulatorPath, slices.Concat(night, tool("files_write"), []string{"arg", "path", "value", "drafts/a", "arg", "workspace", "value", "docs", "from", "192.0.2.9", "at", "2026-12-21T10:00"})...).
 		has("The agent Nightly report uses files_write on its own.")
 	v.change(page, ui.SimulatorPath, slices.Concat(him, tool("jira_create"))...).has("No role of the person says anything about it.")
@@ -675,13 +675,19 @@ func TestSimulator(t *testing.T) {
 	a.has("Yes, this is allowed", "Only administrators see the roles of an agent.")
 	a.hasNot("No role of the agent")
 	w.hideAgents = false
+	// An object that is not there or not for them: the page does not say that they have no role.
+	w.notThere = true
+	a = v.change(page, ui.SimulatorPath, slices.Concat(him, notes, tool("files_read"), []string{"arg", "workspace", "value", "merger-with-acme"})...)
+	a.has("No, this is denied", "This is the sentence of the service.", "Only administrators see which of the two it is. Ask without arguments", "Only administrators see the roles of an agent.")
+	a.hasNot("No role of the person")
+	w.notThere = false
 	// What counts is above what does not.
 	text := v.change(page, ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "docs/a.md"})...).text()
 	if strings.Index(text, "This grant counts") > strings.Index(text, "It does not count") {
 		t.Errorf("the order is wrong:\n%s", text)
 	}
 	// A token that may do nothing is not the same as one that may do everything.
-	v.post(ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "docs/a.md"})...).has("No, this is refused", "The token would have to allow: Connect.")
+	v.post(ui.SimulatorPath, slices.Concat(him, tool("files_read"), []string{"arg", "path", "value", "docs/a.md"})...).has("No, this is denied", "The token would have to allow: Connect.")
 	if c := w.changes(); len(c) > 0 {
 		t.Errorf("%q", c)
 	}

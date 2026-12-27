@@ -1,7 +1,8 @@
 // Package clients implements admin.Clients: which OAuth clients exist, which agent each of them acts as, and what people allowed them.
 //
 // Two rules hold together here. Whoever links a client to an agent that acts on its own hands out the rights of that agent, so they need
-// those rights themselves. And whatever takes something away ends the sign-ins that were based on it, in the same transaction.
+// those rights themselves, as the database has them at that moment: the snapshot can be some seconds old, and somebody whose rights have just been
+// taken away must not keep them through a client. And whatever takes something away ends the sign-ins that were based on it, in the same transaction.
 package clients
 
 import (
@@ -16,8 +17,12 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
+
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/admin/access"
 	"example.com/gatehouse/internal/admin/clients/db"
+	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
@@ -42,6 +47,8 @@ type Service struct {
 	q     *db.Queries
 	oauth config.OAuth
 	rules rules
+	// own is access.Own: what the caller may do now, as the transaction of a change sees it.
+	own func(ctx context.Context, tx pgx.Tx, p *core.Principal) (authz.Authorizer, error)
 }
 
 var _ admin.Clients = (*Service)(nil)
@@ -60,7 +67,10 @@ func New(g *admin.Guard, c *config.Config) (*Service, error) {
 	for _, e := range c.Auth.External {
 		r.issuers = append(r.issuers, e.Issuer)
 	}
-	return &Service{guard: g, q: db.New(g.Pool), oauth: c.OAuth, rules: r}, nil
+	own := func(ctx context.Context, tx pgx.Tx, p *core.Principal) (authz.Authorizer, error) {
+		return access.Own(ctx, tx, p)
+	}
+	return &Service{guard: g, q: db.New(g.Pool), oauth: c.OAuth, rules: r, own: own}, nil
 }
 
 // mayRead lets those in who manage clients and those who may see the whole administration.

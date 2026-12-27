@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -479,6 +480,43 @@ func TestDashboardOfOneProject(t *testing.T) {
 	}
 }
 
+// The list of the most used tools names those that the caller finds in the list of tools, and others do not push them out of the ten.
+func TestDashboardNamesToolsThatOneSees(t *testing.T) {
+	w := setup(t)
+	use := func(tool string, calls int) {
+		w.exec(`INSERT INTO ops.call_hours (hour, tool, result, took, calls) VALUES (date_trunc('hour', now(), 'UTC'), $1, 'ok', 20, $2)`, tool, calls)
+	}
+	for i := range 12 {
+		use(fmt.Sprintf("merger_%02d", i), 100+i) // tools that are gone
+	}
+	use("files_write", 7)
+	use("one_report", 9)
+	use("files_read", 3)
+	tools := func(p *core.Principal) (out []string) {
+		for _, u := range w.dashboard(p).Tools {
+			out = append(out, u.Tool)
+		}
+		return out
+	}
+	if got := tools(session(dave)); len(got) != topTools || got[0] != "merger_11" || got[9] != "merger_02" {
+		t.Errorf("somebody who reads every tool: %q", got)
+	}
+	with := func(grants string) *core.Principal {
+		w.snaps.mu.Lock()
+		defer w.snaps.mu.Unlock()
+		next := *w.snaps.snap
+		next.Policy = policyWith(t, carol, `[{"action":"admin:read","resource":"maintenance"}`+grants+`]`)
+		w.snaps.snap = &next
+		return session(carol)
+	}
+	if got := tools(with(`,{"action":"admin:read","resource":"tool/files_*"}`)); !slices.Equal(got, []string{"files_write", "files_read"}) {
+		t.Errorf("somebody who reads some tools: %q", got)
+	}
+	if d := w.dashboard(with("")); d.Tools == nil || len(d.Tools) > 0 {
+		t.Errorf("somebody who reads none: %+v", d.Tools)
+	}
+}
+
 // policyWith is a policy in which somebody reads the log of the project one and has other grants everywhere.
 func policyWith(t *testing.T, who uuid.UUID, grants string) *authz.Policy {
 	t.Helper()
@@ -623,6 +661,7 @@ func TestNotices(t *testing.T) {
 		"limits are not shared": {func(h *health) {
 			h.replicas = append(h.replicas, admin.Replica{Name: "b", Version: "1", SeenAt: h.now})
 		}, "warning limits_not_shared: 2 replicas"},
+		"commits are lost":         {func(h *health) { h.doubt = "the last 3 s" }, "error commits_lost: lost commits: the last 3 s."},
 		"an unverified connection": {func(h *health) { h.verifiedStore = false }, "warning database_unverified: verify-full"},
 	} {
 		h := healthy()
@@ -666,6 +705,7 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	w.drain(w.Service)
 	s := w.replica()
 	s.o.Peers = func() []Peer { return []Peer{{Role: "executor", Seen: true}} }
+	s.o.Doubt = func() string { return "the last second" }
 	var err error
 	if s.o.Stream, err = audit.NewStreamer(w.Pool, w.ring, audit.StreamOptions{To: "stdout", Stdout: io.Discard}); err != nil {
 		t.Fatal(err)
@@ -689,7 +729,7 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	for _, n := range d.Notices {
 		codes = append(codes, n.Code)
 	}
-	if want := []string{"broken_roles", "peer_down", "membership_left_out", "keys_old", "database_unverified"}; !slices.Equal(codes, want) {
+	if want := []string{"commits_lost", "broken_roles", "peer_down", "membership_left_out", "keys_old", "database_unverified"}; !slices.Equal(codes, want) {
 		t.Errorf("%+v, want %q", d.Notices, want)
 	}
 	raw, _ := json.Marshal(d.Notices)

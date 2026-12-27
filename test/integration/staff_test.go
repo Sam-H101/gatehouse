@@ -89,7 +89,7 @@ func (r *replica) form(s staff, path string, values url.Values) answer {
 func (r *replica) adminToken(s staff, agent string) string {
 	r.in.t.Helper()
 	var made struct{ Text string }
-	a := r.rest(s, http.MethodPost, "/me/tokens", `{"name":"administration","agent":"`+agent+`","scopes":["admin"],"life_seconds":3600}`)
+	a := r.rest(s, http.MethodPost, "/me/tokens", `{"name":"administration","agent":"`+agent+`","scopes":["admin","mcp"],"life_seconds":172800}`)
 	if err := json.Unmarshal([]byte(a.body), &made); err != nil || made.Text == "" {
 		r.in.t.Fatalf("no token: %d %s", a.status, a.body)
 	}
@@ -179,10 +179,11 @@ func (x *things) consent(person string) string {
 }
 
 // approval is a call that waits for somebody with the right to approve it.
+// Its digest is the one of approvals.Request for a tool without a binding: else the tool counts as changed, and nobody can approve the call.
 func (x *things) approval() string {
 	agent, _ := x.agent(false)
 	return x.add(`INSERT INTO tools.approvals (kind, user_id, agent_id, tool, arguments, arguments_sha, expires_at)
-		VALUES ('approval', $1, $2, 'ledger_add', '{"item":"x"}', sha256($3::text::bytea), now() + interval '1 hour')`, x.user(), agent, newID())
+		VALUES ('approval', $1, $2, 'ledger_add', '{"item":"x"}', sha256('\x00'::bytea || '{"item":"x"}'::bytea), now() + interval '1 hour')`, x.user(), agent)
 }
 
 // member is a group with somebody in it.

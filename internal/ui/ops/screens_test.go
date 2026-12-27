@@ -568,6 +568,18 @@ func TestCallPage(t *testing.T) {
 		v.get(path(109)).is(200, says).hasNot(`name="decision"`)
 	}
 
+	// What the tool sends is a fact of its own. Without a request there is none.
+	v.get(path(109)).not("Sends")
+	w, v := start(t, asRequests)
+	v.get(path(109)).is(200, "Sends POST https://api.example.com/v2/tickets/{id}/comments", "This call waits for your decision.").has(`name="decision" value="approve"`)
+	v.get(path(108)).is(200, "you have made a token or an app for this agent, so you cannot approve its calls", "Link for an approver https://gatehouse.example.com"+path(108)).hasNot(`name="decision"`)
+	v.get(path(107)).is(200, "The tool has changed since this call was made, so nobody can approve the call any more. The app can ask again.").hasNot(`name="decision"`).not("Sends", "Link for an approver")
+	v.get(path(106)).is(200, "The app that made this call is not registered any more").hasNot(`name="decision"`).not("Link for an approver")
+	w.mu.Lock()
+	w.waiting[2].Status = approvals.Approved
+	w.mu.Unlock()
+	v.get(path(107)).is(200, "This call was allowed, but the tool has changed since, so it does not run.")
+
 	// A call from a page of Gatehouse has no app and no agent. Nothing on its page speaks of them.
 	for status, says := range map[approvals.Status]string{
 		approvals.Pending: "It is kept with the decision.", approvals.Approved: "can do it there again now, and it runs once", approvals.Denied: "so it does not run", approvals.Used: "it has run",

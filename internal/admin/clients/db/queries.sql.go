@@ -457,16 +457,18 @@ func (q *Queries) Requests(ctx context.Context, arg RequestsParams) ([]RequestsR
 }
 
 const setSecret = `-- name: SetSecret :exec
-UPDATE oauth.clients SET secret_hash = $1::text, updated_at = now() WHERE id = $2
+UPDATE oauth.clients SET secret_hash = $1::text, created_by = $2::uuid, updated_at = now() WHERE id = $3
 `
 
 type SetSecretParams struct {
 	SecretHash string
+	By         *uuid.UUID
 	ID         uuid.UUID
 }
 
+// Whoever asked for the secret sees it: see Update.
 func (q *Queries) SetSecret(ctx context.Context, arg SetSecretParams) error {
-	_, err := q.db.Exec(ctx, setSecret, arg.SecretHash, arg.ID)
+	_, err := q.db.Exec(ctx, setSecret, arg.SecretHash, arg.By, arg.ID)
 	return err
 }
 
@@ -516,8 +518,8 @@ func (q *Queries) Stored(ctx context.Context, id uuid.UUID) (StoredRow, error) {
 const update = `-- name: Update :exec
 UPDATE oauth.clients SET name = $1, agent_id = $2, status = $3, scopes = $4, redirect_uris = $5,
   grant_types = $6, auth_method = $7, jwks = $8, jwks_uri = $9, updated_at = now(), revision = revision + 1,
-  secret_hash = CASE WHEN $10::boolean THEN secret_hash END
-WHERE id = $11
+  secret_hash = CASE WHEN $10::boolean THEN secret_hash END, created_by = CASE WHEN $11::boolean THEN $12::uuid ELSE created_by END
+WHERE id = $13
 `
 
 type UpdateParams struct {
@@ -531,10 +533,13 @@ type UpdateParams struct {
 	Jwks         []byte
 	JwksUri      *string
 	KeepSecret   bool
+	ProvesAnew   bool
+	By           *uuid.UUID
 	ID           uuid.UUID
 }
 
-// A secret stays only while the client signs in with one.
+// A secret stays only while the client signs in with one. created_by is whoever chose last what the client proves itself with: that person can act as
+// the client, so they do not approve its calls (internal/approvals).
 func (q *Queries) Update(ctx context.Context, arg UpdateParams) error {
 	_, err := q.db.Exec(ctx, update,
 		arg.Name,
@@ -547,6 +552,8 @@ func (q *Queries) Update(ctx context.Context, arg UpdateParams) error {
 		arg.Jwks,
 		arg.JwksUri,
 		arg.KeepSecret,
+		arg.ProvesAnew,
+		arg.By,
 		arg.ID,
 	)
 	return err

@@ -65,7 +65,9 @@ func NewServer(ctx context.Context, o ServerOptions) (*Server, error) {
 		// No WriteTimeout: it would end every stream, however alive. See WriteDeadlines.
 		// The answer to a ping waits behind everything that is on its way to the receiver: megabytes in the buffers of both kernels and of a proxy.
 		// PingTimeout is the time that somebody slow needs for them, and not for the ping. TCP keep-alive and WriteStall find those who are gone.
-		HTTP2:    &http.HTTP2Config{MaxConcurrentStreams: 250, SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Minute, WriteByteTimeout: o.WriteStall},
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams: 250, SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Minute, WriteByteTimeout: o.WriteStall, MaxReadFrameSize: maxFrame,
+		},
 		ErrorLog: slog.NewLogLogger(serverLog{o.Log.Handler()}, slog.LevelWarn),
 		// Requests end with the grace period and not with ctx, or a shutdown would cut off every running call.
 		BaseContext: func(net.Listener) context.Context { return base },
@@ -97,6 +99,14 @@ func orDefault[T int64 | time.Duration](v, d T) T {
 
 // Addr returns the address that the server listens on.
 func (s *Server) Addr() net.Addr { return s.ln.Addr() }
+
+// CertificateEnds is when the certificate in use ends. Zero: the server speaks plain HTTP.
+func (s *Server) CertificateEnds() time.Time {
+	if s.cert == nil {
+		return time.Time{}
+	}
+	return s.cert.NotAfter()
+}
 
 // Close gives the port back when Run was never called.
 func (s *Server) Close() {
@@ -222,6 +232,9 @@ func (c *Certificate) Get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return &c.pair.Load().cert, nil
 }
 
+// NotAfter is when the certificate in use ends.
+func (c *Certificate) NotAfter() time.Time { return c.pair.Load().cert.Leaf.NotAfter }
+
 // Run looks for new files until ctx ends. The two files are never replaced at the same moment, so a pair that does not fit is
 // tried again, and the old one stays in use.
 func (c *Certificate) Run(ctx context.Context) {
@@ -241,7 +254,7 @@ func (c *Certificate) Run(ctx context.Context) {
 			c.log.Error("the TLS certificate cannot be read again; the old one stays in use", "error", err)
 		case err != nil:
 		case changed:
-			c.log.Info("a new TLS certificate is in use", "expires", c.pair.Load().cert.Leaf.NotAfter)
+			c.log.Info("a new TLS certificate is in use", "expires", c.NotAfter())
 		}
 		if err == nil {
 			last = ""

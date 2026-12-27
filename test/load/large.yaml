@@ -1,0 +1,14 @@
+# Many large answers at once: every call brings back almost as much as one result may have (mcp.max_output). The question is the memory of the gateways,
+# which all their callers share: watch it in the report, and that no gateway has ended.
+url: https://gatehouse.localhost:8443/mcp
+streams: 1
+timeout: 60s
+stages:
+  - {name: warm, rate: 20, for: 10s, warmup: true}
+  - {name: steady, rate: 60, for: 30s}
+  - {name: burst, rate: 100, for: 20s, burst: 1000}
+calls:
+  - {tool: files_read, weight: 1, args: {workspace: "files-${1-20}", path: data/big.txt, limit: 1048576}}
+  - {tool: api_tickets_test_huge, weight: 1, args: {bytes: 900000}}
+targets:
+  - {errors: 0.01}

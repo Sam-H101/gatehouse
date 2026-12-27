@@ -1,10 +1,12 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -170,6 +173,24 @@ func TestWorkerDoesNotStart(t *testing.T) {
 	if _, err := p.Do(t.Context(), job(one, patient)); err != nil {
 		t.Error("a run afterwards:", err)
 	}
+}
+
+// Without a program every try fails, for as long as nobody repairs it. The log must have the reason when somebody looks after the alert, and not twice a second.
+func TestWorkerThatNeverStarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker")
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer // the handler writes one line at a time, and it is read when the pool has ended
+		p := NewPool(Options{Worker: path, Slots: 1, Memory: 1 << 20, Time: time.Second, Log: slog.New(slog.NewTextHandler(&log, nil))})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); _ = p.Run(ctx) }()
+		time.Sleep(25 * time.Minute)
+		cancel()
+		<-done
+		if n := strings.Count(log.String(), "cannot be started"); n != 3 {
+			t.Errorf("the log says it %d times in 25 minutes:\n%s", n, log.String())
+		}
+	})
 }
 
 // A program that is not ours, or an old one, gets no work.

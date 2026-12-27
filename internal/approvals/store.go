@@ -1,11 +1,13 @@
 package approvals
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -96,7 +98,7 @@ func (s *DB) status(stored string, expires time.Time) Status {
 	return st
 }
 
-// digest binds a record to the arguments and, for stored code, to the version that will run. Arguments are an object, so
+// digest binds a record to the arguments and to what the tool is. Arguments are an object, so
 // they begin with a brace and no version can be mistaken for a part of them.
 func (r *Request) digest() []byte {
 	h := sha256.New()
@@ -121,10 +123,27 @@ func (s *DB) Take(ctx context.Context, p *core.Principal, r Request) (uuid.UUID,
 	if err := ctx.Err(); err != nil { // the client is gone: it must not use up what the person decided
 		return uuid.UUID{}, false, err
 	}
-	id, err := s.q.Take(ctx, db.TakeParams{
+	t := db.TakeParams{
 		Now: s.o.Now(), Kind: kind, Tool: r.Tool, Digest: r.digest(),
-		UserID: nullable(p.UserID), AgentID: nullable(p.AgentID), ProjectID: nullable(r.Project),
-	})
+		UserID: nullable(p.UserID), AgentID: nullable(p.AgentID), ProjectID: nullable(r.Project), Approvers: []uuid.UUID{},
+	}
+	if kind == kindApproval {
+		givers, err := s.q.Approvers(ctx, db.ApproversParams{
+			Now: t.Now, Kind: kind, Tool: t.Tool, Digest: t.Digest, UserID: t.UserID, AgentID: t.AgentID, ProjectID: t.ProjectID,
+		})
+		if err != nil {
+			return uuid.UUID{}, false, unavailable(err)
+		}
+		for _, who := range givers {
+			if r.StillMay != nil && r.StillMay(who) {
+				t.Approvers = append(t.Approvers, who)
+			}
+		}
+		if len(t.Approvers) == 0 {
+			return uuid.UUID{}, false, nil
+		}
+	}
+	id, err := s.q.Take(ctx, t)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.UUID{}, false, nil
 	}
@@ -266,6 +285,18 @@ type Record struct {
 	DecidedBy            uuid.UUID
 	Comment              string
 	UsedAt               time.Time
+
+	// Of a call that an agent has made on its own, and only from Get. ByViewer: whoever looks at it has made a token or an app for the agent, so the call
+	// can be theirs, and somebody else has to approve it. AppGone: it came with an app that is not registered any more, so nobody can say whose it was, and
+	// nobody can approve it.
+	ByViewer, AppGone bool
+
+	sha []byte // see Request.digest
+}
+
+// Fits reports whether the record is about the tool as it is now, which version says like that of a Request. Only for a record from Get.
+func (r *Record) Fits(version string) bool {
+	return bytes.Equal(r.sha, (&Request{Version: version, Args: r.Args}).digest())
 }
 
 // Approver reports whether the caller holds admin:approvals for a project. The callers of this package ask the policy; this
@@ -288,10 +319,51 @@ func (s *DB) Get(ctx context.Context, viewer *core.Principal, id uuid.UUID, may 
 	if viewer.HasAgent() || !viewer.HasUser() {
 		own = own && viewer.AgentID == r.Agent
 	}
-	if own || r.Mode == core.ConfirmApproval && may.allows(r.Project) {
-		return r, nil
+	if !own && (r.Mode != core.ConfirmApproval || !may.allows(r.Project)) {
+		return Record{}, missing()
 	}
-	return Record{}, missing()
+	if r.alone() && viewer.HasUser() {
+		held, err := s.held(ctx, viewer.UserID)
+		if err != nil {
+			return Record{}, err
+		}
+		r.ByViewer = held.has(&r)
+	}
+	return r, nil
+}
+
+// alone reports whether an agent has asked for an approval on its own. Then the record names no person who must not be the one who approves it.
+func (r *Record) alone() bool { return r.Mode == core.ConfirmApproval && r.User == uuid.UUID{} }
+
+// held are the agents and the apps as which a person can have made a call that still waits.
+type held struct {
+	agents  []uuid.UUID
+	clients []string
+}
+
+func (h *held) has(r *Record) bool {
+	return slices.Contains(h.agents, r.Agent) || r.Client != "" && slices.Contains(h.clients, r.Client)
+}
+
+// clocksDiffer is more than the clocks of two replicas ever do.
+const clocksDiffer = 5 * time.Minute
+
+func (s *DB) held(ctx context.Context, who uuid.UUID) (*held, error) {
+	h := &held{agents: []uuid.UUID{}, clients: []string{}}
+	if who == (uuid.UUID{}) {
+		return h, nil
+	}
+	rows, err := s.q.Held(ctx, db.HeldParams{Who: who, Since: s.o.Now().Add(-s.o.ApproveFor - clocksDiffer)}) // an older call waits no more
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	for _, r := range rows {
+		h.agents = append(h.agents, r.AgentID)
+		if r.ClientID != "" {
+			h.clients = append(h.clients, r.ClientID)
+		}
+	}
+	return h, nil
 }
 
 func (s *DB) get(ctx context.Context, id uuid.UUID) (Record, error) {
@@ -302,10 +374,12 @@ func (s *DB) get(ctx context.Context, id uuid.UUID) (Record, error) {
 	if err != nil {
 		return Record{}, unavailable(err)
 	}
-	return s.record(db.ListRow{
+	out := s.record(db.ListRow{
 		ID: r.ID, Kind: r.Kind, Status: r.Status, ProjectID: r.ProjectID, UserID: r.UserID, AgentID: r.AgentID, ClientID: r.ClientID, Tool: r.Tool,
 		CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, DecidedAt: r.DecidedAt, DecidedBy: r.DecidedBy, Comment: r.Comment, UsedAt: r.UsedAt,
-	}, r.Arguments), nil
+	}, r.Arguments)
+	out.sha, out.AppGone = r.ArgumentsSha, r.Gone && out.alone()
+	return out, nil
 }
 
 func (s *DB) record(r db.ListRow, args []byte) Record {
@@ -343,7 +417,8 @@ func MayDecide(who *core.Principal) error {
 
 // Decide approves or denies a pending call and returns the record as it is then. Only a person at a browser session can
 // decide: a bearer token belongs to an agent, and an agent must not answer for anybody. A confirmation is up to the person the
-// call is for. An approval needs may for the project of the record, and never comes from the person the call is for.
+// call is for. An approval needs may for the project of the record, and never comes from the person the call is for. When the agent works for nobody, it
+// never comes from somebody who has made a token or an app for that agent either: they can have made the call themselves.
 //
 // The caller of Decide writes the audit event.
 func (s *DB) Decide(ctx context.Context, who *core.Principal, id uuid.UUID, d Decision, may Approver) (Record, error) {
@@ -367,13 +442,24 @@ func (s *DB) Decide(ctx context.Context, who *core.Principal, id uuid.UUID, d De
 		return Record{}, core.Errorf(core.Forbidden, "somebody else has to approve this call")
 	case r.Mode == core.ConfirmApproval && !may.allows(r.Project):
 		return Record{}, missing()
+	case r.AppGone:
+		return Record{}, core.Errorf(core.Conflict, "the app that made this call is not registered any more, so nobody can decide about the call")
+	}
+	h := &held{agents: []uuid.UUID{}, clients: []string{}}
+	if r.alone() {
+		if h, err = s.held(ctx, who.UserID); err != nil {
+			return Record{}, err
+		}
+		if h.has(&r) {
+			return Record{}, core.Errorf(core.Forbidden, "you have made a token or an app for this agent, so somebody else has to approve its calls")
+		}
 	}
 	now := s.o.Now()
 	kind, err := kindOf(r.Mode)
 	if err != nil {
 		return Record{}, err
 	}
-	p := db.DecideParams{ID: id, Status: string(Denied), Now: now, By: who.UserID, ExpiresAt: r.ExpiresAt}
+	p := db.DecideParams{ID: id, Status: string(Denied), Now: now, By: who.UserID, ExpiresAt: r.ExpiresAt, HeldAgents: h.agents, HeldClients: h.clients}
 	if d.Approve {
 		p.Status, p.ExpiresAt = string(Approved), now.Add(s.lifetime(kind))
 	}
@@ -451,18 +537,22 @@ type Reach struct {
 }
 
 // Queue returns what waits, or waited, for the viewer, newest first and without the arguments: confirmations of calls that are made for
-// them, and in their reach the calls of others that need an approval. With Which it also returns, or instead, their own calls that somebody
-// else has to approve. An agent sees its own calls only. Of f it uses Which, Mode, Waiting, Before and Limit. more: there is another page.
+// them, and in their reach the calls of others that need an approval, but not those of an agent for which they have made a token or an app. With
+// Which it also returns, or instead, their own calls that somebody else has to approve. An agent sees its own calls only. Of f it uses Which, Mode, Waiting, Before and Limit. more: there is another page.
 func (s *DB) Queue(ctx context.Context, viewer *core.Principal, reach Reach, f Filter) (page []Record, more bool, err error) {
 	if viewer == nil {
 		return nil, false, nil
+	}
+	h, err := s.held(ctx, viewer.UserID)
+	if err != nil {
+		return nil, false, err
 	}
 	limit := rows(f.Limit)
 	decides, asked := f.Which != Asked, f.Which != ToDecide
 	p := db.QueueParams{
 		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), Confirms: decides && f.Mode != core.ConfirmApproval,
 		Approves: decides && f.Mode != core.ConfirmUser, Asked: asked && f.Mode != core.ConfirmUser, EveryProject: reach.Every, Except: list(reach.Except), Projects: list(reach.Projects),
-		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: limit + 1,
+		Waiting: f.Waiting, Now: s.o.Now(), Before: nullable(f.Before), MaxRows: limit + 1, HeldAgents: h.agents, HeldClients: h.clients,
 	}
 	if f.Mode != core.ConfirmNone {
 		if _, err := kindOf(f.Mode); err != nil {
@@ -488,7 +578,12 @@ func (s *DB) CountToApprove(ctx context.Context, viewer *core.Principal, reach R
 	if viewer == nil {
 		return 0, nil
 	}
+	h, err := s.held(ctx, viewer.UserID)
+	if err != nil {
+		return 0, err
+	}
 	n, err := s.q.CountToApprove(ctx, db.CountToApproveParams{
+		HeldAgents: h.agents, HeldClients: h.clients,
 		UserID: nullable(viewer.UserID), AgentID: nullable(viewer.AgentID), EveryProject: reach.Every, Except: list(reach.Except),
 		Projects: list(reach.Projects), Now: s.o.Now(), Most: int32(min(max(most, 0), 100_000)), //nolint:gosec // G115: bounded
 	})

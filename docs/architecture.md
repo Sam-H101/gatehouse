@@ -28,7 +28,8 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 4. **Authorize**: person, agent, constraints, scopes, and for stored code its declared capabilities.
 5. **Admit**: rate, concurrency and daily limits, all together. Over a limit is an error with a retry time, never a queue.
 6. **Confirm**: if the grant demands it and no approved record exists, a pending record is made and the call ends. After a "no", the same call is
-   refused without a new question until the time of the old one is over.
+   refused without a new question until the time of the old one is over. The record is about these arguments and what the tool does with them (`Binding` in `catalog.Tool`), so a
+   changed connector or tool needs a new decision, and it counts only while its approver may still approve.
 7. **Audit**: a changing call writes a `started` event and waits until it is committed. If that fails, the call does not run.
 8. **Run** with a deadline.
 9. **Filter**: size limit, secret scan, output schema.
@@ -76,6 +77,7 @@ change that gives something away compares that time with `auth.fresh_sign_in`. W
 page keeps what was entered in the browser tab, and the person comes back to it from the provider. What only takes rights away never asks, so
 that a stolen session can always be stopped: a change says so with `Routine`. Disabling and deleting an agent are such changes. Deleting groups,
 roles and projects is not: a deleted role can have refused something. API tokens are not asked: their scopes, networks and expiry limit them instead.
+What a token makes stays within the same limits, and it makes no app for an agent that acts on its own.
 
 **The authorization server** (`oauthas`) lives in the gateway, under the public address, which has to be `https`. It decides nothing about a
 person or an agent by itself: at the authorization endpoint, at the consent form and at every token request it asks the snapshot and the
@@ -100,7 +102,25 @@ advisory lock. Every connection turns the JIT compiler of PostgreSQL off: our st
 database shows it. So every signed checkpoint that covers new events also leaves the database (the log output at the level `info`, and the
 event stream when one is configured), and `gatehouse audit verify` accepts such a checkpoint as its anchor. Text from callers is cleaned (NUL
 bytes, invalid UTF-8, length) before it reaches the writer, because one bad value would fail the whole batch. SQL cannot check a signature,
-so the retention job itself verifies the seal, the findings for the day and the checksum of the export before it drops anything.
+so the retention job itself verifies the seal, the findings for the day and the checksum of the export before it drops anything. The same job can stay (`--every`)
+and then writes the names of new checkpoints to a file outside of the database. `gatehouse audit verify --copy` reads such a file, the output of the event stream or the log
+of a gateway, and says what the database no longer has. A gateway shows when there was last a copy: `gatehouse_audit_outside_copy_age_seconds`.
+
+**The history of the database.** A restore and a failover can take the database back in time, and with it a revoked token back to life. PostgreSQL counts each start of a new history (its timeline), and each server
+has an identifier. `recovery` keeps both in the database, with the time when a replica last looked, and every five seconds each replica compares them with the server that answers. It also looks whether the last audit events that it has stored are still there:
+
+| What a replica finds | What it does |
+|---|---|
+| Another server that has everything | Goes on, and writes the event `system.failover` |
+| Up to a minute is missing | Goes on, says so on *System* and with `gatehouse_database_doubt`, until somebody has run `gatehouse restore finish` |
+| More is missing | Stops. It holds rights that the database does not know any more, and would lose them with its next change |
+| It starts, the history is new, and no replica lives that has seen the old one | Does not start. Nobody can say what is missing, except a person with a copy |
+
+A disk that was put back from a snapshot while no replica ran has neither a new timeline nor a new identifier, so nothing inside shows it. The [runbook](runbooks.md#restore) asks for `gatehouse restore finish` after every
+restore, and the job that copies the checkpoints notices that the database has less than its files.
+
+`gatehouse restore finish` reads a copy of the audit log and takes away again what the copy shows. It only trusts the copy to be complete when each event that the database lacks is there, in an unbroken chain up to a checkpoint that Gatehouse has signed: otherwise
+whoever keeps the copy could take one line out, and a revoked right would be back without a word. It never gives anything back. A role can also refuse, so before it removes a role from somebody it binds the refusals of that role to the same person.
 
 **Internal gRPC.** Every server has the recovery interceptor (the library does not recover from a panic, and one bad run would end all
 others), and so does every goroutine that a handler starts. `MaxConnectionAge` is one to two minutes, with a grace time above the longest
@@ -173,6 +193,7 @@ Imports go downwards only.
 | `authz`, `ratelimit`, `catalog`, `httpx` | One concern each. `httpx` has the guarded dialer: `httpx.NewGuard`, `Guard.Dialer` and `httpx.NewClient` are the only way out of the process, for sign-in providers, connectors and the relay for `git` | the above |
 | `keys` | Keys that Gatehouse makes and rotates | `store`, `secrets` |
 | `audit` | The log, its checkpoints, seals, verification, retention and the event stream | `store`, `keys` |
+| `recovery` | Notices that the database has lost commits, compares it with a copy of the audit log, and puts an installation in order after a restore | `audit`, `keys`, `secrets`, `store` |
 | `snapshot` | The immutable view and the credential feed | `authz`, `catalog`, `store` |
 | `approvals` | Calls that wait for a person | `store` |
 | `invoke` | The path of a call | all of the above |
@@ -212,7 +233,8 @@ Imports go downwards only.
   gateway may say, such as "sign in again", becomes an internal error. Causes stay in the log of the role that found them, under the same request
   id.
 - **A panic** ends one call.
-- **Several replicas.** A connection lives for 90 seconds, so that new replicas get work. A call goes to the replica with the fewest calls. It is
+- **Several replicas.** A connection lives for 90 seconds, so that new replicas get work. When one ends or cannot be made, the DNS is asked again, at most every two seconds: a role that was away for minutes is
+  found within two seconds, because the resolver is our own (`tlsid/names.go`). A call goes to the replica with the fewest calls. It is
   tried on another one only when the first said that it had not begun (`rpcrole.Busy`, `rpcrole.Elsewhere`).
 
 ## Families of tools
@@ -520,7 +542,8 @@ takes over. Each turn has a deadline and removes a limited number of rows:
 | Audit | Makes partitions, signs checkpoints, and seals the days that the retention command below has closed |
 | Keys | Rotates the keys that Gatehouse makes |
 | Heartbeat | Every replica reports itself every 5 s, and compares its clock with the one of the database. After 15 s of silence the others share the limits without it |
-| Retention of the audit log | **No replica does this one.** The operator has to run `gatehouse audit retention` once a day |
+| History | Every replica compares the history of the database every 5 s, and asks how far the standbys are behind |
+| Retention of the audit log | **No replica does this one.** It is a process of its own, `gatehouse audit retention`, which the Helm chart and the Compose stack run once with `--every 24h` |
 
 The clean-up jobs of a replica run one after the other: each holds one connection to the database and needs a second one, and two of them at
 once could use up a small pool.
@@ -528,7 +551,7 @@ once could use up a small pool.
 `gatehouse audit retention` needs `database.retention_url`, a login that no gateway has, and `audit.export_dir`. It closes the days that are
 over, waits until a gateway has sealed them, writes them to files, and drops those that are older than `audit.retention`. Without it, no day is
 ever closed, sealed or dropped, and the database keeps growing. The metric `gatehouse_audit_unsealed_days` shows that: above 2, the command
-does not run.
+does not run. With `--every` it stays, tries again after an hour when a run has failed, and copies the names of new checkpoints every ten seconds.
 
 **Stop** begins with the first SIGTERM or SIGINT. Further SIGTERMs change nothing, because Docker Compose and others send more than one. A SIGINT after
 that ends the process at once, for somebody at a terminal who does not want to wait. The order is:

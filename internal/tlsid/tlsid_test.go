@@ -184,7 +184,7 @@ func TestCertificateWithoutOneRole(t *testing.T) {
 		}
 		pool := x509.NewCertPool()
 		pool.AddCert(root.cert)
-		return &material{cert: pair, pool: pool}
+		return &material{cert: pair, pool: pool, domain: TrustDomain}
 	}
 	write(Executor, RoleURI(Executor))
 	addr := serve(t, ServerOptions{Creds: files(t, dir, Executor).Server(Gateway), Methods: methods}, health.NewServer())
@@ -234,9 +234,103 @@ func TestRoleNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := RoleOf(&x509.Certificate{URIs: []*url.URL{u}}); got != want || (err == nil) != (want != "") {
+		if _, got, err := NameOf(&x509.Certificate{URIs: []*url.URL{u}}); got != want || (err == nil) != (want != "") {
 			t.Errorf("%s: %q, %v", uri, got, err)
 		}
+	}
+}
+
+func TestTrustDomains(t *testing.T) {
+	for domain, ok := range map[string]bool{
+		"gatehouse.internal":                     true,
+		"production.gatehouse.internal":          true,
+		"main.team-7.gatehouse.internal":         true,
+		long("a", 63) + ".gatehouse.internal":    true,
+		"":                                       false,
+		"internal":                               false,
+		".gatehouse.internal":                    false,
+		"a..gatehouse.internal":                  false,
+		"-a.gatehouse.internal":                  false,
+		"a-.gatehouse.internal":                  false,
+		"A.gatehouse.internal":                   false,
+		"a_b.gatehouse.internal":                 false,
+		"*.gatehouse.internal":                   false,
+		"u@a.gatehouse.internal":                 false,
+		"a.gatehouse.internal:1":                 false,
+		"agatehouse.internal":                    false,
+		"gatehouse.internal.example.com":         false,
+		"a/role/gateway/b.gatehouse.internal":    false,
+		"a.gatehouse.internal/role/gateway/..":   false,
+		long("a", 64) + ".gatehouse.internal":    false,
+		long(long("a", 60)+".", 4) + TrustDomain: false,
+		"a.gatehouse.internal/x":                 false,
+		"a%2egatehouse.internal":                 false,
+		"b\u00fccher.gatehouse.internal":         false,
+	} {
+		c := &x509.Certificate{URIs: []*url.URL{{Scheme: "spiffe", Opaque: "//" + domain + "/role/gateway"}}}
+		if got, role, err := NameOf(c); (err == nil) != ok || ok && (got != domain || role != Gateway) {
+			t.Errorf("%q: %q, %q, %v", domain, got, role, err)
+		}
+	}
+}
+
+// One authority of a company signs for two installations. Neither may use the datanode of the other, and nobody becomes the gateway of one with a
+// certificate for the other.
+func TestInstallationsWithOneAuthority(t *testing.T) {
+	root, err := newCA("test", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	load := func(at, domain, role string, names ...string) (*Files, error) {
+		t.Helper()
+		d := filepath.Join(dir, at, role)
+		uri := &url.URL{Scheme: "spiffe", Host: domain, Path: "/role/" + role}
+		c, k, err := root.issue(&x509.Certificate{
+			DNSNames: names, URIs: []*url.URL{uri}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		}, time.Hour, time.Now())
+		if err = errors.Join(err, put(d, "ca.crt", root.pem), putPair(d, c, k)); err != nil {
+			t.Fatal(err)
+		}
+		return Load(d, role, quiet)
+	}
+	domains := map[string]string{"staging": "staging.gatehouse.internal", "production": "production.gatehouse.internal", "without a name": TrustDomain}
+	all := map[string]map[string]*Files{}
+	for at, domain := range domains {
+		all[at] = map[string]*Files{}
+		for _, role := range []string{Gateway, Datanode} {
+			if all[at][role], err = load(at, domain, role, serverName(role, domain)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for at, theirs := range all {
+		alone := serve(t, ServerOptions{Creds: theirs[Datanode].Server(Gateway), Methods: methods}, health.NewServer())
+		shared := serve(t, ServerOptions{Creds: ServerFor([]*Files{theirs[Datanode]}, Gateway), Methods: methods}, health.NewServer())
+		for from, ours := range all {
+			want := codes.OK
+			if from != at {
+				want = codes.Unavailable
+			}
+			for _, addr := range []string{alone, shared} {
+				if err := check(t, dial(t, addr, ours[Gateway].Client(Datanode))); status.Code(err) != want {
+					t.Errorf("the gateway of %s at the datanode of %s: %v, want %v", from, at, err, want)
+				}
+			}
+			// Both sides look. A caller that trusts any server of the authority is refused by the server.
+			m := ours[Gateway].cur.Load()
+			careless := credentials.NewTLS(&tls.Config{
+				MinVersion: tls.VersionTLS13, RootCAs: m.pool, Certificates: []tls.Certificate{m.cert}, ServerName: serverName(Datanode, domains[at]),
+			})
+			if err := check(t, dial(t, alone, careless)); status.Code(err) != want {
+				t.Errorf("the certificate of %s at the datanode of %s: %v, want %v", from, at, err, want)
+			}
+		}
+	}
+
+	// The two names in a certificate have to say the same.
+	if _, err := load("mixed", domains["staging"], Gateway, serverName(Gateway, domains["production"])); err == nil {
+		t.Error("a certificate with the names of two installations was loaded")
 	}
 }
 
@@ -664,7 +758,7 @@ func TestServerCertificate(t *testing.T) {
 	if _, err := pair.Leaf.Verify(x509.VerifyOptions{Roots: pool(Gateway)}); err == nil {
 		t.Error("the certificate for browsers comes from the CA of the roles")
 	}
-	if _, err := RoleOf(pair.Leaf); err == nil {
+	if _, _, err := NameOf(pair.Leaf); err == nil {
 		t.Error("the certificate for browsers has a role")
 	}
 	o.ServerNames = append(o.ServerNames, "other.localhost")

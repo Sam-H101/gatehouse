@@ -1,0 +1,65 @@
+# On top of deploy/compose/compose.yaml, for test/load/run.sh: three gateways and two executors, no ports on the host, and a set of processors
+# for every part. Without that, a part that needs more takes it from the others, and the numbers mean nothing.
+#
+# The sets are for a machine with 16 processors. LOAD_CPU_... in the environment changes them.
+x-gateway: &gateway
+  environment:
+    GATEHOUSE_TELEMETRY_SAMPLE_RATIO: "0"
+    GATEHOUSE_LOG_LEVEL: ${LOAD_LOG_LEVEL:-info}
+
+services:
+  gateway:
+    <<: *gateway
+    ports: !reset []
+    cpuset: ${LOAD_CPU_GATEWAY_1:-0,1}
+  gateway-2:
+    <<: *gateway
+    ports: !reset []
+    cpuset: ${LOAD_CPU_GATEWAY_2:-2,3}
+  gateway-3:
+    extends: {file: ../../deploy/compose/compose.yaml, service: gateway}
+    <<: *gateway
+    ports: !reset []
+    profiles: [ha]
+    cpuset: ${LOAD_CPU_GATEWAY_3:-4,5}
+
+  postgres:
+    cpuset: ${LOAD_CPU_POSTGRES:-6-9}
+    command: ["postgres", "-c", "shared_buffers=${LOAD_SHARED_BUFFERS:-1GB}", "-c", "max_wal_size=2GB", "-c", "track_io_timing=on"]
+    shm_size: 256mb
+  valkey: {cpuset: "${LOAD_CPU_VALKEY:-10}"}
+  mock-api: {cpuset: "${LOAD_CPU_VALKEY:-10}"}
+  git: {cpuset: "${LOAD_CPU_VALKEY:-10}"}
+  idp: {cpuset: "${LOAD_CPU_VALKEY:-10}", ports: !reset []}
+
+  executor:
+    cpuset: ${LOAD_CPU_EXECUTOR_1:-11}
+  executor-2:
+    extends: {file: ../../deploy/compose/compose.yaml, service: executor}
+    cpuset: ${LOAD_CPU_EXECUTOR_2:-11}
+    networks: {executor: {aliases: [executor]}}
+  datanode: {cpuset: "${LOAD_CPU_DATANODE:-12,13}"}
+
+  # The programs of the test. They reach the gateways, and the metrics of every part of Gatehouse.
+  load:
+    image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+    profiles: [load]
+    user: "${LOAD_USER:-0:0}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpuset: ${LOAD_CPU_LOAD:-14,15}
+    mem_limit: 4g
+    ulimits: {nofile: 65536}
+    environment: {API_TOKEN: "${API_TOKEN:-}"}
+    working_dir: /load
+    networks: [edge, data, executor, datanode, telemetry]
+    # Paths begin at the folder of the first Compose file.
+    volumes: ["${LOAD_DIR:?run.sh sets it}:/load", "../../test/load:/plans:ro", "../../test/fixtures/mockapi/openapi.yaml:/openapi.yaml:ro"]
+
+  # It writes the people into the database, so it has to read the secret of the gateway.
+  seed:
+    extends: load
+    user: "0:0"
+    cap_add: [DAC_OVERRIDE, CHOWN]
+    volumes: ["${GATEHOUSE_SECRETS:-../../deploy/compose/secrets}/gateway:/secrets:ro"]

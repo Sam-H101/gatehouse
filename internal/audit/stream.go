@@ -195,7 +195,7 @@ func (s *Streamer) checkpoints(ctx context.Context, b *batch, since time.Time) (
 	if err != nil || len(rows) == 0 {
 		return false, err
 	}
-	t, _, err := (&Verifier{s.pool, s.keys}).trust(ctx, s.q)
+	t, _, err := (&Verifier{DB: s.pool, Keys: s.keys}).trust(ctx, s.q)
 	if err != nil {
 		return false, err
 	}

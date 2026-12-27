@@ -1,6 +1,8 @@
 package app
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,6 +18,8 @@ type figures struct {
 	pool     func() *pgxpool.Stat
 	streams  func() int
 	replicas func() int
+	clock    func() time.Duration
+	public   func() time.Time // when the certificate of the public address ends; zero: something in front has it
 }
 
 type figure struct {
@@ -49,12 +53,14 @@ var (
 	poolWaitTime    = counter("gatehouse_database_wait_seconds_total", "Time that queries waited for a connection.")
 	mcpStreams      = gauge("gatehouse_mcp_streams", "Open streams for change notices.")
 	replicasAlive   = gauge("gatehouse_replicas", "Replicas of the gateway that this one knows to be alive.")
+	clockBehind     = gauge("gatehouse_clock_behind_seconds", "How far the clock of this machine is behind the one of the database. Negative: ahead. Beyond a minute replicas refuse each other's access tokens.")
+	publicEnds      = gauge("gatehouse_public_certificate_expires_timestamp_seconds", "When the certificate of the public address ends. Missing: http.tls_cert is not set, so something in front of the gateway has the certificate.")
 )
 
 func (f figures) Describe(ch chan<- *prometheus.Desc) {
 	for _, x := range []figure{
 		policyVersion, policyAge, policyListening, policyChecks, policyLoads, liveTokens, revokedGrants,
-		poolConns, poolMax, poolWaits, poolWaitTime, mcpStreams, replicasAlive,
+		poolConns, poolMax, poolWaits, poolWaitTime, mcpStreams, replicasAlive, clockBehind, publicEnds,
 	} {
 		ch <- x.desc
 	}
@@ -83,6 +89,43 @@ func (f figures) Collect(ch chan<- prometheus.Metric) {
 	ch <- poolWaitTime.of(p.EmptyAcquireWaitTime().Seconds())
 	ch <- mcpStreams.of(float64(f.streams()))
 	ch <- replicasAlive.of(float64(f.replicas()))
+	ch <- clockBehind.of(f.clock().Seconds())
+	if at := f.public(); !at.IsZero() {
+		ch <- publicEnds.of(float64(at.Unix()))
+	}
+}
+
+// answers counts what the public address answered. The routes of an area have one line together, or every scanner of addresses would make new ones.
+func answers(reg prometheus.Registerer, mcp string) func(route string, status int) {
+	counted := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "gatehouse_http_requests_total",
+		Help: "Requests to the public address by area (mcp, oauth, api, web) and class of the status. The class none is a connection that ended before an answer.",
+	}, []string{"area", "status"})
+	reg.MustRegister(counted)
+	for _, area := range []string{"mcp", "oauth", "api", "web"} {
+		for _, class := range []string{"2xx", "5xx"} { // so that the first error is an increase
+			counted.WithLabelValues(area, class)
+		}
+	}
+	return func(route string, status int) {
+		_, path, _ := strings.Cut(route, " ")
+		if path == "" {
+			path = route
+		}
+		area, class := "web", "none"
+		switch {
+		case path == mcp:
+			area = "mcp"
+		case strings.HasPrefix(path, "/api/"):
+			area = "api"
+		case strings.HasPrefix(path, "/oauth/"), strings.HasPrefix(path, "/.well-known/"):
+			area = "oauth"
+		}
+		if status >= 100 && status < 600 {
+			class = strconv.Itoa(status/100) + "xx"
+		}
+		counted.WithLabelValues(area, class).Inc()
+	}
 }
 
 // certificateMetrics shows when the internal certificates end. `gatehouse certs` renews them, if somebody runs it.

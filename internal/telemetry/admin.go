@@ -27,7 +27,13 @@ func NewRegistry(version string) *prometheus.Registry {
 		ConstLabels: prometheus.Labels{"version": version},
 	})
 	build.Set(1)
-	r.MustRegister(build, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	// process_start_time_seconds is computed anew each time from the clock of the machine, so it moves by a hundredth of a second whenever that is corrected.
+	// Whoever counts its changes sees restarts that never happened.
+	started := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "gatehouse_start_timestamp_seconds", Help: "When this process started. It stays the same until the process ends, so each change is a restart.",
+	})
+	started.SetToCurrentTime()
+	r.MustRegister(build, started, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return r
 }
 

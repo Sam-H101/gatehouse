@@ -137,6 +137,11 @@ func dial(t *testing.T, s *side, addrs ...string) (executorv1.ExecutorServiceCli
 		state.Addresses = append(state.Addresses, resolver.Address{Addr: a})
 	}
 	names.InitialState(state)
+	return dialNames(t, s, names)
+}
+
+func dialNames(t *testing.T, s *side, names resolver.Builder) (executorv1.ExecutorServiceClient, *grpc.ClientConn) {
+	t.Helper()
 	conn, err := Dial(ClientOptions{Common: s.Common, Target: "names:///executor", Role: tlsid.Executor, Creds: files(t, tlsid.Gateway).Client(tlsid.Executor)}, grpc.WithResolvers(names))
 	if err != nil {
 		t.Fatal(err)
@@ -520,6 +525,43 @@ func TestReplicaIsAway(t *testing.T) {
 	})
 	if e := core.Public(err); e.Kind != core.Unavailable || strings.Contains(e.Message, gone) || !strings.Contains(e.Message, "executor") || e.RetryAfter <= 0 {
 		t.Errorf("%+v", e)
+	}
+}
+
+// A replica that has come lately is found when the others have no room, and not only when a connection ends.
+func TestFullReplicasAreNotTheLast(t *testing.T) {
+	first, late := &executor{run: refuses(Busy("no place is free"))}, &executor{run: answers}
+	state := resolver.State{Addresses: []resolver.Address{{Addr: serve(t, newSide(t), first, Service{})}}}
+	names := manual.NewBuilderWithScheme("names")
+	names.InitialState(state)
+	asked := make(chan struct{}, 1)
+	names.ResolveNowCallback = func(resolver.ResolveNowOptions) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+	}
+	x, _ := dialNames(t, newSide(t), names)
+	run := func() error {
+		return Elsewhere(soon(t), func(ctx context.Context) (bool, error) {
+			n, err := startRun(ctx, x)
+			return n > 0, err
+		})
+	}
+	if err := run(); !IsBusy(err) {
+		t.Fatal(err)
+	}
+	select {
+	case <-asked:
+	case <-soon(t).Done():
+		t.Fatal("nobody asked for the addresses again")
+	}
+	state.Addresses = append(state.Addresses, resolver.Address{Addr: serve(t, newSide(t), late, Service{})})
+	names.UpdateState(state)
+	for ctx := soon(t); late.runs.Load() == 0; {
+		if err := run(); err != nil && (!IsBusy(err) || ctx.Err() != nil) {
+			t.Fatal(err)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/invoke"
 )
 
@@ -420,7 +422,7 @@ func TestHugeBatch(t *testing.T) {
 
 // TestSlowBody: a client that sends a part of its body holds a connection only for a while, with and without a token.
 func TestSlowBody(t *testing.T) {
-	short := timing{body: 300 * time.Millisecond, write: 10 * time.Second, recheck: time.Minute}
+	short := timing{body: 300 * time.Millisecond, write: 10 * time.Second, recheck: time.Minute, beat: time.Minute}
 	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
 		g := startTimed(t, newWorld(), proto, short, nil)
 		for _, token := range []string{"tok-alice", "nope"} {
@@ -459,9 +461,40 @@ func TestSlowBody(t *testing.T) {
 	}
 }
 
+// TestBodyBehindTheServer: in the program httpx.LimitBody stands in front and says why a body ended. That is no reason for a 503, which tells an app to send
+// the same once more, and an operator that something is wrong here.
+func TestBodyBehindTheServer(t *testing.T) {
+	short := timing{body: 300 * time.Millisecond, write: 10 * time.Second, recheck: time.Minute, beat: time.Minute}
+	g := startTimed(t, newWorld(), "HTTP/1.1", short, nil)
+	ts := httptest.NewServer(httpx.LimitBody(64<<10, time.Minute)(g.s))
+	defer ts.Close()
+	for name, c := range map[string]struct {
+		body   string
+		status int
+	}{
+		"slow":                 {"Content-Length: 100\r\n\r\n{", http.StatusBadRequest},
+		"broken":               {"Transfer-Encoding: chunked\r\n\r\nno number\r\n", http.StatusBadRequest},
+		"too large, in pieces": {"Transfer-Encoding: chunked\r\n\r\n20000\r\n" + strings.Repeat("a", 0x20000) + "\r\n0\r\n\r\n", http.StatusRequestEntityTooLarge},
+	} {
+		conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_, _ = io.WriteString(conn, "POST /mcp HTTP/1.1\r\nHost: gatehouse.example.com\r\nAuthorization: Bearer tok-alice\r\nContent-Type: application/json\r\n"+c.body)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if res.Body.Close(); res.StatusCode != c.status {
+			t.Errorf("%s: %d, want %d", name, res.StatusCode, c.status)
+		}
+		conn.Close()
+	}
+}
+
 // TestSlowReader: a client that asks for a big answer and does not read it is dropped.
 func TestSlowReader(t *testing.T) {
-	short := timing{body: 10 * time.Second, write: 300 * time.Millisecond, recheck: time.Minute}
+	short := timing{body: 10 * time.Second, write: 300 * time.Millisecond, recheck: time.Minute, beat: time.Minute}
 	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
 		g := startTimed(t, newWorld(), proto, short, nil)
 		g.handle("whoami", func(context.Context, invoke.Request) (*catalog.Result, error) {
@@ -482,7 +515,7 @@ func TestSlowReader(t *testing.T) {
 // TestIdleStream: the deadlines of one request must not end a stream that is open and quiet, nor the next request on the
 // connection.
 func TestIdleStream(t *testing.T) {
-	short := timing{body: 200 * time.Millisecond, write: 200 * time.Millisecond, recheck: time.Minute}
+	short := timing{body: 200 * time.Millisecond, write: 200 * time.Millisecond, recheck: time.Minute, beat: time.Minute}
 	for _, proto := range []string{"HTTP/1.1", "HTTP/2"} {
 		g := startTimed(t, newWorld(), proto, short, nil)
 		st := g.listen("tok-alice", v2026, `"toolsListChanged":true`)

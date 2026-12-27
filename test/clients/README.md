@@ -14,7 +14,7 @@ STEP_UP_TOOL=<name> bash scripts/clients-check.sh   # another tool than desk_gre
 2. A client that nobody approved is refused, and the administrator finds it in the list of requests. A person who presses *Refuse* gives nothing.
 3. The official conformance suite runs its two scenarios for authorization servers: the metadata, and one whole authorization code flow.
 4. All clients run side by side: they connect, list the tools, call `whoami`, wait until the access token has ended and call it again without the
-   person. Then they call `desk_greet`, which needs one more scope, and the person allows that too. `STEP_UP_TOOL` names another tool that needs
+   person. While they wait, the only gateway is replaced by a new one, as in an upgrade. Then they call `desk_greet`, which needs one more scope, and the person allows that too. `STEP_UP_TOOL` names another tool that needs
    no arguments and a scope besides `mcp`. When it is empty, this step is left out.
 5. The administrator switches the agent to [discovery mode](../../docs/code.md#discovery-mode). Each client begins anew: `desk_greet` is not in its list, it
    finds it with `tool_search`, and calls it through `tool_invoke`. Gatehouse asks for the scope of the tool behind it. This needs `desk_greet`.

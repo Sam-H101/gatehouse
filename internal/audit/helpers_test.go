@@ -122,7 +122,7 @@ func (f *fixture) keeper(t testing.TB) *Keeper {
 	return NewKeeper(f.Pool, f.keys, KeeperOptions{Every: time.Nanosecond, Metrics: f.m, Log: testLog(t)})
 }
 
-func (f *fixture) verifier() *Verifier { return &Verifier{f.Pool, f.keys} }
+func (f *fixture) verifier() *Verifier { return &Verifier{DB: f.Pool, Keys: f.keys} }
 
 type logWriter struct {
 	t    testing.TB

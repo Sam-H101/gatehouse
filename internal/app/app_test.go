@@ -248,19 +248,43 @@ func TestClocksAreCompared(t *testing.T) {
 	if d, err := time.ParseDuration(much); err != nil || d > 7*time.Second || d < 6*time.Second || !strings.Contains(log.String(), "level=WARN") {
 		t.Errorf("the log does not say how much: %s", log.String()) // the time that the database took to answer is taken off
 	}
-	step("still behind", "") // once is enough
+	step("still behind", "") // once is enough, for some minutes
+	for _, later := range []struct {
+		after time.Duration
+		lines int
+	}{{5 * time.Minute, 0}, {15 * time.Minute, 1}, {16 * time.Minute, 0}} {
+		now := time.Now().Add(later.after)
+		r.compare(t.Context(), now, now, now.Add(7*time.Second))
+		if news := log.String()[said:]; strings.Count(news, differs) != later.lines {
+			t.Errorf("behind for %s: the log says %q", later.after, news)
+		}
+		said = len(log.String())
+	}
 	at(0)
 	step("right again", agrees)
 	at(3 * time.Second)
 	step("ahead", differs)
+	at(0)
+	step("right once more", agrees)
+	steps := []time.Duration{-3 * time.Second, 0}
+	r.now = func() (now time.Time) {
+		now, steps = time.Now().Add(steps[0]), steps[1:]
+		return now
+	}
+	step("set right during the question", "")
 
-	// A slow answer is no difference: the database can have read its clock at any moment of the wait.
-	r.apart, said = false, len(log.String())
+	// A slow answer is no difference: the database can have read its clock at any moment of the wait. Neither is a clock that is set while we wait, forward
+	// or back, which the time service of a virtual machine does again and again.
 	now := time.Now()
 	for _, c := range []struct {
 		theirs, took time.Duration
 		apart        bool
 	}{
+		{1600 * time.Millisecond, 1600 * time.Millisecond, false},
+		{-1600 * time.Millisecond, -1600 * time.Millisecond, false},
+		{0, -1600 * time.Millisecond, false},
+		{-2700 * time.Millisecond, -1600 * time.Millisecond, true},
+		{1100 * time.Millisecond, -1600 * time.Millisecond, true},
 		{0, 0, false},
 		{900 * time.Millisecond, 0, false},
 		{-900 * time.Millisecond, 0, false},
@@ -270,9 +294,10 @@ func TestClocksAreCompared(t *testing.T) {
 		{1100 * time.Millisecond, 0, true},
 		{-3 * time.Second, 4 * time.Second, true},
 	} {
-		r.apart = false
-		if r.compare(t.Context(), now, now.Add(c.theirs), c.took); r.apart != c.apart {
-			t.Errorf("the database is %s ahead after %s: %v", c.theirs, c.took, r.apart)
+		r.apart.Over()
+		r.compare(t.Context(), now, now.Add(c.took), now.Add(c.theirs))
+		if apart := r.apart.Over(); apart != c.apart {
+			t.Errorf("the database is %s ahead after %s: %v", c.theirs, c.took, apart)
 		}
 	}
 }
@@ -502,8 +527,8 @@ datanode: {data_dir: %s, worker: %s}
 	if got := looks(); got != ps[0].role+" up:true seen:true now:true" {
 		t.Error(got)
 	}
-	ps[0].found(false) // it has gone, and the other one was never there
-	ps[1].found(false)
+	ps[0].found(false, time.Now()) // it has gone, and the other one was never there
+	ps[1].found(false, time.Now())
 	if got := looks(); got != ps[0].role+" up:false seen:true now:true, "+ps[1].role+" up:false seen:false now:true" {
 		t.Error(got)
 	}
@@ -518,6 +543,56 @@ datanode: {data_dir: %s, worker: %s}
 	}
 	if err := ps[0].ask(t.Context()); err == nil {
 		t.Error("it still answers")
+	}
+}
+
+// An alert asks for the gauge, and the person whom it wakes asks the log for the reason, long after the peer went away.
+func TestPeerThatStaysAway(t *testing.T) {
+	var log buffer
+	reg := prometheus.NewPedanticRegistry()
+	c := config.Default()
+	c.Internal.ExecutorAddr = "192.0.2.1:7443"
+	dir := t.TempDir()
+	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{"gateway"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	own, err := tlsid.Load(filepath.Join(dir, "gateway"), "gateway", quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := peers(c, own, reg, rpcrole.Common{Log: slog.New(slog.NewTextHandler(&log, nil))})
+	if err != nil || len(ps) != 1 {
+		t.Fatal(ps, err)
+	}
+	defer closeAll(ps)
+	said, start := 0, time.Now()
+	for _, c := range []struct {
+		after time.Duration
+		err   error
+		up    int
+		want  string
+	}{
+		{0, nil, 1, "the peer answers"},
+		{10 * time.Second, nil, 1, ""},
+		{20 * time.Second, errors.New("refused"), 0, "the peer does not answer"},
+		{30 * time.Second, errors.New("refused"), 0, ""},
+		{11 * time.Minute, errors.New("certificate"), 0, "certificate"},
+		{12 * time.Minute, errors.New("certificate"), 0, ""},
+		{13 * time.Minute, nil, 1, "the peer answers"},
+		{14 * time.Minute, errors.New("refused"), 0, "refused"},
+	} {
+		ps[0].heard(t.Context(), start.Add(c.after), c.err)
+		news := log.String()[said:]
+		if said += len(news); c.want == "" && news != "" || !strings.Contains(news, c.want) {
+			t.Errorf("after %s the log says %q, want %q", c.after, news, c.want)
+		}
+		if err := testutil.GatherAndCompare(reg, strings.NewReader(fmt.Sprintf(`
+# HELP gatehouse_peer_up Whether the last health check of another role succeeded.
+# TYPE gatehouse_peer_up gauge
+gatehouse_peer_up{role="executor"} %d
+`, c.up)), "gatehouse_peer_up"); err != nil {
+			t.Errorf("after %s: %v", c.after, err)
+		}
 	}
 }
 

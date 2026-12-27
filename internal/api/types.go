@@ -298,6 +298,11 @@ type approval struct {
 	Decider   string           `json:"decided_by_name,omitzero" doc:"Name of the person who decided."`
 	Comment   string           `json:"comment,omitzero" doc:"What the person who decided wrote about it. The assistant is told too."`
 	UsedAt    time.Time        `json:"used_at,omitzero" doc:"When the call was made."`
+
+	Request string `json:"request,omitzero" doc:"Method and address of what the call sends to an API, for whoever sees the arguments. Lists leave it out, and so does a tool that sends nothing to an API."`
+	Changed bool   `json:"tool_changed,omitzero" doc:"The tool has changed since the call was made, so nobody can approve it and an approval no longer counts. The call has to be made again. Lists leave it out."`
+	Yours   bool   `json:"may_be_yours,omitzero" doc:"The agent acts on its own, and you have made a token or registered a client for it, so somebody else has to approve the call. Lists leave it out."`
+	Gone    bool   `json:"client_gone,omitzero" doc:"The client that made the call is not registered any more, so nobody can approve it. Lists leave it out."`
 }
 
 func approvalOf(w *admin.Waiting) approval {
@@ -311,6 +316,7 @@ func approvalOf(w *admin.Waiting) approval {
 		ID: w.ID, Mode: w.Mode, Status: w.Status, Project: ref(w.Project, w.ProjectName), User: ref(w.User, w.UserName),
 		Agent: ref(w.Agent, w.AgentName), Client: w.Client, Program: w.ClientName, Tool: w.Tool, Arguments: w.Args, CreatedAt: w.CreatedAt, ExpiresAt: w.ExpiresAt,
 		DecidedAt: w.DecidedAt, DecidedBy: w.DecidedBy, Decider: w.DeciderName, Comment: w.Comment, UsedAt: w.UsedAt,
+		Request: w.Request, Changed: w.Changed, Yours: w.ByViewer, Gone: w.AppGone,
 	}
 }
 

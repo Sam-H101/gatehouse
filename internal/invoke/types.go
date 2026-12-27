@@ -7,6 +7,7 @@ package invoke
 import (
 	"context"
 	"encoding/json"
+	"time"
 	"uuid"
 
 	"example.com/gatehouse/internal/catalog"
@@ -25,9 +26,15 @@ type Request struct {
 	ID      uuid.UUID // zero: a new one is made
 	TraceID [16]byte
 	Via     string // "mcp", "rest", "web", "console" or "script", for the audit log
+	// Received is when the request with this call came in, before anybody looked at its token. It is for the metric of the time that Gatehouse adds; zero: do not
+	// measure it.
+	Received time.Time
 	// IdempotencyKey makes a changing call run once, however often it is sent.
 	IdempotencyKey string
 	Progress       func(done, total float64, message string)
+	// Room sets memory aside for a result of so many bytes until the caller has read it, and says whether there was any. Without it the result is dropped,
+	// and the caller hears why. nil: whoever calls holds no more results than it has calls.
+	Room func(bytes int) bool
 	// Within is set when a tool calls another one, for example from stored code: the *catalog.Call that its handler received,
 	// and only while that handler runs. What its stored tool declared limits this call too, and so does every call above it.
 	// It counts against no general limit, because the call from outside already does; limits of the grant still apply.

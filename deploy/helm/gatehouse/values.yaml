@@ -1,0 +1,221 @@
+# Values of the chart. docs/kubernetes.md leads through them, and docs/configuration.md describes the settings of the program, which go below "config" under
+# the names that they have there. What has no default that could be right is empty here, and the chart says so. A name that it does not know is a mistake.
+
+# The address that people and apps use, without a path: https://gatehouse.example.com
+publicUrl: ""
+
+# The image of the gateway and the executor. There is no public one: build it, scan it and push it to your registry.
+image:
+  repository: "" # registry.example.com/gatehouse
+  tag: "" # the version of the chart, if it is empty
+  digest: "" # sha256:... It counts more than the tag, and nobody can put another image behind it
+  pullPolicy: IfNotPresent
+imagePullSecrets: [] # [{name: registry-login}]
+
+# Settings of the gateway, as in docs/configuration.md. log_level counts for all roles, and telemetry for the datanode too. What the chart sets itself is
+# refused here.
+#
+#   config:
+#     auth:
+#       issuers:
+#         - name: Example login
+#           issuer: https://login.example.com
+#           client_id: gatehouse
+#           client_secret: file:/run/secrets/gatehouse/oidc-client-secret # see secrets.files
+#       administrators: ["https://login.example.com group:platform-admins"]
+#     http: {trusted_proxies: [198.51.100.0/24]} # the addresses of the pods of the ingress controller
+#     valkey: {addresses: ["valkey.example.com:6379"], username: gatehouse, tls: true}
+config: {}
+
+# Secrets are never values. These name Secrets that exist in the namespace of the release, and the key in them. Processes read them at their start.
+secrets:
+  # Addresses of the database, one for each login: postgres://gatehouse_app:...@db.example.com/gatehouse?sslmode=verify-full
+  databaseUrl: {name: "", key: url} # gatehouse_app, for the gateways
+  databaseListenUrl: {name: "", key: url} # only when databaseUrl leads to a pooler: the way around it
+  migrateUrl: {name: "", key: url} # gatehouse_migrate, for the job before an installation or an upgrade
+  retentionUrl: {name: "", key: url} # gatehouse_retention, for the retention of the audit log
+  masterKeys: {name: "", key: master-keys} # lines of id:base64, the newest first
+  valkeyPassword: {name: "", key: password}
+  # More files for the gateway, below /run/secrets/gatehouse: [{file: oidc-client-secret, name: gatehouse-oidc, key: client-secret}]
+  files: []
+
+# Certificate authorities that are not among the usual ones. Each names a ConfigMap in the namespace of the release.
+trust:
+  # For PostgreSQL, as /run/database-ca/ca.crt: add sslrootcert=/run/database-ca/ca.crt to the addresses.
+  database: {configMap: "", key: ca.crt}
+  # For Valkey. It sets valkey.ca and valkey.tls.
+  valkey: {configMap: "", key: ca.crt}
+  # For the identity provider, internal APIs and Git hosts. The gateway and the datanode trust every certificate in it.
+  configMap: ""
+
+# How a process stops. During the delay it still takes new calls, so that load balancers can notice that it goes. Then calls that run have the rest of the time.
+# Kubernetes waits 25 seconds longer than that. graceSeconds has to be longer than the delay, mcp.confirm_wait and mcp.call_timeout together.
+shutdown:
+  delaySeconds: 10
+  graceSeconds: 100
+
+gateway:
+  replicas: 3 # without autoscaling
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 6
+    cpuPercent: 60 # of the request below
+    # Calls that run at once in one replica. It needs an adapter that serves the metrics of pods, and networkPolicy.monitoringFrom for whoever collects them.
+    runningCalls: {enabled: false, metric: gatehouse_tool_calls_running, target: 200}
+  # The connections that the database lets the login gatehouse_app have. The chart refuses values with which the replicas could need more. 0: not checked.
+  databaseConnections: 0
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "4", memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  podAnnotations: {}
+  podLabels: {}
+
+# Runs stored code and reads descriptions of APIs. It has no secret, no address of anything and no way out.
+executor:
+  enabled: true
+  replicas: 2 # without autoscaling
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    cpuPercent: 60
+    # Runs that wait for an API or a file hold their place and need no CPU, so the CPU alone does not see that the places run out. This looks at the places that are
+    # taken, as a share of slots. One tool and one caller get half of the places at most, so a target of 50 or more never helps against one of them alone.
+    # It needs what runningCalls of the gateway needs.
+    placesTaken: {enabled: false, metric: gatehouse_code_places_taken, percent: 40}
+  # How many runs one replica has at once, and the memory of each in MiB. The chart computes the memory of the container from them.
+  slots: 25
+  runMemoryMiB: 64
+  # The public keys whose signature published code needs, as id:base64. A person or their delivery pipeline carries them over: see docs/kubernetes.md.
+  # Without any, only drafts can be tried out.
+  manifestKeys: []
+  config: {} # more settings of the section "executor" in docs/configuration.md, such as {timeout: 20s}
+  resources: # without memory, see above
+    requests: {cpu: "1"}
+    limits: {cpu: "4"}
+  runtimeClassName: "" # a sandbox around the whole pod, such as gvisor or kata, if your nodes have one
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  podAnnotations: {}
+  podLabels: {}
+
+# Workspaces and copies of repositories, on one volume. There is one replica, always.
+datanode:
+  enabled: true
+  image: {repository: "", tag: "", digest: ""} # registry.example.com/gatehouse-datanode. It is another image, with git
+  volume:
+    size: 50Gi
+    storageClassName: "" # empty: the default of the cluster. Take one that replicates, on encrypted disks, mounted with nodev, nosuid and noexec
+  # Existing shares that can become workspaces: [{name: handbook, claim: handbook-share, readOnly: true, subPath: ""}]
+  mounts: []
+  config: {} # more settings of the section "datanode" in docs/configuration.md
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "4", memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  podAnnotations: {}
+  podLabels: {}
+
+# Brings the database to the schema of the new version, before anything else changes.
+migration:
+  enabled: true
+  timeoutSeconds: 900
+
+# Closes, exports and drops the days of the audit log, and copies the names of its checkpoints out of the database. Without it, the database grows for ever.
+retention:
+  enabled: true
+  # A PersistentVolumeClaim that you have made for the exported days, see docs/kubernetes.md. The files there are the only copies of the days that have left
+  # the database, so they do not belong to the release and stay when it goes.
+  claim: ""
+
+# Certificates for the traffic between the roles.
+#   job             the chart makes them with a job, and renews them with another one. It needs nothing else in the cluster
+#   certManager     cert-manager makes and renews them
+#   existingSecret  you do, see docs/kubernetes.md for the names that have to be in them
+internalTLS:
+  mode: job
+  job:
+    # The shell and the HTTP client that bring the certificates from our own generator into the Secrets.
+    image: {repository: docker.io/curlimages/curl, tag: 8.24.0, digest: "sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c"}
+    schedule: "41 2 * * *" # looks every day, and renews what ends within renewBeforeDays
+    validityDays: 90
+    renewBeforeDays: 30
+    settleSeconds: 150 # from the new authority to the new certificates. Kubernetes needs up to two minutes to bring a changed Secret into a pod
+  certManager:
+    # Empty: the chart makes an authority for this release only. Better leave it so. With {name: internal, kind: ClusterIssuer}, whoever can get a certificate
+    # with the name of our gateway from that issuer is the gateway for the executor and the datanode, with all workspaces. So reserve the names
+    # spiffe://RELEASE.NAMESPACE.gatehouse.internal/role/... for this namespace, with a policy for certificate requests, and confirm it below.
+    issuerRef: {}
+    namesAreReserved: false
+    duration: 2160h
+    renewBefore: 720h
+  existingSecrets: {gateway: "", executor: "", datanode: ""} # each with tls.crt, tls.key and ca.crt
+
+# Who may talk to whom. Everything else is refused. The network plugin of the cluster has to enforce it: not every one does.
+networkPolicy:
+  enabled: true
+  # The pods of the ingress controller, as peers of a NetworkPolicy. Nobody else reaches the public port:
+  #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}
+  ingressFrom: []
+  # Whoever collects metrics. The port also has the profiler and no access control, so name the pods of Prometheus and nothing more.
+  monitoringFrom: []
+  # The database and Valkey, as peers: an ipBlock, or a namespace and pods.
+  database: {to: [], ports: [5432]}
+  valkey: {to: [], ports: [6379]}
+  dns:
+    to:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+        podSelector: {matchLabels: {k8s-app: kube-dns}}
+  # What the gateway reaches besides: identity providers, APIs, documents of clients, receivers of audit events and traces. A policy knows no names of hosts,
+  # so the program checks those itself. The default is HTTPS to every public address.
+  gatewayEgress:
+    - to: &everywhere
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4] # neutral:allow private ranges, to keep them out
+        - ipBlock:
+            cidr: "::/0"
+            except: ["::1/128", "64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"]
+      ports: [{port: 443, protocol: TCP}]
+  # What the datanode reaches: Git hosts.
+  datanodeEgress:
+    - to: *everywhere
+      ports: [{port: 443, protocol: TCP}, {port: 22, protocol: TCP}]
+  # The API server, for the job of internalTLS. Its address differs from cluster to cluster. Empty: these ports everywhere, for this short job only.
+  kubernetesApi: {to: [], ports: [443, 6443]}
+
+# The way in. Take one of the two, or both while you move from one to the other. TLS ends there, before the gateway.
+httpRoute:
+  enabled: false
+  parentRefs: [] # [{name: public, namespace: ingress, sectionName: https}]
+  annotations: {}
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tlsSecret: "" # with the certificate of the public address. Empty: the controller has one
+
+# For the operator of Prometheus.
+podMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+# The alerts of deploy/monitoring, for the same operator. They cover every installation that the same Prometheus looks at, so switch them on in one release.
+prometheusRule:
+  enabled: false
+  labels: {}
+# The dashboards, as ConfigMaps for the sidecar of Grafana. One release is enough here too. They expect a data source with the uid "prometheus".
+dashboards:
+  enabled: false
+  labels: {grafana_dashboard: "1"}
+  annotations: {}

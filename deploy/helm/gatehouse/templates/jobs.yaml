@@ -1,0 +1,78 @@
+{{- $name := include "gatehouse.name" . }}
+{{- $s := .Values.secrets }}
+{{- if .Values.migration.enabled }}
+{{- $id := list . "migrate" }}
+# Runs before the first installation and before every upgrade. The gateways of the version before go on: they can work with a schema that is newer than theirs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-migrate
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+  annotations: {{- include "gatehouse.hook" (list "pre-install,pre-upgrade" 0) | nindent 4 }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: {{ .Values.migration.timeoutSeconds }}
+  template:
+    metadata:
+      labels: {{- include "gatehouse.selector" $id | nindent 8 }}
+    spec:
+      {{- include "gatehouse.pod" . | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: {{ include "gatehouse.image" (list . .Values.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          env: [{name: GATEHOUSE_DATABASE_MIGRATE_URL, value: "file:/run/secrets/gatehouse/database-url"}]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: "1", memory: 256Mi}}
+          securityContext: {{- include "gatehouse.container" . | nindent 12 }}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets/gatehouse, readOnly: true}
+            {{- include "gatehouse.databaseTrustMount" . | nindent 12 }}
+      volumes:
+        - name: secrets
+          {{- include "gatehouse.secretVolume" (list (dict "file" "database-url" "name" $s.migrateUrl.name "key" $s.migrateUrl.key)) | nindent 10 }}
+        {{- include "gatehouse.databaseTrustVolume" . | nindent 8 }}
+{{- end }}
+{{- if .Values.executor.enabled }}
+{{- $id := list . "code-keys" }}
+---
+# Never runs by itself. It is the pattern for a job that a person starts to read the public keys of published code, without asking a gateway:
+#   kubectl create job --from=cronjob/{{ $name }}-code-keys code-keys-1 && kubectl logs --follow job/code-keys-1
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-code-keys
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {{- include "gatehouse.selector" $id | nindent 12 }}
+        spec:
+          {{- include "gatehouse.pod" . | nindent 10 }}
+          restartPolicy: Never
+          containers:
+            - name: code-keys
+              image: {{ include "gatehouse.image" (list . .Values.image) }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: [code, keys]
+              env:
+                - {name: GATEHOUSE_DATABASE_URL, value: "file:/run/secrets/gatehouse/database-url"}
+                - {name: GATEHOUSE_SECRETS_MASTER_KEYS, value: "file:/run/secrets/gatehouse/master-keys"}
+              resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: "1", memory: 256Mi}}
+              securityContext: {{- include "gatehouse.container" . | nindent 16 }}
+              volumeMounts:
+                - {name: secrets, mountPath: /run/secrets/gatehouse, readOnly: true}
+                {{- include "gatehouse.databaseTrustMount" . | nindent 16 }}
+          volumes:
+            - name: secrets
+              {{- include "gatehouse.secretVolume" (list (dict "file" "database-url" "name" $s.databaseUrl.name "key" $s.databaseUrl.key) (dict "file" "master-keys" "name" $s.masterKeys.name "key" $s.masterKeys.key)) | nindent 14 }}
+            {{- include "gatehouse.databaseTrustVolume" . | nindent 12 }}
+{{- end }}
