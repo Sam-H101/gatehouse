@@ -28,7 +28,7 @@ func signInBody(choices []authn.Choice) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<p>Gatehouse gives AI assistants and other apps controlled access to files, repositories, internal APIs and stored tools.</p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<p>Gatehouse gives AI assistants and other apps controlled access to files, repositories, internal APIs, MCP servers and stored tools.</p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

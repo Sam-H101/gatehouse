@@ -14,11 +14,11 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// samples are the Git host and the API that the profile "tools" of the local stack adds, as the networks of the stack see them.
+// samples are the Git host, the API and the MCP server that the profile "tools" of the local stack adds, as the networks of the stack see them.
 type samples struct {
-	gitNetwork, apiNetwork string // subnets, which a repository and a connector have to name
-	gitPassword, apiToken  string
-	document               []byte // OpenAPI, as YAML
+	gitNetwork, apiNetwork             string // subnets, which a repository and a connector have to name
+	gitPassword, apiToken, serverToken string
+	document                           []byte // OpenAPI, as YAML
 }
 
 const (

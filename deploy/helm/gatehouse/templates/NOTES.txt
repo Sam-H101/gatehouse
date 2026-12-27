@@ -29,9 +29,26 @@ Gatehouse {{ .Values.image.tag | default .Chart.AppVersion }} is installed as "{
      kubectl {{ $in }} logs --follow job/code-keys-1
    Put it into executor.manifestKeys, and upgrade. A person or a delivery pipeline has to do this, because a gateway must not be able to.
 {{- end }}
+{{- with .Values.bridges }}
+
+The MCP servers behind a bridge, as addresses for connectors of the kind "MCP server":
+{{- range $key, $v := . }}
+     {{ if ($v.tls | default dict).secret }}https{{ else }}http{{ end }}://{{ $name }}-bridge-{{ $key }}:8080/mcp
+{{- end }}
+   A connector names the network that the addresses of Services come from, and config.egress.private_networks has to allow it.
+{{- if not ($.Values.config.egress | default dict).private_networks }}
+   ATTENTION: config.egress.private_networks is empty, so no connector can reach a bridge yet.
+{{- end }}
+{{- range $key, $v := . }}
+{{- if not (contains "@sha256:" $v.image) }}
+
+ATTENTION: bridges.{{ $key }}.image has no digest. Whoever can write to that registry can put another program behind {{ $v.image }}.
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if not .Values.networkPolicy.enabled }}
 
-ATTENTION: network policies are off. Every pod in the cluster can reach the executors, the datanode and the port with the profiler.
+ATTENTION: network policies are off. Every pod in the cluster can reach the executors, the datanode{{ if .Values.bridges }}, the bridges{{ end }} and the port with the profiler.
 {{- end }}
 {{- if not .Values.retention.enabled }}
 

@@ -124,7 +124,8 @@ of the path: `DELETE /client-requests?client_id=…`.
 **Limits.** `limits.requests_per_minute` counts the requests of each caller, together with those to the web pages. On top of that, one caller can have
 10 requests running at once on each gateway, and only 2 of them can be exports or checks of the audit log. A caller is a person with their browser and all
 of their tokens, or an agent that works on its own. What is too much gets 429 with `Retry-After`. A body can have 64 KiB, that of a role more. A
-request ends after 30 seconds, a check of the audit log after 10 minutes and an export after 30 minutes.
+request ends after 30 seconds, one that reads a document or the tools of an MCP server for a connector after 2 minutes, a check of the audit log after
+10 minutes and an export after 30 minutes.
 
 Searches in the audit log and exports share a part of the connections to the database, so that they cannot hold up the calls of tools. When many people
 search at once, a request waits a few seconds for its turn and then gets 503 with `Retry-After`. A short time (`from` and `to`) makes a search fast.
@@ -135,7 +136,8 @@ its secret did not reach you, delete it and create another one.
 
 **Nothing is cached.** Every answer has `Cache-Control: no-store`. The header `X-Request-Id` names the request. The events that it caused have the same id in the
 audit log: `GET /audit/events?request=…`. What changes something has two events there, one with the status `started` and one with the end. `GET /audit/events/{id}`
-names the other one of the two as `other_id`. A start with `"open":true` has no end in the log.
+names the other one of the two as `other_id`. A start with `"open":true` has no end in the log. Reading the tools of an MCP server has four: two of
+`tools.connector.test`, because Gatehouse signs in there, and two of `tools.import.create` when it has an answer to keep.
 
 ## Errors
 

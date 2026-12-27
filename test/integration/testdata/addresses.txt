@@ -170,6 +170,7 @@ person     GET /matrix
 person     GET /new/account-token
 person     GET /new/agent
 person     GET /new/binding
+person     GET /new/bridge
 person     GET /new/client
 person     GET /new/client/registered
 person     GET /new/client/service
@@ -302,6 +303,7 @@ caller     POST /api/v1/connectors
 caller     POST /api/v1/connectors/{slug}/imports
 caller     POST /api/v1/connectors/{slug}/imports/{id}/choices
 caller     POST /api/v1/connectors/{slug}/operations
+caller     POST /api/v1/connectors/{slug}/readings
 caller     POST /api/v1/connectors/{slug}/switches
 caller     POST /api/v1/connectors/{slug}/tests
 caller     POST /api/v1/groups
@@ -359,6 +361,7 @@ person     POST /groups/{id}/remove/{user}
 person     POST /new/account-token
 person     POST /new/agent
 person     POST /new/binding
+person     POST /new/bridge
 person     POST /new/client
 person     POST /new/client/registered
 person     POST /new/client/service

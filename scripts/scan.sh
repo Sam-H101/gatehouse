@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the bill of materials of both images to dist/ and fails when something in them has a serious known vulnerability.
+# Writes the bill of materials of each image to dist/ and fails when something in them has a serious known vulnerability.
 #   scripts/scan.sh <version>
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,6 +10,7 @@ tool() { docker compose --progress quiet -f scripts/compose.yaml run --rm -T --i
 declare -A expected=(
   [gatehouse]='pkg:golang/stdlib@ pkg:golang/github.com/jackc/pgx/v5@'
   [gatehouse-datanode]='pkg:golang/stdlib@ pkg:golang/github.com/jackc/pgx/v5@ pkg:apk/alpine/git@ pkg:apk/alpine/musl@'
+  [gatehouse-bridge]='pkg:golang/stdlib@ pkg:golang/github.com/modelcontextprotocol/go-sdk@'
 )
 for image in "${!expected[@]}"; do
   # A file and not the socket of Docker, which would make the scanner root on the host.

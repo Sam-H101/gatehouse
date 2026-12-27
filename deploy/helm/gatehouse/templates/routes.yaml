@@ -31,12 +31,12 @@ metadata:
   {{- end }}
 spec:
   {{- with .className }}
-  ingressClassName: {{ . }}
+  ingressClassName: {{ . | quote }}
   {{- end }}
   tls:
     - hosts: [{{ $host }}]
       {{- with .tlsSecret }}
-      secretName: {{ . }}
+      secretName: {{ . | quote }}
       {{- end }}
   rules:
     - host: {{ $host }}

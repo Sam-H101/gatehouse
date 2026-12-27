@@ -27,6 +27,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"example.com/gatehouse/internal/bridge"
 	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/tlsid"
 )
@@ -69,6 +70,12 @@ var variants = map[string]string{
 	"only gateway": `{executor: {enabled: false}, datanode: {enabled: false}, migration: {enabled: false}, retention: {enabled: false}}`,
 	"one of each":  `{gateway: {replicas: 1, autoscaling: {enabled: false}}, executor: {replicas: 1, autoscaling: {enabled: false}}}`,
 	"no policies":  `networkPolicy: {enabled: false}`,
+	"a bridge": `
+bridgeImage: {repository: registry.example.com/gatehouse-bridge, digest: "sha256:` + zeros + `"}
+bridges: {a: {image: "registry.example.com/a:1", command: [/a], token: {secret: a, key: token}}}
+executor: {enabled: false}
+datanode: {enabled: false}
+`,
 	"everything": `
 image: {digest: "sha256:` + zeros + `"}
 imagePullSecrets: [{name: login}]
@@ -96,6 +103,18 @@ datanode:
   config: {syncs: 8}
   podLabels: {team: platform}
   volume: {size: 1Ti, storageClassName: replicated}
+bridgeImage: {repository: registry.example.com/gatehouse-bridge}
+bridges:
+  tickets:
+    image: registry.example.com/tickets-mcp:1.4.2@sha256:` + zeros + `
+    command: [/usr/local/bin/tickets-mcp, --read-only, "$(PRICE) $$ \"{{ .Values }}\"\n"]
+    env: {TICKETS_URL: "https://tickets.example.com", PRICE: "$5: $(TICKETS_URL)", "NO": "1", "true": "2"}
+    secretEnv: {TICKETS_TOKEN: {secret: "1", key: "null"}, TICKETS_KEY: {secret: tickets-api, key: key}}
+    token: {secret: tickets-bridge, key: bearer}
+    tls: {secret: tickets-tls}
+    egress: [{to: [{ipBlock: {cidr: 198.51.100.10/32}}], ports: [{port: 443, protocol: TCP}]}]
+    writable: [/data, /var/cache/tickets]
+  wiki: {image: "registry.example.com/wiki-mcp:2", command: [wiki-mcp], token: {secret: wiki-bridge, key: token}}
 networkPolicy: {monitoringFrom: [{podSelector: {matchLabels: {app: prometheus}}}], kubernetesApi: {to: [{ipBlock: {cidr: 198.51.100.9/32}}]}}
 httpRoute: {enabled: true, parentRefs: [{name: public}], annotations: {a: b}}
 ingress: {enabled: true, className: x, tlsSecret: public, annotations: {a: b}}
@@ -133,12 +152,30 @@ func helmTemplate(t *testing.T, values ...string) (string, error) {
 
 func helmTemplateOf(t *testing.T, chart string, values ...string) (string, error) {
 	t.Helper()
+	return helm(t, []string{"template", "gatehouse", chart, "--namespace", "somewhere", "--api-versions", "monitoring.coreos.com/v1"}, values...)
+}
+
+// helmNotes renders what the installation says at its end.
+func helmNotes(t *testing.T, values ...string) string {
+	t.Helper()
+	text, err := helm(t, []string{"install", "gatehouse", chart, "--namespace", "somewhere", "--dry-run=client"}, values...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, notes, ok := strings.Cut(text, "\nNOTES:\n")
+	if !ok {
+		t.Fatalf("there are no notes in %.2000s", text)
+	}
+	return notes
+}
+
+func helm(t *testing.T, args []string, values ...string) (string, error) {
+	t.Helper()
 	program := os.Getenv("HELM")
 	if program == "" {
 		t.Skip("HELM is not set to the path of Helm: use make chart")
 	}
 	dir := t.TempDir()
-	args := []string{"template", "gatehouse", chart, "--namespace", "somewhere", "--api-versions", "monitoring.coreos.com/v1"}
 	for i, v := range values {
 		f := filepath.Join(dir, strconv.Itoa(i))
 		if err := os.WriteFile(f, []byte(v), 0o600); err != nil {
@@ -315,7 +352,7 @@ func weaknesses(pod map[string]any) (out []string) {
 		for _, m := range list(at(c, "volumeMounts")) {
 			volume := at(m, "name").(string)
 			writes := []string{"data", "tmp", "work", "export"}
-			if at(m, "readOnly") != true && !slices.Contains(writes, volume) && volume != "mount-reports" {
+			if at(m, "readOnly") != true && !slices.Contains(writes, volume) && volume != "mount-reports" && !strings.HasPrefix(volume, "writable-") {
 				out = append(out, fmt.Sprintf("%s can write to %s", name, volume))
 			}
 			if volume == token && name != "load" && name != "save" {
@@ -332,14 +369,16 @@ func weaknesses(pod map[string]any) (out []string) {
 // Each part gets its own secrets and no others.
 func TestChartKeepsSecretsApart(t *testing.T) {
 	want := map[string][]string{
-		"Deployment/gatehouse-gateway":     {"db-app", "db-listen", "gatehouse-gateway-tls", "master", "oidc", "valkey"},
-		"Deployment/gatehouse-executor":    {"gatehouse-executor-tls"},
-		"StatefulSet/gatehouse-datanode":   {"gatehouse-datanode-tls"},
-		"Job/gatehouse-migrate":            {"db-migrate"},
-		"Deployment/gatehouse-retention":   {"db-retention"},
-		"CronJob/gatehouse-code-keys":      {"db-app", "master"},
-		"Job/gatehouse-certificates-setup": nil,
-		"CronJob/gatehouse-certificates":   nil,
+		"Deployment/gatehouse-gateway":        {"db-app", "db-listen", "gatehouse-gateway-tls", "master", "oidc", "valkey"},
+		"Deployment/gatehouse-executor":       {"gatehouse-executor-tls"},
+		"StatefulSet/gatehouse-datanode":      {"gatehouse-datanode-tls"},
+		"Job/gatehouse-migrate":               {"db-migrate"},
+		"Deployment/gatehouse-retention":      {"db-retention"},
+		"CronJob/gatehouse-code-keys":         {"db-app", "master"},
+		"Job/gatehouse-certificates-setup":    nil,
+		"CronJob/gatehouse-certificates":      nil,
+		"Deployment/gatehouse-bridge-tickets": {"1", "tickets-api", "tickets-bridge", "tickets-tls"},
+		"Deployment/gatehouse-bridge-wiki":    {"wiki-bridge"},
 	}
 	got := map[string][]string{}
 	for where, pod := range pods(render(t, variants["everything"])) {
@@ -368,6 +407,59 @@ func TestChartKeepsSecretsApart(t *testing.T) {
 	}
 	if !maps.EqualFunc(got, want, slices.Equal) {
 		t.Errorf("the parts have the secrets\n%v, want\n%v", got, want)
+	}
+}
+
+// The names of other people's objects may look like numbers. Kubernetes takes them only as text.
+func TestChartQuotesNames(t *testing.T) {
+	names := []string{"1", "2027", "1e3", "null", "123", "0x1f", "true", "1.5", "1e5", "77"}
+	objects := render(t, fmt.Sprintf(`
+retention: {claim: %q}
+internalTLS: {mode: existingSecret, existingSecrets: {gateway: %q, executor: %q, datanode: %q}}
+gateway: {priorityClassName: %q}
+executor: {runtimeClassName: %q, priorityClassName: %q}
+datanode: {mounts: [{name: a, claim: %q}], volume: {storageClassName: %q}}
+ingress: {enabled: true, className: %q}
+`, names[0], names[1], names[2], names[3], names[4], names[5], names[6], names[7], names[8], names[9]))
+	certificates := func(o object) any {
+		for _, v := range list(at(o.Spec, "template", "spec", "volumes")) {
+			if at(v, "name") == "certificates" {
+				return at(v, "secret", "secretName")
+			}
+		}
+		return nil
+	}
+	claims := func(o object) (out []any) {
+		for _, v := range list(at(o.Spec, "template", "spec", "volumes")) {
+			if c := at(v, "persistentVolumeClaim"); c != nil {
+				out = append(out, at(c, "claimName"))
+			}
+		}
+		return out
+	}
+	got := make([]any, len(names))
+	for _, o := range objects {
+		switch o.String() {
+		case "Deployment/gatehouse-retention":
+			got[0] = claims(o)[0]
+		case "Deployment/gatehouse-gateway":
+			got[1], got[4] = certificates(o), at(o.Spec, "template", "spec", "priorityClassName")
+		case "Deployment/gatehouse-executor":
+			got[2], got[5], got[6] = certificates(o), at(o.Spec, "template", "spec", "runtimeClassName"), at(o.Spec, "template", "spec", "priorityClassName")
+		case "StatefulSet/gatehouse-datanode":
+			got[3], got[7], got[8] = certificates(o), claims(o)[0], at(o.Spec, "volumeClaimTemplates", 0, "spec", "storageClassName")
+		case "Ingress/gatehouse-gateway":
+			got[9] = at(o.Spec, "ingressClassName")
+		}
+	}
+	for i, want := range names {
+		if got[i] != want {
+			t.Errorf("%d: %T %v, want the text %q", i, got[i], got[i], want)
+		}
+	}
+	text, err := helm(t, []string{"template", "gatehouse", chart, "--namespace", "2027"}, needed)
+	if err != nil || strings.Count(text, `namespace: "2027"`) != 2 || strings.Contains(text, "namespace: 2027") {
+		t.Errorf("the namespace is no text, %v", err)
 	}
 }
 
@@ -411,7 +503,11 @@ func TestChartWritesConfigurations(t *testing.T) {
 				if strings.Contains(where, "Job/") || where == "Deployment/gatehouse-retention" {
 					continue // they serve nobody
 				}
-				// The process ends calls after its grace time and needs up to 20 seconds more for the audit log.
+				grace := grace
+				if strings.HasPrefix(where, "Deployment/gatehouse-bridge-") {
+					grace = 5*time.Second + bridge.Grace // it waits for the network first
+				}
+				// The process ends calls after its grace time and needs up to 20 seconds more for the audit log, or for the end of the program behind a bridge.
 				if seconds, _ := at(pod, "spec", "terminationGracePeriodSeconds").(int); time.Duration(seconds)*time.Second < grace+20*time.Second {
 					t.Errorf("%s is killed after %d seconds, and its calls have %s", where, seconds, grace)
 				}
@@ -487,6 +583,31 @@ func TestChartRefusesMistakes(t *testing.T) {
 		"labels of the chart": {`executor: {podLabels: {app.kubernetes.io/component: gateway}}`, "/executor/podLabels"},
 		"no claim":            {`retention: {claim: ""}`, "retention.claim"},
 		"a file twice":        {`secrets: {files: [{file: oidc, name: a, key: b}, {file: master-keys, name: a, key: b}]}`, `"master-keys", but a file of this name`},
+
+		"a bridge from nowhere":    {`{bridgeImage: {repository: ""}, bridges: {a: {}}}`, "bridgeImage.repository must"},
+		"a bridge without a guard": {aBridge(`token: null`), "Nobody may call a bridge without one"},
+		"half a guard":             {aBridge(`token: {secret: a}`), "bridges.a.token must name a Secret and the key in it"},
+		"a bridge to nothing":      {aBridge(`image: ""`), "bridges.a.image must name"},
+		"any version":              {aBridge(`image: "registry.example.com:5000/a"`), "has neither a tag nor a digest"},
+		"no program":               {aBridge(`command: []`), "bridges.a.command must be the program"},
+		"a program as text":        {aBridge(`command: /a --b`), "/bridges/a/command"},
+		"a number as text":         {aBridge(`env: {PORT: 8080}`), "/bridges/a/env/PORT"},
+		"a name of a shell":        {aBridge(`env: {"A=B": x}`), "/bridges/a/env"},
+		"a secret in the open":     {aBridge(`secretEnv: {KEY: hunter2}`), "/bridges/a/secretEnv/KEY"},
+		"half a secret":            {aBridge(`secretEnv: {KEY: {secret: a}}`), "bridges.a.secretEnv.KEY must name a Secret and the key in it"},
+		"a variable twice":         {aBridge(`{env: {KEY: x}, secretEnv: {KEY: {secret: a, key: b}}}`), "the variable KEY in env and in secretEnv"},
+		"a variable of the bridge": {aBridge(`env: {GATEHOUSE_BRIDGE_X: x}`), "never gets GATEHOUSE_BRIDGE_X"},
+		"writes to the bridge":     {aBridge(`writable: [/bridge]`), "bridges.a.writable has /bridge"},
+		"writes to the secrets":    {aBridge(`writable: [/run/secrets]`), "bridges.a.writable has /run/secrets"},
+		"writes to a place twice":  {aBridge(`writable: [/a, /a]`), "has a directory twice"},
+		"writes to everything":     {aBridge(`writable: [/]`), "/bridges/a/writable/0"},
+		"writes to the way up":     {aBridge(`writable: [/a/../run]`), "/bridges/a/writable/0"},
+		"root":                     {aBridge(`podSecurityContext: {runAsUser: 0}`), "/bridges/a/podSecurityContext/runAsUser"},
+		"root by another name":     {aBridge(`podSecurityContext: {runAsNonRoot: false}`), "/bridges/a/podSecurityContext"},
+		"more rights":              {aBridge(`securityContext: {privileged: true}`), "/bridges/a/securityContext"},
+		"a bridge without limits":  {aBridge(`resources: {requests: {cpu: 1, memory: 1Gi}}`), "/bridges/a/resources"},
+		"a name in capitals":       {`bridges: {Tickets: {}}`, "Tickets"},
+		"a long name":              {`bridges: {` + strings.Repeat("a", 47) + `: {}}`, "it can have 46 characters"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := helmTemplate(t, needed, c.values); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -497,6 +618,153 @@ func TestChartRefusesMistakes(t *testing.T) {
 	// Somebody who starts gets the whole list at once and not one line after the other.
 	if _, err := helmTemplate(t); err == nil || strings.Count(err.Error(), "\n  - ") < 10 {
 		t.Errorf("without values: %v", err)
+	}
+}
+
+// aBridge gives the values of a bridge that is right but for this change. What the change sets to null is not there at all.
+func aBridge(change string) string {
+	var values, own map[string]any
+	if err := errors.Join(yaml.Load([]byte(variants["a bridge"]), &values), yaml.Load([]byte(change), &own)); err != nil {
+		panic(err)
+	}
+	of := at(values, "bridges", "a").(map[string]any)
+	maps.Copy(of, own)
+	maps.DeleteFunc(of, func(_ string, v any) bool { return v == nil })
+	b, err := yaml.Dump(values)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// expanded is what Kubernetes makes of an argument or of the value of a variable: $(NAME) is a variable, and $$ is one $.
+func expanded(t *testing.T, v any) (out []string) {
+	t.Helper()
+	for _, x := range list(v) {
+		s := x.(string)
+		if strings.Contains(strings.ReplaceAll(s, "$$", ""), "$(") {
+			t.Errorf("Kubernetes puts a variable into %q", s)
+		}
+		out = append(out, strings.ReplaceAll(s, "$$", "$"))
+	}
+	return out
+}
+
+// A bridge starts the program exactly as the values say, gets its secrets as files, and nobody but a gateway reaches it.
+func TestChartMakesBridges(t *testing.T) {
+	objects := render(t, variants["everything"])
+	found := map[string]object{}
+	for _, o := range objects {
+		found[o.String()] = o
+	}
+	pod := at(found["Deployment/gatehouse-bridge-tickets"].Spec, "template", "spec")
+	server, install := at(pod, "containers", 0), at(pod, "initContainers", 0)
+	command := expanded(t, at(server, "command"))
+	if want := []string{
+		"/bridge/" + bridge.Program, "serve", "--token-file", "/run/secrets/token", "--secret-env", "TICKETS_KEY=/run/secrets/env/TICKETS_KEY",
+		"--secret-env", "TICKETS_TOKEN=/run/secrets/env/TICKETS_TOKEN", "--tls-cert", "/run/tls/tls.crt", "--tls-key", "/run/tls/tls.key", "--",
+	}; !slices.Equal(command, want) {
+		t.Errorf("the bridge is started with\n%q, want\n%q", command, want)
+	}
+	if got, want := expanded(t, at(server, "args")), []string{"/usr/local/bin/tickets-mcp", "--read-only", "$(PRICE) $$ \"{{ .Values }}\"\n"}; !slices.Equal(got, want) {
+		t.Errorf("the program is %q, want %q", got, want)
+	}
+	variables := map[string]string{}
+	for _, v := range list(at(server, "env")) {
+		name, ok := at(v, "name").(string)
+		if !ok {
+			t.Errorf("the name of a variable is %v and no text", at(v, "name"))
+		}
+		variables[name] = expanded(t, []any{at(v, "value")})[0]
+	}
+	if got, want := variables, map[string]string{"PRICE": "$5: $(TICKETS_URL)", "TICKETS_URL": "https://tickets.example.com", "NO": "1", "true": "2"}; !maps.Equal(got, want) {
+		t.Errorf("the variables are %q, want %q", got, want)
+	}
+	secrets := map[string]string{}
+	for _, v := range list(at(pod, "volumes")) {
+		for _, s := range list(at(v, "projected", "sources")) {
+			secrets[at(s, "secret", "items", 0, "path").(string)] = fmt.Sprintf("%#v %#v", at(s, "secret", "name"), at(s, "secret", "items", 0, "key"))
+		}
+	}
+	if want := map[string]string{"token": `"tickets-bridge" "bearer"`, "env/TICKETS_TOKEN": `"1" "null"`, "env/TICKETS_KEY": `"tickets-api" "key"`}; !maps.Equal(secrets, want) {
+		t.Errorf("the files with secrets are %v, want %v", secrets, want)
+	}
+	if got := fmt.Sprint(at(install, "image"), at(install, "args"), at(install, "volumeMounts")); got != "registry.example.com/gatehouse-bridge:0.1.0[install /bridge] [map[mountPath:/bridge name:work]]" {
+		t.Errorf("the bridge comes from %s", got)
+	}
+	if got := at(server, "lifecycle", "preStop", "sleep", "seconds"); got != 5 {
+		t.Errorf("the server is told to stop after %v seconds, and until then requests still come in", got)
+	}
+	if got := fmt.Sprint(at(server, "volumeMounts", 0)); got != "map[mountPath:/bridge name:work readOnly:true]" {
+		t.Errorf("the server gets the bridge as %s", got)
+	}
+	for name, scheme := range map[string]string{"tickets": "HTTPS", "wiki": "HTTP"} {
+		for _, p := range []string{"startupProbe", "livenessProbe", "readinessProbe"} {
+			get := at(found["Deployment/gatehouse-bridge-"+name].Spec, "template", "spec", "containers", 0, p, "httpGet")
+			if fmt.Sprint(get) != "map[path:/healthz port:http scheme:"+scheme+"]" {
+				t.Errorf("%s: %s asks %v", name, p, get)
+			}
+		}
+		service := found["Service/gatehouse-bridge-"+name]
+		if selector := at(service.Spec, "selector").(map[string]any); selector["app.kubernetes.io/component"] != "bridge-"+name || at(service.Spec, "ports", 0, "port") != 8080 {
+			t.Errorf("%s: %v", service, service.Spec)
+		}
+		policy := found["NetworkPolicy/gatehouse-bridge-"+name]
+		from := at(policy.Spec, "ingress", 0, "from")
+		if len(list(policy.Spec["ingress"])) != 1 || len(list(from)) != 1 || at(from, 0, "podSelector", "matchLabels", "app.kubernetes.io/component") != "gateway" || at(from, 0, "namespaceSelector") != nil {
+			t.Errorf("%s lets in %v", policy, policy.Spec["ingress"])
+		}
+		if want := map[string]int{"tickets": 2, "wiki": 0}[name]; len(list(policy.Spec["egress"])) != want { // the DNS and what is named, or nothing at all
+			t.Errorf("%s lets out %v", policy, policy.Spec["egress"])
+		}
+	}
+	way := 0
+	for _, rule := range list(found["NetworkPolicy/gatehouse-gateway"].Spec["egress"]) {
+		if e := at(rule, "to", 0, "podSelector", "matchExpressions", 0); fmt.Sprint(e) == "map[key:app.kubernetes.io/component operator:In values:[bridge-tickets bridge-wiki]]" &&
+			at(rule, "ports", 0, "port") == 8080 && at(rule, "to", 0, "podSelector", "matchLabels", "app.kubernetes.io/instance") != nil {
+			way++
+		}
+	}
+	if way != 1 {
+		t.Error("the gateway may not reach the bridges")
+	}
+	for _, o := range render(t, "") {
+		if strings.Contains(o.String(), "bridge") {
+			t.Errorf("%s: nobody has asked for it", o)
+		}
+	}
+
+	// An image can need another user or its own directories. The pod is still a restricted one.
+	other := pods(render(t, aBridge(`{podSecurityContext: {runAsUser: 1000680000, fsGroup: 7}, securityContext: {readOnlyRootFilesystem: false}}`)))["Deployment/gatehouse-bridge-a"]
+	if got := weaknesses(other); !slices.Equal(got, []string{"runAsUser is 1000680000, want 65532", "server: readOnlyRootFilesystem is false, want true"}) || at(other, "spec", "securityContext", "fsGroup") != 7 {
+		t.Errorf("with a user of its own: %q, %v", got, at(other, "spec", "securityContext"))
+	}
+}
+
+// What is allowed and can still go wrong is said after the installation.
+func TestChartWarnsAboutBridges(t *testing.T) {
+	const image = "ATTENTION: bridges.a.image has no digest."
+	const network = "ATTENTION: config.egress.private_networks is empty, so no connector can reach a bridge yet."
+	for name, c := range map[string]struct {
+		values     string
+		says, lies []string
+	}{
+		"a tag":     {aBridge(`{}`), []string{image, network, "http://gatehouse-bridge-a:8080/mcp"}, nil},
+		"a digest":  {aBridge(`{tls: {secret: x}, image: "registry.example.com/a:1@sha256:` + zeros + `"}`), []string{network, "https://gatehouse-bridge-a:8080/mcp"}, []string{image}},
+		"a network": {aBridge(`{}`) + "\nconfig: {egress: {private_networks: [198.51.100.0/24]}}\n", []string{image}, []string{network}},
+		"none":      {``, nil, []string{"bridge"}},
+	} {
+		notes := helmNotes(t, needed, c.values)
+		for _, s := range c.says {
+			if !strings.Contains(notes, s) {
+				t.Errorf("%s: the notes do not say %q:\n%s", name, s, notes)
+			}
+		}
+		for _, s := range c.lies {
+			if strings.Contains(notes, s) {
+				t.Errorf("%s: the notes say %q:\n%s", name, s, notes)
+			}
+		}
 	}
 }
 

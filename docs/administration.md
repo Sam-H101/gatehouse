@@ -6,7 +6,7 @@ This guide is for the people who decide who may do what in Gatehouse. It assumes
 [configuration.md](configuration.md).
 
 Which tools there are, and how to set them up, has a guide of its own for each kind: [workspaces with files](files.md),
-[repositories](repositories.md), [internal APIs](connectors.md) and [tools that you write yourself](code.md). The tool `whoami` is always there and tells an app for
+[repositories](repositories.md), [internal APIs](connectors.md), [MCP servers](mcp-servers.md) and [tools that you write yourself](code.md). The tool `whoami` is always there and tells an app for
 whom it acts. Whoever installs Gatehouse and keeps it running has the [operator guide](operations.md).
 
 ## The idea in one minute

@@ -1,7 +1,10 @@
 # API connectors
 
-A connector turns chosen operations of an internal HTTP API into tools. An app can then read a ticket or look up a customer, without the password of
-the ticket system, and without reaching anything else in your network.
+There are two kinds of connectors. One leads to an HTTP API, and this page is about it. The other one leads to an MCP server, which already offers tools:
+see [mcp-servers.md](mcp-servers.md).
+
+A connector for an API turns chosen operations of an internal HTTP API into tools. An app can then read a ticket or look up a customer, without the password
+of the ticket system, and without reaching anything else in your network.
 
 This page is for administrators. It explains the idea, sets up the sample API of the Compose stack step by step, shows a role, and says what to do
 when it does not work. The same can be done over the [REST API](api.md): look for *Connectors* in its description.
@@ -55,7 +58,7 @@ You also need the document, `test/fixtures/mockapi/openapi.yaml` in the reposito
 
 ### 2. Create the connector
 
-If you have no project yet, create one under *Projects*, such as `Customer support`. Then open *Connectors*, *New connector*:
+If you have no project yet, create one under *Projects*, such as `Customer support`. Then open *Connectors*, *New connector*, and stay at *An HTTP API*:
 
 | Field | Value |
 |---|---|
@@ -128,11 +131,16 @@ Import the new document as before. Nothing changes by reading it. The list marks
 | Mark | Meaning |
 |---|---|
 | *Here already* | The operation is as it was |
-| *Different now* | Its description, its arguments or its answer are different. Open the differences and read them |
+| *Different now* | Its description, its arguments, its answer or its effect are different. Open the differences and read them |
 | *No longer in the document* | The API may refuse it from now on. It stays until you switch it off or delete it |
 
 When you tick one that is different and take it, Gatehouse renews its arguments and its answer. Your description, your choice of fields and your
-marks stay. If it was on, it is off now, because it is not what somebody has looked at: look at it again and switch it on.
+marks stay. Whether it stays on depends on what was different, and the list says it for each one:
+
+- **Its arguments or its answer.** It is off now, because it is not what somebody has looked at. Look at it again and switch it on.
+- **Its effect.** When the document now says something worse than what is set here, it is off. Correct the effect with *Edit* before you switch it on. When it
+  says something more harmless, it stays on, with the effect that it has here.
+- **Only its description in the document.** It stays on, with the description that is stored here.
 
 ## Ways to sign in
 
@@ -199,6 +207,7 @@ the page. A test that reaches the API ends the pause there.
   way.
 - **Files, streams and WebSockets.** For files there are workspaces.
 - **Forms and uploads.** An operation whose request is no JSON, no text and no simple form cannot be a tool, and the import says so.
+- **Systems that have an MCP server already.** Attach [the server](mcp-servers.md): its tools were made for models.
 - **Several requests that belong together,** such as "find the customer, then their open invoices, and add them up". An app can call one tool after
   the other. If that happens often, stored code does it better.
 

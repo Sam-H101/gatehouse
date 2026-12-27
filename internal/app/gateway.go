@@ -194,7 +194,7 @@ func (a *App) newGateway(ctx context.Context, tracer trace.Tracer, calls rpcrole
 		return nil, err
 	}
 	if g.families, err = families(&base{
-		c: c, log: log, reg: a.reg, tracer: tracer, replica: a.o.Replica, pool: g.pool, box: box, audit: g.audit,
+		c: c, log: log, reg: a.reg, tracer: tracer, replica: a.o.Replica, version: a.o.Version, pool: g.pool, box: box, audit: g.audit,
 		datanode: connTo(g.peers, config.RoleDatanode), executor: connTo(g.peers, config.RoleExecutor),
 		snapshots: func() (*snapshot.Snapshot, error) { return g.holder.Get() }, engine: func() *invoke.Engine { return g.engine }, keys: g.keys,
 	}, everyFamily); err != nil {

@@ -17,6 +17,7 @@ import (
 	"example.com/gatehouse/internal/catalog"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/schema"
+	"example.com/gatehouse/internal/tools/connector/mcpwire"
 	"example.com/gatehouse/internal/tools/connector/params"
 )
 
@@ -33,6 +34,7 @@ type Operation struct {
 	Description string
 	Method      string
 	Path        string
+	Remote      string // what the MCP server calls the tool; then there is no method, no path and no place for any argument
 	Input       json.RawMessage
 	Output      json.RawMessage // empty: none
 	Params      json.RawMessage
@@ -54,7 +56,9 @@ type operation struct {
 	bodied  bool     // some argument goes into the body
 	keep    *node    // nil: everything
 	input   catalog.Validator
-	output  *schema.Schema // nil: nothing to compare with
+	output  *schema.Schema   // nil: nothing to compare with
+	remote  string           // of a tool of an MCP server, which has no path and no places
+	mirrors []mcpwire.Mirror // arguments that the server wants in headers as well
 }
 
 var methods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
@@ -69,26 +73,15 @@ func (o *Operation) Check() error {
 }
 
 func (o *Operation) compile() (*operation, error) {
-	if !slices.Contains(methods, o.Method) {
-		return nil, invalid("method", "has to be GET, HEAD, POST, PUT, PATCH or DELETE")
+	out := &operation{slug: o.Slug, method: o.Method, mutates: o.Mutates}
+	var err error
+	if o.Remote != "" {
+		err = out.message(o)
+	} else {
+		err = out.request(o)
 	}
-	in, err := schema.CompileInput(o.Input)
 	if err != nil {
-		return nil, inField("input_schema", err)
-	}
-	p, err := params.Parse(o.Params)
-	if err != nil {
 		return nil, err
-	}
-	if err := p.Check(o.Method, o.Path, o.Input); err != nil {
-		return nil, err
-	}
-	out := &operation{slug: o.Slug, method: o.Method, mutates: o.Mutates, params: p, args: slices.Sorted(maps.Keys(p)), input: in}
-	if out.path, err = params.ParseTemplate(o.Path); err != nil {
-		return nil, err
-	}
-	for _, at := range p {
-		out.bodied = out.bodied || at.In == params.Body
 	}
 	if len(o.Output) > 0 {
 		if out.output, err = schema.Compile(o.Output); err != nil {
@@ -99,6 +92,54 @@ func (o *Operation) compile() (*operation, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// request takes what is about an HTTP request: where it goes and where each argument goes.
+func (op *operation) request(o *Operation) (err error) {
+	if !slices.Contains(methods, o.Method) {
+		return invalid("method", "has to be GET, HEAD, POST, PUT, PATCH or DELETE")
+	}
+	if op.input, err = schema.CompileInput(o.Input); err != nil {
+		return inField("input_schema", err)
+	}
+	if op.params, err = params.Parse(o.Params); err != nil {
+		return err
+	}
+	if err := op.params.Check(o.Method, o.Path, o.Input); err != nil {
+		return err
+	}
+	op.args = slices.Sorted(maps.Keys(op.params))
+	if op.path, err = params.ParseTemplate(o.Path); err != nil {
+		return err
+	}
+	for _, at := range op.params {
+		op.bodied = op.bodied || at.In == params.Body
+	}
+	return nil
+}
+
+// message takes what is about a tool of an MCP server. It has one address and one place for all arguments, so nobody can choose them.
+func (op *operation) message(o *Operation) (err error) {
+	if err := mcpwire.CheckName(o.Remote); err != nil {
+		return invalid("remote_name", "%s", err)
+	}
+	if o.Method != "" {
+		return invalid("method", "means nothing for a tool of an MCP server")
+	}
+	if o.Path != "" {
+		return invalid("path", "means nothing for a tool of an MCP server")
+	}
+	if places, err := params.Parse(o.Params); len(o.Params) > 0 && (err != nil || len(places) > 0) {
+		return invalid("params", "means nothing for a tool of an MCP server: all arguments go to the server as they are")
+	}
+	if op.input, err = schema.CompileInput(o.Input); err != nil {
+		return inField("input_schema", err)
+	}
+	if op.mirrors, err = mcpwire.Mirrors(o.Input); err != nil {
+		return invalid("input_schema", "%s", err)
+	}
+	op.method, op.remote = http.MethodPost, o.Remote
+	return nil
 }
 
 func inField(field string, err error) error {
@@ -114,6 +155,9 @@ func wrongArg(arg, format string, args ...any) error {
 // build makes the request. Its address is that of the connector, the path of the operation and the arguments, each encoded for its place. The errors
 // are for the model.
 func (h *host) build(op *operation, args map[string]any) (*request, error) {
+	if op.remote != "" {
+		return h.toolCall(op, args)
+	}
 	q := &request{op: op, header: http.Header{}}
 	for arg := range args {
 		if _, ok := op.params[arg]; !ok { // the input schema has refused it
@@ -166,11 +210,18 @@ func (h *host) build(op *operation, args map[string]any) (*request, error) {
 	if err := q.fill(op, args); err != nil {
 		return nil, err
 	}
-	if len(q.body) > h.s.MaxRequest {
-		return nil, core.Errorf(core.TooLarge, "the request to %s would have %d bytes, and this connector allows %d; send less at once", h.s.Name, len(q.body), h.s.MaxRequest)
+	if err := h.fits(q.body); err != nil {
+		return nil, err
 	}
 	q.url, err = h.address(path, strings.Join(query, "&"))
 	return q, err
+}
+
+func (h *host) fits(body []byte) error {
+	if len(body) > h.s.MaxRequest {
+		return core.Errorf(core.TooLarge, "the request to %s would have %d bytes, and this connector allows %d; send less at once", h.s.Name, len(body), h.s.MaxRequest)
+	}
+	return nil
 }
 
 // address puts the parts together and looks at the result once more: whatever the parts were, it must be below the address of the connector.

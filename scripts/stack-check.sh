@@ -28,7 +28,7 @@ trap finish EXIT
 # The provider's port is part of its address, so it cannot change. A second stack on this machine would be in the way.
 if ! stack up -d --build --wait --quiet-pull; then
   stack ps -a --format 'table {{.Service}}\t{{.Status}}'
-  stack logs --tail 20 setup certs postgres migrate valkey idp git mock-api gateway gateway-2 code-keys executor datanode
+  stack logs --tail 20 setup certs postgres migrate valkey idp git mock-api bridge mock-mcp gateway gateway-2 code-keys executor datanode
   exit 1
 fi
 echo "ok      every service is running and healthy"
@@ -67,12 +67,14 @@ known() { [ -n "$1" ] && grep -qxF "$1" "$keys"; }
 check "the executor has the public key that signs published code" known "$(gatehouse code keys 2>/dev/null)"
 before=$(cat "$keys")
 
-# What everybody may see, the sign-in, the REST API with a token, the tools for files, repositories and the sample API, and stored code. It prints its own lines.
+# What everybody may see, the sign-in, the REST API with a token, the tools for files, repositories, the sample API and the sample MCP server, and stored code.
+# It prints its own lines.
 subnet() { docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "${project}_$1"; }
 GIT_PASSWORD=$(cat "$GATEHOUSE_SECRETS/git/password")
 API_TOKEN=$(cat "$GATEHOUSE_SECRETS/mock-api/token")
-export GIT_PASSWORD API_TOKEN
-if ! docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -e GIT_PASSWORD -e API_TOKEN -e SSL_CERT_FILE=/dist/stack-check-ca.crt \
+MCP_TOKEN=$(cat "$GATEHOUSE_SECRETS/mock-mcp/token")
+export GIT_PASSWORD API_TOKEN MCP_TOKEN
+if ! docker run --rm --network "${project}_edge" -e GATEHOUSE_TOKEN -e GIT_PASSWORD -e API_TOKEN -e MCP_TOKEN -e SSL_CERT_FILE=/dist/stack-check-ca.crt \
   -v "$PWD/dist:/dist:ro" -v "$PWD/test/fixtures/mockapi/openapi.yaml:/openapi.yaml:ro" "$image" \
   /dist/stack-check-programs/stackcheck -url "https://gatehouse.localhost:$GATEHOUSE_PORT" \
   -git-network "$(subnet repositories)" -api-network "$(subnet apis)" -document /openapi.yaml; then status=1; fi
@@ -97,7 +99,7 @@ check "the audit log can be verified" gatehouse audit verify
 
 # The copy of the checkpoints outside of the database: the job writes it, the gateways know how old it is, and the log agrees with it.
 figure() { # name of a metric without labels
-  docker run --rm --network "container:$(stack ps -q gateway)" "$image" curl -fsS --max-time 5 http://127.0.0.1:9090/metrics | sed -n "s/^$1 //p"
+  docker run --rm --network "container:$(stack ps -q gateway)" "$image" curl -fsS --max-time 5 http://gateway-admin:9090/metrics | sed -n "s/^$1 //p"
 }
 young() { local age && age=$(figure gatehouse_audit_outside_copy_age_seconds) && [ -n "$age" ] && [ "$age" != +Inf ] && [ "${age%%[.e]*}" -lt 300 ]; }
 soon() { # command. The gateways look once a minute
@@ -134,7 +136,7 @@ check "no alert fires" calm
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(stack ps -q "$1")" | cut -d ' ' -f 1; }
 valkey=$(address valkey)
 reach() { docker run --rm --network "container:$(stack ps -q "$1")" "$image" timeout 5 bash -c "exec 3<>/dev/tcp/$2/$3"; }
-check "the executor reaches the gateway" reach executor gateway 9090
+check "the executor reaches the gateway" reach executor gateway "$GATEHOUSE_PORT"
 check "the executor does not reach Valkey by its address" refused reach executor "$valkey" 6379
 check "the executor does not know the database" refused reach executor postgres 5432
 check "the executor does not know the datanode" refused reach executor datanode 7443
@@ -143,21 +145,50 @@ check "the datanode reaches the sample Git host" reach datanode git 8443
 check "the datanode does not reach Valkey by its address" refused reach datanode "$valkey" 6379
 check "the datanode does not know the database" refused reach datanode postgres 5432
 check "the datanode does not know the sample API" refused reach datanode mock-api 8443
-check "the sample Git host does not know the gateway" refused reach git gateway 9090
+check "the sample Git host does not know the gateway" refused reach git gateway "$GATEHOUSE_PORT"
 check "the sample API does not reach the internet" refused reach mock-api 1.1.1.1 443
+check "the gateway reaches the sample MCP server" reach gateway mock-mcp 8080
+# Metrics and the profiler ask for no name. An MCP server behind a bridge of somebody else would sit where the sample one does.
+check "Prometheus reaches the metrics of the gateway" reach prometheus gateway-admin 9090
+check "and those of the second one" reach prometheus gateway-2-admin 9090
+check "the sample MCP server reaches the gateway" reach mock-mcp gateway "$GATEHOUSE_PORT"
+for from in mock-mcp executor; do
+  for to in gateway gateway-2; do check "$from does not reach the metrics of $to" refused reach "$from" "$to" 9090; done
+  check "nor does it know the name of the listener" refused reach "$from" gateway-admin 9090
+done
+check "the executor does not know the sample MCP server" refused reach executor mock-mcp 8080
+check "nor does it reach the server by its address" refused reach executor "$(address mock-mcp)" 8080
+check "nor does the datanode" refused reach datanode "$(address mock-mcp)" 8080
+check "the sample MCP server does not reach the internet" refused reach mock-mcp 1.1.1.1 443
+
+# The bridge in front of the sample MCP server. Its token went to the gateway as a credential, and has been used by now.
+knock() { # status, path, options
+  [ "$(docker run --rm --network "container:$(stack ps -q gateway)" "$image" curl -s --max-time 5 -o /dev/null -w '%{http_code}' "${@:3}" "http://mock-mcp:8080$2")" = "$1" ]
+}
+check "the bridge says that its program works" knock 200 /healthz
+check "the bridge answers nobody without its token" knock 401 /mcp -X POST -d '{}'
+check "nor with another one" knock 401 /mcp -X POST -d '{}' -H "Authorization: Bearer ${MCP_TOKEN%?????}zzzzz"
+shown() { # everything that the services have said, and how their containers were made
+  stack ps -aq >dist/stack-check-containers.txt
+  { stack logs --no-color && xargs docker inspect <dist/stack-check-containers.txt; } >dist/stack-check-said.txt 2>&1 || return 0
+  grep -qF "$MCP_TOKEN" dist/stack-check-said.txt
+}
+check "its token is in no log and in no setting" refused shown
+rm -f dist/stack-check-said.txt dist/stack-check-containers.txt
 
 # The limits of the Compose file count, and process 1 is the one that cleans up behind the others.
-limited() { # service, memory in MiB, processes
+limited() { # service, memory in MiB, processes, name of process 1 when it is not the one of Docker
   local id got
   id=$(stack ps -q "$1")
-  got=$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.PidsLimit}} {{.HostConfig.Init}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' "$id")
-  [ "$got" = "$(($2 << 20)) $(($2 << 20)) $3 true true [ALL]" ] &&
-    [ "$(docker run --rm --pid "container:$id" "$image" cat /proc/1/comm)" = docker-init ]
+  got=$(docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.PidsLimit}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' "$id")
+  [ "$got" = "$(($2 << 20)) $(($2 << 20)) $3 true [ALL]" ] &&
+    [ "$(docker run --rm --pid "container:$id" "$image" cat /proc/1/comm)" = "${4:-docker-init}" ]
 }
 check "the executor has limits, a read-only root and no capabilities" limited executor 2304 1000
 check "so has the datanode" limited datanode 2048 1000
 check "so has the sample Git host" limited git 512 200
 check "so has the sample API" limited mock-api 256 100
+check "so has the sample MCP server, whose bridge cleans up itself" limited mock-mcp 256 100 gatehouse-bridg # the kernel keeps 15 characters
 
 check "a second start changes nothing" stack up -d --wait
 check "nor the keys of the executor" test "$before" = "$(cat "$keys")"

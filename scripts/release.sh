@@ -35,7 +35,7 @@ pack() { # version
   mkdir -p "$out"
   notes "$1" >"$out/notes.md"
   make scan VERSION="$1"
-  for image in gatehouse gatehouse-datanode; do
+  for image in gatehouse gatehouse-datanode gatehouse-bridge; do
     gzip -n <"dist/$image.tar" >"$out/$image.tar.gz"
     cp "dist/$image.spdx.json" "$out/"
   done

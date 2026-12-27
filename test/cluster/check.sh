@@ -88,33 +88,38 @@ token() { # agent, more options
   [ -s "$dir/GATEHOUSE_TOKEN" ] || { echo "FAILED  there is no token for $agent: $(cat "$home/command.log")" && failed=1; }
   k -n fixtures get secret git -o go-template='{{.data.password | base64decode}}' >"$dir/GIT_PASSWORD"
   k -n fixtures get secret mock-api -o go-template='{{.data.token | base64decode}}' >"$dir/API_TOKEN"
+  g get secret gatehouse-bridge -o go-template='{{.data.token | base64decode}}' >"$dir/MCP_TOKEN"
   k -n outside create secret generic app --from-file="$dir" --dry-run=client -o yaml | k apply -f - >/dev/null
   rm -rf "$dir"
 }
 
 policies() {
   say "Who reaches whom"
-  local db valkey idp git api gateway executor datanode server
+  local db valkey idp git api gateway executor datanode bridge server
   db=tcp:$(pod_address fixtures cnpg.io/instanceRole=primary):5432 valkey=tcp:$(pod_address fixtures app=valkey):6379 idp=tcp:$(pod_address fixtures app=idp):5556
   git=tcp:$(pod_address fixtures app=git):8443 api=tcp:$(pod_address fixtures app=mock-api):8443
   gateway=tcp:$(pod_address gatehouse app.kubernetes.io/component=gateway) executor=tcp:$(pod_address gatehouse app.kubernetes.io/component=executor)
   datanode=tcp:$(pod_address gatehouse app.kubernetes.io/component=datanode)
+  bridge=tcp:$(pod_address gatehouse app.kubernetes.io/component=bridge-inventory):8080
   server=tcp:$(k get endpointslices kubernetes -o jsonpath='{.endpoints[0].addresses[0]}'):6443
   local out=$home/probe.log name=dns:idp.example.com internet=tcp:1.1.1.1:443
   echo "from a gateway"
-  probe gateway "$db" "$valkey" "$idp" "$api" "$name" "$executor:7443" "$datanode:7443" "$git" "$server" "$internet" "$executor:9090" "$gateway:9090" >"$out"
-  lines "$out" open "$db" "$valkey" "$idp" "$api" "$name" "$executor:7443" "$datanode:7443"
+  probe gateway "$db" "$valkey" "$idp" "$api" "$name" "$executor:7443" "$datanode:7443" "$bridge" "$git" "$server" "$internet" "$executor:9090" "$gateway:9090" >"$out"
+  lines "$out" open "$db" "$valkey" "$idp" "$api" "$name" "$executor:7443" "$datanode:7443" "$bridge"
   lines "$out" closed "$git" "$server" "$internet" "$executor:9090"
   echo "from an executor: nothing at all"
-  probe executor "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$datanode:7443" "$server" "$internet" >"$out"
-  lines "$out" closed "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$datanode:7443" "$server" "$internet"
+  probe executor "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$datanode:7443" "$bridge" "$server" "$internet" >"$out"
+  lines "$out" closed "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$datanode:7443" "$bridge" "$server" "$internet"
+  echo "from a bridge whose values name nothing: nothing at all"
+  probe bridge-inventory "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$executor:7443" "$datanode:7443" "$server" "$internet" >"$out"
+  lines "$out" closed "$db" "$valkey" "$idp" "$api" "$git" "$name" "$gateway:8080" "$gateway:9090" "$executor:7443" "$datanode:7443" "$server" "$internet"
   echo "from the datanode"
-  probe datanode "$git" "$name" "$db" "$valkey" "$idp" "$api" "$gateway:8080" "$executor:7443" "$server" "$internet" >"$out"
+  probe datanode "$git" "$name" "$db" "$valkey" "$idp" "$api" "$gateway:8080" "$executor:7443" "$bridge" "$server" "$internet" >"$out"
   lines "$out" open "$git" "$name"
-  lines "$out" closed "$db" "$valkey" "$idp" "$api" "$gateway:8080" "$executor:7443" "$server" "$internet"
+  lines "$out" closed "$db" "$valkey" "$idp" "$api" "$gateway:8080" "$executor:7443" "$bridge" "$server" "$internet"
   echo "from a stranger in another namespace"
-  app envoy /app reach "$gateway:8080" "$gateway:9090" "$executor:7443" "$executor:9090" "$datanode:7443" "$datanode:9090" "$valkey" >"$out" || true
-  lines "$out" closed "$gateway:8080" "$gateway:9090" "$executor:7443" "$executor:9090" "$datanode:7443" "$datanode:9090"
+  app envoy /app reach "$gateway:8080" "$gateway:9090" "$executor:7443" "$executor:9090" "$datanode:7443" "$datanode:9090" "$bridge" "$valkey" >"$out" || true
+  lines "$out" closed "$gateway:8080" "$gateway:9090" "$executor:7443" "$executor:9090" "$datanode:7443" "$datanode:9090" "$bridge"
   lines "$out" open "$valkey" # it is in no release, so this shows that the prober works
 }
 

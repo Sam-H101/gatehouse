@@ -45,6 +45,34 @@
         }
       }
     },
+    "secretOf": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"secret": {"$ref": "#/$defs/name"}, "key": {"$ref": "#/$defs/key"}}
+    },
+    "bridge": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string", "pattern": "^([a-z0-9][-a-z0-9.]*(:[0-9]+)?(/[a-z0-9][-_.a-z0-9]*)*(:[a-zA-Z0-9_][-a-zA-Z0-9_.]{0,127})?(@sha256:[0-9a-f]{64})?)?$"},
+        "command": {"type": "array", "items": {"type": "string"}},
+        "env": {"type": "object", "additionalProperties": false, "patternProperties": {"^[A-Za-z_][A-Za-z0-9_]*$": {"type": "string"}}},
+        "secretEnv": {"type": "object", "additionalProperties": false, "patternProperties": {"^[A-Za-z_][A-Za-z0-9_]*$": {"$ref": "#/$defs/secretOf"}}},
+        "token": {"$ref": "#/$defs/secretOf"},
+        "tls": {"type": "object", "additionalProperties": false, "properties": {"secret": {"$ref": "#/$defs/name"}}},
+        "egress": {"$ref": "#/$defs/objects"},
+        "writable": {"type": "array", "items": {"type": "string", "pattern": "^(/[-_.a-zA-Z0-9]+)+$", "not": {"pattern": "/\\.\\.?(/|$)"}}},
+        "resources": {"$ref": "#/$defs/resources"},
+        "podSecurityContext": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "runAsUser": {"type": "integer", "minimum": 1},
+            "runAsGroup": {"type": "integer", "minimum": 1},
+            "fsGroup": {"type": "integer", "minimum": 1},
+            "supplementalGroups": {"type": "array", "items": {"type": "integer", "minimum": 1}}
+          }
+        },
+        "securityContext": {"type": "object", "additionalProperties": false, "properties": {"readOnlyRootFilesystem": {"type": "boolean"}}}
+      }
+    },
     "autoscaling": {
       "type": "object", "additionalProperties": false, "required": ["enabled", "minReplicas", "maxReplicas", "cpuPercent"],
       "properties": {
@@ -206,6 +234,11 @@
         "podLabels": {"$ref": "#/$defs/labels"}
       }
     },
+    "bridges": {
+      "type": "object", "additionalProperties": false,
+      "patternProperties": {"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$": {"$ref": "#/$defs/bridge"}}
+    },
+    "bridgeImage": {"$ref": "#/$defs/image"},
     "migration": {
       "type": "object", "additionalProperties": false,
       "properties": {"enabled": {"type": "boolean"}, "timeoutSeconds": {"type": "integer", "minimum": 30, "maximum": 86400}}

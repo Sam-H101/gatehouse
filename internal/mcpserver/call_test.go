@@ -60,6 +60,32 @@ func TestToolListPerCaller(t *testing.T) {
 	}
 }
 
+// Only the marks go. Whoever wrote the arguments put them into an order, and an argument can have the name of the mark.
+func TestMarksAreRemoved(t *testing.T) {
+	for _, x := range []struct{ name, in, want string }{
+		{"no mark", `{"type": "object", "properties": {"b": {}, "a": {}}}`, `{"type": "object", "properties": {"b": {}, "a": {}}}`},
+		{
+			"order and digits", `{"type":"object","properties":{"zeta":{"x-mcp-header":"Zeta","type":"integer","maximum":12345678901234567890.10},"alpha":{"const":1e2}}}`,
+			`{"type":"object","properties":{"zeta":{"type":"integer","maximum":12345678901234567890.10},"alpha":{"const":1e2}}}`,
+		},
+		{
+			"an argument of that name", `{"properties":{"x-mcp-header":{"type":"string","x-mcp-header":"A"}},"required":["x-mcp-header"]}`,
+			`{"properties":{"x-mcp-header":{"type":"string"}},"required":["x-mcp-header"]}`,
+		},
+		{"in a list", `{"anyOf":[{"x-mcp-header":"A"},{"title":"x-mcp-header"},true,null]}`, `{"anyOf":[{},{"title":"x-mcp-header"},true,null]}`},
+		{"spelled in another way", `{"x-mcp-header":"A","x\u002dmcp-header":"B"}`, `{}`},
+	} {
+		if got, ok := plainSchema([]byte(x.in)); !ok || string(got) != x.want {
+			t.Errorf("%s: %v %s", x.name, ok, got)
+		}
+	}
+	for _, bad := range []string{``, `{"x-mcp-header":"A"`, `{"x-mcp-header":}`, `{"x-mcp-header":"A"} {}`} {
+		if got, ok := plainSchema([]byte(bad)); ok {
+			t.Errorf("%s was taken: %s", bad, got)
+		}
+	}
+}
+
 // An agent in discovery mode gets the short list only when it can search for the rest. Otherwise it would never hear of them.
 func TestDiscoveryNeedsTheSearch(t *testing.T) {
 	g := start(t, nil)

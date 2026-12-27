@@ -154,9 +154,7 @@ func TestCredentialStaysInside(t *testing.T) {
 					if err != nil {
 						fmt.Fprintf(&out, "%s: %v | %+v | %#v\n", what, err, core.Public(err), core.Public(err).Message)
 						for e := err; e != nil; e = errors.Unwrap(e) {
-							if _, address := e.(*url.Error); !address { //nolint:errorlint // looks at each of them
-								fmt.Fprintf(&out, "%v\n", e)
-							}
+							fmt.Fprintf(&out, "%v\n", e)
 						}
 						continue
 					}

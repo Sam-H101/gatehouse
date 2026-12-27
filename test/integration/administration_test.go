@@ -213,6 +213,7 @@ var examples = map[string]example{
 	"POST /api/v1/connectors/{slug}/switches":                 connector.saying(`{"operations":["look","book"],"on":true}`),
 	"GET /api/v1/connectors/{slug}/imports":                   connector,
 	"POST /api/v1/connectors/{slug}/imports":                  connector.saying("%s", func(*things) string { return document }),
+	"POST /api/v1/connectors/{slug}/readings":                 server,
 	"DELETE /api/v1/connectors/{slug}/operations/{operation}": operation,
 	"GET /api/v1/connectors/{slug}/operations/{operation}":    operation,
 	"PATCH /api/v1/connectors/{slug}/operations/{operation}":  operation.saying(`{"description":"Changed"}`),
@@ -377,6 +378,9 @@ var examples = map[string]example{
 	"/new/connector": example(nil).filled(func(x *things, _ asked) url.Values {
 		return fields("slug", name(), "name", "New", "project", x.support(), "base_url", "https://api.example.com", "timeout", "15s", "request", "1024", "answer", "1024")
 	}),
+	"/new/bridge": example(nil).filled(func(*things, asked) url.Values {
+		return fields("name", "tickets", "image", "registry.example.com/tickets-mcp:1.4.2", "command", "tickets-mcp")
+	}),
 	"/connectors/{slug}": connector,
 	"/connectors/{slug}/edit": connector.filled(func(x *things, _ asked) url.Values {
 		return fields("name", "Changed", "base_url", x.in.parts.api.URL, "networks", "127.0.0.1/32", "timeout", "20s", "request", "1024", "answer", "1024")
@@ -450,10 +454,11 @@ var examples = map[string]example{
 // elsewhere are addresses for people that have tests of their own, because they need a client with a request.
 var elsewhere = []string{"GET /oauth/authorize", "POST /oauth/consent"}
 
-// quiet are the requests that change nothing although they are no GET. In the console it is a tool that does something, and here one that only answers.
+// quiet are the requests that change nothing although they are no GET. In the console it is a tool that does something, and here one that only answers. The page
+// for a bridge makes files and keeps nothing.
 // An export is recorded like a change.
 var (
-	quiet  = []string{"POST /api/v1/simulations", "POST /simulator", "POST /console", "POST /api/v1/collections/{slug}/items/{item}/checks"}
+	quiet  = []string{"POST /api/v1/simulations", "POST /simulator", "POST /console", "POST /new/bridge", "POST /api/v1/collections/{slug}/items/{item}/checks"}
 	export = []string{"POST /audit/export", "GET /api/v1/audit/export"}
 )
 
@@ -679,13 +684,15 @@ func TestAdministrationMatrix(t *testing.T) {
 	// PATCH reads the thing first, and whoever is refused that has not asked for a change yet.
 	// Who reads the log is recorded once an hour for the same filter. What a second record says again is left out, or the list would be another one
 	// when an hour ends during the test.
+	// They are in the order in which things happened: an end can be stored after the start of what came next.
 	stored := func(id string) string {
-		return one[string](in, `SELECT coalesce(string_agg(action || ' ' || status, ', ' ORDER BY logged_at, seq), '') FROM audit.events e
+		return one[string](in, `SELECT coalesce(string_agg(action || ' ' || status, ', ' ORDER BY occurred_at, logged_at, seq), '') FROM audit.events e
 			WHERE request_id = $1 AND NOT (action = 'audit.read' AND EXISTS (SELECT 1 FROM audit.events f
 				WHERE f.action = e.action AND f.logged_at < e.logged_at AND f.person_id IS NOT DISTINCT FROM e.person_id AND f.agent_id IS NOT DISTINCT FROM e.agent_id
 				AND f.detail::jsonb #- '{asked,from}' #- '{asked,to}' = e.detail::jsonb #- '{asked,from}' #- '{asked,to}'))`, id)
 	}
-	trails, both := map[string]string{}, regexp.MustCompile(`^([a-z_.:]+) started, [a-z_.:]+ ok$`)
+	// Whoever reads the tools of an MCP server tests the connection as well, so a request can have two such pairs.
+	trails, both, all := map[string]string{}, regexp.MustCompile(`([a-z_.:]+) started, [a-z_.:]+ ok`), regexp.MustCompile(`^([a-z_.:]+ started, [a-z_.:]+ ok(, |$))+$`)
 	eventually(t, "the log is complete", 10*time.Second, func() bool {
 		return one[int](in, `SELECT count(*) FROM audit.events s WHERE s.status = 'started' AND NOT EXISTS
 			(SELECT 1 FROM audit.events e WHERE e.request_id = s.request_id AND e.action = s.action AND e.status <> 'started')`) == 0
@@ -696,7 +703,7 @@ func TestAdministrationMatrix(t *testing.T) {
 			trails[x.pattern] = both.ReplaceAllString(log, "$1 with start and end")
 		}
 		switch {
-		case x.recorded && x.became == "yes" && !both.MatchString(log):
+		case x.recorded && x.became == "yes" && !all.MatchString(log):
 			t.Errorf("%s by %s worked, and the audit log says %q", x.pattern, x.caller, log)
 		case (!x.recorded || x.became != "yes") && strings.Contains(log, "started"):
 			t.Errorf("%s by %s changed nothing (%s), and the audit log says %q", x.pattern, x.caller, x.became, log)

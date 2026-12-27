@@ -164,6 +164,18 @@
     }
   };
 
+  // How many of a list are ticked. The sentence of the server is true until somebody ticks one. What is chosen and not in the list stands in hidden fields.
+  const ticks = (within) => {
+    for (const out of all("[data-ticked]", within)) {
+      const form = out.closest("form");
+      form.addEventListener("change", (e) => {
+        if (e.target.name !== "keys") return;
+        const n = all("[name=keys]:checked, [name=keys][type=hidden]", form).length;
+        out.textContent = n === 0 ? "Nothing is chosen." : n === 1 ? out.dataset.one : out.dataset.several.replace("#", n);
+      });
+    }
+  };
+
   const manyFields = (within) => {
     for (const field of all("[data-many]", within)) {
       const lines = () => [...all(".joined", field)];
@@ -421,7 +433,7 @@
 
   // ---- Parts of pages ----
 
-  const enhance = (within) => { times(within); timeFields(within); manyFields(within); pickFields(within); };
+  const enhance = (within) => { times(within); timeFields(within); manyFields(within); pickFields(within); ticks(within); };
 
   let loading = 0, timer;
   const busy = (by) => {

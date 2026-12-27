@@ -204,6 +204,15 @@ kind: Service
 metadata: {name: mock-api, namespace: gatehouse}
 spec: {type: ExternalName, externalName: mock-api.fixtures.svc.cluster.local} # neutral:allow a name inside of the cluster
 ---
+# The bridge that the chart makes from values.yaml, under the name that the sample MCP server has in the local stack, and in the network that connectors may use.
+apiVersion: v1
+kind: Service
+metadata: {name: mock-mcp, namespace: gatehouse}
+spec:
+  clusterIP: 10.96.200.4
+  selector: {app.kubernetes.io/instance: gatehouse, app.kubernetes.io/component: bridge-inventory}
+  ports: [{port: 8080}]
+---
 # Envoy Gateway with its strict defaults, among them the limit of 15 seconds on a request that a route does not switch off.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy

@@ -240,6 +240,32 @@ func TestHealthcheckNeedsOnlyTheAddress(t *testing.T) {
 	}
 }
 
+// http.admin_listen can name one address of the machine, so that the listener is not open in every network.
+func TestHealthcheckOfOneAddress(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(addresses, func(a net.Addr) bool {
+		n, ok := a.(*net.IPNet)
+		return ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast()
+	})
+	if i < 0 {
+		t.Skip("this machine has no address but the loopback")
+	}
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort(addresses[i].(*net.IPNet).IP.String(), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: ready, ReadHeaderTimeout: time.Minute}}
+	srv.Start()
+	defer srv.Close()
+	if code, _, errs := run(t, []string{"GATEHOUSE_HTTP_ADMIN_LISTEN=" + l.Addr().String()}, "healthcheck"); code != 0 {
+		t.Errorf("at %s: exit code %d, %s", l.Addr(), code, errs)
+	}
+}
+
 // The life of an installation with nothing but the program: migrate, serve, make a token, use it, and check the audit log.
 func TestCommandsTogether(t *testing.T) {
 	d := testdb.New(t)

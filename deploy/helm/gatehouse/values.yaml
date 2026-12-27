@@ -126,6 +126,27 @@ datanode:
   podAnnotations: {}
   podLabels: {}
 
+# MCP servers that are only a program: one that speaks over its standard input and output, and has no address that a connector could name. The bridge starts such
+# a program in the image that its makers have built, and offers it to the gateway behind a token. Only whoever installs this chart can name a program here.
+# docs/mcp-servers.md leads through it, and the page "Make a bridge" of Gatehouse writes these values.
+#
+#   bridges:
+#     tickets: # small letters, digits and "-". The address for the connector is http://gatehouse-bridge-tickets:8080/mcp, with the name of the release in front
+#       image: registry.example.com/tickets-mcp:1.4.2@sha256:... # nobody can put another image behind the digest
+#       command: [/usr/local/bin/tickets-mcp, --read-only] # the program and its arguments. No shell looks at them, and the entrypoint of the image does not count
+#       env: {TICKETS_URL: "https://tickets.example.com"}
+#       secretEnv: {TICKETS_TOKEN: {secret: tickets-api, key: token}} # variables whose values are in Secrets of this namespace
+#       token: {secret: tickets-bridge, key: token} # what the connector sends as a bearer token, at least 16 characters: openssl rand -hex 32
+#       tls: {secret: ""} # with tls.crt and tls.key. Empty: http inside the cluster
+#       egress: [] # where the program may connect to, as rules of a NetworkPolicy. Empty: nowhere, not even to the DNS
+#       writable: [/data] # directories besides /tmp that the program can write to. They are empty after a restart
+#       resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: "1", memory: 512Mi}}
+#       podSecurityContext: {runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532} # when the image needs another user. It is never root
+#       securityContext: {readOnlyRootFilesystem: true} # false when the program cannot do without writing to its image
+bridges: {}
+# The image that the program of the bridge comes from. It is needed as soon as there is a bridge.
+bridgeImage: {repository: "", tag: "", digest: ""} # registry.example.com/gatehouse-bridge
+
 # Brings the database to the schema of the new version, before anything else changes.
 migration:
   enabled: true

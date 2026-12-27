@@ -16,6 +16,7 @@ updates:
       - /test/conformance/runner
       - /test/fixtures/gitserver
       - /test/fixtures/mockapi
+      - /test/fixtures/mockmcp
       - /tools
     schedule: {interval: weekly}
     cooldown: {default-days: 7}

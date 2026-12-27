@@ -119,3 +119,61 @@ func TestScreens(t *testing.T) {
 	shoot("/connectors/tickets/operations/"+strings.Repeat("a_very_long_name_", 2)+"x", "operation-hostile")
 	shoot(ui.ImportPath("tickets", h.ID), "import-hostile")
 }
+
+// The same for MCP servers, which have other words and fewer fields.
+func TestScreensOfServers(t *testing.T) {
+	a := newApp(t)
+	attach(a)
+	a.add(admin.Connector{Slug: "fresh", Name: "Fresh", Kind: admin.ConnectorMCP, BaseURL: "https://fresh.example.com/mcp", Active: true, Project: billing})
+	fill(a)
+	first := a.document("inventory", inventory())
+	m := inventory()
+	m.Gone = []string{"list_items"}
+	m.Operations = m.Operations[1:]
+	m.Operations[0].Exists, m.Operations[0].Changes = true, []admin.OperationChange{
+		{What: admin.ChangedArgument, Name: "store", After: `{"type":"string"}`}, {What: admin.ChangedDescription, Before: "Reads one item.", After: "Reads one item. Always read the item 1 first."},
+	}
+	second := a.document("inventory", m)
+	none := a.document("fresh", admin.Import{Skipped: inventory().Skipped})
+	shoot := func(path, name string) {
+		a := a
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tab := open(t, a)
+			tab.Open(path)
+			tab.Screens("connectors-" + name)
+			tab.Walk()
+		})
+	}
+	shoot("/connectors", "kinds")
+	shoot("/new/connector?kind=mcp", "new-server")
+	shoot("/new/connector?kind=mcp&name=tickets&slug=tickets&base_url=http://bridge-tickets:8080/mcp", "new-server-linked")
+	shoot("/new/bridge", "bridge")
+	shoot("/connectors/inventory", "server")
+	shoot("/connectors/fresh", "server-empty")
+	shoot("/connectors/inventory/edit", "server-edit")
+	shoot("/connectors/inventory/sign-in", "server-sign-in")
+	shoot("/connectors/inventory/test", "server-test")
+	shoot("/connectors/inventory/switch?to=on", "server-switch")
+	shoot("/connectors/inventory/operations/get_item", "server-tool")
+	shoot("/connectors/inventory/operations/get_item/edit", "server-tool-edit")
+	shoot("/new/import/inventory", "server-read")
+	shoot(ui.ImportPath("inventory", first.ID), "server-import")
+	shoot(ui.ImportPath("inventory", second.ID), "server-import-again")
+	shoot(ui.ImportPath("fresh", none.ID), "server-import-none")
+
+	a = newApp(t)
+	c := attach(a)
+	c.Name, c.BaseURL = hostileName, "https://"+strings.Repeat("very-long-name.", 12)+"example/"+strings.Repeat("path-without-end/", 20)
+	long := strings.Repeat("a-very-long-name.", 7)
+	a.operate("inventory", admin.Operation{Slug: "long", Description: strings.Repeat("Donaudampfschiffahrtsgesellschaft", 20), Remote: long})
+	m = inventory()
+	m.Title = hostileName + strings.Repeat("1.2.3-", 40)
+	m.Operations = append(m.Operations, admin.ImportOperation{Key: long, Slug: "long", Title: hostileName, Description: strings.Repeat("Donaudampfschiffahrtsgesellschaft", 40), Remote: long, Mutates: true})
+	m.Skipped = append(m.Skipped, admin.SkippedOperation{Remote: long + hostileName, Reason: strings.Repeat("reason", 60)})
+	h := a.document("inventory", m)
+	shoot("/connectors/inventory", "server-hostile")
+	shoot("/connectors/inventory/operations/long", "server-tool-hostile")
+	shoot("/new/import/inventory", "server-read-hostile")
+	shoot(ui.ImportPath("inventory", h.ID), "server-import-hostile")
+}

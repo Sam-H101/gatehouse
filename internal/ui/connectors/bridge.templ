@@ -1,0 +1,134 @@
+package connectors
+
+import (
+	"example.com/gatehouse/internal/ui"
+	"strings"
+)
+
+templ bridgePage(f bridgeForm) {
+	if f.made != nil {
+		@bridgeFiles(f.made)
+		@ui.Section("Change what you entered", "") {
+			@bridgeQuestions(f, "Make the files again")
+		}
+	} else {
+		<p>
+			Many MCP servers are programs that somebody starts on their own computer. To share one, whoever runs your containers starts it behind the program
+			<code>gatehouse-bridge</code>. This page makes the files for that. Gatehouse itself starts nothing, and it stores nothing that you enter here.
+		</p>
+		@bridgeQuestions(f, "Make the files")
+	}
+}
+
+templ bridgeQuestions(f bridgeForm, submit string) {
+	@ui.Form(bridgePath, submit, newConnectorPath(mcp.kind)) {
+		@ui.InputField(ui.Field{
+			Name: "name", Label: "Short name", Value: f.Name, Required: true, Max: 24, Code: true, Hint: "Small letters, digits and hyphens, such as tickets. The address has it.",
+		})
+		@ui.InputField(ui.Field{
+			Name: "image", Label: "Image of the server", Value: f.Image, Required: true, Max: 500, Code: true,
+			Hint: "It has the program of the server, and does not have to know the bridge: registry.example.com/tickets-mcp:1.4.2. Add its digest, and nobody can put another one behind the name.",
+		})
+		@ui.TextArea(ui.Field{
+			Name: "command", Label: "Command", Value: f.Command, Required: true, Rows: 4, Max: 20000, Code: true,
+			Hint: "The program in the first line, and each argument in a line of its own. No shell reads them, so they need no quotation marks. " +
+				"The entrypoint of the image does not count: its documentation or docker image inspect says what it is.",
+		})
+		@ui.Fold("The documentation says npx or uvx", false) {
+			<p>
+				These fetch the server at every start, which does not work here. Build an image in which it is installed, for uvx with <code>pip install</code> in an
+				image of Python. The command is then the name of its program, such as <code>tickets-mcp</code>.
+			</p>
+			@ui.Code("Dockerfile", installed)
+		}
+		@ui.TextArea(ui.Field{
+			Name: "variables", Label: "Variables", Value: f.Variables, Rows: 3, Max: 20000, Code: true,
+			Hint: "One NAME=value in each line. Everybody who sees the files can read them, so leave out passwords and keys.",
+		})
+		// The name of a password field: our script does not keep in the browser what somebody enters here by mistake.
+		<input type="password" name="secrets" hidden disabled autocomplete="off"/>
+		@ui.TextArea(ui.Field{
+			Name: "secrets", Label: "Names of secret variables", Value: f.Secrets, Rows: 3, Max: 5000, Code: true,
+			Hint: "One name in each line, such as TICKETS_TOKEN. Only the names: Gatehouse does not want the values. The files say where the bridge reads them.",
+		})
+	}
+}
+
+templ bridgeFiles(b *bridge) {
+	<div role="status" tabindex="-1" data-focus>
+		@ui.Notice(ui.Good, "The files for "+b.Name+" are ready") {
+			<p>
+				Copy them now: nothing was stored. <a href={ "#" + ui.FieldID("name") }>Change what you entered</a>
+			</p>
+		}
+	</div>
+	@ui.Section("1. Make the token", "") {
+		<p>
+			Whoever wants to use the bridge has to send a token, and Gatehouse is the only one that gets it. In a new folder:
+		</p>
+		@ui.Code("Commands", secretFiles)
+		if len(b.Secrets) > 0 {
+			<p>Then write the value of each secret variable into a file of its own:</p>
+			<ul>
+				for _, name := range b.Secrets {
+					<li><code>{ "secrets/" + name }</code></li>
+				}
+			</ul>
+		}
+	}
+	@ui.Section("2. Start the bridge and the server", "One of the two, where your Gatehouse runs.") {
+		<h3>With Docker Compose</h3>
+		<p>
+			Save this as <code>compose.yaml</code> beside the folder <code>secrets</code>, and start it with <code>docker compose up --detach --wait</code>.
+			The user of the image has to be able to read the files in <code>secrets</code>.
+		</p>
+		<p>
+			When it does not become healthy, <code>docker compose logs</code> has the reason. The network <code>{ composeNetwork }</code> belongs to a Gatehouse whose
+			Compose project is called <code>gatehouse</code>. For another name, write that one before <code>_apis</code>.
+		</p>
+		@ui.Code("compose.yaml", b.compose())
+		<h3>With Kubernetes</h3>
+		<p>Make a Secret from the folder, in the namespace of Gatehouse. Then add the values to those of its chart, and upgrade the release.</p>
+		@ui.Code("Command", b.clusterSecret())
+		@ui.Code("Values of the chart", b.values())
+	}
+	@ui.Section("3. Make the connector", "What to enter there. The links fill in the address and the names.") {
+		<h3>With Docker Compose</h3>
+		@ui.Facts() {
+			@ui.Fact("Address of the MCP server") {
+				@ui.Copyable(b.composeAddress(), "the address with Docker Compose")
+			}
+			@ui.Fact("Private network") {
+				<p>What this command prints:</p>
+				@ui.Code("The network with Docker Compose", composeSubnet)
+			}
+		}
+		<div class="buttons">
+			@ui.ActionLink("New connector for Compose", b.connector(b.composeAddress()), "plus", false)
+		</div>
+		<h3>With Kubernetes</h3>
+		@ui.Facts() {
+			@ui.Fact("Address of the MCP server") {
+				@ui.Copyable(b.chartAddress(), "the address with Kubernetes")
+				<p class="note">
+					For a release with the name { chartRelease }. For another one, take the name of the Service that ends with <code>{ b.service() }</code>.
+				</p>
+			}
+			@ui.Fact("Private network") {
+				<p>What this command prints:</p>
+				@ui.Code("The network with Kubernetes", b.clusterSubnet())
+			}
+		}
+		<div class="buttons">
+			@ui.ActionLink("New connector for Kubernetes", b.connector(b.chartAddress()), "plus", false)
+		</div>
+		<h3>In both cases</h3>
+		<ul>
+			<li>Whoever runs Gatehouse has to have opened the private network, with <code>egress.private_networks</code>.</li>
+			<li>
+				The sign-in is <em>{ signsIn["header"] }</em>, with the header <code>Authorization</code>, the word <code>Bearer</code>, and the text in
+				<code>{ strings.TrimPrefix(inContainer, "/run/") + bridgeToken }</code> as the token.
+			</li>
+		</ul>
+	}
+}

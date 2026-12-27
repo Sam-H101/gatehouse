@@ -74,20 +74,20 @@ spec:
             {{- end }}
       volumes:
         - {name: config, configMap: {name: {{ $name }}}}
-        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id }}, defaultMode: 0440}}
+        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id | quote }}, defaultMode: 0440}}
         - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
         {{- with .Values.trust.configMap }}
-        - {name: trust, configMap: {name: {{ . }}}}
+        - {name: trust, configMap: {name: {{ . | quote }}}}
         {{- end }}
         {{- range $v.mounts }}
-        - {name: mount-{{ .name }}, persistentVolumeClaim: {claimName: {{ .claim }}, readOnly: {{ .readOnly | default false }}}}
+        - {name: mount-{{ .name }}, persistentVolumeClaim: {claimName: {{ .claim | quote }}, readOnly: {{ .readOnly | default false }}}}
         {{- end }}
   volumeClaimTemplates:
     - metadata: {name: data}
       spec:
         accessModes: [ReadWriteOnce]
         {{- with $v.volume.storageClassName }}
-        storageClassName: {{ . }}
+        storageClassName: {{ . | quote }}
         {{- end }}
         resources: {requests: {storage: {{ $v.volume.size }}}}
 {{- end }}

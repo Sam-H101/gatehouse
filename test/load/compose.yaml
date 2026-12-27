@@ -3,7 +3,7 @@
 #
 # The sets are for a machine with 16 processors. LOAD_CPU_... in the environment changes them.
 x-gateway: &gateway
-  environment:
+  environment: &gateway-environment
     GATEHOUSE_TELEMETRY_SAMPLE_RATIO: "0"
     GATEHOUSE_LOG_LEVEL: ${LOAD_LOG_LEVEL:-info}
 
@@ -18,7 +18,10 @@ services:
     cpuset: ${LOAD_CPU_GATEWAY_2:-2,3}
   gateway-3:
     extends: {file: ../../deploy/compose/compose.yaml, service: gateway}
-    <<: *gateway
+    environment:
+      <<: *gateway-environment
+      GATEHOUSE_HTTP_ADMIN_LISTEN: gateway-3-admin:9090
+    networks: {telemetry: {aliases: !override [gateways, gateway-3-admin]}}
     ports: !reset []
     profiles: [ha]
     cpuset: ${LOAD_CPU_GATEWAY_3:-4,5}

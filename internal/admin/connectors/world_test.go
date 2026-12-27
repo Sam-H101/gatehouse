@@ -80,11 +80,21 @@ type world struct {
 	health map[uuid.UUID]connector.Health
 	probed []*connector.Settings
 	probe  func(context.Context) *connector.Reached
+	asked  []*connector.Settings // for the tools of a server
+	offer  func(context.Context) (*connector.Offer, error)
 	read   func(ctx context.Context, document []byte) (*executorv1.ImportOpenAPIResponse, error)
 }
 
 func (w *world) Get() (*snapshot.Snapshot, error) {
 	return &snapshot.Snapshot{Policy: w.policy, Projects: map[uuid.UUID]snapshot.Project{one: {ID: one, Slug: "one", Name: "One"}, two: {ID: two, Slug: "two", Name: "Two"}}}, nil
+}
+
+// runtime has the one method of connector.Runtime whose name the Service has as well.
+type runtime struct{ *world }
+
+func (r runtime) ReadTools(ctx context.Context, s *connector.Settings) (*connector.Offer, error) {
+	r.asked = append(r.asked, s)
+	return r.offer(ctx)
 }
 
 func (w *world) Probe(ctx context.Context, s *connector.Settings) *connector.Reached {
@@ -140,7 +150,7 @@ func setup(t *testing.T) *world {
 	}
 	if w.Service, err = New(&admin.Guard{
 		Pool: w.d.Pool, Snapshots: w, Audit: w.log, Fresh: 15 * time.Minute, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return w.now },
-	}, Options{Box: box, Runtime: w, Opened: opened, Importer: w}); err != nil {
+	}, Options{Box: box, Runtime: runtime{w}, Opened: opened, Importer: w}); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -174,6 +184,13 @@ func (w *world) stale(user uuid.UUID) *core.Principal {
 
 func crm() admin.ConnectorEdit {
 	return admin.ConnectorEdit{Slug: "crm", Name: "Customers", Project: one, BaseURL: "https://crm.example.com/v1", Auth: admin.ConnectorAuth{Kind: admin.ConnectorPublic}}
+}
+
+// inventory is an MCP server. The slash at the end of its address counts.
+func inventory() admin.ConnectorEdit {
+	return admin.ConnectorEdit{
+		Slug: "inv", Name: "Inventory", Kind: admin.ConnectorMCP, Project: one, BaseURL: "https://inventory.example.com/mcp/", Auth: admin.ConnectorAuth{Kind: admin.ConnectorPublic},
+	}
 }
 
 func withToken(e admin.ConnectorEdit) admin.ConnectorEdit {
@@ -266,6 +283,40 @@ func customers() []documented {
 			Params: `{"id":{"in":"path","name":"id"}}`, Mutates: true, Destructive: true,
 		},
 	}
+}
+
+// stock are the tools of the inventory.
+func stock() []connector.OfferedTool {
+	return []connector.OfferedTool{
+		{
+			Name: "list-items", Title: "List items", Description: "List items by name.",
+			Input: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}},"additionalProperties":false}`),
+		},
+		{
+			Name: "getItem", Description: "Read an item.",
+			Input:  json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
+			Output: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
+		},
+		{
+			Name: "remove item", Title: "Remove an item",
+			Input:   json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
+			Mutates: true, Destructive: true,
+		},
+	}
+}
+
+// tools reads what the server offers.
+func (w *world) tools(t *testing.T, tools ...connector.OfferedTool) *admin.Import {
+	t.Helper()
+	w.offer = func(context.Context) (*connector.Offer, error) {
+		return &connector.Offer{Server: "Inventory 1.2", Protocol: "2025-11-25", Tools: tools, Sum: [32]byte{1, 2, 3}, Bytes: 1234}, nil
+	}
+	w.now = w.now.Add(testsEach) // so that nobody has to wait
+	m, err := w.ReadTools(t.Context(), w.session(alice), "inv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func (w *world) document(t *testing.T, ops ...documented) *admin.Import {

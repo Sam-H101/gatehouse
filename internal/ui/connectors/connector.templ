@@ -23,14 +23,17 @@ templ connectorList(q admin.Listing, page admin.Page[admin.Connector], pages ui.
 		if len(page.Items) == 0 && (q.Search != "" || q.After != "") {
 			@ui.Empty("No connector fits", "Search for a part of the name or of the short name.")
 		} else if len(page.Items) == 0 {
-			@ui.Empty("No connectors yet", "A connector turns chosen operations of an internal system, such as a ticket system, into tools for apps.")
+			@ui.Empty("No connectors yet", "A connector turns chosen operations of an API, or chosen tools of an MCP server, into tools for apps.")
 		} else {
-			@ui.Table("Connectors", ui.Columns("Connector", "Project", "State", "#Tools", "#Off")) {
+			@ui.Table("Connectors", ui.Columns("Connector", "Kind", "Project", "State", "#Tools", "#Off")) {
 				for _, c := range page.Items {
 					<tr>
 						@ui.MainCell() {
 							<a href={ ui.ConnectorPath(c.Slug) }><bdi>{ ui.Visible(c.Name) }</bdi></a>
 							<span class="note"><code>{ c.Slug }</code></span>
+						}
+						@ui.Cell("Kind") {
+							{ termsOf(c.Kind).name }
 						}
 						@ui.Cell("Project") {
 							<bdi>{ ui.Visible(c.Project.Name) }</bdi>
@@ -52,7 +55,7 @@ templ connectorList(q admin.Listing, page admin.Page[admin.Connector], pages ui.
 	}
 }
 
-// state is one badge: that somebody has switched it off, or how the API answers.
+// state is one badge: that somebody has switched it off, or how the system answers.
 templ state(c *admin.Connector) {
 	if !c.Active {
 		@ui.Badge(ui.Off, "Switched off")
@@ -80,7 +83,11 @@ templ connectorActions(x shown) {
 templ connectorPage(x shown) {
 	if !x.Active {
 		@ui.Notice(ui.Warn, "This connector is switched off") {
-			<p>None of its operations is a tool at the moment.</p>
+			if x.mcp() {
+				<p>Nobody can use its tools at the moment.</p>
+			} else {
+				<p>None of its operations is a tool at the moment.</p>
+			}
 		}
 	}
 	if h := x.Health; h != nil && x.Active && h.State != admin.HealthWorking {
@@ -88,7 +95,7 @@ templ connectorPage(x shown) {
 		@ui.Notice(tone, text) {
 			if h.State == admin.HealthPaused {
 				<p>
-					{ count(h.Failures, "call", "calls") } failed in a row, so Gatehouse leaves the API alone. The next try is at{ " " }
+					{ count(h.Failures, "call", "calls") } failed in a row, so Gatehouse leaves { x.far } alone. The next try is at{ " " }
 					@ui.Exact(h.RetryAt, "")
 				</p>
 				<p>
@@ -102,6 +109,9 @@ templ connectorPage(x shown) {
 		}
 	}
 	@ui.Facts() {
+		@ui.Fact("Kind") {
+			{ x.name }
+		}
 		@ui.Fact("Project") {
 			if ui.May(ctx, ui.SeeAccess...) {
 				<a href={ ui.ProjectPath(x.Project.Slug) }><bdi>{ ui.Visible(x.Project.Name) }</bdi></a>
@@ -130,7 +140,7 @@ templ connectorPage(x shown) {
 				}
 			}
 			@ui.Fact("Signs in with") {
-				@howItSignsIn(x.Connector)
+				@howItSignsIn(x)
 			}
 			@ui.Fact("Answers") {
 				{{ tone, text := health(x.Health) }}
@@ -154,7 +164,7 @@ templ connectorPage(x shown) {
 	}
 }
 
-templ howItSignsIn(c *admin.Connector) {
+templ howItSignsIn(c shown) {
 	switch c.Auth.Kind {
 		case admin.ConnectorHeader:
 			A token in the header <code>{ c.Auth.Header }</code>
@@ -165,7 +175,7 @@ templ howItSignsIn(c *admin.Connector) {
 		case admin.ConnectorCertificate:
 			A certificate of its own
 		default:
-			Nothing: the API lets everybody in
+			Nothing: { c.far } lets everybody in
 	}
 	if ui.May(ctx, core.AdminTools) {
 		<p>
@@ -184,8 +194,12 @@ templ howItSignsIn(c *admin.Connector) {
 templ operationActions(x shown) {
 	if x.whole() && ui.May(ctx, core.AdminTools) {
 		<div class="buttons">
-			@ui.ActionLink("Import a document", newImportPath(x.Slug), "upload", x.empty())
-			@ui.ActionLink("Write one by hand", newOperationPath(x.Slug), "plus", false)
+			if x.mcp() {
+				@ui.ActionLink(readingName(x), newImportPath(x.Slug), "", x.empty())
+			} else {
+				@ui.ActionLink("Import a document", newImportPath(x.Slug), "upload", x.empty())
+				@ui.ActionLink("Write one by hand", newOperationPath(x.Slug), "plus", false)
+			}
 			if x.Drafts > 0 {
 				@ui.ActionLink("Switch some on", ui.With(switchPath(x.Slug), url.Values{"to": {"on"}}), "", false)
 			}
@@ -196,22 +210,61 @@ templ operationActions(x shown) {
 	}
 }
 
+func readingName(x shown) string {
+	if x.empty() {
+		return "Read its tools"
+	}
+	return "Read its tools again"
+}
+
+// operationTexts are what the section with the operations says: its heading and what is below it, and the place of the list while there is nothing.
+func operationTexts(x shown) (title, lead, none, first string) {
+	if x.mcp() {
+		return "Tools of the server", "Those that you have taken from it. One that is on is a tool here, and who may use it is up to the roles.",
+			"No tools yet", "Read the tools of the server, and choose from them."
+	}
+	return "Operations", "One that is on is a tool. Who may use it is up to the roles.",
+		"No operations yet", "Import the OpenAPI document of the API and choose from it, or write an operation by hand."
+}
+
+// searchHint: how the system is called is not shown to somebody who may only use the tools, and the search does not find it for them.
+func searchHint(x shown) string {
+	switch {
+	case !x.whole():
+		return "Short name or title"
+	case x.mcp():
+		return "Short name, title or name at the server"
+	}
+	return "Short name, title or path"
+}
+
+func searchAdvice(x shown) string {
+	switch {
+	case !x.whole():
+		return "Search for a part of the short name or the title."
+	case x.mcp():
+		return "Search for a part of the short name, the title or the name at the server."
+	}
+	return "Search for a part of the short name, the title or the path."
+}
+
 templ operations(x shown) {
-	@ui.Section("Operations", "One that is on is a tool. Who may use it is up to the roles.") {
+	{{ title, lead, none, first := operationTexts(x) }}
+	@ui.Section(title, lead) {
 		if x.empty() && x.whole() {
-			@ui.Empty("No operations yet", "Import the OpenAPI document of the API and choose from it, or write an operation by hand.") {
+			@ui.Empty(none, first) {
 				@operationActions(x)
 			}
 		} else {
 			@operationActions(x)
-			@ui.Filter(ui.FilterBar{List: "operations", Path: ui.ConnectorPath(x.Slug), Search: x.q.Search, Label: "Search operations", Hint: "Short name, title or path"})
-			@ui.List("operations", "Operations") {
+			@ui.Filter(ui.FilterBar{List: "operations", Path: ui.ConnectorPath(x.Slug), Search: x.q.Search, Label: "Search " + x.many, Hint: searchHint(x)})
+			@ui.List("operations", x.title()) {
 				if len(x.page.Items) == 0 {
-					@ui.Empty("No operation fits", "Search for a part of the short name, the title or the path.")
+					@ui.Empty("No "+x.one+" fits", searchAdvice(x))
 				} else {
-					@ui.Table("Operations", ui.Columns("Operation", "What it does", "Effect", "State")) {
+					@ui.Table(x.title(), ui.Columns(x.heading(), "What it does", "Effect", "State")) {
 						for _, o := range x.page.Items {
-							@operationRow(x.Slug, &o)
+							@operationRow(x, &o)
 						}
 					}
 					@ui.Pager(x.pages)
@@ -221,15 +274,15 @@ templ operations(x shown) {
 	}
 }
 
-templ operationRow(connector string, o *admin.Operation) {
+templ operationRow(x shown, o *admin.Operation) {
 	{{ tone, text := effect(o.Mutates, o.Destructive) }}
 	<tr>
 		@ui.MainCell() {
-			<a href={ ui.OperationPath(connector, o.Slug) }>
+			<a href={ ui.OperationPath(x.Slug, o.Slug) }>
 				@ui.Identifier(o.Slug)
 			</a>
-			if o.Path != "" {
-				<span class="note">{ o.Method } { ui.Visible(o.Path) }</span>
+			if x.whole() {
+				<span class="note">{ ui.Visible(sends(o.Method, o.Path, o.Remote)) }</span>
 			}
 		}
 		@ui.Cell("What it does") {
@@ -257,16 +310,25 @@ templ onOff(on bool) {
 	}
 }
 
+// importTexts are the heading of the list of imports, what is below it, and two of its columns.
+func importTexts(t terms) (title, lead, thing, when string) {
+	if t.mcp() {
+		return "Lists of its tools", "Tools can be chosen from a list for a day. Then it is forgotten, and the tools that were taken stay.", "List", "Read"
+	}
+	return "Imported documents", "Operations can be chosen from a document for a day. Then it is forgotten, and the operations stay.", "Document", "Imported"
+}
+
 templ imports(x shown) {
 	if len(x.imports) > 0 {
-		@ui.Section("Imported documents", "Operations can be chosen from a document for a day. Then it is forgotten, and the operations stay.") {
-			@ui.Table("Imported documents", ui.Columns("Document", "Imported", "-Actions")) {
+		{{ title, lead, thing, when := importTexts(x.terms) }}
+		@ui.Section(title, lead) {
+			@ui.Table(title, ui.Columns(thing, when, "-Actions")) {
 				for _, m := range x.imports {
 					<tr>
 						@ui.MainCell() {
-							<a href={ ui.ImportPath(x.Slug, m.ID) }><bdi>{ titleOf(&m) }</bdi></a>
+							<a href={ ui.ImportPath(x.Slug, m.ID) }><bdi>{ x.titleOf(&m) }</bdi></a>
 						}
-						@ui.Cell("Imported") {
+						@ui.Cell(when) {
 							@ui.Ago(m.CreatedAt, "")
 							if m.CreatedBy != nil {
 								<span class="note">by <bdi>{ ui.Visible(m.CreatedBy.Name) }</bdi></span>
@@ -274,7 +336,7 @@ templ imports(x shown) {
 						}
 						@ui.ActionCell() {
 							if ui.May(ctx, core.AdminTools) {
-								@ui.ConfirmButton(dropping(x.Slug, &m))
+								@ui.ConfirmButton(dropping(x.Connector, &m))
 							}
 						}
 					</tr>
@@ -284,11 +346,40 @@ templ imports(x shown) {
 	}
 }
 
+templ newConnectorPage(f connectorForm) {
+	@ui.Tabs("What it is", kinds(f.terms))
+	if f.mcp() {
+		<p>
+			A server that offers tools over the Model Context Protocol, at an address of its own. You choose from its tools. The server has no address, only a command?
+			<a href={ bridgePath }>Make a bridge</a> first.
+		</p>
+	} else {
+		<p>A system with an API that programs call over HTTP. You choose operations from its OpenAPI document, or write them by hand.</p>
+	}
+	if f.linked {
+		@ui.Notice(ui.Warn, "A link has filled in this form") {
+			<p>Check the address before you create the connector. Gatehouse will send the calls and the credential there.</p>
+		}
+	}
+	@settingsForm(f, newConnectorPath(f.kind), "Create connector", ui.ConnectorsPath)
+}
+
+// addressTexts are the label of the address and its hint.
+func addressTexts(t terms) (label, hint string) {
+	if t.mcp() {
+		return "Address of the MCP server", "The whole address, as the documentation of the server gives it: https://mcp.example.com/mcp"
+	}
+	return "Address of the API", "The paths of the operations are added to it: https://tickets.example.com/api/v1"
+}
+
 templ settingsForm(f connectorForm, action, submit, cancel string) {
 	@ui.Form(action, submit, cancel) {
 		if f.now != nil {
 			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
+		} else {
+			@ui.HiddenField("kind", string(f.kind))
 		}
+		{{ address, addressHint := addressTexts(f.terms) }}
 		@ui.InputField(ui.Field{Name: "name", Label: "Name", Value: f.Name, Required: true, Max: 200, Hint: "People see it, and models read it in answers: Ticket system."})
 		if f.now == nil {
 			@ui.InputField(ui.Field{
@@ -299,28 +390,27 @@ templ settingsForm(f connectorForm, action, submit, cancel string) {
 		}
 		@ui.TextArea(ui.Field{Name: "description", Label: "Description", Value: f.Description, Rows: 2, Max: 4000, Hint: "What the system is, for whoever gives roles."})
 		@ui.InputField(ui.Field{
-			Name: "base_url", Label: "Address of the API", Value: f.BaseURL, Required: true, Max: 2048, Code: true, Type: "url",
-			Hint: "The paths of the operations are added to it: https://tickets.example.com/api/v1",
+			Name: "base_url", Label: address, Value: f.BaseURL, Required: true, Max: 2048, Code: true, Type: "url", Hint: addressHint,
 		})
 		@ui.ManyField(ui.Field{
 			Name: "networks", Label: "Private networks that it may reach", Code: true,
-			Hint: "Without them it reaches public addresses only. Name the smallest network that has the API, such as 192.0.2.10/32. Whoever runs Gatehouse has to have opened it.",
+			Hint: "Without them it reaches public addresses only. Name the smallest network that has " + f.far + ", such as 192.0.2.10/32. Whoever runs Gatehouse has to have opened it.",
 		}, f.networks())
 		if f.now != nil && f.now.HasCredential {
 			@ui.Group("When it goes somewhere else", "After a change of the address, the networks or the certificates, enter the credential again. So nobody can have it sent to another place who does not know it.") {
 				@credentialField(f.now.Auth.Kind, false)
 			}
 		}
-		@ui.Fold("Certificates of the API", f.CA != "") {
+		@ui.Fold("Certificates of "+f.far, f.CA != "") {
 			@ui.TextArea(ui.Field{
 				Name: "ca", Label: "Certificates to trust", Value: f.CA, Rows: 6, Code: true,
-				Hint: "For an API with a certificate of your own authority: the certificate of that authority, as text that begins with BEGIN CERTIFICATE.",
+				Hint: "For " + f.an + " with a certificate of your own authority: the certificate of that authority, as text that begins with BEGIN CERTIFICATE.",
 			})
 		}
 		@ui.Fold("Limits", f.limited()) {
 			@ui.InputField(ui.Field{Name: "timeout", Label: "Time for a call", Value: f.Timeout.String(), Hint: "Such as 15s or 1m30s. At most 2m."})
 			@ui.InputField(ui.Field{Name: "request", Label: "Largest request, in KiB", Value: strconv.Itoa(f.Request), Type: "number"})
-			@ui.InputField(ui.Field{Name: "answer", Label: "Largest answer, in KiB", Value: strconv.Itoa(f.Answer), Type: "number", Hint: "A larger answer is refused. Fields that an operation does not keep count as well."})
+			@ui.InputField(ui.Field{Name: "answer", Label: "Largest answer, in KiB", Value: strconv.Itoa(f.Answer), Type: "number", Hint: "A larger answer is refused. Fields that " + f.article() + " does not keep count as well."})
 		}
 	}
 }
@@ -362,16 +452,19 @@ templ signInPage(f signInForm) {
 			At the moment: { strings.ToLower(signsIn[f.now.Auth.Kind][:1]) + signsIn[f.now.Auth.Kind][1:] }. A credential is stored. Whatever you change here, enter it again.
 		</p>
 	}
+	if f.mcp() {
+		<p class="note">All calls use this one account. A server that wants each person to sign in with a browser cannot be attached.</p>
+	}
 	@ui.Form(f.action(), "Save", ui.ConnectorPath(f.now.Slug)) {
 		@ui.HiddenField("revision", strconv.Itoa(f.Revision))
 		@ui.HiddenField("kind", string(f.Kind))
 		switch f.Kind {
 			case admin.ConnectorHeader:
-				@ui.InputField(ui.Field{Name: "auth.header", Label: "Header", Value: f.Header, Required: true, Max: 200, Code: true, List: "headers", Hint: "The documentation of the API names it."})
+				@ui.InputField(ui.Field{Name: "auth.header", Label: "Header", Value: f.Header, Required: true, Max: 200, Code: true, List: "headers", Hint: "The documentation of " + f.far + " names it."})
 				@ui.Suggestions("headers", []ui.Option{{Value: "Authorization"}, {Value: "X-Api-Key"}, {Value: "Private-Token"}})
 				@ui.InputField(ui.Field{
 					Name: "auth.prefix", Label: "Word before the token", Value: f.Prefix, Max: 200, Code: true, List: "words",
-					Hint: "Most APIs want Bearer with the header Authorization. Leave it empty if the token stands alone.",
+					Hint: "Most want Bearer with the header Authorization. Leave it empty if the token stands alone.",
 				})
 				@ui.Suggestions("words", []ui.Option{{Value: "Bearer"}, {Value: "Token"}, {Value: "ApiKey"}})
 			case admin.ConnectorBasic:
@@ -380,11 +473,11 @@ templ signInPage(f signInForm) {
 				<p>Gatehouse gets a token of its own with the flow “client credentials”, and a new one before it ends.</p>
 				@ui.InputField(ui.Field{Name: "auth.token_url", Label: "Address for tokens", Value: f.TokenURL, Required: true, Max: 2048, Code: true, Type: "url", Hint: "Such as https://login.example.com/oauth/token"})
 				@ui.InputField(ui.Field{Name: "auth.client_id", Label: "Client ID", Value: f.ClientID, Required: true, Max: 200, Code: true})
-				@ui.ManyField(ui.Field{Name: "auth.scopes", Label: "Scopes", Code: true, Hint: "Only if the API needs them."}, f.Scopes)
+				@ui.ManyField(ui.Field{Name: "auth.scopes", Label: "Scopes", Code: true, Hint: "Only if " + f.far + " needs them."}, f.Scopes)
 			case admin.ConnectorCertificate:
-				<p>Gatehouse shows the certificate while the connection begins. The address of the API has to begin with https://.</p>
+				<p>Gatehouse shows the certificate while the connection begins. The address of { f.far } has to begin with https://.</p>
 			default:
-				<p>Gatehouse sends no credential. Choose this only for an API that lets everybody in who reaches it.</p>
+				<p>Gatehouse sends no credential. Choose this only for { f.an } that lets everybody in who reaches it.</p>
 				if f.now.HasCredential {
 					@ui.Notice(ui.Warn, "The stored credential is forgotten") {
 						<p>To use it again, somebody has to enter it again.</p>
@@ -397,12 +490,24 @@ templ signInPage(f signInForm) {
 	}
 }
 
-templ testPage(c *admin.Connector, result *admin.Probe) {
+templ testPage(c *admin.Connector, t terms, result *admin.Probe) {
 	if result != nil {
 		<div role="status" tabindex="-1" data-focus>
 			if result.Problem == "" {
-				@ui.Notice(ui.Good, "The API answered") {
-					<p>It took { ui.Number(result.TookMS) } ms, and the answer had the status { strconv.Itoa(result.Status) }.</p>
+				@ui.Notice(ui.Good, upper(t.far)+" answered") {
+					if t.mcp() {
+						if result.Server != "" {
+							<p>It calls itself <bdi>{ first(result.Server, 200) }</bdi>.</p>
+						}
+						<p>
+							It took { ui.Number(result.TookMS) } ms.
+							if result.Protocol != "" {
+								Gatehouse and the server speak the revision <code>{ ui.Visible(result.Protocol) }</code> of the protocol.
+							}
+						</p>
+					} else {
+						<p>It took { ui.Number(result.TookMS) } ms, and the answer had the status { strconv.Itoa(result.Status) }.</p>
+					}
 				}
 			} else if result.Reached {
 				@ui.Notice(ui.Warn, "Something answered, but it does not work yet") {
@@ -412,23 +517,32 @@ templ testPage(c *admin.Connector, result *admin.Probe) {
 					}
 				}
 			} else {
-				@ui.Notice(ui.Bad, "The API was not reached") {
+				@ui.Notice(ui.Bad, upper(t.far)+" was not reached") {
 					<p>{ sentence(ui.Visible(result.Problem)) }</p>
 				}
 			}
 		</div>
 	}
 	<p>
-		Gatehouse sends one GET to <code>{ ui.Visible(c.BaseURL) }</code>
+		if t.mcp() {
+			Gatehouse greets the MCP server at
+		} else {
+			Gatehouse sends one GET to
+		}
+		<code>{ ui.Visible(c.BaseURL) }</code>
 		if c.HasCredential {
 			with the stored credential
 		}
-		and says what came of it. It does not show the answer.
+		if t.mcp() {
+			and says what came of it. It uses none of the tools.
+		} else {
+			and says what came of it. It does not show the answer.
+		}
 	</p>
 	@ui.Form(testPath(c.Slug), testButton(result), "") {
 	}
-	<ul>
-		<li><a href={ ui.ConnectorPath(c.Slug) }>Go on to the operations</a></li>
+	<ul class="refs">
+		<li><a href={ ui.ConnectorPath(c.Slug) }>Go on to the { t.many }</a></li>
 		<li><a href={ signInPath(c.Slug) }>Change the sign-in</a></li>
 		<li><a href={ ui.ConnectorPath(c.Slug) + "/edit" }>Change the address or the networks</a></li>
 	</ul>

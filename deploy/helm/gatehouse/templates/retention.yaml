@@ -41,6 +41,6 @@ spec:
       volumes:
         - name: secrets
           {{- include "gatehouse.secretVolume" (list (dict "file" "database-url" "name" $s.retentionUrl.name "key" $s.retentionUrl.key)) | nindent 10 }}
-        - {name: export, persistentVolumeClaim: {claimName: {{ .Values.retention.claim }}}}
+        - {name: export, persistentVolumeClaim: {claimName: {{ .Values.retention.claim | quote }}}}
         {{- include "gatehouse.databaseTrustVolume" . | nindent 8 }}
 {{- end }}

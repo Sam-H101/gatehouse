@@ -65,8 +65,8 @@ after a week, and change the numbers then.
 
 ## Installing
 
-**Take the images from a release and check them**, as [below](#releases) describes, or build them yourself with `make image VERSION=...`. There are two: `gatehouse` for gateways, executors and all jobs, and
-`gatehouse-datanode`, which also has `git`.
+**Take the images from a release and check them**, as [below](#releases) describes, or build them yourself with `make image VERSION=...`. There are three: `gatehouse` for gateways, executors and all jobs,
+`gatehouse-datanode`, which also has `git`, and `gatehouse-bridge`, which you need only for [MCP servers that are only a command](mcp-servers.md#a-server-that-is-only-a-command).
 
 **On Kubernetes** the chart does the rest. [kubernetes.md](kubernetes.md) leads from an empty cluster to the first call.
 
@@ -132,7 +132,7 @@ The proxy ends TLS and passes everything to the port 8080 of the gateways. It mu
 - **let large files pass.** An upload into a workspace can have 64 MiB.
 - take gateways out when `/readyz` on port 9090 says no. No other sort of stickiness is needed: any gateway can answer any request.
 
-The port 9090 has metrics and a profiler and asks nobody who they are. **Only Prometheus and the orchestrator may reach it.** The way from the proxy to the gateways carries tokens: if others are in that network, give the gateways a certificate (`http.tls_cert`, `http.tls_key`) or encrypt the network.
+The port 9090 has metrics and a profiler and asks nobody who they are. **Only Prometheus and the orchestrator may reach it.** Where no rule for ports can see to that, `http.admin_listen` can name one address of the machine, or a name that leads to it, such as `192.0.2.10:9090`. Then fewer find the port, but it is no fence: a host in another network that has a route to this address still reaches it. A machine with several networks needs a rule of its firewall all the same, or `127.0.0.1:9090`. The Compose stack names an address too, and there Docker keeps the networks apart. The way from the proxy to the gateways carries tokens: if others are in that network, give the gateways a certificate (`http.tls_cert`, `http.tls_key`) or encrypt the network.
 
 ## The audit log
 
@@ -298,7 +298,7 @@ A tag `v1.2.3` starts `.github/workflows/release.yml`. It runs every check once 
 
 | | What it is for |
 |---|---|
-| Two images, named by their digest | A digest cannot be given to other content. Use it, and not the version, in your values |
+| Three images, named by their digest | A digest cannot be given to other content. Use it, and not the version, in your values |
 | A signature of each | Shows that this workflow of this repository made it, for this tag. No key is stored anywhere: the signature uses the identity of the workflow and is written into a public log |
 | A provenance | Says from which commit, by which workflow and on which machine it was built |
 | A bill of materials, as SPDX | What is in it. Search it when a flaw in some module becomes known |

@@ -1322,11 +1322,11 @@
             "$ref": "#/components/schemas/ConnectorAuth"
           },
           "base_url": {
-            "description": "Where the API is. It is missing for somebody who may only use the tools, like the other settings.",
+            "description": "Where the API or the MCP server is. It is missing for somebody who may only use the tools, like the other settings.",
             "type": "string"
           },
           "ca": {
-            "description": "Certificates of the authorities of the API, as PEM text.",
+            "description": "Certificates of the authorities that vouch for the address, as PEM text.",
             "type": "string"
           },
           "created_at": {
@@ -1346,10 +1346,18 @@
           },
           "health": {
             "$ref": "#/components/schemas/ConnectorHealth",
-            "description": "How the API answers the calls of the Gatehouse process that gave this answer. It is missing before the first call."
+            "description": "How the API or the MCP server answers the calls of the Gatehouse process that gave this answer. It is missing before the first call."
           },
           "id": {
             "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "api: an HTTP API. mcp: an MCP server, whose tools are the operations.",
+            "enum": [
+              "api",
+              "mcp"
+            ],
             "type": "string"
           },
           "max_request": {
@@ -1404,6 +1412,7 @@
           "id",
           "slug",
           "name",
+          "kind",
           "project",
           "auth",
           "has_credential",
@@ -1471,14 +1480,14 @@
         "properties": {
           "auth": {
             "$ref": "#/components/schemas/ConnectorAuth",
-            "description": "How Gatehouse signs in at the API, as a whole. A change needs the credential again. The kind none forgets the stored one."
+            "description": "How Gatehouse signs in there, as a whole. A change needs the credential again. The kind none forgets the stored one."
           },
           "base_url": {
-            "description": "Where the API is. A change needs the credential again.",
+            "description": "Where the API or the MCP server is. A change needs the credential again.",
             "type": "string"
           },
           "ca": {
-            "description": "Certificates of the authorities of the API, as PEM text. A change needs the credential again.",
+            "description": "Certificates of the authorities that vouch for the address, as PEM text. A change needs the credential again.",
             "type": [
               "string",
               "null"
@@ -1490,7 +1499,7 @@
             "writeOnly": true
           },
           "description": {
-            "description": "What the API is for.",
+            "description": "What the API or the MCP server is for.",
             "type": [
               "string",
               "null"
@@ -1543,7 +1552,7 @@
             "type": "string"
           },
           "state": {
-            "description": "working; failing: the last calls failed; paused: calls end at once until retry_at; trying: one call finds out whether the API is back.",
+            "description": "working; failing: the last calls failed; paused: calls end at once until retry_at; trying: one call finds out whether it works again.",
             "type": "string"
           }
         },
@@ -2543,7 +2552,7 @@
             "type": "string"
           },
           "gone": {
-            "description": "Slugs of imported operations that this document does not have. Nothing happens to them.",
+            "description": "Slugs of imported operations that are not there any more. Nothing happens to them.",
             "items": {
               "type": "string"
             },
@@ -2560,24 +2569,25 @@
             "type": "array"
           },
           "servers": {
-            "description": "What the document says. Nothing uses it: the address of a connector is what a person wrote.",
+            "description": "What the document says. Nothing uses it: the address of a connector is what a person wrote. Empty for an MCP server.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "sha256": {
-            "description": "The hash of the document, in hexadecimal digits.",
+            "description": "The hash of the document or of the list of tools, in hexadecimal digits.",
             "type": "string"
           },
           "skipped": {
-            "description": "What was in the document and cannot be a tool.",
+            "description": "What was there and cannot be a tool.",
             "items": {
               "$ref": "#/components/schemas/SkippedOperation"
             },
             "type": "array"
           },
           "title": {
+            "description": "Of the document, or the name and version of the MCP server.",
             "type": "string"
           }
         },
@@ -2611,18 +2621,27 @@
       "ImportOperation": {
         "properties": {
           "changes": {
-            "description": "What is different in this document, for an operation that exists.",
+            "description": "What is different now, for an operation that exists.",
             "items": {
               "$ref": "#/components/schemas/OperationChange"
             },
             "type": "array"
           },
           "description": {
-            "description": "Text from the document. Read it before a model does.",
+            "description": "Text from the document or the MCP server. Read it before a model does.",
             "type": "string"
           },
-          "destructive": {
+          "description_cut": {
+            "description": "The description was longer than 4000 characters. Its end is missing, and [cut] stands there.",
             "type": "boolean"
+          },
+          "destructive": {
+            "description": "The operation deletes or overwrites something. For a tool of an MCP server this is what the server says.",
+            "type": "boolean"
+          },
+          "effect_here": {
+            "description": "What is stored about the effect of an operation that exists: reads, changes or destroys. Choosing it again leaves this as it is.",
+            "type": "string"
           },
           "exists": {
             "description": "The connector has this operation already.",
@@ -2636,14 +2655,23 @@
             "type": "string"
           },
           "mutates": {
+            "description": "The operation changes something there. For a tool of an MCP server this is what the server says.",
             "type": "boolean"
           },
           "path": {
             "type": "string"
           },
+          "remote_name": {
+            "description": "What the MCP server calls the tool. Then there is no method and no path.",
+            "type": "string"
+          },
           "slug": {
             "description": "The slug that it gets, or has already.",
             "type": "string"
+          },
+          "switches_off": {
+            "description": "The operation is on, and choosing it switches it off.",
+            "type": "boolean"
           },
           "title": {
             "type": "string"
@@ -2652,8 +2680,6 @@
         "required": [
           "key",
           "slug",
-          "method",
-          "path",
           "mutates",
           "destructive",
           "exists"
@@ -3303,14 +3329,14 @@
         "properties": {
           "auth": {
             "$ref": "#/components/schemas/ConnectorAuth",
-            "description": "How Gatehouse signs in at the API."
+            "description": "How Gatehouse signs in there."
           },
           "base_url": {
-            "description": "Where the API is: https://api.example.com/v1. The paths of the operations are added to it. http:// works only inside the networks named here.",
+            "description": "Where the API is: https://api.example.com/v1. The paths of the operations are added to it. For an MCP server it is the whole address: https://mcp.example.com/mcp. http:// works only inside the networks named here.",
             "type": "string"
           },
           "ca": {
-            "description": "Certificates of the authorities of the API, as PEM text, when they are not the public ones.",
+            "description": "Certificates of the authorities that vouch for the address, as PEM text, when they are not the public ones.",
             "type": "string"
           },
           "credential": {
@@ -3319,7 +3345,16 @@
             "writeOnly": true
           },
           "description": {
-            "description": "What the API is for.",
+            "description": "What the API or the MCP server is for.",
+            "type": "string"
+          },
+          "kind": {
+            "default": "api",
+            "description": "What is at the address: api is an HTTP API, mcp an MCP server with Streamable HTTP. It never changes.",
+            "enum": [
+              "api",
+              "mcp"
+            ],
             "type": "string"
           },
           "max_request": {
@@ -3381,7 +3416,7 @@
         "additionalProperties": false,
         "properties": {
           "keys": {
-            "description": "The keys of 1 to 200 operations of the import, such as GET /customers/{id}.",
+            "description": "The keys of 1 to 200 operations of the import, such as GET /customers/{id} of a document or search-issues of an MCP server.",
             "items": {
               "type": "string"
             },
@@ -4018,12 +4053,16 @@
             "description": "The operation deletes or overwrites something.",
             "type": "boolean"
           },
+          "effect_claimed": {
+            "description": "What the document or the MCP server said about the effect when the operation was chosen the last time: reads, changes or destroys. What counts is mutates and destructive.",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
           },
           "imported": {
-            "description": "It comes from a document. Otherwise somebody wrote it by hand.",
+            "description": "It comes from a document or an MCP server. Otherwise somebody wrote it by hand.",
             "type": "boolean"
           },
           "input_schema": {
@@ -4037,10 +4076,11 @@
             "type": "array"
           },
           "method": {
+            "description": "It is missing for somebody who may only use the tools, like the path, the name at the server and the places of the arguments.",
             "type": "string"
           },
           "mutates": {
-            "description": "The operation changes something at the API.",
+            "description": "The operation changes something there.",
             "type": "boolean"
           },
           "on": {
@@ -4051,9 +4091,13 @@
             "description": "JSON Schema of the answer."
           },
           "params": {
-            "description": "Where each argument goes in the request."
+            "description": "Where each argument goes in the request. Empty for a tool of an MCP server, which gets the arguments as they are."
           },
           "path": {
+            "type": "string"
+          },
+          "remote_name": {
+            "description": "What the MCP server calls the tool. Then there is no method and no path.",
             "type": "string"
           },
           "revision": {
@@ -4082,10 +4126,7 @@
           "slug",
           "tool",
           "description",
-          "method",
-          "path",
           "input_schema",
-          "params",
           "keep_fields",
           "mutates",
           "destructive",
@@ -4104,15 +4145,15 @@
             "type": "string"
           },
           "before": {
-            "description": "Empty for what was not there.",
+            "description": "Empty for what was not there. Of a long text only the part around the first difference.",
             "type": "string"
           },
           "name": {
-            "description": "The name of the argument.",
+            "description": "The name of the argument, or where the definition is in the schema. An argument without a name is what the schema says about all of them.",
             "type": "string"
           },
           "what": {
-            "description": "description, argument or answer.",
+            "description": "description, argument, definition (a part of the schema that arguments refer to), answer or effect (what the document or the server says about it: reads, changes or destroys).",
             "type": "string"
           }
         },
@@ -4158,9 +4199,17 @@
             "description": "What a person can do about it.",
             "type": "string"
           },
+          "protocol": {
+            "description": "Of an MCP server that answered as one: the revision of MCP that Gatehouse speaks with it.",
+            "type": "string"
+          },
           "reached": {
             "description": "Whether anything answered at the address.",
             "type": "boolean"
+          },
+          "server": {
+            "description": "Of an MCP server that answered as one: its name and version, as it says.",
+            "type": "string"
           },
           "status": {
             "description": "The status of the answer.",
@@ -5030,11 +5079,13 @@
           "reason": {
             "description": "Why it cannot be a tool.",
             "type": "string"
+          },
+          "remote_name": {
+            "description": "What the MCP server calls the tool.",
+            "type": "string"
           }
         },
         "required": [
-          "method",
-          "path",
           "reason"
         ],
         "type": "object"
@@ -10564,7 +10615,7 @@
         ]
       },
       "post": {
-        "description": "It has no operations yet. Import a document or write them by hand, and then switch them on.",
+        "description": "It has no operations yet. Import the document of an API or write them by hand, or read the tools of an MCP server, and then switch them on.",
         "operationId": "createConnector",
         "requestBody": {
           "content": {
@@ -10859,7 +10910,7 @@
                 }
               }
             },
-            "description": "The documents from which operations can still be chosen, the newest first and without their operations. At most ten are kept, each for a day."
+            "description": "The documents and lists of tools from which operations can still be chosen, the newest first and without their operations. At most ten are kept, each for a day."
           },
           "400": {
             "$ref": "#/components/responses/Invalid"
@@ -11065,7 +11116,7 @@
                 }
               }
             },
-            "description": "What can be chosen from the document, and for operations that the connector has already, what would change."
+            "description": "What can be chosen from it, and for operations that the connector has already, what would change."
           },
           "400": {
             "$ref": "#/components/responses/Invalid"
@@ -11100,7 +11151,7 @@
     },
     "/connectors/{slug}/imports/{id}/choices": {
       "post": {
-        "description": "New ones are off until you switch them on. One that exists gets its new schemas and keeps its name, description and marks. It is switched off when its schemas changed, until somebody has looked at it.",
+        "description": "New ones are off until you switch them on. One that exists gets its new schemas and keeps its name, its description and what is stored about its effect. When its schemas changed, or when it is now said to do more than before and more than what is stored, it is switched off until somebody has looked at it.",
         "operationId": "chooseConnectorOperations",
         "parameters": [
           {
@@ -11273,7 +11324,7 @@
         ]
       },
       "post": {
-        "description": "It is off until you switch it on.",
+        "description": "It is off until you switch it on. A connector of the kind mcp has only the tools that its server offers.",
         "operationId": "createConnectorOperation",
         "parameters": [
           {
@@ -11504,7 +11555,7 @@
         ]
       },
       "patch": {
-        "description": "The method, the path and the schemas of an imported operation come from its document: import a new one to change them.",
+        "description": "The method, the path and the schemas of an imported operation come from its document or its MCP server: import or read them again to change them.",
         "operationId": "updateConnectorOperation",
         "parameters": [
           {
@@ -11593,6 +11644,74 @@
           }
         },
         "summary": "Change an operation",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
+    "/connectors/{slug}/readings": {
+      "post": {
+        "description": "Gatehouse asks the MCP server of the connector for its tools and makes an import of the answer. Nothing becomes a tool by this: choose from the answer, and switch on what you have read. What the server says about its tools is text of somebody else. Do it again to see what has changed there. It counts as a test of the connection.",
+        "operationId": "readConnectorTools",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            },
+            "description": "The tools that can be chosen, and those that cannot, with the reason.",
+            "headers": {
+              "Location": {
+                "description": "The address of what is new.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Read the tools of an MCP server",
         "tags": [
           "Connectors"
         ]
@@ -11755,7 +11874,7 @@
     },
     "/connectors/{slug}/tests": {
       "post": {
-        "description": "Gatehouse sends one GET to the address of the connector and signs in with the stored credential. The answer of the API is not shown. One test of a connector runs at a time, and you have a few in a minute.",
+        "description": "Gatehouse sends one GET to the address of the connector and signs in with the stored credential. The answer of the API is not shown. It greets an MCP server, and shows who the server says it is. One test of a connector runs at a time, and you have a few in a minute.",
         "operationId": "testConnector",
         "parameters": [
           {
@@ -11777,7 +11896,7 @@
                 }
               }
             },
-            "description": "Whether the API was reached, and otherwise what a person can do about it."
+            "description": "Whether the address was reached, and otherwise what a person can do about it."
           },
           "400": {
             "$ref": "#/components/responses/Invalid"
@@ -16497,7 +16616,7 @@
       "name": "Repositories"
     },
     {
-      "description": "Internal APIs whose chosen operations are tools, `api_<connector>_<operation>`. Changing needs the action `admin:tools` for `connector/<slug>` in the project of the connector, and `admin:read` is enough to read. Whoever may use one of the tools sees the connector without its settings. What somebody may not see is 404, like what is not there. No answer holds a credential.",
+      "description": "Internal APIs and MCP servers whose chosen operations are tools, `api_<connector>_<operation>`. Changing needs the action `admin:tools` for `connector/<slug>` in the project of the connector, and `admin:read` is enough to read. Whoever may use one of the tools sees the connector without its settings. What somebody may not see is 404, like what is not there. No answer holds a credential.",
       "name": "Connectors"
     },
     {

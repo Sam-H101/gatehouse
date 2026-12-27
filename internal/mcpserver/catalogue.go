@@ -1,11 +1,15 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"hash/maphash"
+	"io"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -152,37 +156,40 @@ func renderTool(t *catalog.Tool) *renderedTool {
 	}
 }
 
-// plainSchema removes "x-mcp-header" annotations. They tell clients to repeat an argument in a header, and the library
-// compares the two only for tools that are registered with it.
+// headerMark tells an app to repeat an argument in a header. The library compares the two only for tools that are registered with it.
+const headerMark = "x-mcp-header"
+
+// plainSchema removes these marks. Everything else stays, also the order of the arguments: whoever wrote them put the important ones first.
 func plainSchema(raw json.RawMessage) (json.RawMessage, bool) {
-	if !strings.Contains(string(raw), "x-mcp-header") {
+	if !strings.Contains(string(raw), headerMark) {
 		return raw, json.Valid(raw)
 	}
-	var v any
-	d := json.NewDecoder(strings.NewReader(string(raw)))
-	d.UseNumber()
-	if d.Decode(&v) != nil {
-		return nil, false
+	var out bytes.Buffer
+	twice := jsontext.AllowDuplicateNames(true)
+	d, e := jsontext.NewDecoder(bytes.NewReader(raw), twice), jsontext.NewEncoder(&out, twice)
+	for {
+		of, n := d.StackIndex(d.StackDepth())
+		t, err := d.ReadToken()
+		if errors.Is(err, io.EOF) {
+			return bytes.TrimSpace(out.Bytes()), json.Valid(out.Bytes())
+		}
+		if err != nil {
+			return nil, false
+		}
+		if of == '{' && n%2 == 0 && t.Kind() == '"' { // the name of a member
+			name := t.String()
+			if name == headerMark && d.PeekKind() == '"' { // an argument of that name has a schema there, and not a text
+				if d.SkipValue() != nil {
+					return nil, false
+				}
+				continue
+			}
+			t = jsontext.String(name)
+		}
+		if e.WriteToken(t) != nil {
+			return nil, false
+		}
 	}
-	b, err := json.Marshal(withoutHeaders(v))
-	return b, err == nil
-}
-
-func withoutHeaders(v any) any {
-	switch v := v.(type) {
-	case map[string]any:
-		if _, ok := v["x-mcp-header"].(string); ok { // a property of that name has a schema there, not a string
-			delete(v, "x-mcp-header")
-		}
-		for k := range v {
-			v[k] = withoutHeaders(v[k])
-		}
-	case []any:
-		for i := range v {
-			v[i] = withoutHeaders(v[i])
-		}
-	}
-	return v
 }
 
 func describesObject(schema json.RawMessage) bool {

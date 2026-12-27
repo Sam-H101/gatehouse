@@ -5,8 +5,8 @@
 # Then open https://gatehouse.localhost:8443 and sign in as alice@example.com with the password "password". See
 # docs/getting-started.md. Production runs on Kubernetes; nothing here is meant to be reachable from another machine.
 #
-# Profiles: "tools" adds the executor with its keys, the datanode, a Git host and a sample API. "ha" adds a second gateway. "telemetry" adds
-# dashboards and traces; start it with GATEHOUSE_OTLP=collector:4317, so that the gateway sends its traces.
+# Profiles: "tools" adds the executor with its keys, the datanode, a Git host, a sample API and a sample MCP server behind the bridge. "ha" adds a second
+# gateway. "telemetry" adds dashboards and traces; start it with GATEHOUSE_OTLP=collector:4317, so that the gateway sends its traces.
 #
 # Needs Docker Engine 28 and Compose 2.24, or newer.
 name: gatehouse
@@ -114,22 +114,25 @@ services:
   gateway: &gateway
     <<: [*hardened, *gatehouse]
     command: [serve, --config, /etc/gatehouse/gatehouse.yaml]
-    environment:
+    environment: &gateway-environment
       # The same port inside and outside, so that the public address also works from other containers.
       GATEHOUSE_PUBLIC_URL: https://gatehouse.localhost:${GATEHOUSE_PORT:-8443}
       GATEHOUSE_HTTP_LISTEN: ":${GATEHOUSE_PORT:-8443}"
       GATEHOUSE_HTTP_ALLOWED_HOSTS: gatehouse.localhost:${GATEHOUSE_PORT_2:-8444} # the port of the second gateway
       GATEHOUSE_TELEMETRY_OTLP: ${GATEHOUSE_OTLP:-}
+      # Metrics and the profiler ask nobody who they are. The name belongs to one network only, so whatever else shares one with the gateway, such as an
+      # MCP server behind a bridge in "apis", does not reach them.
+      GATEHOUSE_HTTP_ADMIN_LISTEN: gateway-admin:9090
       SSL_CERT_DIR: /trust/mock-api # besides the usual authorities, which come from a file
       GOMEMLIMIT: 1800MiB # a little less than mem_limit, so that the collector works harder before the kernel ends the process
     ports: ["127.0.0.1:${GATEHOUSE_PORT:-8443}:${GATEHOUSE_PORT:-8443}"]
-    networks:
+    networks: &gateway-networks
       edge: {aliases: [gatehouse.localhost]}
       data: {}
       executor: {}
       datanode: {}
       apis: {}
-      telemetry: {aliases: [gateways]}
+      telemetry: {aliases: [gateways, gateway-admin]}
     volumes:
       - ./gatehouse.yaml:/etc/gatehouse/gatehouse.yaml:ro
       - ${GATEHOUSE_SECRETS:-./secrets}/gateway:/run/secrets:ro
@@ -156,6 +159,12 @@ services:
     <<: *gateway
     profiles: [ha]
     ports: ["127.0.0.1:${GATEHOUSE_PORT_2:-8444}:${GATEHOUSE_PORT:-8443}"]
+    environment:
+      <<: *gateway-environment
+      GATEHOUSE_HTTP_ADMIN_LISTEN: gateway-2-admin:9090
+    networks:
+      <<: *gateway-networks
+      telemetry: {aliases: [gateways, gateway-2-admin]}
 
   # Closes, exports and drops the old days of the audit log, once a day. In between it writes the hash of every signed checkpoint to a file. That is the copy
   # outside of the database, which "gatehouse audit verify --copy" compares with: in production the volume belongs on another machine than the database.
@@ -272,6 +281,41 @@ services:
     healthcheck: {test: [CMD, /usr/local/bin/mockapi, healthcheck], interval: 10s, timeout: 3s, retries: 3, start_period: 10s, start_interval: 500ms}
     depends_on: {setup: {condition: service_completed_successfully}}
 
+  # Runs once and puts the bridge into a volume. Images of MCP servers that are only a program start with it from there, and none has to be built for that.
+  bridge:
+    <<: *hardened
+    image: gatehouse-bridge:${GATEHOUSE_VERSION:-dev}
+    build: {<<: *build, target: bridge}
+    command: [install, /bridge]
+    profiles: [tools]
+    init: true
+    network_mode: none
+    restart: "no"
+    volumes: ["bridge:/bridge"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 100
+
+  # An inventory at http://mock-mcp:8080/mcp, see test/fixtures/mockmcp. It speaks MCP over its standard input and output, and its image knows nothing of the
+  # bridge, which starts it as "command" says. Only the network "apis" reaches it, and it leads nowhere else. The bridge is process 1 and needs no "init".
+  mock-mcp:
+    <<: *hardened
+    image: gatehouse-fixture-mcp:dev
+    build: {context: ../.., dockerfile: test/fixtures/mockmcp/Dockerfile}
+    entrypoint: [/bridge/gatehouse-bridge, serve, --token-file, /run/secrets/token, --]
+    command: [/usr/local/bin/mockmcp]
+    profiles: [tools]
+    networks: [apis]
+    volumes: ["bridge:/bridge:ro", "${GATEHOUSE_SECRETS:-./secrets}/mock-mcp:/run/secrets:ro"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 100
+    healthcheck: {test: [CMD, /bridge/gatehouse-bridge, healthcheck], interval: 10s, timeout: 6s, retries: 3, start_period: 30s, start_interval: 500ms}
+    stop_grace_period: 45s # calls that run get 20 seconds, and then the program has some to end
+    depends_on:
+      setup: {condition: service_completed_successfully}
+      bridge: {condition: service_completed_successfully}
+
   # The collector and Tempo have neither a shell nor a check of their own, so Compose can only tell whether they run.
   collector:
     <<: *hardened
@@ -352,4 +396,5 @@ volumes:
   server-tls:
   git-state:
   mock-api-tls:
+  bridge:
   prometheus-data:

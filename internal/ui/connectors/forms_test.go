@@ -59,7 +59,7 @@ func TestNewConnector(t *testing.T) {
 	}
 	v.post("/new/connector", append(whole, "project_text", "billing")...).leads(t, "/connectors/tickets/sign-in", "The connector Tickets was created. Now say how Gatehouse signs in at the API.")
 	e := a.lastEdit(t)
-	if want := "{Slug:tickets Name:Tickets Description:d Project:" + billing.ID.String() + " BaseURL:https://t.example.com Auth:{Kind:none Header: Prefix: Username: TokenURL: ClientID: Scopes:[]} Credential:<nil> CA:PEM Networks:[192.0.2.0/24] TimeoutMS:20000 MaxRequest:10240 MaxResponse:2097152 Revision:0}"; fmt.Sprintf("%+v", e) != want {
+	if want := "{Slug:tickets Name:Tickets Description:d Kind:api Project:" + billing.ID.String() + " BaseURL:https://t.example.com Auth:{Kind:none Header: Prefix: Username: TokenURL: ClientID: Scopes:[]} Credential:<nil> CA:PEM Networks:[192.0.2.0/24] TimeoutMS:20000 MaxRequest:10240 MaxResponse:2097152 Revision:0}"; fmt.Sprintf("%+v", e) != want {
 		t.Errorf("%+v", e)
 	}
 

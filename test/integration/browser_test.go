@@ -87,17 +87,26 @@ func (b *browser) submit(p page, values url.Values) page {
 	return b.send(http.MethodPost, to.String(), values)
 }
 
+// atProvider follows the sign-in link of a page. A program that has just started needs a moment to get to know its provider, and answers 503 until then.
+func (b *browser) atProvider(path string) (form page) {
+	b.t.Helper()
+	start := b.get(path)
+	m := regexp.MustCompile(`href="(/auth/login[^"]*)"`).FindStringSubmatch(start.body)
+	if m == nil {
+		b.t.Fatalf("no sign-in on %s: %d %s", start.url, start.status, start.body)
+	}
+	eventually(b.t, "the provider is ready", 10*time.Second, func() bool {
+		form = b.get(html.UnescapeString(m[1]))
+		return form.status != http.StatusServiceUnavailable
+	})
+	return form
+}
+
 // signIn goes through the page of the provider and comes back.
 func (r *replica) signIn(name, path string) (*browser, page) {
 	r.in.t.Helper()
 	b := r.browser()
-	start := b.get(path)
-	m := regexp.MustCompile(`href="(/auth/login[^"]*)"`).FindStringSubmatch(start.body)
-	if m == nil {
-		r.in.t.Fatalf("no sign-in on %s: %d %s", start.url, start.status, start.body)
-	}
-	form := b.get(html.UnescapeString(m[1]))
-	return b, b.submit(form, url.Values{"login": {name + "@example.com"}, "password": {"password"}})
+	return b, b.submit(b.atProvider(path), url.Values{"login": {name + "@example.com"}, "password": {"password"}})
 }
 
 // An assistant asks for something that needs a person. The person follows the link, signs in, reads what will run, and allows it. Then, and

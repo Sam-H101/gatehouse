@@ -1,9 +1,10 @@
-// Package connectors holds the screens of connectors: internal APIs whose chosen operations are tools. Somebody makes a connector here, says how
-// Gatehouse signs in at the API, imports the document of the API, chooses operations from it and switches them on.
+// Package connectors holds the screens of connectors: internal APIs and MCP servers whose chosen operations are tools. Somebody makes a connector here, says
+// how Gatehouse signs in there, imports the document of the API or reads the tools of the server, chooses from them and switches them on. For a server that is
+// only a command, a page makes the files that run it behind gatehouse-bridge.
 //
 // The people who use these pages decide what models can do with a system of their own, with texts that somebody else wrote. So what changes or
-// deletes something is marked wherever an operation can be chosen, texts from documents go through ui.Visible, and a second import of the same API
-// says what is different before anybody accepts it.
+// deletes something is marked wherever an operation can be chosen, texts from documents and servers go through ui.Visible, and a second import says what
+// is different before anybody accepts it.
 package connectors
 
 import (
@@ -33,8 +34,11 @@ type Options struct {
 	UI         *ui.UI
 	Connectors admin.Connectors
 	Projects   Projects
-	// Reads says that there is an executor, which reads the documents. Without it the page of an import says why it cannot work.
+	// Reads says that there is an executor, which reads the documents. Without it the page of an import says why it cannot work. The tools of an MCP server
+	// are read without one.
 	Reads bool
+	// Version is that of this Gatehouse. The image of the bridge has the same one, and the files that a page here makes name it.
+	Version string
 	// Fresh goes around the pages with forms that need a recent sign-in, so that it is asked for before somebody fills them in:
 	// authn.Sessions.RequireFresh. Without it people learn it afterwards, and nothing but a credential has to be entered again.
 	Fresh func(http.Handler) http.Handler
@@ -50,6 +54,9 @@ type Screens struct {
 func New(o Options) (*Screens, error) {
 	if o.UI == nil || o.Connectors == nil || o.Projects == nil {
 		return nil, errors.New("ui/connectors: a part is missing in the options")
+	}
+	if o.Version == "" {
+		o.Version = "dev" // as the program calls itself when nobody has given it a version
 	}
 	if o.Fresh == nil {
 		o.Fresh = func(h http.Handler) http.Handler { return h }
@@ -75,7 +82,15 @@ func newOperationPath(slug string) string {
 	return ui.NewPath("operation") + "/" + url.PathEscape(slug)
 }
 
+// newImportPath is where a document is uploaded, and where the tools of an MCP server are read. Both end in an import.
 func newImportPath(slug string) string { return ui.NewPath("import") + "/" + url.PathEscape(slug) }
+
+func newConnectorPath(kind admin.ConnectorKind) string {
+	if kind == admin.ConnectorAPI {
+		return ui.NewPath("connector")
+	}
+	return ui.With(ui.NewPath("connector"), url.Values{"kind": {string(kind)}})
+}
 
 // Routes registers every address. All of them need a session.
 func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
@@ -92,6 +107,9 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 
 	page(ui.ConnectorsPath, s.list)
 	form(ui.NewPath("connector"), s.newConnector, s.create)
+	// It changes nothing, so nobody has to sign in again for it.
+	handle("GET "+bridgePath, s.ui.For(s.ui.Handle(s.makers(s.newBridge)), nil, core.AdminTools))
+	handle("POST "+bridgePath, s.ui.Handle(s.makers(s.makeBridge)))
 	page(one, s.show)
 	form(one+"/edit", s.edit, s.update)
 	form(one+"/sign-in", s.signIn, s.updateSignIn)
@@ -167,7 +185,7 @@ func (s *Screens) findProjects(ctx context.Context, p *core.Principal, text stri
 // things are how the sentences about the fields begin. The service says what is wrong with a field and leaves its name out, because a script knows
 // it by another one: "has to begin with https://".
 var things = map[string]string{ //nolint:gosec // G101: words about credentials
-	"slug": "The short name", "name": "The name", "description": "The description", "base_url": "The address", "ca": "The certificates", "networks": "The list of networks",
+	"kind": "The kind", "slug": "The short name", "name": "The name", "description": "The description", "base_url": "The address", "ca": "The certificates", "networks": "The list of networks",
 	"timeout_ms": "The time for a call", "max_request": "The size of a request", "max_response": "The size of an answer",
 	"credential": "The credential", "auth.header": "The name of the header", "auth.prefix": "The word before it", "auth.username": "The user name",
 	"auth.token_url": "The address for tokens", "auth.client_id": "The client ID", "auth.scopes": "The list of scopes", "auth.kind": "The way to sign in",
@@ -257,6 +275,11 @@ func size(n int) string {
 }
 
 // effect says what an operation can do at worst, in the words of the list of tools.
+func effectText(word string) string {
+	_, text := effect(word != admin.EffectReads, word == admin.EffectDestroys)
+	return text
+}
+
 func effect(mutates, destructive bool) (ui.Tone, string) {
 	switch {
 	case destructive:

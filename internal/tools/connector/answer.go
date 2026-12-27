@@ -37,10 +37,14 @@ func (h *host) result(q *request, a *answer) (*catalog.Result, error) {
 	case s == http.StatusUnauthorized && h.s.Auth.NeedsCredential():
 		return nil, core.Errorf(core.Upstream, "%s did not accept the credential of this connector. Repeating the call does not help: an administrator has to "+
 			"enter a valid one for the connector %s", h.s.Name, h.s.Slug)
+	case a.fault != nil:
+		return &catalog.Result{IsError: true, Text: h.refused(q.op, a)}, nil
 	case s >= 400:
 		return &catalog.Result{IsError: true, Text: h.said(q.op, a)}, nil
 	case s >= 300: // without a Location, or 304
 		return nil, core.Errorf(core.Upstream, "%s answered %s, which is no result", h.s.Name, statusText(s))
+	case q.rpc != nil:
+		return h.content(q.op, a)
 	}
 	if len(bytes.TrimSpace(a.body)) == 0 && (a.kind == "" || textual(a.kind)) {
 		return &catalog.Result{Text: h.empty(a)}, nil
@@ -53,13 +57,18 @@ func (h *host) result(q *request, a *answer) (*catalog.Result, error) {
 		}
 	}
 	if q.op.keep != nil {
-		// The list says what may be seen, and nobody can say where that is in here.
-		return nil, core.Errorf(core.Upstream, "%s did not answer with JSON, and this operation shows only some fields of a JSON answer", h.s.Name)
+		return nil, h.noFields()
 	}
 	if !textual(a.kind) && a.kind != "" || !printable(a.body) {
 		return nil, core.Errorf(core.Upstream, "%s answered with content of the type %q, and only text and JSON can be passed on%s", h.s.Name, cutText(printed(a.kind), 60), done(q.op))
 	}
 	return &catalog.Result{Text: toolkit.NewMarks().Quote("the answer of "+h.s.Name, a.mask.text(decode(a.body, a.charset)))}, nil
+}
+
+// noFields: the list says what may be seen, and nobody can say where that is in something that is not JSON.
+func (h *host) noFields() error {
+	return core.Errorf(core.Upstream, "%s did not answer with JSON, and this operation shows only some fields of a JSON answer. An administrator has to take the "+
+		"chosen fields out of the connector %s", h.s.Name, h.s.Slug)
 }
 
 // done says that a change was made although there is no result.
@@ -93,24 +102,32 @@ func (h *host) said(op *operation, a *answer) string {
 			what = string(b)
 		}
 	}
+	text += a.quote(what)
+	if a.status >= 500 {
+		text += "\nThis is a fault of the " + h.s.what() + " and not of the arguments."
+		if op.mutates && !a.early {
+			text += mayHaveChanged
+		}
+	}
+	return text
+}
+
+const mayHaveChanged = " It may have changed something, so look before you repeat the call."
+
+// quote puts what the other side says about an error between marks, on lines of its own. Nothing stays nothing.
+func (a *answer) quote(what string) string {
 	// First masked and then cut, or half a credential could stay.
 	what = a.mask.text(what)
 	if a.cut { // it can end with half a credential, which nobody recognises
 		what = cutText(what, max(len(what)-2*a.mask.longest(), 0))
 	}
-	if what = strings.TrimSpace(printed(what)); what != "" {
-		if len(what) > maxSaid {
-			what = cutText(what, maxSaid) + " [cut]"
-		}
-		text += "\n" + toolkit.NewMarks().Quote("what it says", what)
+	if what = strings.TrimSpace(a.mask.text(printed(what))); what == "" { // masked again: the characters that go can have stood in the middle of one
+		return ""
 	}
-	if a.status >= 500 {
-		text += "\nThis is a fault of the API and not of the arguments."
-		if op.mutates {
-			text += " It may have changed something, so look before you repeat the call."
-		}
+	if len(what) > maxSaid {
+		what = cutText(what, maxSaid) + " [cut]"
 	}
-	return text
+	return "\n" + toolkit.NewMarks().Quote("what it says", what)
 }
 
 // reasons finds the texts that APIs commonly put into an error, in the order of the names. Nothing else is shown of an operation that shows only
@@ -119,7 +136,11 @@ func reasons(a *answer) string {
 	if !params.IsJSON(a.kind) {
 		return ""
 	}
-	b, err := reduce(a.body, nil, a.mask)
+	return reasonsIn(a.body, a.mask)
+}
+
+func reasonsIn(body []byte, mask *masker) string {
+	b, err := reduce(body, nil, mask)
 	if err != nil {
 		return ""
 	}

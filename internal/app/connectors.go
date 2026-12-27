@@ -38,7 +38,7 @@ func connectorsFamily(b *base) (*family, error) {
 				return err
 			}
 			screens, err := connectorsui.New(connectorsui.Options{
-				UI: s.pages, Connectors: service, Projects: service, Reads: o.Importer != nil, Fresh: s.fresh,
+				UI: s.pages, Connectors: service, Projects: service, Reads: o.Importer != nil, Fresh: s.fresh, Version: b.version,
 			})
 			if err != nil {
 				return err

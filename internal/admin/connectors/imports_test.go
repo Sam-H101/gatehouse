@@ -329,7 +329,8 @@ func TestSampleDocument(t *testing.T) {
 			Mutates: &o.Mutates, Destructive: &o.Destructive,
 		}.Build())
 	}
-	all, skipped := take(b.Build(), &admin.ConnectorAuth{Kind: admin.ConnectorHeader, Header: "Authorization"})
+	offered, left := ofDocument(b.Build())
+	all, skipped := take(offered, left, &admin.ConnectorAuth{Kind: admin.ConnectorHeader, Header: "Authorization"})
 	if len(skipped) != 0 || len(all) != len(doc.Operations) || len(all) < 8 {
 		t.Errorf("%d of %d: %+v", len(all), len(doc.Operations), skipped)
 	}
@@ -365,6 +366,33 @@ func FuzzMembers(f *testing.F) {
 
 func TestTexts(t *testing.T) {
 	t.Parallel()
+	hidden := "a\ufe00\ufe0f\U000e0100\U000e01efb"
+	if got := clean(hidden, 10, true); got != "ab" {
+		t.Errorf("%q", got)
+	}
+	if _, err := lines("description", hidden); err == nil {
+		t.Error("hidden characters are accepted")
+	}
+	// Keyboards put such a character behind some emoji, and nobody who typed one has to find it.
+	if got, err := lines("description", "\u26a0\ufe0f Deletes"); err != nil || got != "\u26a0 Deletes" {
+		t.Errorf("%q, %v", got, err)
+	}
+	if got, cut := described(strings.Repeat("ä", 4000)); cut || utf8.RuneCountInString(got) != 4000 {
+		t.Errorf("%d characters, %v", utf8.RuneCountInString(got), cut)
+	}
+	if got, cut := described(strings.Repeat("ä", 4001)); !cut || utf8.RuneCountInString(got) != 4000 || !strings.HasSuffix(got, "ä [cut]") {
+		t.Errorf("%d characters, %v, %q", utf8.RuneCountInString(got), cut, got[len(got)-20:])
+	}
+	if a, b := apart("same", "sama"); a != "same" || b != "sama" {
+		t.Errorf("%q, %q", a, b)
+	}
+	long := strings.Repeat("ä", 1500)
+	if a, b := apart(long+"one", long+"two"); a != "..."+strings.Repeat("ä", aroundIt)+"one" || b != "..."+strings.Repeat("ä", aroundIt)+"two" {
+		t.Errorf("%q, %q", a, b)
+	}
+	if a, b := apart(long, long+"x"); !strings.HasPrefix(a, "...") || !strings.HasSuffix(b, "x") || len(b) > 500 {
+		t.Errorf("%q, %q", a, b)
+	}
 	for in, want := range map[string]string{"  a\tb  ": "a b", "a\r\nb": "a\nb", "a\u202e\u200bb": "ab", "\xff": "", strings.Repeat("ä", 20): strings.Repeat("ä", 7) + "..."} {
 		if got := clean(in, 10, true); got != want {
 			t.Errorf("%q became %q", in, got)

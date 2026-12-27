@@ -2,7 +2,10 @@
 // path that somebody chose. Its arguments are encoded for their places, the credential is added last, and what the API answers is reduced, masked
 // and bounded before anybody sees it. Everything goes out through the guarded client of httpx.
 //
-// What an API says is untrusted. It never decides where the next request goes, and its text is passed on as text.
+// A connector can lead to an MCP server instead. Then an operation is one of its tools, and a call is one message to the one address of the server. The
+// rest is the same, so there is a client of our own for it: one that asks once and reads one answer, and that a server cannot ask anything.
+//
+// What an API or a server says is untrusted. It never decides where the next request goes, and its text is passed on as text.
 package connector
 
 import (
@@ -31,6 +34,12 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/secrets"
+)
+
+// Kinds of Settings.
+const (
+	API = "api" // an HTTP API
+	MCP = "mcp" // an MCP server
 )
 
 // Kinds of Auth.
@@ -73,6 +82,7 @@ type Settings struct {
 	ID          uuid.UUID
 	Slug        string
 	Name        string
+	Kind        string // API or MCP
 	Project     uuid.UUID
 	BaseURL     string
 	Auth        Auth
@@ -96,6 +106,14 @@ func (Credential) String() string               { return hidden }
 func (Credential) GoString() string             { return hidden }
 func (Credential) MarshalText() ([]byte, error) { return []byte(hidden), nil }
 
+// what is at the other end, in words.
+func (s *Settings) what() string {
+	if s.Kind == MCP {
+		return "MCP server"
+	}
+	return "API"
+}
+
 func (c Credential) reveal() string {
 	if c.v == nil {
 		return ""
@@ -111,7 +129,8 @@ func (s *Settings) fingerprint() [32]byte {
 		G             []netip.Prefix
 		H             int64
 		I, J          int
-	}{s.Slug, s.Name, s.BaseURL, s.Credential.reveal(), s.CA, s.Auth, s.Networks, int64(s.Timeout), s.MaxRequest, s.MaxResponse})
+		K             bool
+	}{s.Slug, s.Name, s.BaseURL, s.Credential.reveal(), s.CA, s.Auth, s.Networks, int64(s.Timeout), s.MaxRequest, s.MaxResponse, s.Kind == MCP})
 	if err != nil {
 		panic(err) // strings and numbers
 	}
@@ -124,6 +143,9 @@ func invalid(field, format string, args ...any) *core.Error {
 
 // Check says what is wrong with the settings, for whoever edits them. It connects to nobody and resolves no name.
 func (s *Settings) Check(opened *httpx.Opened) error {
+	if s.Kind != API && s.Kind != MCP && s.Kind != "" { // nothing said: an API, as it was before there was a choice
+		return invalid("kind", "has to be api or mcp")
+	}
 	guard, err := httpx.NewGuard(s.Networks)
 	if err != nil {
 		return invalid("networks", "%s", strings.TrimPrefix(err.Error(), "allowed networks: "))
@@ -157,16 +179,20 @@ func (s *Settings) Check(opened *httpx.Opened) error {
 
 // address reads an address that people wrote. What it refuses, the guarded client would refuse at each call, but then with less to say.
 func (s *Settings) address(field, text string, guard *httpx.Guard) (*url.URL, error) {
+	like := "https://api.example.com/v1"
+	if s.Kind == MCP {
+		like = "https://mcp.example.com/mcp"
+	}
 	switch {
 	case text == "":
-		return nil, invalid(field, "is missing: write the address of the API, such as https://api.example.com/v1")
+		return nil, invalid(field, "is missing: write the address of the %s, such as %s", s.what(), like)
 	case len(text) > maxAddress || strings.ContainsFunc(text, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '\\' }):
 		return nil, invalid(field, "is no address: it is too long or has characters that an address cannot have")
 	}
 	u, err := url.Parse(text)
 	switch {
 	case err != nil:
-		return nil, invalid(field, "is no address such as https://api.example.com/v1")
+		return nil, invalid(field, "is no address such as %s", like)
 	case u.Scheme != "https" && u.Scheme != "http" || u.Opaque != "":
 		return nil, invalid(field, "has to begin with https://")
 	case u.User != nil:
@@ -271,7 +297,7 @@ func (s *Settings) checkAuth(base *url.URL, guard *httpx.Guard) error {
 		}
 		return nil
 	case Header:
-		if !signingHeader(a.Header) {
+		if !signingHeader(a.Header) || s.Kind == MCP && protocolHeader(a.Header) {
 			return invalid("auth.header", "has to be the name of a header such as Authorization or X-Api-Key")
 		}
 		if !visible(a.Prefix) {
@@ -314,7 +340,7 @@ func (s *Settings) checkCredential() error {
 		}
 		return nil
 	case len(c) < MinCredential:
-		return invalid("credential", "needs at least %d characters: a shorter one could not be recognised and taken out when the API repeats it", MinCredential)
+		return invalid("credential", "needs at least %d characters: a shorter one could not be recognised and taken out when the %s repeats it", MinCredential, s.what())
 	case s.Auth.Kind == Header && !visible(c), strings.ContainsFunc(c, unicode.IsControl), !utf8.ValidString(c):
 		return invalid("credential", "has a line break or another character that cannot be sent")
 	}
@@ -339,6 +365,12 @@ func signingHeader(name string) bool {
 	}, strings.ToLower(name)) && !strings.HasPrefix(strings.ToLower(name), "x-forwarded-")
 }
 
+// protocolHeader reports whether the Model Context Protocol has a meaning for a header. The credential would take the place of what the server needs.
+func protocolHeader(name string) bool {
+	name = strings.ToLower(name)
+	return slices.Contains([]string{"mcp-protocol-version", "mcp-session-id", "mcp-method", "mcp-name", "last-event-id"}, name) || strings.HasPrefix(name, "mcp-param-")
+}
+
 // ---- The process ----
 
 // Options are what a Runtime works with. Only Box is required.
@@ -354,8 +386,8 @@ type Options struct {
 	pause func(ctx context.Context, d time.Duration) error // between two attempts, for tests
 }
 
-// Runtime holds what lasts longer than a snapshot: the connections to the APIs, their tokens, and what is known about their health. It starts no
-// goroutines. Every replica has its own.
+// Runtime holds what lasts longer than a snapshot: the connections to the APIs, their tokens, and what is known about their health. The only
+// goroutines that it starts are those of giveUp, and they end soon. Every replica has its own.
 type Runtime struct {
 	o         Options
 	metrics   *metrics

@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 6. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-27 with the results of phases 0 to 7. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -13,22 +13,23 @@ Written 2026-12-24, revised 2026-12-26 with the results of phases 0 to 6. "Gateh
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Done, as far as one machine can show it: every "Done when" item has a passing test. The complete tests of the datanode have not run with the version of `git` in its image. See [phase 4](#4-built-in-tools). |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 5](#5-code-storage-and-execution). |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Done, as far as one machine can show it, except the review by somebody from outside: that is open, and so is version 1.0. See [phase 6](#6-kubernetes-scale-and-security-review). |
-| 7. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
+| 7. Attached MCP servers | Tools of other MCP servers as connectors, and a bridge for servers that are only a command | M | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 7](#7-attached-mcp-servers). |
+| 8. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
 
 Sizes are relative guesses for one engineer (S about a week, M two to three, L four to six), not commitments.
 
 ## Summary
 
 Gatehouse is one MCP server that an organisation runs for its AI assistants. Assistants connect over MCP's Streamable
-HTTP transport and get tools for three jobs: querying Git repositories, managing files in controlled workspaces, and
-calling internal APIs. Teams can also store their own tool code in it, have it reviewed, and run it in a sandbox, and
+HTTP transport and get tools for four jobs: querying Git repositories, managing files in controlled workspaces, calling
+internal APIs, and using chosen tools of other MCP servers. Teams can also store their own tool code in it, have it reviewed, and run it in a sandbox, and
 assistants can search that store.
 
 Every call is authenticated, checked against permissions that cover both the person and the assistant acting for
 them, limited, and written to an audit log. People manage all of it in a web UI after signing in through OIDC.
 
 It is written in Go: one program that runs in three roles, and a small worker program that runs stored code and starts
-`git` inside a sandbox. Local testing uses Docker Compose. Production runs on Kubernetes. The capacity target is 1,000
+`git` inside a sandbox. A third program, the bridge, is only for MCP servers that are a command. Local testing uses Docker Compose. Production runs on Kubernetes. The capacity target is 1,000
 users.
 
 Four ideas shape the design:
@@ -60,7 +61,7 @@ These readings of the request change the design. Correct any that are wrong.
 **Goals**
 
 - A standards-following MCP server that current clients can connect to without custom code.
-- Tools for repositories, files and internal APIs, each with guard rails that hold even when the caller is hostile.
+- Tools for repositories, files, internal APIs and attached MCP servers, each with guard rails that hold even when the caller is hostile.
 - A store for tool code with versions, review and search, and a sandbox to run it.
 - OIDC sign-in, OAuth 2.1 for MCP clients, and permissions per person, per group and per agent.
 - A complete web UI. Everything the UI does is also possible through a documented REST API, except for decisions that
@@ -70,9 +71,10 @@ These readings of the request change the design. Correct any that are wrong.
 
 **Non-goals for 1.0**
 
-- A shell or "run command" tool, or running arbitrary containers.
-- The stdio transport, and the deprecated HTTP+SSE transport. This is a remote server.
-- Proxying or aggregating other MCP servers.
+- A shell or "run command" tool, or running arbitrary containers. That includes MCP servers: Gatehouse never starts a command that somebody has entered. Whoever runs the containers does, with the bridge.
+- The stdio transport and the deprecated HTTP+SSE transport, towards apps and towards attached servers. This is a remote server.
+- Passing another MCP server on as it is. Gatehouse takes chosen tools of it, and no prompts, no resources, no questions to the model or the person, and no list that changes by itself.
+- Signing each person in at an attached MCP server or an API. Every connector has one account.
 - Acting as a gateway to language models.
 - Hosting several organisations in one installation.
 - Running the executor or the datanode on anything but Linux.
@@ -82,7 +84,8 @@ These readings of the request change the design. Correct any that are wrong.
 | Area | Choice | Why | Alternative |
 |---|---|---|---|
 | Language | Go, current stable (1.27.5), toolchain pinned in `go.mod` | Asked for. Goroutines give concurrency across all cores without a framework. | – |
-| MCP library | The official Go SDK, `github.com/modelcontextprotocol/go-sdk` (v1.9.1), imported by one package | The original idea named FastMCP, which is a Python framework. This is its counterpart in Go, and it tracks the specification. | `mark3labs/mcp-go` |
+| MCP library | The official Go SDK, `github.com/modelcontextprotocol/go-sdk` (v1.9.1), imported by one package of the gateway, `mcpserver`, and by the bridge | The original idea named FastMCP, which is a Python framework. This is its counterpart in Go, and it tracks the specification. | `mark3labs/mcp-go` |
+| MCP client in the gateway | Our own, small, on the guarded client of the connectors | The client of the SDK decides itself where it connects, what it repeats, how much it reads and what it answers. For a server that nobody here knows, these are questions of safety. See [Attached MCP servers](#attached-mcp-servers). | The client of the SDK behind a filtering transport |
 | Protocol | Revisions 2026-07-28, 2025-11-25 and 2025-06-18, all without server-side sessions. Older ones, and requests that name no revision, are refused. | See the next section. | Only the newest |
 | Transport | Streamable HTTP only | Remote, multi-user server | – |
 | HTTP | The standard library's `net/http` and its router | No framework needed | chi, echo |
@@ -147,15 +150,15 @@ texts are then ours, and so is stopping a tool whose client has gone.
      └───┬───────────┬───────────┬────────────┬─────────────────┬───┘
          ▼           ▼           ▼            ▼                 ▼
     PostgreSQL     Valkey     executor     datanode       OIDC provider and
-    state, audit   limits     one child    workspaces,    allow-listed
-    and search                per run      Git mirrors    internal APIs
+    state, audit   limits     one child    workspaces,    allow-listed APIs
+    and search                per run      Git mirrors    and MCP servers
 ```
 
 ### Roles
 
 | Role | Does | Database | Master key | Data volume | May connect to |
 |---|---|---|---|---|---|
-| `gateway` | The MCP endpoint, OAuth, the REST API, the UI, permission checks, audit, API connector calls | Yes | Yes | No | Database, Valkey, executor, datanode, the OIDC provider, approved client documents, allow-listed API hosts |
+| `gateway` | The MCP endpoint, OAuth, the REST API, the UI, permission checks, audit, calls of APIs and MCP servers | Yes | Yes | No | Database, Valkey, executor, datanode, the OIDC provider, approved client documents, allow-listed hosts of APIs and MCP servers |
 | `executor` | Runs and compiles stored tool code, reads imported OpenAPI documents | No | No | No | Nothing. It only accepts calls from the gateway. |
 | `datanode` | Owns workspaces and Git mirrors, and runs `git` | No | No | Yes | Registered Git hosts only |
 
@@ -166,6 +169,8 @@ has no network path of its own.
 Scheduled work (repository sync, cleaning up tokens, signing audit checkpoints) runs in the gateway replicas. A
 transaction-level advisory lock in PostgreSQL makes sure one replica does each job. Audit retention is a separate job with its
 own database login. The gateway hands the datanode a repository credential only for the duration of a sync.
+
+The bridge is no role. It is a program of its own in the container of an MCP server, has no certificate of Gatehouse, and knows nothing but its token.
 
 ### The path of one tool call
 
@@ -389,7 +394,7 @@ Gatehouse are beyond control.
 
 In 1.0 workspaces live on the datanode's volume. With one datanode replica that volume is a single point of failure
 for files and repositories, though not for the rest of the server. The ways out are a volume that several pods can
-mount, or the object-storage driver in phase 7.
+mount, or the object-storage driver in phase 8.
 
 ### Repositories
 
@@ -432,6 +437,22 @@ imported OpenAPI document or defined by hand. Each operation becomes a tool with
   response can be reduced to listed fields.
 - Operations that change something accept an idempotency key, which is remembered for a day.
 
+### Attached MCP servers
+
+Many systems already have an MCP server, and an organisation wants the same roles, confirmations and audit log for them. So a connector has two kinds: one leads to an HTTP API, the other one to an MCP server. It is one
+thing with another way of calling, and no second system: address, sign-in, networks, limits, circuit breaker, audit log and names of tools are the same.
+
+- **A person chooses the tools.** Gatehouse asks the server for its list when somebody presses a button. Each tool that is taken is off until somebody has read it and switches it on. Later lists are compared, and a tool whose
+  description, arguments, answer or effect changed is shown. This is the defence against a server that changes its tools after they were trusted.
+- **What a server says is a claim.** Its hints decide the first guess about the effect of a tool, and none means the worst one. An administrator corrects it, because roles and confirmations rely on it.
+- **A client of our own** speaks Streamable HTTP in the revisions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26. It uses the way of the API connectors, with their guard for addresses and their budget of memory. It offers the server nothing: no
+  sampling, no elicitation, no roots. It opens no stream of its own, and does not go on with one that the server has ended. A server that names 2024-11-05 in its greeting and speaks this transport works too. The older transport does not.
+- **One account and one session for everybody.** The token of an app is never passed on. The server does not hear who asks.
+- **Gatehouse starts no command.** Most MCP servers are one. The program `gatehouse-bridge` starts such a server in a container and offers it behind a token. It is copied into the container when that starts, so the image of the server stays as it
+  is. A page writes the files for Compose and for the Helm chart, and whoever runs the containers decides what to do with them.
+
+[docs/mcp-servers.md](docs/mcp-servers.md) is the guide, and [docs/architecture.md](docs/architecture.md#two-ways-to-mcp-servers) says how the two programs are built.
+
 ## Code storage, retrieval and execution
 
 ### Storage
@@ -468,7 +489,7 @@ imported OpenAPI document or defined by hand. Each operation becomes a tool with
 |---|---|---|
 | 0. Declarative | A connector operation with mapped arguments. No code. | Runs in the gateway under the connector's rules |
 | 1. Starlark | Scripts with no I/O of their own. They get `http`, `files`, `repo`, `kv` and `json` modules only if declared and granted. | One child process per run in the executor: no network, no files, no secrets, limits on time, memory, output and capability calls |
-| 2. WebAssembly (phase 7) | Compiled modules with the same capability API | The executor, with a memory cap per module |
+| 2. WebAssembly (phase 8) | Compiled modules with the same capability API | The executor, with a memory cap per module |
 
 Starlark's own step limit is only for fairness: a single operation can take 16 GB or run for ever without using a step,
 and a hostile script can crash the process it runs in. So each run gets its own child, which gives up every right before it
@@ -487,7 +508,7 @@ identity of the caller who started the tool.
 | Code | Collections, an editor, history and diffs, review and publish, test runs, search |
 | Repositories | Register, credentials, sync state |
 | Workspaces | Browse files, quotas, trash |
-| Connectors | Import OpenAPI, choose operations, set secrets, send a test call |
+| Connectors | Import OpenAPI or read the tools of an MCP server, choose, set secrets, send a test call; make the files for a bridge |
 | Access | Users, groups, agents, roles, bindings, the permission matrix, the simulator |
 | Clients and consents | OAuth clients, their link to agents, consents given |
 | Tokens | API tokens: create (shown once), expiry, last use, revoke |
@@ -548,6 +569,9 @@ in every phase. The short version:
 |---|---|
 | Content returned by a tool tells the model to do something (prompt injection) | It cannot be stopped at the server. It is contained by narrow grants per agent, separate read and write permissions, confirmation for destructive tools, limits, the risky-profile warning and the audit log. |
 | A stored tool's description is changed to mislead the model | Immutable versions, review of model-visible text, signatures |
+| An attached MCP server lies about its tools, changes them later, or answers with instructions | A person chooses and reads each tool, nothing changes by itself, text from outside is marked, and no hint means the worst effect. Whether a claim is true cannot be checked |
+| An attached MCP server wants the credential elsewhere, asks for the model, or sends without end | No address that a server names is followed, no question of a server is answered, limits on size, time and pages |
+| Somebody has Gatehouse start a program of theirs | There is no way to: only whoever runs the containers starts a bridge |
 | The server is tricked into using its own authority for a caller (confused deputy) | Audience-bound tokens, no token forwarding, approval and consent per client |
 | A stolen token | Short lifetimes, rotating refresh tokens with reuse detection, revocation on all replicas |
 | Requests to internal addresses (SSRF) | Address checks at connect time, host allow-lists, no cross-origin redirects |
@@ -576,6 +600,7 @@ toolchain is needed on the host.
 | `idp` | A small OIDC provider with fixed test users and groups |
 | `git` | A small Git server seeded with sample repositories |
 | `mock-api` | A sample internal API with an OpenAPI document |
+| `mock-mcp`, `bridge` | A sample MCP server that is only a command, behind the bridge; and a service that runs once and puts the bridge into a volume |
 
 The stack serves HTTPS, because the OAuth library publishes no metadata for a plain HTTP address.
 
@@ -587,6 +612,7 @@ Optional profiles add telemetry (collector, metrics, dashboards, traces) and a s
 - A Helm chart: Deployments for `gateway`, `executor` and the retention of the audit log, a StatefulSet for `datanode`, and a Job for
   migrations.
 - Autoscaling on CPU and on calls in flight, disruption budgets, and spreading across nodes and zones.
+- For each MCP server in `bridges`, a Deployment, a Service and a network policy. The image is the one of the server, and an init container adds the bridge.
 - Pods run as non-root with a read-only root filesystem, no capabilities, the default seccomp profile and no service
   account token. Nodes need a limit on processes per pod, and Linux 6.12 for the datanode.
 - Network policies deny by default and allow only the flows in the roles table. The executor has no egress at all. They
@@ -608,8 +634,8 @@ Optional profiles add telemetry (collector, metrics, dashboards, traces) and a s
 | Kind | Covers | How |
 |---|---|---|
 | Unit | Logic in every package | Table-driven Go tests, always with the race detector |
-| Fuzz | Path handling, pattern matching, policy evaluation, request decoding, schemas, OpenAPI import, script arguments | Go's built-in fuzzing, briefly in CI and longer on a schedule |
-| Integration | Real PostgreSQL, Valkey, OIDC providers, Git server and mock API | Containers, with tests isolated from each other |
+| Fuzz | Path handling, pattern matching, policy evaluation, request decoding, schemas, OpenAPI import, script arguments, everything that an attached MCP server sends | Go's built-in fuzzing, briefly in CI and longer on a schedule |
+| Integration | Real PostgreSQL, Valkey, OIDC providers, Git server, mock API and mock MCP server | Containers, with tests isolated from each other |
 | Protocol | MCP behaviour on each supported revision | The SDK's client, the official conformance suite, and our own hostile requests, since the suite also passed with a scope check that could be bypassed |
 | OAuth | The authorization server | Tests for each rule in RFC 9700, and replayed codes, reused refresh tokens, wrong audiences and bad algorithms |
 | Permissions | Every tool against every role | A generated matrix compared with an approved result, the route and method walker, cross-project access |
@@ -634,16 +660,18 @@ Kubernetes cluster". A CI check searches the repository for local paths and host
 ```
 cmd/gatehouse/        the program: serve (--roles), migrate, audit retention, admin commands
 cmd/gatehouse-worker/ the small program that runs stored code and starts git in a sandbox
+cmd/gatehouse-bridge/ the program that offers an MCP server over HTTP that is only a command
 cmd/loadgen/          load generator
 internal/             the packages, listed in docs/architecture.md; among them
   invoke/             the one path of a tool call
   authz/  snapshot/   the policy evaluator, and the immutable view of policy and catalogue
-  mcpserver/          the MCP endpoint, and the only package that knows the SDK
+  mcpserver/          the MCP endpoint, and the only package of the gateway that knows the SDK
+  bridge/             the inside of gatehouse-bridge
   authn/  oauthas/    sign-in and tokens; the built-in authorization server
   audit/              hash chains, checkpoints, export
   executor/  sandbox/  datanode/
                       the other two roles
-  tools/  codestore/  files, repositories, connectors; stored code
+  tools/  codestore/  files, repositories, connectors to APIs and MCP servers; stored code
   admin/  api/  ui/   one service layer, with REST and the web UI on top of it
 api/openapi.json      the admin REST API, written from the same table as its routes
 deploy/               database roles, Compose files, the Helm chart
@@ -1097,24 +1125,65 @@ Not shown yet:
   is not known.
 - Autoscaling by the number of calls or of taken places, with something that brings these metrics to Kubernetes. A cluster accepts what the chart makes, and has never had such a number to scale by.
 
-### 7. Later
+### 7. Attached MCP servers
+
+- Connectors of the kind *MCP server*, in the pages, the REST API and the gateway, with a client of our own.
+- `gatehouse-bridge`, an image of it, `bridges` in the chart, and a page that writes the files.
+- A sample MCP server in the Compose stack, and a guide that a test follows.
+
+**Done when:** an administrator attaches a server by the guide, with an address and as a command; a server that lies, changes its tools or sends without end harms nobody else; and nothing in Gatehouse starts a command that somebody has entered.
+
+**Result, 2026-12-27.** All of it is there. Everything ran on one computer, as before.
+
+| Item | Shown by |
+|---|---|
+| From the settings to a call, with the tools read by a person | `app.TestServersFromSettingToCall`, `admin/connectors.TestReadTools`, `test/guides` with [mcp-servers.md](docs/mcp-servers.md) in a browser |
+| Every revision, with and without sessions, JSON and events, a server that starts anew | `tools/connector.TestOfficialServer`, `tools/connector.TestOfficialServerChangesItsRevision`, against the server of the SDK |
+| A server that changes its tools | `admin/connectors.TestReadToolsAgain`, and `test/guides` |
+| Hostile servers: lists, greetings, streams, results, sessions | `tools/connector.TestHostileServers`, `tools/connector.TestHostileGreetings`, `tools/connector.TestReadHostileLists`, `tools/connector.TestMemoryOfStreams`, and three fuzz targets in `tools/connector/mcpwire` |
+| The credential and the session stay inside, no address inside is reached | `test/security.TestPlantedMarkers`, `test/security.TestNoAddressInsideIsReached`, `tools/connector.TestSecretsOfServersStayInside` |
+| Nothing is done twice | `tools/connector.TestNothingTwice` |
+| The bridge: token, limits, the end of the program, its processes | `bridge.TestNeedsToken`, `bridge.TestCallsAtOnce`, `bridge.TestProgramEnds`, `bridge.TestStubbornProgram`, `bridge.TestNoZombies` |
+| The bridge in Compose and in the chart | `scripts/stack-check.sh`, and the parts `policies` and `hardened` of `scripts/cluster.sh`; `deploy.TestServerBehindTheBridge`, `deploy.TestChartMakesBridges` |
+
+**Tried by hand** with servers of other makers. The client: the server "everything" of the reference servers in two versions, and servers made with the TypeScript SDK and with eight releases of the Python SDK from 1.8.1 to 1.27.0, with sessions and without. The bridge, with the files of the page *Make a
+bridge* on a Compose stack: the server for Grafana, whose 88 tools were read, and "everything", seven of whose tools were called.
+
+What came out of it:
+
+- **An older server can ask for the model outside of the answer to a call.** Then nobody hears the question, and the call ends when its time is over, instead of with a plain error.
+- **A package that is fetched at every start does not run behind the bridge** with the files for Compose: the only folder that can be written to does not let anything start. An image with the server in it does, and it is the better way anyway.
+- **Old releases of the Python SDK end the whole session, or the whole server, at messages that the specification allows.** One call that somebody gave up ended the calls of everybody else there. So Gatehouse is careful with what it tells old
+  servers, see [architecture.md](docs/architecture.md#two-ways-to-mcp-servers).
+- **Many servers accept only `localhost` as their name at first** and answer 403 to every other one. The message says so, and the guide too.
+
+Not shown yet:
+
+- OAuth sign-in at a real MCP server: only the token endpoint of the tests was used.
+- In the cluster, calls of the tools of a bridge while the release changes, and a bridge during failures, with TLS, and with rules in `egress`.
+- The three images on arm64, and the release workflow with the third image.
+- What people miss without a sign-in of their own at an attached server. Many public servers offer nothing else.
+
+### 8. Later
 
 WebAssembly tools. Semantic search. An object-storage driver for workspaces. The tasks extension for long calls.
-Enterprise-managed authorization. Collections synchronised from Git. Sender-constrained tokens. Sharding the datanode.
+Enterprise-managed authorization. A sign-in of each person at attached MCP servers. Collections synchronised from Git. Sender-constrained tokens. Sharding the datanode.
 
 ## Risks
 
 | Risk | Effect | What to do |
 |---|---|---|
-| The specification and the SDK change quickly. The SDK removes compatibility flags within two minor versions. | Rework | Keep MCP details inside `internal/mcpserver`. Pin the SDK. Run the protocol tests on every upgrade. |
+| The specification and the SDK change quickly. The SDK removes compatibility flags within two minor versions. | Rework | Keep MCP details inside `internal/mcpserver`, `internal/tools/connector/mcpwire` and `internal/bridge`. Pin the SDK. Run the protocol tests on every upgrade. Our client does not change with the SDK: read the changes of the specification for it. |
 | Of the programs that people use, only Claude Code was tried, and the public MCP code of Freebuff. Others may speak only 2025-03-26, or not support questions with a link. TypeScript 1.x cannot ask for one more scope while it holds a refresh token. | They cannot connect, show a tool error with a link, or have to be connected again for a new scope | `make clients-check` for the libraries. Try the common programs with a server that they can reach, and keep the table in [connecting-clients.md](docs/connecting-clients.md) true. |
 | The OAuth library is before version 1.0, has one main author and changes often. It brings its own fork of `go-jose`, for which scanners report nothing. | A flaw, or a stop in maintenance, hits the most critical part | Pinned exactly, imported by one package, and tested through HTTP, so that the tests also fit a replacement. `go-jose`'s advisories checked by hand. Fallbacks: vendor it, or write the four endpoints. Outside review. External mode stays available. |
 | The database is needed for every call, through the staleness limit. | A failover of more than 5 seconds stops all calls | A setting, clear 503 answers, a runbook |
 | The sandbox depends on seccomp, Landlock and the kernel below them. | A kernel flaw lets a script out into a pod without secrets or network | Two layers, a read-only pod without network, current nodes |
-| The datanode is a single replica in 1.0. | File and repository tools pause during its restart | Fast restart, replicated storage, a documented recovery time. Phase 7 removes it. |
+| The datanode is a single replica in 1.0. | File and repository tools pause during its restart | Fast restart, replicated storage, a documented recovery time. Phase 8 removes it. |
 | Prompt injection has no complete fix. | An assistant misuses what it is allowed to do | Narrow defaults, confirmation, the profile warning, and saying so plainly in the administrator guide. |
+| An attached MCP server is written by others, and its texts go to models. | A model is told to misuse other tools, or a tool does something else than it says | A person reads each tool, nothing changes by itself, few tools for each agent, confirmation for changes, and the part about safety in [the guide](docs/mcp-servers.md#safety) |
+| Servers follow the specification loosely, each in its own way. | A server cannot be attached, or a tool is left out | Loosen a schema instead of losing the tool, say the reason for each one that is left out, and try servers of other makers after each change of the client |
 | Streaming through an ingress or proxy is often misconfigured. | Listen streams drop | Settings for two ingress products that were tried, a sign of life every 25 seconds, and [a check with `curl`](docs/kubernetes.md#does-a-stream-stay-open) that shows whether a stream arrives and stays. |
-| The scope is large. | Late delivery | Phases 1 to 4 are useful without phase 5. Phase 7 is optional. |
+| The scope is large. | Late delivery | Phases 1 to 4 are useful without phase 5. Phases 7 and 8 are optional. |
 
 ## What is proven and what is open
 
@@ -1159,4 +1228,5 @@ written from those, and every attack becomes a test of the product.
 6. The sandbox on arm64 and under gVisor or Kata. Repositories that use SHA-256.
 7. The UI in Firefox and Safari and with a screen reader. The browser tests use Chromium and rules for accessibility that a
    program can check.
-8. The outside security review. The three reviews in phase 6 and our own attacks are not one.
+8. Attached MCP servers of many makers, over months: which of them follow the specification, and how often they change their tools. A handful were tried, for minutes. See phase 7.
+9. The outside security review. The three reviews in phase 6 and our own attacks are not one.

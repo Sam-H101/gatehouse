@@ -1,5 +1,5 @@
-// Package guides follows the guides of the tool families, docs/files.md, docs/repositories.md, docs/connectors.md and docs/code.md, with a real browser and
-// a real MCP client. Behind the pages are a real datanode and a real executor. What has to be entered is read from the guides: a field, a button or a role
+// Package guides follows the guides of the tool families, docs/files.md, docs/repositories.md, docs/connectors.md, docs/mcp-servers.md and docs/code.md, with a
+// real browser and a real MCP client. Behind the pages are a real datanode and a real executor. What has to be entered is read from the guides: a field, a button or a role
 // that is no longer there, or a tool that answers something else than the guide says, fails a test.
 package guides
 
@@ -45,6 +45,7 @@ type guide struct {
 	certs    string // the folder with those of all roles
 	executor *relay
 
+	text  string
 	steps string // the part that goes step by step
 	seen  strings.Builder
 	used  []string // tools, in the order of the calls
@@ -57,7 +58,7 @@ func open(t *testing.T, file, project string) *guide {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &guide{t: t}
+	g := &guide{t: t, text: string(b)}
 	from := strings.Index(string(b), "\n## Step by step")
 	if from < 0 {
 		t.Fatal("the guide has other headings now")
@@ -243,6 +244,16 @@ func (g *guide) has(texts ...string) {
 	}
 }
 
+// part goes on with another part of the guide.
+func (g *guide) part(heading string) {
+	g.t.Helper()
+	_, rest, ok := strings.Cut(g.text, "\n## "+heading+"\n")
+	if !ok {
+		g.t.Fatalf("the guide has no part %q", heading)
+	}
+	g.steps, _, _ = strings.Cut(rest, "\n## ")
+}
+
 // section is one step of the guide.
 func (g *guide) section(heading string) string {
 	g.t.Helper()
@@ -275,7 +286,7 @@ func (g *guide) fill(heading string, other map[string]string) {
 		}
 		g.alice.Fill(label, value)
 	}
-	if fields < 4 {
+	if fields < 3 {
 		g.t.Fatalf("only %d fields were read in %q", fields, heading)
 	}
 }
@@ -359,7 +370,7 @@ func (g *guide) role(heading, name, project string, scopes ...string) string {
 func (g *guide) names(except ...string) {
 	g.t.Helper()
 	names := regexp.MustCompile(`(?:^|[^*])\*([^*\n]+)\*(?:[^*]|$)`).FindAllStringSubmatch(g.steps, -1)
-	if len(names) < 5 {
+	if len(names) < 4 {
 		g.t.Errorf("the guide names only %d buttons and pages", len(names))
 	}
 	for _, m := range names {

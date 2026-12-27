@@ -80,13 +80,13 @@ spec:
         - name: secrets
           {{- include "gatehouse.secretVolume" (include "gatehouse.secretFiles" . | fromJsonArray) | nindent 10 }}
         {{- if include "gatehouse.roles" . }}
-        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id }}, defaultMode: 0440}}
+        - {name: certificates, secret: {secretName: {{ include "gatehouse.certificate" $id | quote }}, defaultMode: 0440}}
         {{- end }}
         {{- with .Values.trust.configMap }}
-        - {name: trust, configMap: {name: {{ . }}}}
+        - {name: trust, configMap: {name: {{ . | quote }}}}
         {{- end }}
         {{- with .Values.trust.valkey }}{{ if .configMap }}
-        - {name: valkey-ca, configMap: {name: {{ .configMap }}, items: [{key: {{ .key }}, path: ca.crt}]}}
+        - {name: valkey-ca, configMap: {name: {{ .configMap | quote }}, items: [{key: {{ .key | quote }}, path: ca.crt}]}}
         {{- end }}{{ end }}
         {{- include "gatehouse.databaseTrustVolume" . | nindent 8 }}
 ---

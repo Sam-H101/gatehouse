@@ -4,7 +4,7 @@ What can go wrong at each border of Gatehouse, what stops it, where that is in t
 build it and for security reviewers from outside. The reasons for the design are in [plan.md](../plan.md), the rules for the code in
 [architecture.md](architecture.md).
 
-As built in phases 1 to 6, 2026-12-26.
+As built in phases 1 to 7, 2026-12-27.
 
 ## How to read this
 
@@ -26,10 +26,10 @@ As built in phases 1 to 6, 2026-12-26.
 
 ## Scope
 
-In scope: the three roles, the worker program, the PostgreSQL schema and roles, the use of Valkey, the images and the way they are deployed.
+In scope: the three roles, the worker program, the bridge, the PostgreSQL schema and roles, the use of Valkey, the images and the way they are deployed.
 
 Out of scope: how well a model resists manipulation, the programs that people use as clients, a person's own computer, the inside of the
-OIDC provider and of connected APIs, the Kubernetes control plane, and floods that fill the network before a request arrives.
+OIDC provider, of connected APIs and of attached MCP servers, the Kubernetes control plane, and floods that fill the network before a request arrives.
 
 ## What is worth protecting
 
@@ -38,7 +38,9 @@ OIDC provider and of connected APIs, the Kubernetes control plane, and floods th
 | Master keys | A mounted file, the gateway's memory | None from Gatehouse: that is the job of the secret store that mounts the file |
 | Keys that Gatehouse makes: access token signing, OAuth HMAC, audit signing, manifest signing, sealing of `requestState` | `ops.keys` | Sealed with the master key. The public part is derived from the sealed private part and never read from its column |
 | Certificates of the roles | Files in each role's pod | File permissions. The key of the internal certificate authority is thrown away after issuing, unless the operator keeps it |
-| Credentials for Git hosts and APIs | `tools.secrets`; in the datanode's memory during a sync | Sealed, under a label that names the row |
+| Credentials for Git hosts, APIs and MCP servers | `tools.secrets`; in the datanode's memory during a sync | Sealed, under a label that names the row |
+| Ids of sessions with MCP servers | The gateway's memory | Never stored, and masked like a credential |
+| Token of a bridge, secrets of the program behind it | Files that whoever runs the containers mounts into it | None from Gatehouse, which stores only the token, as the credential of the connector |
 | Sessions, API tokens | `iam` | Only a SHA-256 hash is stored |
 | Authorization codes, refresh and access tokens | `oauth` | Only the part after the dot is stored, which is useless alone |
 | Files in workspaces, Git mirrors | The datanode's volume | Not encrypted by Gatehouse. Use an encrypted volume |
@@ -62,7 +64,8 @@ OIDC provider and of connected APIs, the Kubernetes control plane, and floods th
 | Administrator | Everything in the UI and the API | Trusted. Leaves a trace, but nothing stops them |
 | Holder of the application's database login | `gatehouse_app` | Is as powerful as an administrator, see below |
 | Owner of the database | All rights in PostgreSQL | Can do everything there. Must not go unnoticed |
-| Operator of an outside service | An OIDC provider, a Git host, an API, a host of client documents | Sends hostile answers. A provider is trusted for its own people and nobody else |
+| Operator of an outside service | An OIDC provider, a Git host, an API, an MCP server, a host of client documents | Sends hostile answers. A provider is trusted for its own people and nobody else |
+| Author of an MCP server behind a bridge | A program in a container of its own, with the secrets that it was given | May be hostile. Somebody who runs the containers has decided to start it |
 | Other users of a mounted share | Can write below the same directory | Can put links and special files there |
 | A part of Gatehouse that was taken over | What that role has | Must not gain the rights of the others |
 | Supplier of a module, a program or an image | Code that we run | May be taken over |
@@ -74,8 +77,8 @@ OIDC provider and of connected APIs, the Kubernetes control plane, and floods th
                           │ gateway                                   │◄──4── OIDC providers,
  browser ─────────2──────►│  /mcp     UI, REST, /confirm     /oauth   │       external token issuers
                           │                                           │
- client that asks for     │  5  policy, schemas, limits, approvals    │──6──► internal APIs,
- authorization ───3──────►│                                           │       client documents
+ client that asks for     │  5  policy, schemas, limits, approvals    │──6──► internal APIs, client
+ authorization ───3──────►│                                           │       documents, MCP servers
                           └─────┬─────────────┬───────────────┬───────┘
                                 │10           │11 mTLS        │11 mTLS
                                 ▼             ▼               ▼
@@ -87,6 +90,7 @@ OIDC provider and of connected APIs, the Kubernetes control plane, and floods th
                                         │ per run   │   │ mounts               │
                                         └───────────┘   └──────────────────────┘
  12  before all of it: modules, images, configuration, operation
+ 13  behind 6, for an MCP server that is only a command: gateway ──► bridge ──► program, both in one container
 ```
 
 ### What the takeover of one part gives
@@ -98,6 +102,7 @@ OIDC provider and of connected APIs, the Kubernetes control plane, and floods th
 | One child of the executor | The source, input and answers of its own run | Other runs, files, network, new processes |
 | Datanode | All workspaces and mirrors, false content for every reader, the credential of each repository that syncs meanwhile | Database, master keys, API credentials |
 | One git process | One repository, during a sync one connection to the relay | The credential, other repositories, workspaces, the network |
+| A bridge, or the program behind it | The secrets and the token of this one bridge, false tools and false answers for whoever uses its connector, the arguments of these calls, and what its container can reach | Other bridges, the credentials of other connectors, starting a call, hearing for whom a call is |
 | Valkey | Lifting or exhausting rate and concurrency limits, seeing the keys of the counters, naming other addresses to which a gateway then sends the login for Valkey | Permissions, data, the life of a gateway. Daily quotas are counted in PostgreSQL as well |
 | Login `gatehouse_app` | The rights of an administrator: it can insert a binding or an API token | Sealed values, stored audit events, the schema, skipping a trigger |
 | Owner of the database | All of it, and removing the end of the audit log together with its checkpoints | Sealed values. Going unnoticed, if a copy of the checkpoints is kept elsewhere |
@@ -244,8 +249,17 @@ Repudiation: 10.7 to 10.12.
 | 6.8 | The egress proxy connects to what we would refuse | I | We check addresses in URLs and what names resolve to on our side. The proxy resolves again, so it has to refuse internal addresses itself: an operator requirement | `httpx` | `httpx.TestEgressProxy` |
 | 6.9 | Somebody who may edit a connector or a repository, but does not know its credential, has it sent to a host of their own | I | An edit of the address, the way to sign in, the host key, the authority or the networks needs the credential again. Credentials are write-only, and show themselves as `[secret]` everywhere | `admin`, `admin/connectors`, `admin/resources` | `admin.TestSecretShowsItselfNowhere`, `admin.TestSecretReadsNoFile`, `admin/connectors.TestCredentialStaysWithItsAddress`, `admin/resources.TestCredentialStaysWithItsAddress` |
 | 6.10 | Many large answers at once use up the memory of the gateway. 100 calls of one app did, although each of them kept its limit | D | The memory for all answers of a replica is bounded, and set aside piece by piece before they are read: 64 MiB, a quarter for one connector. The container of the gateway has a limit as well, and the process knows it | `httpx`, `tools/connector`, `deploy/` | `httpx.TestBudget`, `tools/connector.TestMemoryOfAnswers`, `tools/connector.TestRoomForAnswers`, `deploy.TestToolsHaveLimits` |
+| 6.11 | An MCP server lies about its tools: one that "only reads" deletes something, a description tells the model to do something else, a name has characters that nobody sees | T, E | What a server says becomes a tool only when somebody has chosen it, seen it and switched it on. The pages say that all of it is a claim. A tool without a word about its effect counts as one that can delete. Names with invisible characters, names that are there twice, and schemas that Gatehouse cannot check are left out, with the reason. Whether a claim is true, nobody can check: accepted, see below | `tools/connector`, `admin/connectors`, `ui/connectors` | `tools/connector.TestReadHostileLists`, `tools/connector/mcpwire.TestParseTools`, `admin/connectors.TestNothingOfAServerIsBelieved`, `admin/connectors.TestReadTools`, `ui/connectors.TestHostileServer` |
+| 6.12 | An MCP server changes its tools after somebody has looked at them | T, E | Nothing follows the list of the server. A tool keeps the text and the schemas that a person has seen. Another reading shows each difference. Taking other arguments or another answer switches the tool off, and so does an effect that is worse than the one set here. The description of Gatehouse stays as it was in every case. An approval names the tool and the address, and ends when they change | `admin/connectors`, `tools/connector` | `admin/connectors.TestReadToolsAgain`, `admin/connectors.TestChangesBesideTheArguments`, `admin/connectors.TestAnotherEffect`, `tools/connector.TestBinding`, `app.TestServersFromSettingToCall` |
+| 6.13 | The answer of an MCP server has instructions for the model, or content that an app should not get | T, E | Text stands between marks with a random part, with the sentence that it is no instruction. Pictures and sound only of known types. Links are named, and Gatehouse opens none. What is left out is named in our own words. This helps a model and forces it to nothing: accepted, see below | `tools/connector` | `tools/connector.TestContent`, `tools/connector.TestTypeThatIsTheCredential` |
+| 6.14 | An MCP server wants our credential for another address, or has it shown to somebody | I, S | Gatehouse follows no address that a server names: no redirect, no authorization server, no resource, no document of a schema. The credential is the last header, and no argument that a server wants to have in a header can take its place or that of one of ours. Credential and session are taken out of answers, errors, logs, traces and metrics. An id of a session that no header can carry ends the greeting | `tools/connector`, `httpx` | `tools/connector.TestSettingsOfServers`, `tools/connector.TestSecretsOfServersStayInside`, `tools/connector.TestSessionWithLineBreak`, `tools/connector/mcpwire.TestValidSession`, `tools/connector/mcpwire.TestMirrors`, `test/security.TestNoAddressInsideIsReached`, `test/security.TestPlantedMarkers` |
+| 6.15 | An MCP server asks back: for an answer of the model (sampling), a word of the person, a list of folders | I, E | Gatehouse says in its greeting that it offers nothing of that kind, and answers no such question. The call ends with an error that names what was wanted | `tools/connector` | `tools/connector.TestHostileServers`, `tools/connector/mcpwire.TestAsks` |
+| 6.16 | An MCP server sends without end: a stream, pages of a list, a schema that grows when it is read | D | A stream is read event by event, within the size and the time of the call and the budget of 6.10. A list has 50 pages, 2,000 tools and 4 MiB at most, and one minute. A schema has limits for its size, its depth, the number of its parts and its patterns, and work on it ends with the call. The name that a server gives itself is cut before it is kept | `tools/connector` | `tools/connector.TestMemoryOfStreams`, `tools/connector.TestReadHostileLists`, `tools/connector/mcpwire.TestEventsMemory`, `tools/connector/mcpwire.TestLargeSchemas`, `tools/connector/mcpwire.TestHostileSchemas`, `tools/connector/mcpwire.TestHail`, `tools/connector/mcpwire.FuzzEvents`, `tools/connector/mcpwire.FuzzFind`, `tools/connector/mcpwire.FuzzArguments` |
+| 6.17 | A call that changes something happens twice, because a session has ended or a connection breaks | T | Such a call is sent once. It goes out a second time only when the server has refused it before doing anything: it does not know the session, it wants another revision, or it refuses a token from OAuth and Gatehouse gets a new one | `tools/connector` | `tools/connector.TestNothingTwice`, `tools/connector.TestNothingTwiceWithoutSessions`, `tools/connector.TestNewTokenForServers` |
+| 6.18 | Somebody who may manage tools uses the test and the reading of tools to look around in a network | I, D | Both go only where a call could go (6.1), say no more than whether something answers and how, and share one limit for each person. When the connector was changed meanwhile, the answer is thrown away | `admin/connectors`, `tools/connector` | `admin/connectors.TestReadToolsTakesThePlacesOfTests`, `admin/connectors.TestTheConnectorChangesWhileItsServerIsAsked`, `admin/connectors.TestConnectionTest`, `tools/connector.TestProbeServer` |
+| 6.19 | Whoever hangs up ends the calls of others, because all share one session with an MCP server and some servers end all of it | D | New calls get another session until the server has answered in the old one. A server that speaks a revision before 2025-11-25 hears nothing of it while other calls run | `tools/connector` | `tools/connector.TestSessionThatBreaks`, `tools/connector.TestNobodyElseIsEnded` |
 
-Repudiation: 10.7. An API sees Gatehouse as the caller; the audit log says for whom.
+Repudiation: 10.7. An API or an MCP server sees Gatehouse as the caller; the audit log says for whom.
 
 ## 7. Stored code
 
@@ -373,6 +387,22 @@ Information disclosure and tampering on the wire: TLS. Repudiation: the gateway 
 
 "none": no test in this repository can show it, or it belongs to CI.
 
+## 13. A bridge and the program behind it
+
+`gatehouse-bridge` starts an MCP server that is only a command, and offers it to the gateway. It runs in the container of that server, and only when somebody has set it up.
+
+| # | Threat | STRIDE | Defence | Package | Test |
+|---|---|---|---|---|---|
+| 13.1 | Somebody has Gatehouse start a program of theirs | E | Nobody can: there is no setting, no page and no operation of the API that takes a command. The page *Make a bridge* writes text and stores nothing, and whoever runs the containers decides what to do with it. The package `bridge` is not part of the program `gatehouse`. No test can show that something does not exist, so a change that adds such a way needs its row here | `ui/connectors`, `cmd/gatehouse-bridge` | `ui/connectors.TestBridgePage`, `ui/connectors.TestBridgeIsForAdministrators` |
+| 13.2 | Somebody else than the gateway uses the bridge | S, E | A token of at least 16 characters. Without one the bridge does not start. It compares sums, so the time says nothing about the token. Without it, only `/healthz` answers, with one word. The files of Compose publish no port, and the chart lets in only the gateways | `bridge`, `deploy/` | `bridge.TestNeedsToken`, `bridge.TestStart`, `deploy.TestServerBehindTheBridge`, `deploy.TestChartMakesBridges`, `test/cluster/check.sh` |
+| 13.3 | The program takes more than it was given: files, networks, other secrets | I, E | A container of its own, not root, read-only, without capabilities, with limits. The chart gives it no connection unless the values name one, and no token of a service account. The variables of the bridge do not reach the program. The program can read the token and its own secrets, because it runs as the same user: the token protects it from others, and nothing from it. With the Compose file of the page it reaches whatever the machine reaches, until somebody takes the network `out` away. It shares a network with the gateways of the Compose stack, whose metrics and profiler are therefore bound to another network | `bridge`, `deploy/` | `bridge.TestEnvironment`, `deploy.TestMetricsAreApart`, `scripts/stack-check.sh`, `deploy.TestServicesAreLockedDown`, `deploy.TestToolsHaveLimits`, `deploy.TestChartIsHardened`, `deploy.TestChartMakesBridges` |
+| 13.4 | A program or a caller takes all memory, places or processes: large messages, calls without end, children that stay | D | 64 calls at a time, one for each request, 16 MiB for a message, limits of the container. A call whose caller has left is cancelled and gives its place back, also when the program does not read. When the program ends, says something impossible or reads nothing for three minutes, the bridge ends too, takes all processes with it, and the container starts again | `bridge` | `bridge.TestCallsAtOnce`, `bridge.TestBatch`, `bridge.TestWrite`, `bridge.TestDeafProgram`, `bridge.TestSlowProgram`, `bridge.TestLeftWhileBusy`, `bridge.TestSizes`, `bridge.TestCallerGoesAway`, `bridge.TestProgramEnds`, `bridge.TestStubbornProgram`, `bridge.TestNoZombies`, `bridge.TestStopDoesNotWaitForEver` |
+| 13.5 | What somebody enters on the page *Make a bridge* becomes another setting in the file, or a command in a shell | T, E | Each value is quoted for its place, and no shell reads the command. The page wants names of secrets only, and refuses a form that has a value there without showing it again | `ui/connectors` | `ui/connectors.TestBridgeFiles`, `ui/connectors.FuzzBridgeFiles`, `ui/connectors.TestBridgeFaults`, `ui/connectors.TestBridgeWantsNoSecrets` |
+| 13.6 | The program fills the log, or writes lines that look like ours | T, D | Each of its lines is one field of a record. Long lines are cut, and of too many only the number is written. What the program says about its secrets there is not masked | `bridge` | `bridge.TestLogLines` |
+| 13.7 | One caller sees what another one has done, because all share one program | I | The bridge keeps nothing between two calls. What the program remembers is shared by everybody who may use the connector: accepted, see below | `bridge` | none |
+
+Repudiation: the program sees no person. The audit log of Gatehouse has every call.
+
 ## What phase 0 found in its own prototypes
 
 Each prototype was attacked by a second engineer. These attacks worked against the first version. The defence is in the row, and its test must fail
@@ -480,6 +510,9 @@ Known, not solved, and to be told to everybody who installs Gatehouse.
     whose key is one of several in a key set that somebody else has saved. Give the right to approve to people who do not run such agents.
 23. **Answers of the web pages and of the REST API have no budget of their own**, as those for apps have (1.18). Somebody who is signed in, or who has a token, can ask
     for pages and not read them. Each is given up after 30 s in which nothing was read, and `limits.requests_per_minute` limits how many there can be until then. Lists have pages, and exports are sent while they are read, so none is large.
+24. **An attached MCP server is believed about what its tools do.** Gatehouse shows its words to a person before a model gets them, and notices when they change. It does not notice when a tool does something else tomorrow under the same
+    words. Whoever attaches a server trusts whoever runs it with the arguments of all calls, and trusts its answers as much as a text from outside
+    deserves. A program behind a bridge serves everybody with one account and one memory.
 
 ## Open points
 
@@ -487,7 +520,7 @@ To be decided or closed in the phase named.
 
 | Point | Phase |
 |---|---|
-| A change of roles, bindings or administrators needs a fresh sign-in and no second person (2.11). Whether large installations need one is to be asked before the first release | 7 |
+| A change of roles, bindings or administrators needs a fresh sign-in and no second person (2.11). Whether large installations need one is to be asked before the first release | 8 |
 
 ## What the operator has to do
 
@@ -509,6 +542,8 @@ To be decided or closed in the phase named.
   Whoever may write that setting decides which code runs. When such a key has leaked, take its line out of every executor. Alert when the metric
   `gatehouse_code_run_seconds_count` rises for `outcome="hostile"`: a process for stored code has done something that no program of ours does.
 - Mount workspace volumes with `nodev`, `nosuid` and `noexec`, on encrypted disks.
+- Give a [bridge](mcp-servers.md#a-server-that-is-only-a-command) only the network that its server needs, no socket of the container runtime and no folder of the host, an account at the system behind it that can do no more
+  than its tools, and an image with a digest. Whoever may write its Compose file or the values of the chart decides which programs run.
 - Behind an egress proxy: let the proxy refuse internal addresses, and allow what is needed by name.
 - Keep the clocks of all gateways and of the database synchronised. A gateway warns in its log when its clock differs from the one of the database by a
   second or more. One that is more than a minute behind refuses the new tokens of the others.

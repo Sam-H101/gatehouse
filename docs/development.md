@@ -52,15 +52,17 @@ make ci          # everything that CI runs
   that are planted everywhere must turn up nowhere. [threat-model.md](threat-model.md) names the test for each threat.
 - `internal/datanode/datanodetest` starts the real datanode for tests of other packages. Its benchmarks measure the calls for files and repositories:
   `bash scripts/go.sh go test ./internal/datanode/datanodetest -run '^$' -bench .`
-- `test/guides` follows `docs/files.md`, `docs/repositories.md`, `docs/connectors.md`, `docs/code.md` and the part about a tool of your own in
-  `docs/getting-started.md` in a browser: it reads the names of fields, buttons, roles and tools from the guide. So when a page changes, the guide has
+- `test/guides` follows `docs/files.md`, `docs/repositories.md`, `docs/connectors.md`, `docs/mcp-servers.md`, `docs/code.md` and the part about a tool of
+  your own in `docs/getting-started.md` in a browser: it reads the names of fields, buttons, roles and tools from the guide. So when a page changes, the guide has
   to change with it.
+- `test/fixtures/mockmcp` is the sample MCP server: a program that speaks over its standard input and output and knows nothing of the bridge. With `--http` it serves Streamable HTTP itself. The tests of the client in
+  `internal/tools/connector` use servers made with the official SDK, and handlers that break the protocol on purpose.
 - `test/browser` opens the pages in Chromium: a gallery with every component, and the real program from an empty installation to a call by an app.
   `test/oauth-browser` does the same for the consent of an OAuth client. Each page is checked with axe-core, for narrow screens, for the keyboard and
   without scripts.
 - `make stack-check` starts the Compose stack under a name of its own, with all profiles. It calls a tool through it with the official MCP client,
-  sets up a workspace, the sample repositories, the sample API and a stored tool with its review, and uses them. It also checks which service reaches
-  which. `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
+  sets up a workspace, the sample repositories, the sample API, the sample MCP server behind its bridge and a stored tool with its review, and uses them. It also checks
+  which service reaches which. `make clients-check` starts another one and lets the official clients for Go, TypeScript and Python connect through OAuth: see
   [test/clients](../test/clients/README.md). On a host whose address pools are used up, name a Compose file with subnets in `STACK_OVERRIDE`.
 - A build that ends with `parent snapshot ... does not exist` has a fault of Docker and none of ours: Docker 29 with its containerd image store did that once in some fifty builds here. The same command worked right after it.
 - `make restore-check` has a backup, loses the disks, and later the database server, and follows [the runbook](runbooks.md#restore). A token that was revoked in between must stay

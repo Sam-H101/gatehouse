@@ -5,12 +5,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"example.com/gatehouse/internal/httpx"
+	"example.com/gatehouse/internal/tools/connector/mcpwire"
 )
 
 // Reached is what a test of a connector found out.
@@ -19,14 +22,19 @@ type Reached struct {
 	Status  int
 	Took    time.Duration // only when it was reached: the time until a failure would tell a closed port from a filtered one
 	Problem string        // for a person
+	// Of an MCP server that answered as one.
+	Server   string // its name and version
+	Protocol string // the revision that Gatehouse speaks with it
 }
 
 const probeWait = 10 * time.Second
 
 // Probe sends one GET to the base address, with the settings and the credential that are stored. It tells nothing from the answer but the status. When
 // nobody answers, it does not say why: "refused" and "no answer" together would make it a way to look for open ports inside the named networks.
+//
+// An MCP server is greeted instead. Then its name and version are told as well, because a person needs them to see whether it is the right one.
 func (r *Runtime) Probe(ctx context.Context, s *Settings) *Reached {
-	h, err := r.newHost(s)
+	h, err := r.testHost(s)
 	if err != nil {
 		return &Reached{Problem: "The settings of the connector cannot be used."}
 	}
@@ -34,31 +42,139 @@ func (r *Runtime) Probe(ctx context.Context, s *Settings) *Reached {
 	ctx, cancel := context.WithTimeout(ctx, min(probeWait, s.Timeout))
 	defer cancel()
 	begin := time.Now()
-	status, err := h.probe(ctx)
-	if err != nil {
-		return &Reached{Problem: h.why(err)}
+	var out *Reached
+	if s.Kind == MCP {
+		defer h.greeter.part(ctx)
+		out = h.meet(ctx)
+	} else {
+		status, err := h.probe(ctx)
+		if err != nil {
+			return &Reached{Problem: h.why(err)}
+		}
+		out = &Reached{Reached: true, Status: status, Problem: h.s.problem(status)}
 	}
+	if !out.Reached {
+		return out
+	}
+	out.Took = time.Since(begin)
 	r.mu.Lock()
-	if now := r.hosts[s.ID]; now != nil && now.print == h.print && !gatewayStatus(status) {
+	if now := r.hosts[s.ID]; now != nil && now.print == h.print && !gatewayStatus(out.Status) {
 		now.breaker.recovered()
 	}
 	r.mu.Unlock()
-	out := &Reached{Reached: true, Status: status, Took: time.Since(begin)}
+	return out
+}
+
+// testHost is a way to an API or a server for one test. Nothing of it is counted: the figures of a connector without tools would never go away.
+func (r *Runtime) testHost(s *Settings) (*host, error) {
+	h, err := r.newHost(s)
+	if err == nil {
+		h.quiet = true
+	}
+	return h, err
+}
+
+// problem explains a status to a person. Nothing: it is a good one.
+func (s *Settings) problem(status int) string {
+	what := "The " + s.what()
 	switch {
 	case status == http.StatusUnauthorized && s.Auth.NeedsCredential():
-		out.Problem = "The API answers, but it does not accept the credential. Enter a valid one."
+		return what + " answers, but it does not accept the credential. Enter a valid one."
 	case status == http.StatusUnauthorized:
-		out.Problem = "The API answers, and it wants a credential. Choose how Gatehouse signs in."
-	case status == http.StatusForbidden && s.Auth.NeedsCredential():
-		out.Problem = "The API answers, but the credential may not open the base address. That can be right: try an operation."
+		return what + " answers, and it wants a credential. Choose how Gatehouse signs in."
+	case status == http.StatusForbidden && s.Auth.NeedsCredential() && s.Kind != MCP:
+		return what + " answers, but the credential may not open the base address. That can be right: try an operation."
+	case (status == http.StatusForbidden || status == http.StatusMisdirectedRequest) && s.Kind == MCP:
+		return what + " answers, but it does not let Gatehouse in. Look at what the credential may do, and whether the server accepts this name of a host."
 	case gatewayStatus(status):
-		out.Problem = "Something in front of the API answers and says that the API itself is not there at the moment."
+		return "Something in front of the " + s.what() + " answers and says that the " + s.what() + " itself is not there at the moment."
 	case status >= 500:
-		out.Problem = "The API answers with an error of its own."
+		return what + " answers with an error of its own."
+	case status >= 300 && status < 400 && s.Kind == MCP:
+		return what + " sends the visitor to another address, which Gatehouse does not follow. Correct the address: often a slash at the end is missing or too much."
 	case status >= 300 && status < 400:
-		out.Problem = "The API sends the visitor to another address, which Gatehouse does not follow. If operations fail with that, correct the base address."
+		return what + " sends the visitor to another address, which Gatehouse does not follow. If operations fail with that, correct the base address."
+	}
+	return ""
+}
+
+// meet greets an MCP server for a test.
+func (h *host) meet(ctx context.Context) *Reached {
+	g, a, err := h.greeter.greeted(ctx)
+	if g != nil {
+		return &Reached{Reached: true, Status: http.StatusOK, Server: g.server, Protocol: g.revision}
+	}
+	out := &Reached{Problem: h.trouble(ctx, a, err)}
+	var from *errMasked
+	switch {
+	case a != nil:
+		out.Reached, out.Status = true, a.status
+	case errors.As(err, &from) && from.status > 0:
+		out.Reached, out.Status = true, from.status
 	}
 	return out
+}
+
+// trouble explains to a person why an MCP server cannot be used: it refused, or there was no answer that counts. What the server itself says is not in it.
+func (h *host) trouble(ctx context.Context, a *answer, err error) string {
+	var server *errServer
+	switch {
+	case a != nil && a.status == http.StatusTooManyRequests:
+		return "The MCP server says that it gets too many requests. Try it again later."
+	case a != nil && h.s.problem(a.status) != "":
+		return h.s.problem(a.status)
+	case a != nil && a.fault != nil:
+		return fmt.Sprintf("The MCP server answers, but it refuses what Gatehouse asks with the error %d. Look into the log of the server.", a.fault.Code)
+	case a != nil:
+		return fmt.Sprintf("The MCP server answers, but it refuses what Gatehouse asks with the status %d. Look into the log of the server.", a.status)
+	case errors.Is(err, httpx.ErrRedirect):
+		return h.s.problem(http.StatusFound)
+	case errors.Is(err, errForeign) && h.speaksOld(ctx):
+		server = errOld
+	case errors.Is(err, errForeign):
+		return "Something answers, but not as an MCP server. Look at the path: it is often /mcp."
+	case !errors.As(err, &server):
+		return h.why(err)
+	}
+	text := "The MCP server " + server.text + "."
+	if server.repair != "" {
+		text += " " + strings.ToUpper(server.repair[:1]) + server.repair[1:] + "."
+	}
+	return text
+}
+
+// oldWait is for one more question, to somebody who waits at a page already.
+const oldWait = 3 * time.Second
+
+// speaksOld finds out whether the address is that of the old transport: there, a GET begins a stream whose first event names a second address. That is the only
+// time that Gatehouse opens a stream which is not the answer to a message, and it closes it after this event.
+func (h *host) speaksOld(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, oldWait)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, h.s.BaseURL, http.NoBody)
+	if err != nil {
+		return false
+	}
+	r.Header.Set("User-Agent", userAgent)
+	r.Header.Set("Accept", "text/event-stream")
+	if _, err := h.signer.sign(ctx, r); err != nil {
+		return false
+	}
+	resp, err := h.do(r)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if kind, _ := mediaType(resp.Header.Get("Content-Type")); resp.StatusCode != http.StatusOK || kind != "text/event-stream" {
+		return false
+	}
+	name, err := mcpwire.NewEvents(resp.Body, func(size int) error {
+		if size > firstPiece {
+			return errCrowded // the address of a page is short
+		}
+		return nil
+	}).First()
+	return err == nil && name == "endpoint"
 }
 
 func (h *host) probe(ctx context.Context) (int, error) {
@@ -95,7 +211,7 @@ func (h *host) probe(ctx context.Context) (int, error) {
 // why explains to a person. The details of the network are in no text.
 func (h *host) why(err error) string {
 	var sign *errSignIn
-	where := "The API"
+	where := "The " + h.s.what()
 	if errors.As(err, &sign) {
 		where = "The server that gives out the tokens"
 		if errors.Is(err, errRefusedSignIn) {

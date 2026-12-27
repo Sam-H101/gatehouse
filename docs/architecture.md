@@ -6,11 +6,12 @@ This document says how Gatehouse is put together and which rules hold everywhere
 ## Processes
 
 One program, `gatehouse`, plays one or more roles. A second, small program, `gatehouse-worker`, runs stored code and starts
-`git` inside a sandbox.
+`git` inside a sandbox. A third one, `gatehouse-bridge`, is no part of an installation: whoever runs containers can put it in front of an MCP server that is only a command, see
+[Two ways to MCP servers](#two-ways-to-mcp-servers).
 
 | Role | Does | Has | Does not have |
 |---|---|---|---|
-| `gateway` | MCP endpoint, authorization server, REST API, web UI, permission checks, audit, connector calls | Database, Valkey, master key | Data volume; it never runs stored code and never starts `git` |
+| `gateway` | MCP endpoint, authorization server, REST API, web UI, permission checks, audit, connector calls | Database, Valkey, master key | Data volume; it never runs stored code, never starts `git` and never starts an MCP server |
 | `executor` | Runs stored Starlark code, one locked-down child process per run; checks that code compiles; parses imported OpenAPI documents | Nothing | Database, secrets, network of its own |
 | `datanode` | Workspaces and Git mirrors | Data volume, access to registered Git hosts | Database, master key |
 
@@ -130,11 +131,12 @@ call: clients look for new replicas only when a connection ends.
 
 **Outgoing requests** of the gateway use the guarded client of `httpx`. It checks the address at the moment of connecting, refuses private,
 loopback, link-local and other special ranges unless the object names them, and never follows a redirect to another origin. An object can name only
-what the operator has opened (`egress.private_networks`): the right to manage the tools of a project is no right to reach the services next to Gatehouse.
+what the operator has opened (`egress.private_networks`): the right to manage the tools of a project is no right to reach the services next to Gatehouse. No answer names the next address: not a
+redirect, not a link in a result, not a schema that points somewhere else, and not the authorization server that an MCP server would like.
 
 **Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
 caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it, and
-`tools/connector` does so for each answer of an API (`httpx.Budget`).
+`tools/connector` does so for each answer of an API or an MCP server (`httpx.Budget`).
 The web pages and the REST API share `limits.requests_per_minute` for each person or agent, and `authn.AtOnce`: 10 places for the requests that one
 caller has running. A page waits a moment for its place, because a browser opens many tabs at once; the API refuses at once. The authorization
 server limits sources and clients, and takes only a part of the database connections. So do the readers of the audit log (`audit.Gate`): a search over
@@ -200,7 +202,7 @@ Imports go downwards only.
 | `authn` | OIDC sign-in, sessions, bearer tokens | `snapshot`, `audit`, `keys`, `ratelimit`, `httpx`, `store` |
 | `oauthas` | The built-in authorization server; the only importer of `authelia.com/...`. It draws no page: `oauthas.Pages` is an interface, and `ui/clients` implements it | `authn`, `snapshot`, `keys`, `audit`, `ratelimit`, `httpx` |
 | `oauthas/grants` | What the authorization server and `admin` both do to a grant: revoking it, client secrets, ids of clients that registered themselves | – |
-| `mcpserver` | Everything that knows MCP; besides tests the only importer of the MCP SDK | `invoke`, `approvals`, `audit`, `authn`, `keys`, `ratelimit`, `snapshot`, `telemetry` |
+| `mcpserver` | Everything that apps get over MCP. In the program `gatehouse` it is the only importer of the MCP SDK | `invoke`, `approvals`, `audit`, `authn`, `keys`, `ratelimit`, `snapshot`, `telemetry` |
 | `rpc`, `tlsid` | Generated gRPC code; certificates and peer roles | `core` |
 | `rpcrole` | What every call between two roles has: see [Between the roles](#between-the-roles) | `core`, `tlsid`, `telemetry` |
 | `gitrun`, `gitrun/fence` | Starts `git`, and the relay between it and the Git host; the fence that the worker puts around `git`. `gitrun/gittest` makes repositories and Git hosts for tests | `core`, `httpx`, `pathspec`; the fence nothing of ours |
@@ -208,6 +210,7 @@ Imports go downwards only.
 | `sandbox`, `sandbox/worker` | Starts processes that run stored code or read documents, and talks to them; what happens inside of such a process | `core`; the worker only what it runs |
 | `executor` | The services of the role executor: runs, checks, documents | `rpc`, `rpcrole`, `sandbox`, `schema`, `config` |
 | `tools/system`, `tools/files`, `tools/repo`, `tools/connector`, `tools/code`, `tools/stored`, `tools/discovery` | Tools as catalogue entries, each with its `snapshot.Provider`. `tools/toolkit` has what those of files and repositories share: parts of a text, places in a list, the marks around content, and what a caller may see of a result | `catalog`, `schema`, `rpc`, `rpcrole`, `pathspec`, `httpx`, `secrets`, `store`; `tools/code` and `tools/stored` also `codestore`; `tools/stored` also `executor`, `invoke` and the names in `tools/connector`; `tools/discovery` also `snapshot` and `invoke` |
+| `tools/connector/mcpwire` | What a client of MCP needs to understand: messages, streams of events, results, headers and schemas. It connects to nobody. See [Two ways to MCP servers](#two-ways-to-mcp-servers) | `core`, `schema` |
 | `codestore` | The rules of stored code: life cycle, manifest, checks, capabilities, queries and search | `store`, `catalog`, `schema`, `keys`, `invoke/scan`, `executor/manifest` |
 | `codestore/kv` | The store behind the capability `kv`, in the database and in memory for test runs | `core`, `store` |
 | `admin` | The contract of the service layer that the REST API and the UI share, and the `Guard` that every method uses | `core`, `authz`, `audit`, `approvals`, `codestore`, `config`, `snapshot`, `store`, `telemetry` |
@@ -220,6 +223,7 @@ Imports go downwards only.
 | `app` | Puts a process together: see [Life of a process](#life-of-a-process) | everything |
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 | `cmd/gatehouse-worker` | The small program for work that could turn against whoever does it, with a file for each kind: `code.go` and `git.go` | `sandbox/worker`, `gitrun/fence` |
+| `bridge`, `cmd/gatehouse-bridge` | The program that starts an MCP server and offers it over HTTP. No package of `gatehouse` imports `bridge`, and besides `mcpserver` it is the only one that uses the MCP SDK | `httpx` |
 | `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), an executor in the process of the test (`testexecutor`), versions of stored code in every state (`codetest`), and calls of a tool through the real engine and a real policy (`calls`) | what they stand for |
 
 ## Between the roles
@@ -250,7 +254,7 @@ background in files of its own, and the shared places only call them.
 | REST | `api/resources.go` | `api/connectors.go` | `api/code.go` | None: whoever has a token calls the tools at `/mcp` |
 | Pages | `ui/files` | `ui/connectors` | `ui/code` | `ui/console` |
 | Wiring | `app/files.go` | `app/connectors.go` | `app/stored.go`, `app/code.go`, `app/codepages.go` | `app/console.go` |
-| Migrations | 0020 | 0020, 0021 | 0007, 0022, 0023 | – |
+| Migrations | 0020 | 0020, 0021, 0025, 0026 | 0007, 0022, 0023 | – |
 | Other role | Datanode: `datanode`, `gitrun`, `cmd/gatehouse-worker/git.go`, `app/datanode.go`, `config/datanode.go` | Executor, to read documents: `executor`, `sandbox`, `cmd/gatehouse-worker/code.go`, `app/executor.go`, `config/executor.go` | Executor, to check and run programs: the same | – |
 
 Files of one kind belong together: whoever changes the contract of a family changes its service, operations and pages as well, and nothing else. What a
@@ -295,6 +299,36 @@ stored credential somewhere else, by another address, host key or authority, nee
 
 **Deleting.** A workspace or repository is gone for everybody when its row is. Its files are deleted on the datanode by a job from
 `tools.removals`, which repeats until the datanode has confirmed it. A mounted share is never deleted.
+
+## Two ways to MCP servers
+
+A connector has a kind, `api` or `mcp`, which never changes. Both have the same address, sign-in, networks, limits, pauses, audit events and pages. A tool of an MCP server is a row in `tools.operations`
+like an operation of an API. It has a `remote_name` and no method and no path, and every call of it is a `tools/call` to the one address of the connector. The path of a call, the roles and the approvals do not
+know the difference.
+
+**The gateway has a client of its own,** in `tools/connector` and `tools/connector/mcpwire`, although it uses the SDK as a server. The client of the SDK decides by itself where it connects, when it
+repeats a request, how much it reads and what it answers when the server asks something. Here all of that is a rule about safety:
+
+- Every message goes through the same function as a call of an API: the guarded client, the credential as the last header, the time limit, the budget of memory, the pause after failures, and the mask that takes the credential out
+  of answers, errors and logs. The id of a session is treated like a credential, because whoever has it can act in the session.
+- What changes something goes out once. It goes out one more time only after a refusal that says that nothing was done: the server does not know the session any more or refuses the revision, and Gatehouse greets again; or it
+  refuses a token from OAuth, and Gatehouse gets a new one.
+- A stream is read event by event, and only as far as the answer to our own message. Questions of the server are never answered. Notifications are passed over. A server that ends the stream before the answer, to be
+  asked for it later with GET, gets no such question: the call fails and says why.
+- Names that count must not come twice in a message, so two readers cannot understand it differently.
+
+It greets with `server/discover` of revision 2026-07-28 first and goes back to `initialize` for the revisions 2025-11-25, 2025-06-18 and 2025-03-26. A server that answers this with 2024-11-05 speaks Streamable HTTP all the same, or it could not have answered, and is
+taken. One greeting serves all calls of a replica to one connector. When nobody waits for a call any more, a server with a session is told so with `notifications/cancelled`, in the background and only once.
+Old releases of the Python SDK end the whole session at that, with every other call in it, and most of them then say nothing about it. So new calls get another session until the server has answered a `ping` in the old one. In a
+revision before 2025-11-25, the server is told only while no other call runs, and below 2025-06-18 Gatehouse sends no DELETE when it leaves a session, because some of these servers stop working at that.
+`tools/connector.TestOfficialServer` runs it against the server of the SDK in every revision, with and without sessions, with answers as JSON and as events.
+
+**The list of a server is read by a person.** `connector.Runtime.ReadTools` returns what the server says, `admin/connectors` checks it once more and stores it as an import, and only what somebody chooses becomes a row. That
+row is off. Nothing reads the list again by itself. So the text that a model sees is the one that a person has seen, and a tool that the server adds is not there.
+
+**The bridge uses the SDK on both sides,** because the threat is another one: whoever runs the containers has chosen the program behind it, and it talks to one gateway. It changes nothing of what the program offers and answers. It keeps no
+session, has one program for all callers, and ends when the program ends or reads nothing any more, so that the container starts both again. Gatehouse and the bridge know nothing of each other: for Gatehouse it is an MCP server, and it works with
+any other client that has the token. The page *Make a bridge* (`ui/connectors/bridge.go`) only writes text. The contract in `admin/connectors.go` has no method for it, because there is nothing to do or to store.
 
 ## Stored code
 

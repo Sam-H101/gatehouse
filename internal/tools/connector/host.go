@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/telemetry"
+	"example.com/gatehouse/internal/tools/connector/mcpwire"
 )
 
 const (
@@ -57,6 +59,11 @@ type host struct {
 	breaker *breaker
 	places  chan struct{}
 	r       *Runtime
+	quiet   bool // for a test: a connector without tools has no figures
+
+	// For an MCP server.
+	greeter  *greeter
+	goodbyes chan struct{} // see giveUp
 
 	hintMu sync.Mutex
 	hints  map[string]time.Time // operations whose answers did not fit, and when the log said so
@@ -77,6 +84,10 @@ func (r *Runtime) newHost(s *Settings) (*host, error) {
 		AllowNetworks: s.Networks, AllowHTTP: base.Scheme == "http" || strings.HasPrefix(strings.ToLower(s.Auth.TokenURL), "http:"),
 		// The time of a call ends first, so that everybody hears the same reason. This one is only for a call that forgot it.
 		Timeout: s.Timeout + margin, MaxResponse: int64(s.MaxResponse), CA: []byte(s.CA), MaxConns: callsAtOnce + 8, Proxy: r.o.Proxy,
+	}
+	if s.Kind == MCP {
+		h.greeter, h.goodbyes = &greeter{h: h, turn: make(chan struct{}, 1)}, make(chan struct{}, callsAtOnce)
+		o.MaxConns += callsAtOnce // for the goodbyes, which must not take the place of a call
 	}
 	if s.Auth.Kind == Certificate {
 		if h.pair, err = keyPair(s.Credential.reveal()); err != nil {
@@ -138,7 +149,10 @@ type request struct {
 	url    *url.URL
 	header http.Header
 	body   []byte
-	kind   string // media type of body
+	kind   string   // media type of body
+	rpc    *message // for an MCP server; then the rest is made of it when it is sent
+
+	renewed bool // the server was greeted again for it
 }
 
 // answer is what came back.
@@ -152,10 +166,20 @@ type answer struct {
 	cut      bool          // body is only the beginning
 	held     int64         // memory that is set aside for body
 	mask     *masker
+	signed   *masker // that of the signer, which knows its own again
+
+	// Of an MCP server.
+	reply    jsontext.Value // the result, a part of body
+	fault    *mcpwire.Error // or what it says instead
+	sessions []string       // ids that it gave
+	early    bool           // the answer is about the greeting, and the message itself was never sent
 }
 
-// release gives the memory of an answer back.
-func (h *host) release(a *answer) { h.r.answers.Free(h.s.Slug, a.held) }
+// release gives the memory of an answer back. It may be called again.
+func (h *host) release(a *answer) {
+	h.r.answers.Free(h.s.Slug, a.held)
+	a.held = 0
+}
 
 // call does everything between the arguments and the result. The caller releases the answer.
 func (h *host) call(ctx context.Context, q *request) (*answer, error) {
@@ -196,6 +220,7 @@ func limited(wait time.Duration, format string, args ...any) error {
 // arguments.
 func health(caller, within context.Context, a *answer, sent bool, err error) outcome {
 	var sign *errSignIn
+	var server *errServer
 	switch {
 	case err == nil && gatewayStatus(a.status):
 		return failed
@@ -205,7 +230,7 @@ func health(caller, within context.Context, a *answer, sent bool, err error) out
 		return unclear
 	case errors.Is(err, httpx.ErrAddress), errors.Is(err, errRefusedSignIn), errors.As(err, &sign) && errors.Is(err, httpx.ErrRedirect):
 		return unclear // for people to repair; asking less often would not help
-	case errors.Is(err, httpx.ErrRedirect), errors.Is(err, httpx.ErrResponseTooLarge), errors.Is(err, errCrowded):
+	case errors.Is(err, httpx.ErrRedirect), errors.Is(err, httpx.ErrResponseTooLarge), errors.Is(err, errCrowded), errors.As(err, &server):
 		return worked
 	}
 	return failed
@@ -238,15 +263,24 @@ func passing(ctx context.Context, a *answer, err error) bool {
 		return gatewayStatus(a.status) && a.after <= longRetry
 	}
 	var sign *errSignIn
+	var server *errServer
 	return ctx.Err() == nil && !errors.Is(err, httpx.ErrRedirect) && !errors.Is(err, httpx.ErrResponseTooLarge) && !errors.Is(err, httpx.ErrAddress) &&
 		!errors.Is(err, errCrowded) &&
-		!errors.As(err, &sign)
+		!errors.As(err, &sign) && (!errors.As(err, &server) || server == errSilent)
 }
 
-// once sends the request one time. When the API does not take the token, it did nothing, so a new token is worth another request.
+// once sends the request one time, or the message to an MCP server.
 func (h *host) once(ctx context.Context, q *request) (*answer, bool, error) {
+	if q.rpc != nil {
+		return h.converse(ctx, q)
+	}
+	return h.signed(ctx, q)
+}
+
+// signed sends the request. When the API does not take the token, it did nothing, so a new token is worth another request.
+func (h *host) signed(ctx context.Context, q *request) (*answer, bool, error) {
 	a, sent, err := h.send(ctx, q)
-	if err == nil && a.status == http.StatusUnauthorized && h.signer.refused(ctx, a.mask) {
+	if err == nil && a.status == http.StatusUnauthorized && h.signer.refused(ctx, a.signed) {
 		return h.send(ctx, q)
 	}
 	return a, sent, err
@@ -263,8 +297,10 @@ func (h *host) send(ctx context.Context, q *request) (_ *answer, sent bool, err 
 			}
 			span.SetStatus(codes.Error, result) // no text of the error: a trace leaves the process
 		}
-		h.r.metrics.requests.WithLabelValues(h.s.Slug, result).Inc()
-		h.r.metrics.seconds.WithLabelValues(h.s.Slug).Observe(time.Since(begin).Seconds())
+		if !h.quiet {
+			h.r.metrics.requests.WithLabelValues(h.s.Slug, result).Inc()
+			h.r.metrics.seconds.WithLabelValues(h.s.Slug).Observe(time.Since(begin).Seconds())
+		}
 		span.End()
 	}()
 	var wrote atomic.Bool
@@ -282,41 +318,60 @@ func (h *host) send(ctx context.Context, q *request) (_ *answer, sent bool, err 
 	}
 	r.Header.Set("User-Agent", userAgent)
 	r.Header.Set("Accept", "application/json, */*;q=0.5")
+	if q.rpc != nil {
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		span.SetAttributes(attribute.String("mcp.method.name", q.rpc.method))
+	}
 	if q.kind != "" {
 		r.Header.Set("Content-Type", q.kind)
 	}
-	mask, err := h.signer.sign(ctx, r)
+	signed, err := h.signer.sign(ctx, r)
 	if err != nil {
 		return nil, false, err
 	}
+	mask := signed
+	if q.rpc != nil {
+		mask = q.rpc.greeting.masker(signed)
+	}
 	resp, err := h.do(r)
 	if err != nil {
-		return nil, wrote.Load(), &errMasked{mask.text(httpx.ErrorText(err)), err}
+		masked := &errMasked{text: mask.text(httpx.ErrorText(err)), err: err}
+		if resp != nil { // a redirect that was not followed
+			masked.status = resp.StatusCode
+		}
+		return nil, wrote.Load(), masked
 	}
 	defer resp.Body.Close()
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
-	a, err := h.read(resp, q.op)
+	var a *answer
+	if q.rpc != nil {
+		a, err = h.hear(resp, q.rpc)
+	} else {
+		a, err = h.read(resp, q.op)
+	}
 	if err != nil {
-		return nil, true, &errMasked{mask.text(httpx.ErrorText(err)), err}
+		return nil, true, &errMasked{text: mask.text(httpx.ErrorText(err)), err: err, status: resp.StatusCode}
 	}
 	result = strconv.Itoa(a.status/100) + "xx"
-	a.mask = mask
+	a.mask, a.signed = mask, signed
 	return a, true, nil
 }
 
-// errMasked prints a safe text and keeps what the error is.
+// errMasked prints a safe text and keeps what the error is. Nobody gets the error itself out of it: that one has the address of a redirect in it, for example,
+// which the other side wrote.
 type errMasked struct {
-	text string
-	err  error
+	text   string
+	err    error
+	status int // of the answer, if there was one
 }
 
-func (e *errMasked) Error() string { return e.text }
-func (e *errMasked) Unwrap() error { return e.err }
+func (e *errMasked) Error() string        { return e.text }
+func (e *errMasked) Is(target error) bool { return errors.Is(e.err, target) }
+func (e *errMasked) As(target any) bool   { return errors.As(e.err, target) }
 
 // read takes the answer in. The client bounds the size and the time.
 func (h *host) read(resp *http.Response, op *operation) (*answer, error) {
-	a := &answer{status: resp.StatusCode, location: resp.Header.Get("Location"), after: retryAfter(resp.Header.Get("Retry-After"), h.r.o.Now())}
-	a.kind, a.charset = mediaType(resp.Header.Get("Content-Type"))
+	a := h.head(resp)
 	if op.method == http.MethodHead || resp.StatusCode == http.StatusNoContent {
 		return a, nil
 	}
@@ -327,15 +382,31 @@ func (h *host) read(resp *http.Response, op *operation) (*answer, error) {
 		a.kind = "compressed/" + strings.ToLower(e) // we asked for gzip only, which the transport takes off
 		return a, nil
 	}
-	var err error
 	if a.status >= http.StatusBadRequest {
-		a.body, err = io.ReadAll(io.LimitReader(resp.Body, maxFault))
-		if a.cut = len(a.body) == maxFault; errors.Is(err, httpx.ErrResponseTooLarge) {
-			a.cut, err = true, nil
-		}
-		return a, err
+		return a, a.takeFault(resp.Body)
 	}
-	if a.body, a.held, err = h.take(resp.Body); err != nil {
+	return h.takeAll(a, resp.Body)
+}
+
+// head reads everything but the body.
+func (h *host) head(resp *http.Response) *answer {
+	a := &answer{status: resp.StatusCode, location: resp.Header.Get("Location"), after: retryAfter(resp.Header.Get("Retry-After"), h.r.o.Now())}
+	a.kind, a.charset = mediaType(resp.Header.Get("Content-Type"))
+	return a
+}
+
+// takeFault reads the beginning of what an error says.
+func (a *answer) takeFault(r io.Reader) (err error) {
+	a.body, err = io.ReadAll(io.LimitReader(r, maxFault))
+	if a.cut = len(a.body) == maxFault; errors.Is(err, httpx.ErrResponseTooLarge) {
+		a.cut, err = true, nil
+	}
+	return err
+}
+
+// takeAll reads the whole body.
+func (h *host) takeAll(a *answer, r io.Reader) (_ *answer, err error) {
+	if a.body, a.held, err = h.take(r); err != nil {
 		h.release(a)
 		return nil, err
 	}
@@ -375,36 +446,48 @@ func retryAfter(s string, now time.Time) time.Duration {
 	return min(max(d, 0), mostRetry)
 }
 
+// perhaps is what a caller has to know about a call that ended without a result.
+func (op *operation) perhaps(sent bool) string {
+	if op.mutates && sent {
+		return "; it may have changed something, look before you repeat it"
+	}
+	return ""
+}
+
 // explain turns what went wrong into an error for the caller. It names the connector and neither its address nor anything about the network.
 func (h *host) explain(caller, within context.Context, q *request, sent bool, err error) error {
 	if caller.Err() != nil {
 		return err // the engine says that the call was cancelled
 	}
-	perhaps := ""
-	if q.op.mutates && sent {
-		perhaps = "; it may have changed something, look before you repeat it"
-	}
+	perhaps := q.op.perhaps(sent)
 	var sign *errSignIn
+	var server *errServer
 	switch {
 	case within.Err() != nil:
 		return core.Errorf(core.Timeout, "%s did not answer within %v%s", h.s.Name, h.s.Timeout, perhaps).Because(err)
 	case errors.As(err, &sign):
 		return core.Errorf(core.Upstream, "Gatehouse could not sign in at %s: %s. Repeating the call does not help until an administrator has looked at the "+
 			"connector %s", h.s.Name, sign.text, h.s.Slug).Because(err)
-	case errors.Is(err, errCrowded) && q.op.mutates:
+	case errors.As(err, &server):
+		return server.explain(h.s, perhaps)
+	case errors.Is(err, errCrowded) && q.op.mutates && sent:
 		return core.Errorf(core.TooLarge, "the call itself was carried out, but Gatehouse has no room for the answer: too many large answers of APIs are here at "+
 			"once").Because(err)
 	case errors.Is(err, errCrowded):
 		return limited(time.Second, "too many large answers of APIs are here at once; try again in a moment, or ask %s for less", h.s.Name)
 	case errors.Is(err, httpx.ErrResponseTooLarge):
 		text := "ask for less at once, for example with a filter or a smaller page"
-		if q.op.mutates {
+		if q.op.mutates && sent {
 			text = "the call itself was carried out"
 		}
 		return core.Errorf(core.TooLarge, "%s answered with more than %d bytes, which is the limit of this connector; %s", h.s.Name, h.s.MaxResponse, text)
 	case errors.Is(err, httpx.ErrRedirect):
-		return core.Errorf(core.Upstream, "%s redirects this request to another address, and Gatehouse does not follow%s. An administrator has to correct the "+
-			"address of the connector or the path of the operation", h.s.Name, perhaps).Because(err)
+		what := "address of the connector or the path of the operation"
+		if q.rpc != nil {
+			what = "address of the connector"
+		}
+		return core.Errorf(core.Upstream, "%s redirects this request to another address, and Gatehouse does not follow%s. An administrator has to correct the %s",
+			h.s.Name, perhaps, what).Because(err)
 	case errors.Is(err, httpx.ErrAddress):
 		return core.Errorf(core.Upstream, "Gatehouse is not allowed to connect to %s. An administrator has to look at the address and the networks of the "+
 			"connector %s", h.s.Name, h.s.Slug).Because(err)

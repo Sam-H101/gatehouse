@@ -68,7 +68,7 @@ figure() { # name of a metric. The largest value of the two gateways, because on
   local one id
   for one in gateway gateway-2; do
     id=$(stack ps -q "$one")
-    [ -z "$id" ] || docker run --rm --network "container:$id" "$image" curl -fsS --max-time 5 http://127.0.0.1:9090/metrics
+    [ -z "$id" ] || docker run --rm --network "container:$id" "$image" curl -fsS --max-time 5 "http://$one-admin:9090/metrics"
   done | sed -n "s/^$1 //p" | sort -g | tail -1
 }
 is() { [ "$(figure "$1")" = "$2" ]; }

@@ -120,7 +120,7 @@ func TestWhatOthersSee(t *testing.T) {
 	a.may, a.plain = nil, true
 	v = a.visitor(t)
 	v.get("/connectors/tickets").has(t, "get_ticket").hasNot(t, "tickets.example.com", "192.0.2.10", "create_ticket", "Authorization", "Import a document", "Imported documents", "/tickets/{ticketId}")
-	v.get("/connectors/tickets/operations/get_ticket").has(t, "Reads one ticket").hasNot(t, "GET /tickets")
+	v.get("/connectors/tickets/operations/get_ticket").has(t, "Reads one ticket", "The number of the ticket.").hasNot(t, "GET /tickets", "Goes to", "Path, as")
 	for _, path := range []string{"/connectors/tickets/edit", "/connectors/tickets/sign-in", "/connectors/tickets/test", "/connectors/tickets/operations/get_ticket/edit"} {
 		if got := v.post(path, "name", "x"); got.status != http.StatusForbidden {
 			t.Errorf("a form for %s from somebody who sees no settings: %d", path, got.status)

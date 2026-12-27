@@ -2,8 +2,8 @@
 
 One server that gives AI apps the tools of an organisation, and decides for every single call whether it may happen.
 
-Apps connect over the [Model Context Protocol](https://modelcontextprotocol.io). They can then search repositories, read and write files, call internal APIs, and use tools that your own people
-have written. A call only runs if the person **and** the app in front of them may use the tool, and it is in the audit log before it runs.
+Apps connect over the [Model Context Protocol](https://modelcontextprotocol.io). They can then search repositories, read and write files, call internal APIs, use the tools of MCP servers that you attach, and use
+tools that your own people have written. A call only runs if the person **and** the app in front of them may use the tool, and it is in the audit log before it runs.
 
 - **People sign in with the identity provider that you have.** Apps sign in through the browser with OAuth, or with an API token when they know nothing else.
 - **Rights are given by name.** What no role allows is refused, and nobody can give away more than they have. A change that takes something away works within a second, on every server.
@@ -12,7 +12,7 @@ have written. A call only runs if the person **and** the app in front of them ma
 - **Tools of your own** are written in the browser, reviewed by a second person, signed, and run in a sandbox that reaches nothing but what was allowed.
 - **The audit log shows its own damage.** Every event is chained to the one before, and a copy outside of the database shows a removed end.
 
-It is one Go program in three parts (gateway, executor, datanode) with PostgreSQL behind it, for about a thousand people. It works with every MCP app that supports tools over Streamable HTTP.
+It is one Go program in three parts (gateway, executor, datanode) with PostgreSQL behind it, for about a thousand people. A second, small one gives an address to MCP servers that are only a command. It works with every MCP app that supports tools over Streamable HTTP.
 
 ## Try it
 
@@ -43,6 +43,7 @@ docker compose -f deploy/compose/compose.yaml up -d --build --wait
 | Folders with files | [files.md](docs/files.md) |
 | Git repositories | [repositories.md](docs/repositories.md) |
 | Internal APIs | [connectors.md](docs/connectors.md) |
+| The tools of an MCP server | [mcp-servers.md](docs/mcp-servers.md) |
 | Tools that you write | [code.md](docs/code.md) |
 | **Judge it, or work on it** | |
 | What it defends against, and what it does not | [threat-model.md](docs/threat-model.md) |
@@ -53,7 +54,7 @@ docker compose -f deploy/compose/compose.yaml up -d --build --wait
 
 ## What you should know before you rely on it
 
-- **A model can be talked into misusing every right that it has,** by a text in a file or in the answer of an API. Gatehouse limits what can happen then. It does not notice the attack. Give apps few rights, and ask a
+- **A model can be talked into misusing every right that it has,** by a text in a file, in the answer of an API or in the description of a tool that somebody else wrote. Gatehouse limits what can happen then. It does not notice the attack. Give apps few rights, and ask a
   person before something changes. The other [accepted risks](docs/threat-model.md#accepted-risks) are written down too.
 - **Everything was measured and attacked on one machine.** [capacity.md](docs/capacity.md) and the last part of [kubernetes.md](docs/kubernetes.md#what-was-tried) say what that shows and what it does not. Nobody from outside has reviewed it yet.
 - **Some things are up to you:** backups, the copy of the audit log, the clocks, the identity provider. The [checklists](docs/operations.md#before-going-live) name them.

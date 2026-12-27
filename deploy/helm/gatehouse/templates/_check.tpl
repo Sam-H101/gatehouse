@@ -121,5 +121,40 @@
 {{- $mounts = append $mounts .name -}}
 {{- end -}}
 
+{{- /* Bridges */ -}}
+{{- if and $v.bridges (not $v.bridgeImage.repository) -}}
+{{- $wrong = append $wrong "bridgeImage.repository must name the gatehouse-bridge image in your registry, because there are bridges. Every pod of a bridge gets the program from it" -}}
+{{- end -}}
+{{- range $key, $b := $v.bridges -}}
+{{- $at := printf "bridges.%s" $key -}}
+{{- $room := sub 63 (len (printf "%s-bridge-" (include "gatehouse.name" $))) | int -}}
+{{- if gt (len $key) $room -}}
+{{- $wrong = append $wrong (printf "%s: the name is too long for a Service. With this release it can have %d characters" $at $room) -}}
+{{- end -}}
+{{- if not $b.image -}}
+{{- $wrong = append $wrong (printf "%s.image must name the image of the MCP server" $at) -}}
+{{- else if not (regexMatch "(:[^/:@]+|@sha256:[0-9a-f]+)$" $b.image) -}}
+{{- $wrong = append $wrong (printf "%s.image has neither a tag nor a digest, so it would be another program whenever its makers publish one" $at) -}}
+{{- end -}}
+{{- if not (first ($b.command | default list)) -}}
+{{- $wrong = append $wrong (printf "%s.command must be the program to start and its arguments, as a list. The entrypoint of the image does not count: its documentation or \"docker image inspect\" says what it is" $at) -}}
+{{- end -}}
+{{- $token := $b.token | default dict -}}
+{{- if not (and $token.secret $token.key) -}}
+{{- $wrong = append $wrong (printf "%s.token must name a Secret and the key in it, with the token that the connector sends. Nobody may call a bridge without one" $at) -}}
+{{- end -}}
+{{- range $variable, $from := $b.secretEnv -}}
+{{- if not (and $from.secret $from.key) }}{{ $wrong = append $wrong (printf "%s.secretEnv.%s must name a Secret and the key in it" $at $variable) }}{{ end -}}
+{{- if hasKey ($b.env | default dict) $variable }}{{ $wrong = append $wrong (printf "%s has the variable %s in env and in secretEnv" $at $variable) }}{{ end -}}
+{{- end -}}
+{{- range $variable := concat (keys ($b.env | default dict)) (keys ($b.secretEnv | default dict)) | sortAlpha -}}
+{{- if hasPrefix "GATEHOUSE_BRIDGE_" $variable }}{{ $wrong = append $wrong (printf "%s: names of variables with GATEHOUSE_BRIDGE_ are for the bridge, and the program never gets %s" $at $variable) }}{{ end -}}
+{{- end -}}
+{{- range $path := $b.writable -}}
+{{- if regexMatch "^/(tmp|bridge|run|proc|sys|dev)(/|$)" $path }}{{ $wrong = append $wrong (printf "%s.writable has %s, which is there already or is for the system" $at $path) }}{{ end -}}
+{{- end -}}
+{{- if ne (len ($b.writable | default list)) (len ($b.writable | default list | uniq)) }}{{ $wrong = append $wrong (printf "%s.writable has a directory twice" $at) }}{{ end -}}
+{{- end -}}
+
 {{- if $wrong }}{{ fail (printf "\n\nGatehouse cannot be installed with these values:\n  - %s\nSee docs/kubernetes.md.\n" (join "\n  - " $wrong)) }}{{ end -}}
 {{- end }}

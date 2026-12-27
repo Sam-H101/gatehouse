@@ -19,6 +19,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"example.com/gatehouse/internal/bridge"
 	"example.com/gatehouse/internal/config"
 )
 
@@ -27,6 +28,7 @@ type service struct {
 	Build       any               `yaml:"build"`
 	PullPolicy  string            `yaml:"pull_policy"`
 	User        string            `yaml:"user"`
+	Entrypoint  any               `yaml:"entrypoint"`
 	Command     any               `yaml:"command"`
 	Init        bool              `yaml:"init"`
 	Memory      string            `yaml:"mem_limit"`
@@ -153,12 +155,13 @@ func TestToolsHaveLimits(t *testing.T) {
 			continue
 		}
 		limited++
-		if s.Memory == "" || s.Swap != s.Memory || s.Processes < 1 || s.Processes > 1000 || !s.Init {
+		cleans := s.Init || name == "mock-mcp" // there the bridge is process 1, which does it itself
+		if s.Memory == "" || s.Swap != s.Memory || s.Processes < 1 || s.Processes > 1000 || !cleans {
 			t.Errorf("%s: %q of memory, %q with swap, %d processes, init %v", name, s.Memory, s.Swap, s.Processes, s.Init)
 		}
 	}
-	if limited != 5 { // code-keys ends after it has written the keys of the executor
-		t.Errorf("the profile has %d services, and docs/getting-started.md names 4 that go on running", limited)
+	if limited != 7 { // code-keys ends after it has written the keys of the executor, and bridge after it has copied itself
+		t.Errorf("the profile has %d services, and docs/getting-started.md names 5 that go on running", limited)
 	}
 	// The gateway holds uploads and the answers of APIs. The collector of Go has to know the limit, or the kernel ends the process first.
 	for _, name := range []string{"gateway", "gateway-2"} {
@@ -167,12 +170,14 @@ func TestToolsHaveLimits(t *testing.T) {
 		}
 	}
 	// Each of them meets the gateway or the datanode in a network of its own, and nobody else.
-	for name, want := range map[string][]string{"datanode": {"datanode", "repositories"}, "git": {"repositories"}, "mock-api": {"apis"}} {
+	for name, want := range map[string][]string{"datanode": {"datanode", "repositories"}, "git": {"repositories"}, "mock-api": {"apis"}, "mock-mcp": {"apis"}} {
 		if n := c.Services[name].joined(); !slices.Equal(n, want) {
 			t.Errorf("%s joins %v, want %v", name, n, want)
 		}
 	}
-	for network, want := range map[string][]string{"repositories": {"datanode", "git"}, "apis": {"gateway", "gateway-2", "mock-api"}, "datanode": {"datanode", "gateway", "gateway-2"}} {
+	for network, want := range map[string][]string{
+		"repositories": {"datanode", "git"}, "apis": {"gateway", "gateway-2", "mock-api", "mock-mcp"}, "datanode": {"datanode", "gateway", "gateway-2"},
+	} {
 		var got []string
 		for name, s := range c.Services {
 			if slices.Contains(s.joined(), network) {
@@ -182,6 +187,37 @@ func TestToolsHaveLimits(t *testing.T) {
 		if slices.Sort(got); !slices.Equal(got, want) {
 			t.Errorf("the network %s has %v, want %v", network, got, want)
 		}
+	}
+}
+
+// The sample MCP server stands for any image that knows nothing of the bridge: the bridge comes from a volume that only one service can write to, and starts it.
+func TestServerBehindTheBridge(t *testing.T) {
+	c := compose(t)
+	b, s := c.Services["bridge"], c.Services["mock-mcp"]
+	if got := words(b.Command); !slices.Equal(got, []string{"install", "/bridge"}) || b.Restart != "no" || b.NetworkMode != "none" || !slices.Equal(b.Volumes, []string{"bridge:/bridge"}) {
+		t.Errorf("bridge runs %q, restart %q, network %q, volumes %v", got, b.Restart, b.NetworkMode, b.Volumes)
+	}
+	for name, x := range c.Services {
+		for _, v := range x.Volumes {
+			if strings.HasPrefix(v, "bridge:") && name != "bridge" && v != "bridge:/bridge:ro" {
+				t.Errorf("%s mounts %s, and could change what other servers are started with", name, v)
+			}
+		}
+	}
+	if got := words(s.Entrypoint); !slices.Equal(got, []string{"/bridge/" + bridge.Program, "serve", "--token-file", "/run/secrets/token", "--"}) || len(words(s.Command)) != 1 {
+		t.Errorf("mock-mcp is started by %q with %q", got, words(s.Command))
+	}
+	if strings.Contains(read(t, "../test/fixtures/mockmcp/Dockerfile"), bridge.Program) {
+		t.Error("the image of the sample server knows the bridge")
+	}
+	if got := words(s.Healthcheck.Test); !slices.Equal(got, []string{"CMD", "/bridge/" + bridge.Program, "healthcheck"}) {
+		t.Errorf("mock-mcp is checked by %q", got)
+	}
+	if wait, err := time.ParseDuration(s.StopGrace); err != nil || wait < bridge.Grace+20*time.Second {
+		t.Errorf("mock-mcp is killed after %q, and the bridge needs %s and 20 seconds", s.StopGrace, bridge.Grace)
+	}
+	if needs := fmt.Sprint(s.DependsOn); !strings.Contains(needs, "bridge:map[condition:service_completed_successfully]") {
+		t.Errorf("mock-mcp does not wait for the bridge, only for %s", needs)
 	}
 }
 
@@ -211,6 +247,37 @@ func TestExecutorIsAlone(t *testing.T) {
 	for name, s := range c.Services {
 		if slices.Contains(s.joined(), "data") && !slices.Contains([]string{"postgres", "migrate", "valkey", "gateway", "gateway-2", "code-keys", "audit"}, name) {
 			t.Errorf("%s can reach the database", name)
+		}
+	}
+}
+
+// Metrics and the profiler of a gateway ask nobody who they are. The network "apis" is where people put MCP servers of others, so the listener is not open there:
+// it is bound to a name that only one network knows, and only for this one container.
+func TestMetricsAreApart(t *testing.T) {
+	c := compose(t)
+	const home = "telemetry"
+	for _, name := range []string{"gateway", "gateway-2"} {
+		host, port, _ := strings.Cut(c.Services[name].Environment["GATEHOUSE_HTTP_ADMIN_LISTEN"], ":")
+		if host != name+"-admin" || port != "9090" { // Prometheus and the runbooks ask at this port
+			t.Errorf("%s has its metrics at %q:%q, which is not a name of its own", name, host, port)
+		}
+		for other, s := range c.Services {
+			if other == host {
+				t.Errorf("%s is a service as well", host)
+			}
+			networks, _ := s.Networks.(map[string]any)
+			for network, v := range networks {
+				settings, _ := v.(map[string]any)
+				aliases, _ := settings["aliases"].([]any)
+				if known := slices.Contains(aliases, any(host)); known != (other == name && network == home) {
+					t.Errorf("%s has the name %s in the network %s: %v", other, host, network, known)
+				}
+			}
+		}
+	}
+	for name, s := range c.Services {
+		if slices.Contains(s.joined(), home) && !slices.Contains([]string{"gateway", "gateway-2", "collector", "tempo", "prometheus", "grafana"}, name) {
+			t.Errorf("%s can reach the metrics", name)
 		}
 	}
 }
@@ -650,6 +717,15 @@ func TestSetup(t *testing.T) {
 			t.Errorf("%s and %s are the same", name, other)
 		}
 		seen[value] = name
+	}
+	for name, s := range compose(t).Services {
+		for _, v := range s.Volumes {
+			rest, ok := strings.CutPrefix(v, "./secrets/")
+			dir, _, _ := strings.Cut(rest, ":")
+			if ok && !slices.ContainsFunc(slices.Collect(maps.Keys(first)), func(file string) bool { return strings.HasPrefix(file, dir+"/") }) {
+				t.Errorf("%s mounts the secrets of %q, and there are none", name, dir)
+			}
+		}
 	}
 	if i, err := os.Stat(secrets); err != nil || i.Mode().Perm() != 0o700 {
 		t.Errorf("the folder is open to other people: %v %v", i.Mode(), err)

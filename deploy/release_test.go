@@ -125,7 +125,8 @@ esac
 		planted = "ghcr.io/example/gatehouse@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n"
 	)
 	const image, parts, chart = "ghcr.io-example-gatehouse-1.0.0", "ghcr.io-example-gatehouse-datanode-1.0.0", "ghcr.io-example-charts-gatehouse-1.0.0"
-	all := map[string]string{image: "", parts: "", chart: ""}
+	const bridge = "ghcr.io-example-gatehouse-bridge-1.0.0"
+	all := map[string]string{image: "", parts: "", bridge: "", chart: ""}
 	with := func(more map[string]string) map[string]string {
 		out := maps.Clone(all)
 		maps.Copy(out, more)
@@ -138,15 +139,17 @@ esac
 		pushes int
 		says   string // empty: it goes through
 	}{
-		{"a new version", nil, 3, ""},
+		{"a new version", nil, 4, ""},
 		{"everything is there already", all, 0, ""},
-		{"it broke off before the chart", map[string]string{image: "", parts: ""}, 1, ""},
+		{"it broke off before the chart", map[string]string{image: "", parts: "", bridge: ""}, 1, ""},
+		{"it broke off after two images", map[string]string{image: "", parts: ""}, 2, ""},
 		{"another image", with(map[string]string{"other": ""}), 0, "is something else"},
 		{"another chart", with(map[string]string{"other-chart": ""}), 0, "is something else"},
 		{"only the chart is there, and it is another one", map[string]string{chart: "", "other-chart": ""}, 0, "is something else"},
 		{"it is there and cannot be fetched", with(map[string]string{"no-pull": ""}), 0, " "},
 		{"too many requests", map[string]string{image: busy}, 0, "429"},
 		{"too many requests, for the second image", map[string]string{parts: busy}, 0, "429"},
+		{"too many requests, for the third image", map[string]string{bridge: busy}, 0, "429"},
 		{"too many requests, for the chart", map[string]string{chart: busy}, 0, "429"},
 		{"no rights", map[string]string{parts: "denied: permission_denied"}, 0, "denied"},
 		{"no answer", map[string]string{image: "dial tcp: lookup ghcr.io: i/o timeout"}, 0, "timeout"},
@@ -199,7 +202,7 @@ esac
 				t.Fatalf("%v\n%s", err, out)
 			}
 			signed := regexp.MustCompile(`(?m)^cosign sign --yes ghcr\.io/example/(\S+)@sha256:[0-9a-f]{64}$`).FindAllStringSubmatch(calls(), -1)
-			if len(signed) != 3 || strings.Count(calls(), "cosign") != 3 || strings.Contains(calls(), strings.Repeat("e", 64)) {
+			if len(signed) != 4 || strings.Count(calls(), "cosign") != 4 || strings.Contains(calls(), strings.Repeat("e", 64)) {
 				t.Errorf("signed: %q", signed)
 			}
 		})

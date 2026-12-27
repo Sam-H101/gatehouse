@@ -229,12 +229,13 @@ trash of the largest workspaces, or lower their quotas. Do not delete anything o
 
 ### GatehouseApiPaused
 
-**Means.** An API behind a connector did not answer several times in a row. Calls to it are refused at once, so that nobody waits, and it is tried again every few seconds.
+**Means.** An API or an MCP server behind a connector did not answer several times in a row. Calls to it are refused at once, so that nobody waits, and it is tried again every few seconds.
 
 **Look.** The page of the connector, *Test the connection*. The metric `gatehouse_connector_requests_total` has what became of the requests: `timeout`, `5xx`, or `error` when there was no
-connection.
+connection. An address such as `http://bridge-tickets:8080/mcp` or `http://gatehouse-bridge-tickets:8080/mcp` belongs to a [bridge](mcp-servers.md#a-server-that-is-only-a-command) that you run yourself: its container ends when the
+program behind it ends, and the last lines of its log say why.
 
-**Do.** Tell whoever runs the API. If the address or the certificate of the API has changed, change the connector. If it is gone for good, turn the connector off, so that models do not see its
+**Do.** Tell whoever runs the API or the server. If its address or its certificate has changed, change the connector. If it is gone for good, turn the connector off, so that models do not see its
 tools.
 
 **Over when** a call of one of its tools works. It needs no help to come back.

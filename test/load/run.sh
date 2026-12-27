@@ -114,7 +114,7 @@ play() {
   [ "$n" -eq 3 ] || stack stop "${gateways[@]:$n}"
   for g in "${gateways[@]:0:$n}"; do
     connect+=("$g:8443")
-    watch+=(-watch "$g=http://$g:9090")
+    watch+=(-watch "$g=http://$g-admin:9090")
   done
   # Both executors answer to the name executor, so they are named by their containers.
   for s in executor executor-2 datanode; do watch+=(-watch "$s=http://$project-$s-1:9090"); done

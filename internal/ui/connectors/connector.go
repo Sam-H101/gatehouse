@@ -22,7 +22,7 @@ func (s *Screens) list(w http.ResponseWriter, r *http.Request, p *core.Principal
 		return err
 	}
 	return s.ui.Show(w, r, ui.View{
-		Title: "Connectors", Lead: "Internal systems whose operations are tools.", Actions: listActions(), Body: connectorList(q, page, ui.Pages(r, page.Next)),
+		Title: "Connectors", Lead: "APIs and MCP servers whose operations are tools.", Actions: listActions(), Body: connectorList(q, page, ui.Pages(r, page.Next)),
 	})
 }
 
@@ -36,7 +36,7 @@ func (s *Screens) show(w http.ResponseWriter, r *http.Request, p *core.Principal
 	if err != nil {
 		return err
 	}
-	x := shown{Connector: c, q: q, page: page, pages: ui.Pages(r, page.Next)}
+	x := shown{Connector: c, terms: termsOf(c.Kind), q: q, page: page, pages: ui.Pages(r, page.Next)}
 	if x.whole() {
 		if x.imports, err = s.Connectors.Imports(r.Context(), p, c.Slug); err != nil {
 			return err
@@ -50,6 +50,7 @@ func (s *Screens) show(w http.ResponseWriter, r *http.Request, p *core.Principal
 // shown is a connector with everything on its page.
 type shown struct {
 	*admin.Connector
+	terms
 	q       admin.Listing
 	page    admin.Page[admin.Operation]
 	pages   ui.Paging
@@ -71,7 +72,7 @@ var signInKinds = []admin.ConnectorAuthKind{
 	admin.ConnectorHeader, admin.ConnectorBasic, admin.ConnectorOAuth, admin.ConnectorCertificate, admin.ConnectorPublic,
 }
 
-// health says how the API answers.
+// health says how the API or the server answers.
 func health(h *admin.ConnectorHealth) (ui.Tone, string) {
 	if h == nil {
 		return ui.Off, "No calls yet"
@@ -90,23 +91,26 @@ func health(h *admin.ConnectorHealth) (ui.Tone, string) {
 // connectorForm is the form for the settings of a connector, without how it signs in: that has a form of its own.
 type connectorForm struct {
 	settingsFields
-	now  *admin.Connector // nil: a new one
-	none bool             // there is no project to choose
+	terms
+	now    *admin.Connector // nil: a new one
+	none   bool             // there is no project to choose
+	linked bool             // a link has filled in some of it
 }
 
 type settingsFields struct {
-	Revision    int            `form:"revision"`
-	Slug        string         `form:"slug"`
-	Name        string         `form:"name,required"`
-	Description string         `form:"description"`
-	Project     ui.Picked      `form:"project"`
-	BaseURL     string         `form:"base_url,required"`
-	Networks    []netip.Prefix `form:"networks"`
-	CA          string         `form:"ca"`
-	Timeout     time.Duration  `form:"timeout"`
-	Request     int            `form:"request"` // KiB
-	Answer      int            `form:"answer"`
-	Credential  []string       `form:"credential,raw"`
+	Kind        admin.ConnectorKind `form:"kind"` // of a new one
+	Revision    int                 `form:"revision"`
+	Slug        string              `form:"slug"`
+	Name        string              `form:"name,required"`
+	Description string              `form:"description"`
+	Project     ui.Picked           `form:"project"`
+	BaseURL     string              `form:"base_url,required"`
+	Networks    []netip.Prefix      `form:"networks"`
+	CA          string              `form:"ca"`
+	Timeout     time.Duration       `form:"timeout"`
+	Request     int                 `form:"request"` // KiB
+	Answer      int                 `form:"answer"`
+	Credential  []string            `form:"credential,raw"`
 }
 
 func (f *connectorForm) networks() []string {
@@ -118,7 +122,7 @@ func (f *connectorForm) networks() []string {
 }
 
 func formOf(c *admin.Connector) connectorForm {
-	return connectorForm{now: c, settingsFields: settingsFields{
+	return connectorForm{now: c, terms: termsOf(c.Kind), settingsFields: settingsFields{
 		Revision: c.Revision, Slug: c.Slug, Name: c.Name, Description: c.Description, BaseURL: c.BaseURL, Networks: c.Networks, CA: c.CA,
 		Timeout: time.Duration(c.TimeoutMS) * time.Millisecond, Request: kib(c.MaxRequest), Answer: kib(c.MaxResponse),
 	}}
@@ -158,7 +162,8 @@ func (f *connectorForm) bounds() error {
 const defaultTimeout, defaultSize = 15 * time.Second, 1024
 
 func (s *Screens) newConnector(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
-	f := connectorForm{settingsFields: settingsFields{Timeout: defaultTimeout, Request: defaultSize, Answer: defaultSize}}
+	f := connectorForm{terms: termsOf(admin.ConnectorKind(r.URL.Query().Get("kind"))), settingsFields: settingsFields{Timeout: defaultTimeout, Request: defaultSize, Answer: defaultSize}}
+	f.link(r)
 	var err error
 	if f.Project, f.none, err = ui.Only(r.Context(), p, s.findProjects); err != nil {
 		return err
@@ -166,23 +171,47 @@ func (s *Screens) newConnector(w http.ResponseWriter, r *http.Request, p *core.P
 	return s.ui.Show(w, r, newConnectorView(f))
 }
 
+// link fills in what a link brings along: the page that makes a bridge knows the address. Anybody can write such a link, so the page says that it was one, and
+// what does not show itself as it is counts for nothing.
+func (f *connectorForm) link(r *http.Request) {
+	var in struct {
+		Name    string `form:"name"`
+		Slug    string `form:"slug"`
+		BaseURL string `form:"base_url"`
+	}
+	if ui.DecodeQuery(r, &in) != nil {
+		return
+	}
+	for _, x := range []struct {
+		from string
+		to   *string
+		most int
+	}{{in.Name, &f.Name, 200}, {in.Slug, &f.Slug, 24}, {in.BaseURL, &f.BaseURL, 2048}} {
+		if x.from != "" && len(x.from) <= x.most && ui.Visible(x.from) == x.from {
+			*x.to, f.linked = x.from, true
+		}
+	}
+}
+
 func newConnectorView(f connectorForm) ui.View {
 	return ui.View{
-		Title: "New connector", Lead: "First where the API is. How Gatehouse signs in there comes next.", Crumbs: crumbs(), In: ui.ConnectorsPath,
-		Body: settingsForm(f, ui.NewPath("connector"), "Create connector", ui.ConnectorsPath),
+		Title: "New connector", Lead: "What is it, and where? How Gatehouse signs in there comes next.", Crumbs: crumbs(), In: ui.ConnectorsPath, Body: newConnectorPage(f),
 	}
 }
 
 func (s *Screens) create(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
 	var f connectorForm
 	err := ui.Decode(r, &f.settingsFields)
+	if f.terms = termsOf(f.Kind); f.Kind != "" && f.Kind != f.kind {
+		return core.Errorf(core.Invalid, "the form does not say what the connector leads to")
+	}
 	if err == nil {
 		err = f.bounds()
 	}
 	if err == nil {
 		err = f.Project.Resolve(r.Context(), p, "project", s.findProjects)
 	}
-	e := admin.ConnectorEdit{Slug: f.Slug, Auth: admin.ConnectorAuth{Kind: admin.ConnectorPublic}}
+	e := admin.ConnectorEdit{Slug: f.Slug, Kind: f.kind, Auth: admin.ConnectorAuth{Kind: admin.ConnectorPublic}}
 	if err == nil {
 		if e.Project, err = uuid.Parse(f.Project.ID); err != nil {
 			err = ui.Faults{{Field: "project", Text: "Choose the project."}}
@@ -199,7 +228,7 @@ func (s *Screens) create(w http.ResponseWriter, r *http.Request, p *core.Princip
 		}
 		return s.ui.Retry(w, r, explained(err), newConnectorView(f))
 	}
-	return s.ui.Done(w, r, signInPath(c.Slug), "The connector "+c.Name+" was created. Now say how Gatehouse signs in at the API.")
+	return s.ui.Done(w, r, signInPath(c.Slug), "The connector "+c.Name+" was created. Now say how Gatehouse signs in at "+f.far+".")
 }
 
 func (s *Screens) edit(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
@@ -234,7 +263,7 @@ func (s *Screens) update(w http.ResponseWriter, r *http.Request, p *core.Princip
 	}
 	f := connectorForm{}
 	err = ui.Decode(r, &f.settingsFields)
-	f.now, f.Slug = c, c.Slug
+	f.now, f.Slug, f.terms = c, c.Slug, termsOf(c.Kind)
 	if err == nil {
 		err = f.bounds()
 	}
@@ -256,7 +285,7 @@ func (s *Screens) update(w http.ResponseWriter, r *http.Request, p *core.Princip
 // editOf is the edit that changes nothing.
 func editOf(c *admin.Connector) admin.ConnectorEdit {
 	return admin.ConnectorEdit{
-		Slug: c.Slug, Name: c.Name, Description: c.Description, Project: c.Project.ID, BaseURL: c.BaseURL, Auth: c.Auth, CA: c.CA, Networks: c.Networks,
+		Slug: c.Slug, Name: c.Name, Description: c.Description, Kind: c.Kind, Project: c.Project.ID, BaseURL: c.BaseURL, Auth: c.Auth, CA: c.CA, Networks: c.Networks,
 		TimeoutMS: c.TimeoutMS, MaxRequest: c.MaxRequest, MaxResponse: c.MaxResponse, Revision: c.Revision,
 	}
 }
@@ -278,9 +307,10 @@ func credential(sent []string, kind admin.ConnectorAuthKind) (*admin.Secret, err
 	return nil, ui.Faults{{Field: "credential", Text: "The credential was entered twice."}}
 }
 
-// signInForm says how Gatehouse signs in at the API.
+// signInForm says how Gatehouse signs in.
 type signInForm struct {
 	signInFields
+	terms
 	now *admin.Connector
 }
 
@@ -324,11 +354,11 @@ func (s *Screens) signIn(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if err != nil {
 		return err
 	}
-	f := signInForm{signInFields{Kind: admin.ConnectorAuthKind(r.URL.Query().Get("kind")), Revision: c.Revision, Header: "Authorization", Prefix: "Bearer"}, c}
+	f := signInForm{signInFields{Kind: admin.ConnectorAuthKind(r.URL.Query().Get("kind")), Revision: c.Revision, Header: "Authorization", Prefix: "Bearer"}, termsOf(c.Kind), c}
 	if !slices.Contains(signInKinds, f.Kind) {
 		f.Kind = c.Auth.Kind
 		if f.Kind == admin.ConnectorPublic && !c.HasCredential {
-			f.Kind = admin.ConnectorHeader // the one that most APIs want
+			f.Kind = admin.ConnectorHeader // the one that most of them want
 		}
 	}
 	if a := c.Auth; a.Kind == f.Kind {
@@ -354,7 +384,7 @@ func (s *Screens) updateSignIn(w http.ResponseWriter, r *http.Request, p *core.P
 	}
 	f := signInForm{}
 	err = ui.Decode(r, &f.signInFields)
-	f.now = c
+	f.now, f.terms = c, termsOf(c.Kind)
 	if !slices.Contains(signInKinds, f.Kind) {
 		return core.Errorf(core.Invalid, "the form does not say how to sign in")
 	}
@@ -384,7 +414,7 @@ func (s *Screens) test(w http.ResponseWriter, r *http.Request, p *core.Principal
 }
 
 func testView(c *admin.Connector, result *admin.Probe) ui.View {
-	return ui.View{Title: "Test " + ui.Visible(c.Name), Crumbs: above(c), Body: testPage(c, result)}
+	return ui.View{Title: "Test " + ui.Visible(c.Name), Crumbs: above(c), Body: testPage(c, termsOf(c.Kind), result)}
 }
 
 func (s *Screens) sendTest(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
@@ -430,11 +460,22 @@ func switching(c *admin.Connector, on bool) ui.Confirmation {
 	if on {
 		q.Action, q.Title, q.Button = ui.ConnectorPath(c.Slug)+"/enable", "Switch on "+ui.Visible(c.Name)+"?", "Switch on"
 		q.Effects = []string{count(c.Operations, "operation is a tool", "operations are tools") + " again, for everybody whose roles allow them."}
+		if termsOf(c.Kind).mcp() {
+			q.Effects = []string{count(c.Operations, "tool is", "tools are") + " back, for everybody whose roles allow them."}
+		}
 		return q
 	}
 	q.Action, q.Title, q.Button = ui.ConnectorPath(c.Slug)+"/disable", "Switch off "+ui.Visible(c.Name)+"?", "Switch off"
-	q.Effects = []string{"Its " + count(c.Operations, "tool is", "tools are") + " gone at once, for everybody.", "Its settings, its operations and the roles stay as they are."}
+	q.Effects = []string{"Its " + count(c.Operations, "tool is", "tools are") + " gone at once, for everybody.", "Its settings, " + kept(c) + " and the roles stay as they are."}
 	return q
+}
+
+// kept is what a connector has, in the questions about it.
+func kept(c *admin.Connector) string {
+	if termsOf(c.Kind).mcp() {
+		return "what was taken from the server"
+	}
+	return "its operations"
 }
 
 func deletion(c *admin.Connector) ui.Confirmation {
@@ -442,7 +483,7 @@ func deletion(c *admin.Connector) ui.Confirmation {
 		Action: ui.ConnectorPath(c.Slug) + "/delete", Title: "Delete " + ui.Visible(c.Name) + "?", Button: "Delete connector", Type: c.Slug, Cancel: ui.ConnectorPath(c.Slug),
 		Effects: []string{
 			"Its " + count(c.Operations, "tool is", "tools are") + " gone at once, for everybody.",
-			"Its operations and the stored credential are deleted. Nothing brings them back.",
+			upper(kept(c)) + " and the stored credential are deleted. Nothing brings them back.",
 			"Roles that name its tools stay as they are. They count again for a new connector with the same short name.",
 		},
 	}

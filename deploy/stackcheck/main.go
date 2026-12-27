@@ -7,7 +7,8 @@
 // GATEHOUSE_TOKEN is a token of an assistant, which has nothing to look for in the API.
 //
 // With -git-network and -api-network, the subnets of the two networks in which the samples of the profile "tools" are, it also uses workspaces, repositories,
-// a connector and stored code, which somebody else (-second) reviews. GIT_PASSWORD and API_TOKEN are the credentials of the samples, and -document is the description of the sample API.
+// connectors to an API and to an MCP server, and stored code, which somebody else (-second) reviews. GIT_PASSWORD, API_TOKEN and MCP_TOKEN are the credentials of
+// the samples, and -document is the description of the sample API.
 package main
 
 import (
@@ -34,7 +35,7 @@ func main() {
 	second := flag.String("second", "bob@example.com", "somebody else, who reviews code. Used with the samples")
 	password := flag.String("password", "password", "the password of this person, which is public in the local stack")
 	gitNetwork := flag.String("git-network", "", "subnet of the sample Git host")
-	apiNetwork := flag.String("api-network", "", "subnet of the sample API")
+	apiNetwork := flag.String("api-network", "", "subnet of the sample API and the sample MCP server")
 	document := flag.String("document", "", "file with the OpenAPI document of the sample API")
 	phase := flag.String("phase", "", "only this step of scripts/restore-check.sh: before, after, revoke or check")
 	file := flag.String("memory", "", "file in which one step tells the next one what it has made")
@@ -54,7 +55,7 @@ func main() {
 			cancel()
 			os.Exit(2)
 		}
-		c.samples = &samples{*gitNetwork, *apiNetwork, os.Getenv("GIT_PASSWORD"), os.Getenv("API_TOKEN"), text}
+		c.samples = &samples{*gitNetwork, *apiNetwork, os.Getenv("GIT_PASSWORD"), os.Getenv("API_TOKEN"), os.Getenv("MCP_TOKEN"), text}
 	}
 	if *phase != "" {
 		if err := c.remembered(ctx, *phase, *file, names(*alive), names(*dead)); err != nil {
@@ -132,6 +133,7 @@ func (c *checker) run(ctx context.Context) bool {
 			{"copies of the sample repositories are made, and an app finds lines in them", c.useRepositories},
 			{"a repository that does not name its private network is not fetched", c.refuseNetwork},
 			{"the document of the sample API becomes tools, and one of them answers", c.useConnector},
+			{"so do the tools of the sample MCP server behind the bridge, and its token is shown nowhere", c.useServer},
 			{"a second person signs in and may review code", c.makeReviewer},
 			{"a stored tool goes through its review, and an app calls it: it reads a file, asks the API and keeps a value", c.useCode},
 			{"a program that wants all the memory is stopped, and the next call goes on", c.stopProgram},

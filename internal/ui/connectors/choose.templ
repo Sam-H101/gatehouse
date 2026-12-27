@@ -29,7 +29,48 @@ templ (s *Screens) uploadPage(c *admin.Connector) {
 	}
 }
 
+// readPage asks before the server is asked, because the answer can take a while, and because this needs a recent sign-in.
+templ readPage(c *admin.Connector) {
+	<p>
+		Gatehouse asks <code>{ ui.Visible(c.BaseURL) }</code> what tools there are. That can take some seconds.
+		if c.HasCredential {
+			It sends the stored credential.
+		}
+	</p>
+	if c.Operations+c.Drafts > 0 {
+		<p>The list then says which tools are new, which are different now and which are gone. Those that you have here stay as they are until you choose from it.</p>
+	}
+	@ui.Form(newImportPath(c.Slug), "Read its tools", ui.ConnectorPath(c.Slug)) {
+	}
+	<p class="note">The names and descriptions were written by others, and models will read them: look at them before you switch a tool on.</p>
+}
+
+// claims says about the list of a server what nobody else can know: whether it is true.
+templ claims(m *admin.Import) {
+	<p>
+		The server offers { count(len(m.Operations)+len(m.Skipped), "tool", "tools") }.
+		if m.Title != "" {
+			It calls itself <bdi>{ mcp.titleOf(m) }</bdi>.
+		}
+	</p>
+	if len(m.Operations) > 0 {
+		@ui.Notice(ui.Warn, "What a tool does is only what the server says about it") {
+			<p>Gatehouse cannot check that. Look at each one that you take, and correct its effect when it is wrong: roles, confirmations and apps rely on it.</p>
+		}
+	}
+}
+
+func goneTitle(t terms, n int) string {
+	if t.mcp() {
+		return count(n, "tool is no longer offered by the server", "tools are no longer offered by the server")
+	}
+	return count(n, "operation is no longer in the document", "operations are no longer in the document")
+}
+
 templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
+	if x.mcp() {
+		@claims(m)
+	}
 	if len(m.Servers) > 0 {
 		<p class="note">
 			The document names
@@ -47,8 +88,14 @@ templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
 		</p>
 	}
 	if n := len(m.Gone); n > 0 {
-		@ui.Notice(ui.Warn, count(n, "operation is no longer in the document", "operations are no longer in the document")) {
-			<p>The API may refuse them from now on. Nothing was done about them:</p>
+		@ui.Notice(ui.Warn, goneTitle(x.terms, n)) {
+			<p>
+				if n == 1 {
+					{ upper(x.far) } may refuse it from now on. Nothing was done about it:
+				} else {
+					{ upper(x.far) } may refuse them from now on. Nothing was done about them:
+				}
+			</p>
 			<ul>
 				for i, slug := range m.Gone {
 					if i < 20 {
@@ -60,7 +107,11 @@ templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
 			</ul>
 		}
 	}
-	if len(m.Operations) == 0 {
+	if len(m.Operations) == 0 && x.mcp() {
+		@ui.Empty("Nothing can be chosen", "The server has no tool that Gatehouse can use.") {
+			@ui.ActionLink("Read its tools again", newImportPath(c.Slug), "", false)
+		}
+	} else if len(m.Operations) == 0 {
 		@ui.Empty("Nothing can be chosen", "The document has no operation that can be a tool.") {
 			@ui.ActionLink("Import another one", newImportPath(c.Slug), "upload", false)
 		}
@@ -68,13 +119,13 @@ templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
 		@chooserForm(x)
 	}
 	if n := len(m.Skipped); n > 0 {
-		@ui.Fold(count(n, "operation cannot be a tool", "operations cannot be tools"), len(m.Operations) == 0) {
-			@ui.Table("Operations that cannot be tools", ui.Columns("Operation", "Why")) {
+		@ui.Fold(x.count(n, "cannot be "+skipped(x.terms, true), "cannot be "+skipped(x.terms, false)), len(m.Operations) == 0) {
+			@ui.Table(x.title()+" that cannot be "+skipped(x.terms, false), ui.Columns(x.heading(), "Why")) {
 				for i, o := range m.Skipped {
 					if i < 100 {
 						<tr>
 							@ui.MainCell() {
-								<code>{ ui.Visible(o.Method) } { ui.Visible(o.Path) }</code>
+								<code>{ ui.Visible(sends(o.Method, o.Path, o.Remote)) }</code>
 							}
 							@ui.Cell("Why") {
 								{ sentence(ui.Visible(o.Reason)) }
@@ -90,11 +141,30 @@ templ importBody(c *admin.Connector, m *admin.Import, x *chooser) {
 	}
 }
 
+// skipped ends the sentence about what cannot be chosen: an operation cannot be a tool, and a tool of a server cannot be used.
+func skipped(t terms, one bool) string {
+	switch {
+	case t.mcp():
+		return "used"
+	case one:
+		return "a tool"
+	}
+	return "tools"
+}
+
+func chooserHints(t terms) (hint, advice string) {
+	if t.mcp() {
+		return "Name or description", "Search for a part of the name or the description."
+	}
+	return "Name, path or description", "Search for a part of the name, the path or the description."
+}
+
 templ chooserForm(x *chooser) {
+	{{ hint, advice := chooserHints(x.terms) }}
 	if ui.May(ctx, core.AdminTools) {
 		@ui.DraftForm(x.Action, stepLook) {
 			@ui.Together() {
-				@ui.InputField(ui.Field{Name: "q", Label: "Search", Value: x.Search, Max: 200, OneOf: true, Hint: "Name, path or description"})
+				@ui.InputField(ui.Field{Name: "q", Label: "Search", Value: x.Search, Max: 200, OneOf: true, Hint: hint})
 				@ui.SelectField(ui.Field{Name: "show", Label: "Show", Value: x.Show, OneOf: true, Hint: "What is ticked stays ticked"}, x.Shows)
 			}
 			<div class="buttons">
@@ -108,13 +178,13 @@ templ chooserForm(x *chooser) {
 				if x.note != "" {
 					{ x.note }
 				}
-				{ x.summary() }
+				<span data-ticked data-one={ x.count(1, "is chosen.", "") } data-several={ "# " + x.many + " are chosen." }>{ x.summary() }</span>
 			</p>
 			for _, r := range x.hidden {
 				@ui.HiddenField("keys", r.Key)
 			}
 			if len(x.Rows) == 0 {
-				@ui.Empty("No operation fits", "Search for a part of the name, the path or the description.")
+				@ui.Empty("No "+x.one+" fits", advice)
 			} else {
 				@chooserTable(x, true)
 			}
@@ -136,7 +206,7 @@ func readingText(x *chooser) string {
 }
 
 templ chooserTable(x *chooser, ticks bool) {
-	@ui.Table(x.Label, ui.Columns("Operation", "What it does", "Effect")) {
+	@ui.Table(x.Label, ui.Columns(x.heading(), "What it does", "Effect")) {
 		for _, r := range x.Rows {
 			<tr>
 				@ui.MainCell() {
@@ -166,11 +236,17 @@ templ chooserTable(x *chooser, ticks bool) {
 					} else if r.Title == "" {
 						<span class="none">Not described</span>
 					}
+					if r.Cut {
+						<span class="note">Its description is longer than what Gatehouse keeps, so the end is missing.</span>
+					}
 					@differences(r)
 				}
 				@ui.Cell("Effect") {
 					{{ tone, text := effect(r.Mutates, r.Destructive) }}
 					@ui.Badge(tone, text)
+					if r.Here != "" {
+						<span class="note">Here: { r.Here }</span>
+					}
 				}
 			</tr>
 		}
@@ -205,7 +281,7 @@ templ differences(r row) {
 					</li>
 				}
 			</ul>
-			<p class="note">If you take it, its schemas are renewed. Its description and its marks stay as they are here, and it is off until you switch it on again.</p>
+			<p class="note">{ onceMore(r) }</p>
 		</details>
 	}
 }

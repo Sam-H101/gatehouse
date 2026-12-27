@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -45,6 +46,11 @@ var full = []struct {
 	{"a client that people use, to be blocked", "PATCH /api/v1/clients/{id}", about((*things).busyClient).saying(`{"approved":false}`)},
 	{"a client that people use", "POST /api/v1/clients/{id}/secret", about((*things).busyClient)},
 	{"a client that people use", "DELETE /api/v1/clients/{id}", about((*things).busyClient)},
+	{"an MCP server", "POST /api/v1/connectors", example(nil).saying(`{"slug":%q,"name":"New","kind":"mcp","project":%q,"base_url":"https://mcp.example.com/mcp","auth":{"kind":"none"}}`,
+		unused, (*things).support)},
+	{"a tool of an MCP server", "PATCH /api/v1/connectors/{slug}/operations/{operation}", remoteTool.saying(`{"title":"Changed"}`)},
+	{"a tool of an MCP server", "DELETE /api/v1/connectors/{slug}/operations/{operation}", remoteTool},
+	{"the tools of an MCP server", "POST /new/import/{slug}", server.filled(func(*things, asked) url.Values { return url.Values{} })},
 	{"a collection that wants no reviews any more", "PATCH /api/v1/collections/{slug}", collection.saying(`{"name":"Changed","description":"For the tests","require_review":false}`)},
 	{"a tool that may do a lot", "POST /api/v1/collections/{slug}/items", collection.saying("%s", func(*things) string { return bold })},
 	{"a step", takeStep, ofCode(codestore.Review, 3).saying(`{"step":"withdraw","revision":1}`)},
@@ -197,7 +203,7 @@ func TestWhatTheLogKeepsOfChanges(t *testing.T) {
 		eventually(t, "the end of "+head, 5*time.Second, func() bool {
 			// One statement, because events go on arriving: those that are read are those that were found to be complete.
 			kept = one[string](in, `SELECT coalesce(string_agg(concat_ws(' ', '   ', action, status, nullif(resource, ''), CASE WHEN project_id IS NOT NULL THEN 'in a project' END, detail::text),
-				E'\n' ORDER BY logged_at, seq), '') FROM audit.events WHERE request_id = $1 AND NOT EXISTS (SELECT 1 FROM audit.events s WHERE s.request_id = $1 AND s.status = 'started' AND NOT EXISTS
+				E'\n' ORDER BY occurred_at, logged_at, seq), '') FROM audit.events WHERE request_id = $1 AND NOT EXISTS (SELECT 1 FROM audit.events s WHERE s.request_id = $1 AND s.status = 'started' AND NOT EXISTS
 				(SELECT 1 FROM audit.events e WHERE e.request_id = s.request_id AND e.action = s.action AND e.status <> 'started'))`, id)
 			return strings.Count(kept, "\n") >= 1
 		})

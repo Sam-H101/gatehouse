@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/httpx"
@@ -50,6 +53,156 @@ func send(t *testing.T, a *App, method, path string, header http.Header, body []
 	return res.StatusCode, string(b)
 }
 
+// office is a gateway with a project, an agent that may call the tools with a prefix, and an administrator.
+type office struct {
+	t              *testing.T
+	a              *App
+	project, token string
+	manager        http.Header // cookie and what goes with it
+}
+
+func newOffice(t *testing.T, tools string) *office {
+	t.Helper()
+	d, o := testdb.New(t), &office{t: t}
+	dir := t.TempDir()
+	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{"gateway"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	o.a = launch(t, gatewayConfig(t, d.App, fmt.Sprintf(`egress: {private_networks: ["127.0.0.0/8"]}
+internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gateway"))), quiet)
+
+	if _, err := d.Pool.Exec(t.Context(), `INSERT INTO policy.roles (name, grants) VALUES ('reader', jsonb_build_array(jsonb_build_object('action', 'tool:call', 'resource', $1::text)))`, "tool/"+tools); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Pool.QueryRow(t.Context(), `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`).Scan(&o.project); err != nil {
+		t.Fatal(err)
+	}
+	helper, err := CreateToken(t.Context(), d.Pool, TokenRequest{
+		Agent: "helper", CreateAgent: true, Headless: true, Name: "test", Roles: []string{"reader"}, Scopes: []string{"mcp", "api:call"}, Life: time.Hour,
+	}, 24*time.Hour, "test", quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.token = helper.Text
+	cookie := strings.Repeat("c", 43)
+	sum := sha256.Sum256([]byte(cookie))
+	if _, err := d.Pool.Exec(t.Context(), `WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ('Alice Example', 'alice@example.com') RETURNING id),
+		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = 'administrator')
+		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at)
+		SELECT $1, id, 'https://idp.example.com', 'alice', now(), now() + interval '8 hours' FROM who`, sum[:]); err != nil {
+		t.Fatal(err)
+	}
+	o.manager = http.Header{
+		"Cookie": {authn.SessionCookie + "=" + cookie}, "Origin": {"https://gatehouse.example.com"}, httpx.FormTokenHeader: {httpx.FormToken(cookie)},
+	}
+	wait(t, "the rights are known", func() bool {
+		code, _ := send(t, o.a, http.MethodGet, "/api/v1/connectors", o.manager, nil)
+		return code == http.StatusOK
+	})
+	return o
+}
+
+// rest sends something to the REST API below /connectors and wants to see a text in the status and the answer. None of the secrets may be there.
+func (o *office) rest(method, path, body, want string, secrets ...string) string {
+	o.t.Helper()
+	code, answer := send(o.t, o.a, method, "/api/v1/connectors"+path, o.manager, []byte(body))
+	if got := fmt.Sprintf("%d %s", code, answer); !strings.Contains(got, want) {
+		o.t.Fatalf("%s %s: %s\nwant %s", method, path, got, want)
+	}
+	for _, s := range secrets {
+		if strings.Contains(answer, s) {
+			o.t.Errorf("%s %s shows a credential", method, path)
+		}
+	}
+	return answer
+}
+
+func (o *office) call(tool, args string) (int, string) {
+	return send(o.t, o.a, http.MethodPost, "/mcp", http.Header{
+		"Authorization":        {"Bearer " + o.token},
+		"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {tool},
+	}, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`,"_meta":{
+			"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"raw","version":"1"},
+			"io.modelcontextprotocol/clientCapabilities":{}}}}`))
+}
+
+// The same for an MCP server: its tools are read, chosen, switched on and called, and nobody gets to know the credential or the session.
+func TestServersFromSettingToCall(t *testing.T) {
+	const secret, session = "a-token-for-the-inventory", "the-session-of-the-gateway" //nolint:gosec // G101: made up
+	s := mcp.NewServer(&mcp.Implementation{Name: "Inventory", Version: "1.2"}, &mcp.ServerOptions{GetSessionID: func() string { return session }})
+	var calls atomic.Int64
+	for name, reads := range map[string]bool{"Get-Item": true, "Delete-Item": false} {
+		s.AddTool(&mcp.Tool{Name: name, Description: "Works with " + secret, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: reads}, InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`)},
+			func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				calls.Add(1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("printer %s %v", r.Params.Arguments, r.Extra.Header)}}}, nil
+			})
+	}
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
+	inventory := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer inventory.Close()
+
+	o := newOffice(t, "api_inventory_*")
+	made, err := json.Marshal(map[string]any{
+		"slug": "inventory", "name": "Inventory", "kind": "mcp", "project": o.project, "base_url": inventory.URL + "/mcp", "networks": []string{"127.0.0.1/32"},
+		"ca":   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: inventory.Certificate().Raw})),
+		"auth": map[string]any{"kind": "header", "header": "Authorization", "prefix": "Bearer "}, "credential": secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := func(method, path, body, want string) string {
+		t.Helper()
+		return o.rest(method, path, body, want, secret, session)
+	}
+	rest(http.MethodPost, "", string(made), `"kind":"mcp"`)
+	rest(http.MethodPost, "/inventory/tests", "", `"server":"Inventory 1.2"`)
+	var read struct {
+		ID         string
+		Operations []struct{ Key, Description string }
+	}
+	if err := json.Unmarshal([]byte(rest(http.MethodPost, "/inventory/readings", "", `"Get-Item"`)), &read); err != nil || len(read.Operations) != 2 || read.Operations[0].Description != "Works with [secret]" {
+		t.Fatalf("%+v, %v", read, err)
+	}
+	if code, answer := o.call("api_inventory_get_item", `{"id":"7"}`); calls.Load() != 0 {
+		t.Fatalf("a tool was called that nobody has chosen: %d %s", code, answer)
+	}
+	rest(http.MethodPost, "/inventory/imports/"+read.ID+"/choices", `{"keys":["Get-Item"]}`, `"api_inventory_get_item"`)
+	rest(http.MethodPost, "/inventory/switches", `{"operations":["get_item"],"on":true}`, "20")
+
+	var answer string
+	wait(t, "the tool works", func() bool {
+		_, answer = o.call("api_inventory_get_item", `{"id":"7"}`)
+		return strings.Contains(answer, "printer")
+	})
+	if strings.Contains(answer, secret) || strings.Contains(answer, session) || strings.Contains(answer, o.token) || !strings.Contains(answer, "[secret]") {
+		t.Errorf("%s", answer)
+	}
+	n := calls.Load()
+	if _, answer := o.call("api_inventory_get_item", `{"id":"7","all":true}`); calls.Load() != n || !strings.Contains(answer, "all") {
+		t.Errorf("an argument that nobody has read went to the server: %s", answer)
+	}
+	if v := metric(t, o.a, `gatehouse_connector_requests_total{connector="inventory",result="2xx"}`); v == "" {
+		t.Error("the requests are not counted")
+	}
+	// The files for a bridge name the image of the release that runs.
+	form := o.manager.Clone()
+	form.Set("Content-Type", "application/x-www-form-urlencoded")
+	if code, page := send(t, o.a, http.MethodPost, "/new/bridge", form, []byte("name=depot&image=depot-mcp%3A1&command=depot-mcp")); code != http.StatusOK || !strings.Contains(html.UnescapeString(page), `image: "gatehouse-bridge:1" `) {
+		t.Errorf("%d %s", code, page)
+	}
+	rest(http.MethodDelete, "/inventory", "", "204")
+	for open := range s.Sessions() { // Gatehouse leaves the one for the calls to the server, which forgets it some time
+		_ = open.Close()
+	}
+}
+
 // A connector that is made over the REST API becomes a tool that an app can call: the parts of the family fit together, and the gateway has them all.
 func TestConnectorsFromSettingToCall(t *testing.T) {
 	const secret = "a-token-for-the-ticket-system" //nolint:gosec // G101: made up
@@ -66,58 +219,17 @@ func TestConnectorsFromSettingToCall(t *testing.T) {
 	defer tickets.Close()
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tickets.Certificate().Raw}))
 
-	d := testdb.New(t)
-	dir := t.TempDir()
-	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{"gateway"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	a := launch(t, gatewayConfig(t, d.App, fmt.Sprintf(`egress: {private_networks: ["127.0.0.0/8"]}
-internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gateway"))), quiet)
-
-	if _, err := d.Pool.Exec(t.Context(), `INSERT INTO policy.roles (name, grants) VALUES ('ticket-reader', '[{"action":"tool:call","resource":"tool/api_tickets_get_*"}]')`); err != nil {
-		t.Fatal(err)
-	}
-	var project string
-	if err := d.Pool.QueryRow(t.Context(), `INSERT INTO policy.projects (slug, name) VALUES ('support', 'Support') RETURNING id::text`).Scan(&project); err != nil {
-		t.Fatal(err)
-	}
-	helper, err := CreateToken(t.Context(), d.Pool, TokenRequest{
-		Agent: "helper", CreateAgent: true, Headless: true, Name: "test", Roles: []string{"ticket-reader"}, Scopes: []string{"mcp", "api:call"}, Life: time.Hour,
-	}, 24*time.Hour, "test", quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cookie := strings.Repeat("c", 43)
-	sum := sha256.Sum256([]byte(cookie))
-	if _, err := d.Pool.Exec(t.Context(), `WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ('Alice Example', 'alice@example.com') RETURNING id),
-		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = 'administrator')
-		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at)
-		SELECT $1, id, 'https://idp.example.com', 'alice', now(), now() + interval '8 hours' FROM who`, sum[:]); err != nil {
-		t.Fatal(err)
-	}
-	manager := http.Header{
-		"Cookie": {authn.SessionCookie + "=" + cookie}, "Origin": {"https://gatehouse.example.com"}, httpx.FormTokenHeader: {httpx.FormToken(cookie)},
-	}
-	wait(t, "the rights are known", func() bool {
-		code, _ := send(t, a, http.MethodGet, "/api/v1/connectors", manager, nil)
-		return code == http.StatusOK
-	})
-	if code, page := send(t, a, http.MethodGet, "/connectors", manager, nil); code != http.StatusOK || !strings.Contains(page, "No connectors yet") {
+	o := newOffice(t, "api_tickets_get_*")
+	a, call := o.a, o.call
+	if code, page := send(t, a, http.MethodGet, "/connectors", o.manager, nil); code != http.StatusOK || !strings.Contains(page, "No connectors yet") {
 		t.Errorf("the page of the connectors: %d", code)
 	}
-
 	rest := func(method, path, body, want string) {
 		t.Helper()
-		code, answer := send(t, a, method, "/api/v1/connectors"+path, manager, []byte(body))
-		if got := fmt.Sprintf("%d %s", code, answer); !strings.Contains(got, want) {
-			t.Fatalf("%s %s: %s\nwant %s", method, path, got, want)
-		}
-		if strings.Contains(answer, secret) {
-			t.Errorf("%s %s shows the credential", method, path)
-		}
+		o.rest(method, path, body, want, secret)
 	}
 	made, err := json.Marshal(map[string]any{
-		"slug": "tickets", "name": "Ticket system", "project": project, "base_url": tickets.URL, "ca": ca, "networks": []string{"127.0.0.1/32"},
+		"slug": "tickets", "name": "Ticket system", "project": o.project, "base_url": tickets.URL, "ca": ca, "networks": []string{"127.0.0.1/32"},
 		"auth": map[string]any{"kind": "header", "header": "Authorization", "prefix": "Bearer "}, "credential": secret,
 	})
 	if err != nil {
@@ -130,14 +242,6 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gat
 		"params":{"id":{"in":"path","name":"id"}},"keep_fields":["/title","/echo"]}`, `"tool":"api_tickets_get_ticket"`)
 	rest(http.MethodPost, "/tickets/switches", `{"operations":["get_ticket"],"on":true}`, "20")
 
-	call := func(tool, args string) (int, string) {
-		return send(t, a, http.MethodPost, "/mcp", http.Header{
-			"Authorization":        {"Bearer " + helper.Text},
-			"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {tool},
-		}, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`,"_meta":{
-			"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"raw","version":"1"},
-			"io.modelcontextprotocol/clientCapabilities":{}}}}`))
-	}
 	var code int
 	var answer string
 	defer func() {

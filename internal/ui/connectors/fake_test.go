@@ -48,12 +48,13 @@ type store struct {
 	changes    []admin.OperationEdit
 	documents  []string
 	fail       map[string]error // by the name of the method
+	offer      admin.Import     // what an MCP server has
 	probe      admin.Probe
 	plain      bool // the caller only uses the tools
 }
 
 func newStore() *store {
-	return &store{operations: map[string][]*admin.Operation{}, imports: map[string][]*admin.Import{}, fail: map[string]error{}, probe: admin.Probe{Reached: true, Status: 200, TookMS: 38}}
+	return &store{operations: map[string][]*admin.Operation{}, imports: map[string][]*admin.Import{}, fail: map[string]error{}, probe: admin.Probe{Reached: true, Status: 200, TookMS: 38}, offer: inventory()}
 }
 
 func (s *store) called(name string, args ...any) error {
@@ -89,7 +90,7 @@ func (s *store) add(c admin.Connector) *admin.Connector {
 	c.ID, c.Revision = uuid.New(), 1
 	c.CreatedAt = time.Now().Add(-40 * 24 * time.Hour)
 	c.UpdatedAt, c.UpdatedBy = time.Now().Add(-3*time.Hour), &admin.Ref{ID: alice, Name: "Alice Example"}
-	c.Project = cmp.Or(c.Project, support)
+	c.Project, c.Kind = cmp.Or(c.Project, support), cmp.Or(c.Kind, admin.ConnectorAPI)
 	c.Auth.Kind = cmp.Or(c.Auth.Kind, admin.ConnectorPublic)
 	c.TimeoutMS, c.MaxRequest, c.MaxResponse = cmp.Or(c.TimeoutMS, 15000), cmp.Or(c.MaxRequest, 1<<20), cmp.Or(c.MaxResponse, 1<<20)
 	s.connectors = append(s.connectors, &c)
@@ -181,7 +182,7 @@ func (s *store) CreateConnector(_ context.Context, _ *core.Principal, e admin.Co
 		project = billing
 	}
 	return s.add(admin.Connector{
-		Slug: e.Slug, Name: e.Name, Description: e.Description, Project: project, BaseURL: e.BaseURL, Auth: e.Auth, HasCredential: e.Credential != nil, CA: e.CA,
+		Slug: e.Slug, Name: e.Name, Description: e.Description, Kind: e.Kind, Project: project, BaseURL: e.BaseURL, Auth: e.Auth, HasCredential: e.Credential != nil, CA: e.CA,
 		Networks: e.Networks, TimeoutMS: e.TimeoutMS, MaxRequest: e.MaxRequest, MaxResponse: e.MaxResponse, Active: true,
 	}), nil
 }
@@ -241,12 +242,8 @@ func (s *store) Operations(_ context.Context, _ *core.Principal, connector strin
 	defer s.mu.Unlock()
 	var fit []admin.Operation
 	for _, o := range s.operations[connector] {
-		if strings.Contains(strings.ToLower(o.Slug+" "+o.Title+" "+o.Path), strings.ToLower(l.Search)) && (o.On || !s.plain) {
-			now := *o
-			if s.plain {
-				now.Method, now.Path = "", ""
-			}
-			fit = append(fit, now)
+		if strings.Contains(strings.ToLower(o.Slug+" "+o.Title+" "+o.Path+" "+o.Remote), strings.ToLower(l.Search)) && (o.On || !s.plain) {
+			fit = append(fit, *o)
 		}
 	}
 	return page(fit, l), s.called("Operations")
@@ -275,7 +272,7 @@ func (s *store) Operation(_ context.Context, _ *core.Principal, connector, opera
 func (s *store) CreateOperation(_ context.Context, _ *core.Principal, connector string, e admin.OperationEdit) (*admin.Operation, error) {
 	s.mu.Lock()
 	s.changes = append(s.changes, e)
-	err := s.called("CreateOperation", connector, e.Slug)
+	err := cmp.Or(s.called("CreateOperation", connector, e.Slug), s.refuses(connector, admin.ConnectorAPI))
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -328,9 +325,27 @@ func (s *store) DeleteOperation(_ context.Context, _ *core.Principal, connector,
 	return s.called("DeleteOperation", connector, operation)
 }
 
+// refuses is the answer of what only the other kind of connector has.
+func (s *store) refuses(connector string, kind admin.ConnectorKind) error {
+	if c, err := s.find(connector); err != nil || c.Kind == kind {
+		return err
+	}
+	return core.Errorf(core.Conflict, "this connector is of the other kind")
+}
+
+func (s *store) ReadTools(_ context.Context, _ *core.Principal, connector string) (*admin.Import, error) {
+	s.mu.Lock()
+	err := cmp.Or(s.called("ReadTools", connector), s.refuses(connector, admin.ConnectorMCP))
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.document(connector, s.offer), nil
+}
+
 func (s *store) ImportDocument(_ context.Context, _ *core.Principal, connector string, d io.Reader) (*admin.Import, error) {
 	s.mu.Lock()
-	err := s.called("ImportDocument", connector)
+	err := cmp.Or(s.called("ImportDocument", connector), s.refuses(connector, admin.ConnectorAPI))
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -390,11 +405,11 @@ func (s *store) ChooseOperations(ctx context.Context, p *core.Principal, connect
 			return nil, &core.Error{Kind: core.Invalid, Field: "keys", Message: "the document has no operation " + k + " that can be chosen"}
 		}
 		x := m.Operations[i]
-		o := admin.Operation{Slug: x.Slug, Title: x.Title, Description: x.Description, Method: x.Method, Path: x.Path, Mutates: x.Mutates, Destructive: x.Destructive, Imported: true}
+		o := admin.Operation{Slug: x.Slug, Title: x.Title, Description: x.Description, Method: x.Method, Path: x.Path, Remote: x.Remote, Mutates: x.Mutates, Destructive: x.Destructive, Imported: true}
 		if !x.Exists {
 			s.operate(connector, o)
 		} else {
-			o.On = len(x.Changes) == 0
+			o.On = !x.SwitchesOff
 		}
 		out = append(out, o)
 	}
@@ -426,6 +441,20 @@ func tickets() admin.Import {
 			{Key: "GET /customers/{id}", Slug: "get_customer", Method: "GET", Path: "/customers/{id}"},
 		},
 		Skipped: []admin.SkippedOperation{{Method: "POST", Path: "/files", Reason: "its body is multipart/form-data, and Gatehouse sends JSON, forms and plain text"}},
+	}
+}
+
+// inventory is what an MCP server says that it has.
+func inventory() admin.Import {
+	return admin.Import{
+		Title: "Inventory 2.3.1", SHA256: strings.Repeat("cd", 32),
+		Operations: []admin.ImportOperation{
+			{Key: "list-items", Slug: "list_items", Title: "List items", Description: "Lists what is in the store, with the counts.", Remote: "list-items"},
+			{Key: "get-item", Slug: "get_item", Title: "Read an item", Description: "Reads one item. Use list-items to find its number.", Remote: "get-item"},
+			{Key: "set-count", Slug: "set_count", Title: "Set the count", Description: "Sets how many of an item there are.", Remote: "set-count", Mutates: true},
+			{Key: "remove-item", Slug: "remove_item", Description: "Takes an item out of the store.", Remote: "remove-item", Mutates: true, Destructive: true},
+		},
+		Skipped: []admin.SkippedOperation{{Remote: "watch-items", Reason: "its arguments are no JSON schema of an object"}},
 	}
 }
 
@@ -507,6 +536,22 @@ func fill(a *app) *admin.Connector {
 		admin.Operation{Slug: "create_ticket", Title: "Create a ticket", Description: "Creates a ticket for a customer.", Method: "POST", Path: "/tickets", Mutates: true, Imported: true},
 		admin.Operation{Slug: "delete_ticket", Title: "Delete a ticket", Description: "Deletes a ticket with everything in it.", Method: "DELETE", Path: "/tickets/{ticketId}", Mutates: true, Destructive: true, Input: input, Params: places, Imported: true},
 		admin.Operation{Slug: "search", Description: "Searches in all tickets.", Method: "POST", Path: "/search"},
+	)
+	return c
+}
+
+// attach makes a connector for an MCP server, with some of its tools.
+func attach(a *app) *admin.Connector {
+	c := a.add(admin.Connector{
+		Slug: "inventory", Name: "Inventory", Description: "What is in the store.", Kind: admin.ConnectorMCP, BaseURL: "https://inventory.example.com/mcp", Active: true,
+		Auth: admin.ConnectorAuth{Kind: admin.ConnectorHeader, Header: "Authorization", Prefix: "Bearer "}, HasCredential: true, Health: &admin.ConnectorHealth{State: admin.HealthWorking},
+	})
+	input := json.RawMessage(`{"type":"object","properties":{"id":{"type":"string","description":"The number of the item."},"note":true},"required":["id"]}`)
+	a.operate(
+		"inventory",
+		admin.Operation{Slug: "get_item", Title: "Read an item", Description: "Reads one item.\n\nUse list-items to find its number.", Remote: "get-item", Input: input, Params: json.RawMessage(`{}`), On: true, Imported: true},
+		admin.Operation{Slug: "list_items", Title: "List items", Description: "Lists what is in the store, with the counts.", Remote: "list-items", On: true, Imported: true},
+		admin.Operation{Slug: "remove_item", Description: "Takes an item out of the store.", Remote: "remove-item", Input: input, Params: json.RawMessage(`{}`), Mutates: true, Destructive: true, Imported: true},
 	)
 	return c
 }

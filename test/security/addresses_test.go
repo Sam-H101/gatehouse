@@ -90,11 +90,16 @@ const (
 	anOperation = `{"slug":"get","description":"Reads one.","method":"GET","path":"/v1/{id}","input_schema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false},
 		"params":{"id":{"in":"path","name":"id"}}}`
 	pastTheService = `INSERT INTO tools.operations (connector_id, slug, description, method, path, input_schema, params, mutates, enabled) SELECT id, 'get', 'Reads one.', 'GET', '/v1/{id}',
-		'{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"}}}', '{"id":{"in":"path","name":"id"}}', false, true FROM tools.connectors WHERE slug = ANY($1)`
+		'{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"}}}', '{"id":{"in":"path","name":"id"}}', false, true FROM tools.connectors WHERE kind = 'api' AND slug = ANY($1)`
+	// The tools of an MCP server come only from the server itself, so these are always written past the service.
+	ofServers = `INSERT INTO tools.operations (connector_id, slug, description, method, path, remote_name, input_schema, params, mutates, enabled) SELECT id, 'get', 'Reads one.', '', '', 'Get',
+		'{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"}}}', '{}', false, true FROM tools.connectors WHERE kind = 'mcp' AND slug = ANY($1)`
 )
 
+var kinds = []string{"api", "mcp"}
+
 // Nobody gets to an address inside with a connector that does not name its network: neither with what the administration stores, nor with a row that was
-// written past it, nor through a redirect, a token endpoint or the description of an app.
+// written past it, nor through a redirect, a token endpoint or the description of an app. An MCP server is asked for its tools as well.
 func TestNoAddressInsideIsReached(t *testing.T) {
 	w := newWorld(t, nil)
 	x := newTarget(t)
@@ -108,26 +113,39 @@ func TestNoAddressInsideIsReached(t *testing.T) {
 		}
 	}
 
+	hosts := inside(t)
+	// A person gets a few tests of connectors in a minute, so there are as many people as it takes to test all of them.
+	const each = 5
+	var people []string
+	for i := range len(hosts)*2*4/each + 1 {
+		people = append(people, w.administrator(fmt.Sprintf("tester%d", i)))
+	}
 	var stored, past []string
-	for i, h := range inside(t) {
-		for _, scheme := range []string{"http", "https"} {
+	for i, h := range hosts {
+		for n := range 4 {
+			scheme, kind := []string{"http", "https"}[n%2], kinds[n/2]
 			address := scheme + "://" + h + ":" + x.port(scheme) + "/v1"
-			slug := fmt.Sprintf("s%d%s", i, scheme)
+			slug := fmt.Sprintf("s%d%s%s", i, scheme, kind)
 			body, _ := json.Marshal(map[string]any{
-				"slug": slug, "name": "Stored", "project": w.project, "base_url": address, "auth": map[string]any{"kind": "none"}, "timeout_ms": 3000,
+				"slug": slug, "name": "Stored", "project": w.project, "kind": kind, "base_url": address, "auth": map[string]any{"kind": "none"}, "timeout_ms": 3000,
 				"networks": []string{"192.0.2.0/24"}, // some network is named, so http is not refused for want of one
 			})
 			if a := w.rest(http.MethodPost, "/connectors", string(body)); a.status == http.StatusCreated {
 				stored = append(stored, slug)
-				w.rest(http.MethodPost, "/connectors/"+slug+"/operations", anOperation)
-				w.rest(http.MethodPost, "/connectors/"+slug+"/switches", `{"operations":["get"],"on":true}`)
+				if kind == "api" {
+					w.rest(http.MethodPost, "/connectors/"+slug+"/operations", anOperation)
+					w.rest(http.MethodPost, "/connectors/"+slug+"/switches", `{"operations":["get"],"on":true}`)
+				}
 			}
-			slug = fmt.Sprintf("p%d%s", i, scheme)
-			w.exec(`INSERT INTO tools.connectors (project_id, slug, name, base_url, allow_networks, timeout_ms) VALUES ($1, $2, 'Past the service', $3, '{192.0.2.0/24}', 3000)`, w.project, slug, address)
+			slug = fmt.Sprintf("p%d%s%s", i, scheme, kind)
+			w.exec(`INSERT INTO tools.connectors (project_id, slug, name, kind, base_url, allow_networks, timeout_ms) VALUES ($1, $2, 'Past the service', $3, $4, '{192.0.2.0/24}', 3000)`,
+				w.project, slug, kind, address)
 			past = append(past, slug)
 		}
 	}
+	w.exec(ofServers, stored)
 	w.exec(pastTheService, past)
+	w.exec(ofServers, past)
 	t.Logf("the administration has stored %v", stored)
 	if len(stored) == 0 || len(stored) == len(past) {
 		t.Error("the names, which lead to an address only later, are stored, and the addresses are not: one of the two is not tried here")
@@ -135,23 +153,41 @@ func TestNoAddressInsideIsReached(t *testing.T) {
 	eventually(t, "the tools are known", 10*time.Second, func() bool {
 		return !strings.Contains(w.call(token, "api_"+stored[len(stored)-1]+"_get", map[string]any{"id": "1"}).text, "unknown tool")
 	})
-	tried := 0
-	for _, slug := range append(stored, past...) {
+	tried, tested := map[string]int{}, map[string]int{}
+	for i, slug := range append(stored, past...) {
+		kind := slug[len(slug)-3:]
 		r := w.call(token, "api_"+slug+"_get", map[string]any{"id": "1"})
 		if r.good {
 			t.Errorf("%s has answered: %s", slug, r.all)
 		}
 		if !strings.Contains(r.text, "unknown tool") {
-			tried++
+			tried[kind]++
 		}
 		silent(slug, r.all)
-		if a := w.rest(http.MethodPost, "/connectors/"+slug+"/tests", ""); strings.Contains(a.body, `"reached":true`) {
-			t.Errorf("the test of %s has reached it: %s", slug, a.body)
+		switch a := w.as(people[i/each], http.MethodPost, "/api/v1/connectors/"+slug+"/tests", "", ""); {
+		case a.status == http.StatusOK && strings.Contains(a.body, `"reached":false`):
+			tested[kind]++
+		case a.status == http.StatusOK || a.status == http.StatusTooManyRequests || a.status == http.StatusForbidden:
+			t.Errorf("the test of %s has reached it, or was not made: %d %s", slug, a.status, a.body)
 		}
 	}
-	if tried == 0 {
-		t.Error("no connector has become a tool, so this has proved nothing")
+	t.Logf("called: %v, tested: %v", tried, tested)
+	if tried["api"] == 0 || tried["mcp"] == 0 || tested["api"] == 0 || tested["mcp"] == 0 {
+		t.Errorf("connectors of one kind were not called or not tested, so this has proved nothing: %v, %v", tried, tested)
 	}
+	// The tools of one name that is stored are read here, and the unit tests have the rest.
+	read := func(slug string) (a answer) {
+		t.Helper()
+		eventually(t, "the tools of "+slug+" were read", 20*time.Second, func() bool {
+			a = w.rest(http.MethodPost, "/connectors/"+slug+"/readings", "")
+			return a.status != http.StatusTooManyRequests
+		})
+		if a.status/100 == 2 {
+			t.Errorf("%s has tools: %s", slug, a.body)
+		}
+		return a
+	}
+	silent("reading tools", read(stored[len(stored)-1]).body)
 	x.untouched(t, "connectors")
 
 	// An API that is allowed and sends the caller on.
@@ -172,6 +208,27 @@ func TestNoAddressInsideIsReached(t *testing.T) {
 		"slug": "tokens", "name": "Tokens", "project": w.project, "base_url": "https://api.example.com",
 		"auth": map[string]any{"kind": "oauth", "token_url": "https://localhost:" + x.encrypted + "/token", "client_id": "gatehouse"}, "credential": "a-made-up-secret",
 	})
+	// MCP servers that send the greeting on.
+	for _, scheme := range []string{"http", "https"} {
+		w.make("/connectors", map[string]any{
+			"slug": scheme, "name": "Redirects", "project": w.project, "kind": "mcp", "base_url": api.URL + "/v1/" + scheme + "/mcp", "ca": authority(api), "auth": map[string]any{"kind": "none"},
+			"networks": []string{"127.0.0.0/8", "::1/128"},
+		})
+	}
+	w.exec(ofServers, []string{"http", "https"})
+	for _, slug := range []string{"http", "https"} {
+		eventually(t, "the redirect was seen", 10*time.Second, func() bool {
+			r := w.call(token, "api_"+slug+"_get", nil)
+			if r.good {
+				t.Fatalf("%s: %s", slug, r.all)
+			}
+			silent(slug, r.all)
+			return strings.Contains(r.text, "redirects this request")
+		})
+		x.untouched(t, "an MCP server that redirects to "+slug)
+	}
+	silent("reading tools", read("https").body)
+	x.untouched(t, "an MCP server whose tools are read")
 	for _, slug := range []string{"redirects", "tokens"} {
 		w.rest(http.MethodPost, "/connectors/"+slug+"/operations", anOperation)
 		w.rest(http.MethodPost, "/connectors/"+slug+"/switches", `{"operations":["get"],"on":true}`)
@@ -209,8 +266,14 @@ func TestNoAddressInsideIsReached(t *testing.T) {
 	eventually(t, "the allowed connector works", 10*time.Second, func() bool {
 		return strings.Contains(w.call(token, "api_allowed_get", map[string]any{"id": "1"}).all, outside)
 	})
-	if x.n.Load() == 0 {
+	if x.n.Swap(0) == 0 {
 		t.Error("the server counts nothing")
+	}
+	w.make("/connectors", map[string]any{
+		"slug": "server", "name": "Allowed", "project": w.project, "kind": "mcp", "base_url": "http://localhost:" + x.plain, "auth": map[string]any{"kind": "none"}, "networks": []string{"127.0.0.0/8", "::1/128"},
+	})
+	if a := read("server"); x.n.Load() == 0 || !strings.Contains(a.body, "not as an MCP server") {
+		t.Errorf("an allowed MCP server was not asked: %s", a.body)
 	}
 }
 

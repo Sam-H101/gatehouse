@@ -71,7 +71,7 @@ jobs:
           other() { echo "$1 exists and is something else. Release a new version" >&2 && exit 1; }
           # All questions come before the first push, or a version could end half new and half old.
           declare -A has
-          for image in gatehouse gatehouse-datanode; do
+          for image in gatehouse gatehouse-datanode gatehouse-bridge; do
             name=$home/$image:$version
             docker load --quiet --input "$image.tar.gz"
             has[$image]=$(there "$name" docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$name")
@@ -92,7 +92,7 @@ jobs:
             diff -r "$old" "$new" || other "$name"
           fi
 
-          for image in gatehouse gatehouse-datanode; do
+          for image in gatehouse gatehouse-datanode gatehouse-bridge; do
             digest=${has[$image]}
             if [ -z "$digest" ]; then
               docker tag "$image:$version" "$home/$image:$version"
@@ -109,7 +109,7 @@ jobs:
           fi
           echo "$home/charts/gatehouse@$chart" >>"$list"
           echo "home=$home" >>"$GITHUB_OUTPUT"
-          if [ "$(grep -cxE "$home/(gatehouse|gatehouse-datanode|charts/gatehouse)@sha256:[0-9a-f]{64}" "$list")" != 3 ] || [ "$(wc -l <"$list")" != 3 ]; then
+          if [ "$(grep -cxE "$home/(gatehouse|gatehouse-datanode|gatehouse-bridge|charts/gatehouse)@sha256:[0-9a-f]{64}" "$list")" != 4 ] || [ "$(wc -l <"$list")" != 4 ]; then
             echo "this is not what a release consists of:" >&2 && cat "$list" >&2 && exit 1
           fi
       - name: Sign the images and the chart
@@ -118,6 +118,8 @@ jobs:
         with: {subject-name: "${{ steps.push.outputs.home }}/gatehouse", subject-digest: "${{ steps.push.outputs.gatehouse }}", push-to-registry: true, create-storage-record: false}
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with: {subject-name: "${{ steps.push.outputs.home }}/gatehouse-datanode", subject-digest: "${{ steps.push.outputs.gatehouse-datanode }}", push-to-registry: true, create-storage-record: false}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: {subject-name: "${{ steps.push.outputs.home }}/gatehouse-bridge", subject-digest: "${{ steps.push.outputs.gatehouse-bridge }}", push-to-registry: true, create-storage-record: false}
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ steps.push.outputs.home }}/gatehouse
@@ -130,6 +132,13 @@ jobs:
           subject-name: ${{ steps.push.outputs.home }}/gatehouse-datanode
           subject-digest: ${{ steps.push.outputs.gatehouse-datanode }}
           sbom-path: release/gatehouse-datanode.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.home }}/gatehouse-bridge
+          subject-digest: ${{ steps.push.outputs.gatehouse-bridge }}
+          sbom-path: release/gatehouse-bridge.spdx.json
           push-to-registry: true
           create-storage-record: false
       # What was signed is checked once more with the command that docs/operations.md gives to everybody.

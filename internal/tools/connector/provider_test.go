@@ -131,6 +131,62 @@ func TestTools(t *testing.T) {
 	}
 }
 
+// The same for the tools of an MCP server. What is not of the kind of its connector is reported and left out.
+func TestToolsOfServers(t *testing.T) {
+	t.Parallel()
+	s := &speaker{revision: "2025-06-18", session: func() string { return aSession }, answer: func(w http.ResponseWriter, m *asked) { m.result(w, words("called "+m.Params.Name)) }}
+	address := serve(t, s.ServeHTTP) + "/mcp/"
+	w, d := newWorld(t), testdb.New(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := uuid.MustParse("00000000-0000-7000-8000-0000000000f1")
+	exec(`INSERT INTO policy.projects (id, slug, name) VALUES ($1, 'shop', 'Shop')`, project)
+	ids := map[string]uuid.UUID{"api": uuid.NewV7(), "mcp": uuid.NewV7()}
+	for kind, id := range ids {
+		exec(`INSERT INTO tools.connectors (id, project_id, kind, slug, name, base_url, auth, ca_pem, allow_networks) VALUES ($1, $2, $3, $3, upper($3), $4, '{"kind":"none"}', $5, '{127.0.0.0/8}')`,
+			id, project, kind, address, own(t).pem)
+		exec(`INSERT INTO tools.operations (connector_id, slug, description, method, path, input_schema, params, mutates, enabled) VALUES ($1, 'by_hand', 'Reads.', 'GET', '/x', '{"type":"object","properties":{},"additionalProperties":false}', '{}', false, true)`, id)
+		exec(`INSERT INTO tools.operations (connector_id, slug, description, method, path, remote_name, input_schema, params, mutates, enabled) VALUES ($1, 'read', 'Reads.', '', '', 'Read Item', $2, '{}', false, true)`,
+			id, anyArguments)
+	}
+	var log bytes.Buffer
+	load := func() (out []*catalog.Tool) {
+		t.Helper()
+		log.Reset()
+		if err := pgx.BeginTxFunc(t.Context(), d.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (err error) {
+			out, err = w.Tools(t.Context(), tx, slog.New(slog.NewTextHandler(&log, nil)))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	tools := load()
+	if len(tools) != 2 || strings.Count(log.String(), "is not of the kind of its connector") != 2 {
+		t.Fatalf("%d tools\n%s", len(tools), log.String())
+	}
+	i := slices.IndexFunc(tools, func(x *catalog.Tool) bool { return x.Name == "api_mcp_read" })
+	if i < 0 || tools[1-i].Name != "api_api_by_hand" || tools[i].Request != "tools/call Read Item at "+address || tools[i].Family != catalog.API || !slices.Equal(tools[i].Scopes, []string{"api:call"}) {
+		t.Fatalf("%+v", tools)
+	}
+	if r := must(t, tools[i], `{"id":"7"}`); !strings.Contains(r.Text, "called Read Item") {
+		t.Errorf("%+v", r)
+	}
+	// The greeting outlives the snapshot, and ends with the settings that it was made with.
+	must(t, load()[i], `{}`)
+	if s.greetings.Load() != 1 {
+		t.Errorf("%d greetings", s.greetings.Load())
+	}
+	exec(`UPDATE tools.connectors SET timeout_ms = 9000 WHERE kind = 'mcp'`)
+	if must(t, load()[i], `{}`); s.greetings.Load() != 2 {
+		t.Errorf("%d greetings after a change", s.greetings.Load())
+	}
+}
+
 // What a person has approved is a request. Whatever makes another one of it, or shows more of the answer, ends the approval.
 func TestBinding(t *testing.T) {
 	base := func() (*Settings, *Operation) {
@@ -139,6 +195,9 @@ func TestBinding(t *testing.T) {
 	}
 	s, o := base()
 	was := s.binding(o)
+	if was != "23c8479f98aab7d1505cdcfadc824207ff4f00e6f3d93eea2cbf1787a5fbe55d" {
+		t.Errorf("%s: what was approved before there were MCP servers does not count any more", was)
+	}
 	for name, change := range map[string]func(*Settings, *Operation){
 		"method": func(_ *Settings, o *Operation) { o.Method = "DELETE" },
 		"path":   func(_ *Settings, o *Operation) { o.Path = "/tickets/{id}/everything" },
@@ -156,6 +215,8 @@ func TestBinding(t *testing.T) {
 		"networks":                 func(s *Settings, _ *Operation) { s.Networks = loopback },
 		"way to sign in":           func(s *Settings, _ *Operation) { s.Auth.Header = "X-Other" },
 		"credential":               func(s *Settings, _ *Operation) { s.Secret = uuid.NewV7() },
+		"kind":                     func(s *Settings, _ *Operation) { s.Kind = MCP },
+		"name at the server":       func(_ *Settings, o *Operation) { o.Remote = "Book-Ticket" },
 	} {
 		s, o := base()
 		if change(s, o); s.binding(o) == was {
@@ -163,6 +224,9 @@ func TestBinding(t *testing.T) {
 		}
 	}
 	s, o = base()
+	if s.Kind = API; s.binding(o) != was {
+		t.Error("the kind of an API has two ways to be written, and an approval counts for one of them only")
+	}
 	s.Name, s.Timeout, s.MaxResponse, o.Title, o.Description = "Customers", 2, 3, "x", "y"
 	if s.binding(o) != was {
 		t.Error("an approval ends with a change of words, times or sizes")

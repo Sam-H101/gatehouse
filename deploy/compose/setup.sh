@@ -36,7 +36,7 @@ address() { # role, password. The network "data" is closed, so there is no TLS. 
 
 # Values are assigned first, because the shell ignores a command that fails among the arguments of another one.
 for file in postgres/admin-password postgres/migrate-password postgres/retention-password gateway/oidc-client-secret \
-  valkey/password git/password mock-api/token grafana/admin-password; do
+  valkey/password git/password mock-api/token mock-mcp/token grafana/admin-password; do
   value=$(random 24)
   once "$file" "$value"
 done

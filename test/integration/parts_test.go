@@ -23,6 +23,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/proto"
 
 	"example.com/gatehouse/internal/app"
@@ -39,13 +40,13 @@ import (
 // worker is the program for stored code, documents and git, built for these tests.
 var worker string
 
-// parts are the other roles beside the gateways of an installation, and what they work with: files, a repository, an API and stored code. The names are the
+// parts are the other roles beside the gateways of an installation, and what they work with: files, a repository, an API, an MCP server and stored code. The names are the
 // same in every test: the workspace files, the repository shop and the connector tickets, all in the project support.
 type parts struct {
 	node    *datanodetest.Node
 	host    *gittest.Host
-	api     *httptest.Server
-	project string // ids
+	api     *httptest.Server // and at /mcp an MCP server
+	project string           // ids
 	files   *datanodev1.Workspace
 	shop    string
 	commit  string          // the newest one of shop
@@ -89,7 +90,12 @@ func installWithParts(t *testing.T, extra string) *installation {
 		t.Fatal(err)
 	}
 
+	tools := inventory()
 	p.api = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			tools.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodPost {
 			p.booked.Add(1)
 		}
@@ -115,6 +121,23 @@ func installWithParts(t *testing.T, extra string) *installation {
 	p.console = slug
 	in.exec(`UPDATE tools.operations SET enabled = true`)
 	return in
+}
+
+// inventory is an MCP server with two tools.
+func inventory() http.Handler {
+	type item struct {
+		Item string `json:"item"`
+	}
+	type stock struct {
+		Count int `json:"count"`
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "inventory", Version: "1.4.2"}, nil)
+	left := func(context.Context, *mcp.CallToolRequest, item) (*mcp.CallToolResult, stock, error) {
+		return nil, stock{3}, nil
+	}
+	mcp.AddTool(srv, &mcp.Tool{Name: "count-items", Description: "Counts what is left of an item.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, left)
+	mcp.AddTool(srv, &mcp.Tool{Name: "drop-item", Description: "Takes an item off the list."}, left)
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil)
 }
 
 // brief is for calls between roles, which need a deadline.
@@ -258,6 +281,17 @@ func (x *things) connector(slug string) string {
 
 func (x *things) newConnector() string { slug := name(); x.connector(slug); return slug }
 
+// server makes a connector for the MCP server, with one tool that is off, count_items.
+func (x *things) server() string {
+	x.in.t.Helper()
+	slug, p := name(), x.in.parts
+	id := x.add(`INSERT INTO tools.connectors (project_id, slug, name, kind, base_url, ca_pem, allow_networks) VALUES ($1, $2, $2, 'mcp', $3, $4, '{127.0.0.1/32}')`, p.project, slug,
+		p.api.URL+"/mcp", authorityOf(p.api))
+	x.in.exec(`INSERT INTO tools.operations (connector_id, slug, description, method, path, remote_name, input_schema, params, mutates, imported) VALUES ($1, 'count_items', 'For the tests.', '', '',
+		'count-items', '{"type":"object","additionalProperties":false,"required":["item"],"properties":{"item":{"type":"string"}}}', '{}', false, true)`, id)
+	return slug
+}
+
 func authorityOf(s *httptest.Server) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))
 }
@@ -392,7 +426,9 @@ var (
 	workspace  = about((*things).newWorkspace)
 	repository = about((*things).newRepository)
 	connector  = about((*things).newConnector)
+	server     = about((*things).server)
 	operation  = example(func(x *things) asked { return asked{vars: []string{x.newConnector(), "look"}} })
+	remoteTool = example(func(x *things) asked { return asked{vars: []string{x.server(), "count_items"}} })
 	anImport   = example(func(x *things) asked { c, id := x.imported(); return asked{vars: []string{c, id}} })
 	inTrash    = example(func(x *things) asked {
 		id, path := x.trashed()

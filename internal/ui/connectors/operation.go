@@ -49,18 +49,25 @@ type argument struct {
 // argumentsOf reads the two schemas for people. What it cannot read is left out: the page shows the JSON as well.
 func argumentsOf(o *admin.Operation) []argument {
 	var schema struct {
-		Properties map[string]struct {
-			Description string `json:"description"`
-		} `json:"properties"`
-		Required []string `json:"required"`
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
 	}
 	if json.Unmarshal(o.Input, &schema) != nil {
 		return nil
 	}
+	about := func(property json.RawMessage) string {
+		var p struct {
+			Description string `json:"description"`
+		}
+		if json.Unmarshal(property, &p) != nil { // a schema can be "true", which allows everything and says nothing
+			return ""
+		}
+		return first(p.Description, 300)
+	}
 	places := placesOf(o.Params)
 	var out []argument
 	for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
-		out = append(out, argument{Name: name, Text: first(schema.Properties[name].Description, 300), Place: where(places[name]), Must: slices.Contains(schema.Required, name)})
+		out = append(out, argument{Name: name, Text: about(schema.Properties[name]), Place: where(places[name]), Must: slices.Contains(schema.Required, name)})
 	}
 	return out
 }
@@ -109,6 +116,16 @@ var auditArgs = []ui.Option{
 	{Value: "hash", Text: "A fingerprint of the arguments"},
 	{Value: "none", Text: "Nothing of the arguments"},
 	{Value: "full", Text: "The arguments as they are"},
+}
+
+// effectsOf leaves out what is about HTTP where the tools come from an MCP server, and says instead whose word the effect was at first.
+func effectsOf(t terms) (hint string, options []ui.Option) {
+	if !t.mcp() {
+		return "Roles, confirmations and apps rely on this.", effects
+	}
+	options = slices.Clone(effects)
+	options[0].Hint = "A call can be repeated when the connection breaks."
+	return "At first it is what the server says. Roles, confirmations and apps rely on this, so correct it when it is wrong.", options
 }
 
 func auditWords(v string) string {
@@ -165,6 +182,9 @@ func (s *Screens) newOperation(w http.ResponseWriter, r *http.Request, p *core.P
 	c, err := s.settings(r, p)
 	if err != nil {
 		return err
+	}
+	if termsOf(c.Kind).mcp() { // the service says the same about the form
+		return core.Errorf(core.Conflict, "the tools of an MCP server are not written by hand: read them from the server")
 	}
 	return s.ui.Show(w, r, newOperationView(operationForm{operationFields{Method: "GET", Input: emptySchema, Params: emptyParams, Effect: reads, AuditArgs: "redacted"}, c, nil}))
 }
@@ -327,7 +347,7 @@ func (s *Screens) updateOperation(w http.ResponseWriter, r *http.Request, p *cor
 		if err = f.onto(&e); err == nil {
 			var made *admin.Operation
 			if made, err = s.Connectors.UpdateOperation(r.Context(), p, c.Slug, o.Slug, e); err == nil {
-				return s.ui.Done(w, r, ui.OperationPath(c.Slug, made.Slug), "The operation was changed.")
+				return s.ui.Done(w, r, ui.OperationPath(c.Slug, made.Slug), "The "+termsOf(c.Kind).one+" was changed.")
 			}
 		}
 	}
@@ -335,12 +355,16 @@ func (s *Screens) updateOperation(w http.ResponseWriter, r *http.Request, p *cor
 }
 
 func switchingOne(c *admin.Connector, o *admin.Operation, on bool) ui.Confirmation {
-	path := ui.OperationPath(c.Slug, o.Slug)
+	path, t := ui.OperationPath(c.Slug, o.Slug), termsOf(c.Kind)
 	if !on {
-		return ui.Confirmation{
+		q := ui.Confirmation{
 			Action: path + "/disable", Title: "Switch off " + o.Slug + "?", Button: "Switch off", Mild: true, Cancel: path,
 			Effects: []string{"The tool is gone at once, for everybody.", "The operation and the roles stay as they are."},
 		}
+		if t.mcp() {
+			q.Effects[1] = "What you have set here stays as it is, and so do the roles."
+		}
+		return q
 	}
 	q := ui.Confirmation{
 		Action: path + "/enable", Title: "Switch on " + o.Slug + "?", Button: "Switch on", Mild: true, Cancel: path,
@@ -348,7 +372,7 @@ func switchingOne(c *admin.Connector, o *admin.Operation, on bool) ui.Confirmati
 	}
 	if o.Mutates || o.Destructive {
 		_, text := effect(o.Mutates, o.Destructive)
-		q.Effects = append(q.Effects, "Look at its description first. This operation: "+strings.ToLower(text[:1])+text[1:]+".")
+		q.Effects = append(q.Effects, "Look at its description first. This "+t.one+": "+strings.ToLower(text[:1])+text[1:]+".")
 	}
 	return q
 }
@@ -359,23 +383,30 @@ func (s *Screens) askOperation(on bool) asker {
 		if err != nil {
 			return nil, err
 		}
-		q := &question{Confirmation: switchingOne(c, o, on), page: "Switch an operation", crumbs: above(c), then: ui.OperationPath(c.Slug, o.Slug)}
+		t := termsOf(c.Kind)
+		q := &question{Confirmation: switchingOne(c, o, on), page: "Switch " + t.article(), crumbs: above(c), then: ui.OperationPath(c.Slug, o.Slug)}
 		q.do = func(ctx context.Context) (string, error) {
+			if on && t.mcp() {
+				return "The tool is on now, and apps know it as " + o.Tool + ".", explained(s.Connectors.SwitchOperations(ctx, p, c.Slug, []string{o.Slug}, on))
+			}
 			if on {
 				return "The operation is the tool " + o.Tool + " now.", explained(s.Connectors.SwitchOperations(ctx, p, c.Slug, []string{o.Slug}, on))
 			}
-			return "The operation is switched off.", explained(s.Connectors.SwitchOperations(ctx, p, c.Slug, []string{o.Slug}, on))
+			return "The " + t.one + " is switched off.", explained(s.Connectors.SwitchOperations(ctx, p, c.Slug, []string{o.Slug}, on))
 		}
 		return q, nil
 	}
 }
 
 func deletingOne(c *admin.Connector, o *admin.Operation) ui.Confirmation {
-	q := ui.Confirmation{Action: ui.OperationPath(c.Slug, o.Slug) + "/delete", Title: "Delete " + o.Slug + "?", Button: "Delete operation", Cancel: ui.OperationPath(c.Slug, o.Slug)}
+	t := termsOf(c.Kind)
+	q := ui.Confirmation{Action: ui.OperationPath(c.Slug, o.Slug) + "/delete", Title: "Delete " + o.Slug + "?", Button: "Delete " + t.one, Cancel: ui.OperationPath(c.Slug, o.Slug)}
 	if o.On {
 		q.Effects = append(q.Effects, "The tool "+o.Tool+" is gone at once, for everybody.")
 	}
-	if o.Imported {
+	if t.mcp() {
+		q.Effects = append(q.Effects, "The server keeps it, and it can be taken again after its tools were read again. What was changed here is lost.")
+	} else if o.Imported {
 		q.Effects = append(q.Effects, "It can be chosen again from the document of the API. What was changed here is lost.")
 	} else {
 		q.Effects = append(q.Effects, "It was written by hand, and nothing brings it back.")
@@ -388,10 +419,11 @@ func (s *Screens) askDeleteOperation(r *http.Request, p *core.Principal) (*quest
 	if err != nil {
 		return nil, err
 	}
+	t := termsOf(c.Kind)
 	return &question{
-		Confirmation: deletingOne(c, o), page: "Delete an operation", crumbs: above(c), then: ui.ConnectorPath(c.Slug),
+		Confirmation: deletingOne(c, o), page: "Delete " + t.article(), crumbs: above(c), then: ui.ConnectorPath(c.Slug),
 		do: func(ctx context.Context) (string, error) {
-			return "The operation " + o.Slug + " was deleted.", s.Connectors.DeleteOperation(ctx, p, c.Slug, o.Slug)
+			return "The " + t.one + " " + o.Slug + " was deleted.", s.Connectors.DeleteOperation(ctx, p, c.Slug, o.Slug)
 		},
 	}, nil
 }

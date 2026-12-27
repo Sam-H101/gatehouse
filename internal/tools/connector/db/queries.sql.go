@@ -14,7 +14,7 @@ import (
 )
 
 const connectors = `-- name: Connectors :many
-SELECT c.id, c.project_id, c.slug, c.name, c.base_url, c.auth, c.ca_pem, c.allow_networks, c.timeout_ms, c.max_request, c.max_response, c.secret_id, s.sealed
+SELECT c.id, c.project_id, c.slug, c.name, c.kind, c.base_url, c.auth, c.ca_pem, c.allow_networks, c.timeout_ms, c.max_request, c.max_response, c.secret_id, s.sealed
 FROM tools.connectors c LEFT JOIN tools.secrets s ON s.id = c.secret_id
 WHERE c.status = 'active' AND EXISTS (SELECT FROM tools.operations o WHERE o.connector_id = c.id AND o.enabled)
 ORDER BY c.slug
@@ -25,6 +25,7 @@ type ConnectorsRow struct {
 	ProjectID     uuid.UUID
 	Slug          string
 	Name          string
+	Kind          string
 	BaseUrl       string
 	Auth          json.RawMessage
 	CaPem         *string
@@ -51,6 +52,7 @@ func (q *Queries) Connectors(ctx context.Context) ([]ConnectorsRow, error) {
 			&i.ProjectID,
 			&i.Slug,
 			&i.Name,
+			&i.Kind,
 			&i.BaseUrl,
 			&i.Auth,
 			&i.CaPem,
@@ -72,7 +74,7 @@ func (q *Queries) Connectors(ctx context.Context) ([]ConnectorsRow, error) {
 }
 
 const operations = `-- name: Operations :many
-SELECT o.id, o.connector_id, o.slug, o.title, o.description, o.method, o.path, o.input_schema, o.output_schema, o.params, o.keep_fields, o.mutates,
+SELECT o.id, o.connector_id, o.slug, o.title, o.description, o.method, o.path, o.remote_name, o.input_schema, o.output_schema, o.params, o.keep_fields, o.mutates,
   o.destructive, o.audit_args
 FROM tools.operations o JOIN tools.connectors c ON c.id = o.connector_id
 WHERE o.enabled AND c.status = 'active'
@@ -87,6 +89,7 @@ type OperationsRow struct {
 	Description  string
 	Method       string
 	Path         string
+	RemoteName   *string
 	InputSchema  []byte
 	OutputSchema []byte
 	Params       json.RawMessage
@@ -113,6 +116,7 @@ func (q *Queries) Operations(ctx context.Context) ([]OperationsRow, error) {
 			&i.Description,
 			&i.Method,
 			&i.Path,
+			&i.RemoteName,
 			&i.InputSchema,
 			&i.OutputSchema,
 			&i.Params,

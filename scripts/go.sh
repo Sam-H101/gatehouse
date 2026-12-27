@@ -13,8 +13,10 @@ fi
 docker run --rm -v gatehouse-gocache:/cache "$image" sh -c \
   "[ -w /cache/mod ] && [ \"\$(stat -c %u /cache/mod)\" = $(id -u) ] || { mkdir -p /cache/mod /cache/build && chown $(id -u):$(id -g) /cache /cache/mod /cache/build; }"
 
-# Some tests attack the sandbox. Without a limit, one that finds a hole can take every process id of the host and everything on it down.
-args=(--rm --init --pids-limit 16384 -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false -e GOTOOLCHAIN=local
+# Some tests attack the sandbox, and some start programs that start others. Without limits, one that finds a hole or never ends can take every process id and all
+# memory of the host, and everything on it down. Half of the memory is enough for all tests. GO_DOCKER_ARGS comes last, so it can say something else.
+memory=$(awk "/^MemTotal:/ {print int(\$2 / 2)}" /proc/meminfo 2>/dev/null || true)
+args=(--rm --init --pids-limit 16384 ${memory:+--memory "${memory}k" --memory-swap "${memory}k"} -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOFLAGS=-buildvcs=false -e GOTOOLCHAIN=local
   -e GOMODCACHE=/cache/mod -e GOCACHE=/cache/build -v gatehouse-gocache:/cache -v "$root":/src -w "/src/${GO_DIR:-}")
 if docker network inspect gatehouse-test >/dev/null 2>&1; then
   args+=(--network gatehouse-test --env-file "$root/test/services/test.env")

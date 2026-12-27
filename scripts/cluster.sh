@@ -166,6 +166,7 @@ around() {
   secret gatehouse gatehouse-master-keys "master-keys=k1:$(head -c 32 /dev/urandom | base64)"
   secret gatehouse gatehouse-valkey "password=$valkey"
   secret gatehouse gatehouse-oidc "client-secret=$client"
+  secret gatehouse gatehouse-bridge "token=$(random 24)"
   k -n gatehouse create configmap gatehouse-database-ca --dry-run=client -o yaml --from-literal=ca.crt="$(value fixtures database-ca ca.crt)" | apply -f -
   k -n gatehouse create configmap gatehouse-trust --dry-run=client -o yaml --from-literal=test-ca.crt="$(value cert-manager test-ca ca.crt)" | apply -f -
 }
@@ -175,17 +176,18 @@ compose() { docker compose --progress quiet -f test/cluster/compose.yaml "$@"; }
 load() { "$bin/kind" load docker-image --name "$name" "$@" >/dev/null 2>&1; }
 
 samples() {
-  VERSION=samples compose build git api
-  load gh-cluster-git:samples gh-cluster-api:samples
+  VERSION=samples compose build git api mcp
+  load gh-cluster-git:samples gh-cluster-api:samples gh-cluster-mcp:samples
 }
 
 images() { # version
   export VERSION=$1
   mkdir -p dist/cluster/programs
   GO_DOCKER_ARGS="-e CGO_ENABLED=0" bash scripts/go.sh go build -trimpath -ldflags '-s -w' -o dist/cluster/programs/ ./test/cluster/app ./deploy/stackcheck ./test/client ./cmd/loadgen ./test/load/seed
-  compose build gatehouse datanode programs
-  load "gh-cluster-gatehouse:$VERSION" "gh-cluster-datanode:$VERSION" "gh-cluster-programs:$VERSION"
-  docker image rm "gh-cluster-gatehouse:$VERSION" "gh-cluster-datanode:$VERSION" "gh-cluster-programs:$VERSION" >/dev/null # the nodes have them
+  local all=("gh-cluster-gatehouse:$VERSION" "gh-cluster-datanode:$VERSION" "gh-cluster-bridge:$VERSION" "gh-cluster-programs:$VERSION")
+  compose build gatehouse datanode bridge programs
+  load "${all[@]}"
+  docker image rm "${all[@]}" >/dev/null # the nodes have them
 }
 
 down() {
@@ -200,7 +202,7 @@ release() { # version, more options of Helm
   shift
   [ ! -f "$home/keys.yaml" ] || keys=(-f "$home/keys.yaml") # the public keys of published code, which check.sh carries over
   "$bin/helm" upgrade --install gatehouse "${CHART:-deploy/helm/gatehouse}" --namespace gatehouse -f test/cluster/values.yaml "${keys[@]}" \
-    --set-string "image.tag=$version" --set-string "datanode.image.tag=$version" --wait --timeout 10m "$@"
+    --set-string "image.tag=$version" --set-string "datanode.image.tag=$version" --set-string "bridgeImage.tag=$version" --wait --timeout 10m "$@"
 }
 
 case "${1:-}" in

@@ -89,6 +89,11 @@ func (s *Screens) newImport(w http.ResponseWriter, r *http.Request, p *core.Prin
 }
 
 func (s *Screens) uploadView(c *admin.Connector) ui.View {
+	if termsOf(c.Kind).mcp() {
+		return ui.View{
+			Title: "Read the tools of " + ui.Visible(c.Name), Lead: "Nothing changes by that. You choose from the list afterwards.", Crumbs: above(c), In: ui.ConnectorsPath, Body: readPage(c),
+		}
+	}
 	return ui.View{
 		Title: "Import a document", Lead: "Gatehouse reads the OpenAPI document of the API. You choose from its operations afterwards.",
 		Crumbs: above(c), In: ui.ConnectorsPath, Body: s.uploadPage(c),
@@ -104,6 +109,9 @@ func (s *Screens) sendImport(w http.ResponseWriter, r *http.Request, p *core.Pri
 	if err != nil {
 		return err
 	}
+	if termsOf(c.Kind).mcp() {
+		return s.readTools(w, r, p, c)
+	}
 	if d == nil {
 		return s.ui.Retry(w, r, ui.Faults{{Field: documentField, Text: "Choose the file with the document."}}, s.uploadView(c))
 	}
@@ -116,4 +124,16 @@ func (s *Screens) sendImport(w http.ResponseWriter, r *http.Request, p *core.Pri
 		return s.ui.Retry(w, r, explained(err), s.uploadView(c))
 	}
 	return s.ui.Done(w, r, ui.ImportPath(c.Slug, m.ID), "The document was read. Nothing is a tool yet: choose what apps need.")
+}
+
+// readTools asks an MCP server what it offers. Its form has nothing but a button.
+func (s *Screens) readTools(w http.ResponseWriter, r *http.Request, p *core.Principal, c *admin.Connector) error {
+	if err := ui.Decode(r, &struct{}{}); err != nil {
+		return err
+	}
+	m, err := s.Connectors.ReadTools(r.Context(), p, c.Slug)
+	if err != nil {
+		return s.ui.Retry(w, r, explained(err), s.uploadView(c))
+	}
+	return s.ui.Done(w, r, ui.ImportPath(c.Slug, m.ID), "The tools of the server were read. Nothing has changed yet: choose what apps need.")
 }

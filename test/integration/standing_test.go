@@ -1,11 +1,9 @@
 package integration
 
 import (
-	"html"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -28,13 +26,7 @@ func TestLastAdministratorOutlivesTheGroupsOfTheProvider(t *testing.T) {
 	signIn := func(name string, status int) page {
 		t.Helper()
 		b := r.browser()
-		start := b.get("/")
-		m := regexp.MustCompile(`href="(/auth/login[^"]*)"`).FindStringSubmatch(start.body)
-		if m == nil {
-			t.Fatalf("no sign-in on %s: %d %s", start.url, start.status, start.body)
-		}
-		form := b.get(html.UnescapeString(m[1])) // it is sent to its own address
-		p := b.send(http.MethodPost, form.url.String(), url.Values{"username": {name}, "claims": {`{"groups": ["restricted"]}`}})
+		p := b.send(http.MethodPost, b.atProvider("/").url.String(), url.Values{"username": {name}, "claims": {`{"groups": ["restricted"]}`}})
 		if p.status != status || p.url.Path != "/" || !strings.Contains(p.body, "<bdi>"+name+"</bdi>") {
 			t.Fatalf("%s landed on %s: %d %s", name, p.url, p.status, p.body)
 		}

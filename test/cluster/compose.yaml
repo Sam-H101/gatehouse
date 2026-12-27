@@ -7,8 +7,10 @@ x-build: &build
 services:
   gatehouse: {image: "gh-cluster-gatehouse:${VERSION}", build: {<<: *build, target: gatehouse}}
   datanode: {image: "gh-cluster-datanode:${VERSION}", build: {<<: *build, target: datanode}}
+  bridge: {image: "gh-cluster-bridge:${VERSION}", build: {<<: *build, target: bridge}}
   git: {image: "gh-cluster-git:${VERSION}", build: {context: ../.., dockerfile: test/fixtures/gitserver/Dockerfile}}
   api: {image: "gh-cluster-api:${VERSION}", build: {context: ../.., dockerfile: test/fixtures/mockapi/Dockerfile}}
+  mcp: {image: "gh-cluster-mcp:${VERSION}", build: {context: ../.., dockerfile: test/fixtures/mockmcp/Dockerfile}}
   # The apps that call Gatehouse in the test, already built. "scratch" has no version that could get old.
   programs:
     image: gh-cluster-programs:${VERSION}

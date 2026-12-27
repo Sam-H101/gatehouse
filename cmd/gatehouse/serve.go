@@ -116,6 +116,20 @@ func list(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
+// thisMachine has the addresses where the admin listener can be: the loopback, and those of the network interfaces, because http.admin_listen may name one.
+func thisMachine() []netip.Prefix {
+	out := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	addresses, _ := net.InterfaceAddrs() // without them the loopback is left
+	for _, a := range addresses {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok {
+				out = append(out, netip.PrefixFrom(ip.Unmap(), ip.Unmap().BitLen()))
+			}
+		}
+	}
+	return out
+}
+
 func (c *cli) healthcheck(ctx context.Context, args []string) error {
 	f := c.flags("healthcheck", "Asks the admin listener on this machine whether the process is ready. Containers use it, because the image has no shell.", true)
 	wait := f.Duration("timeout", 2*time.Second, "how long to wait for the answer")
@@ -133,9 +147,7 @@ func (c *cli) healthcheck(ctx context.Context, args []string) error {
 	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	client, err := httpx.NewClient(httpx.ClientOptions{
-		AllowNetworks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}, AllowHTTP: true, Timeout: *wait,
-	})
+	client, err := httpx.NewClient(httpx.ClientOptions{AllowNetworks: thisMachine(), AllowHTTP: true, Timeout: *wait})
 	if err != nil {
 		return err
 	}

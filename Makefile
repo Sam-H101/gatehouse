@@ -97,8 +97,8 @@ load: ## Play a thousand apps against a stack of its own; LOAD="gateway -stage 5
 	bash test/load/run.sh start
 	status=0; bash test/load/run.sh play $(LOAD) || status=$$?; bash test/load/run.sh stop; exit $$status
 
-image: ## Build both images
-	$(STACK) build certs datanode
+image: ## Build the images
+	$(STACK) build certs datanode bridge
 
 scan: image ## Write the bill of materials to dist/ and look for known vulnerabilities in the images
 	bash scripts/scan.sh $(GATEHOUSE_VERSION)

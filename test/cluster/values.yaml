@@ -39,6 +39,13 @@ datanode:
   resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "2", memory: 1Gi}}
 retention:
   claim: gatehouse-audit-export
+bridgeImage: {repository: docker.io/library/gh-cluster-bridge}
+bridges:
+  inventory: # the Service mock-mcp of fixtures.yaml leads to it
+    image: docker.io/library/gh-cluster-mcp:samples
+    command: [/usr/local/bin/mockmcp]
+    token: {secret: gatehouse-bridge, key: token}
+    resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: "1", memory: 256Mi}}
 networkPolicy:
   ingressFrom:
     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: envoy-gateway-system}}

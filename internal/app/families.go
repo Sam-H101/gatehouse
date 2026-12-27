@@ -62,6 +62,7 @@ type base struct {
 	reg     prometheus.Registerer
 	tracer  trace.Tracer
 	replica string
+	version string // of the program
 	pool    *pgxpool.Pool
 	box     secrets.Box
 	audit   *audit.Writer

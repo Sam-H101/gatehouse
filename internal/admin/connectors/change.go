@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -96,6 +97,7 @@ var stale = core.Errorf(core.Conflict, "somebody has changed this in the meantim
 type about struct {
 	Name        string               `json:"name,omitempty"`
 	Description string               `json:"description,omitempty"`
+	Kind        admin.ConnectorKind  `json:"kind,omitempty"`
 	BaseURL     string               `json:"base_url,omitempty"`
 	Auth        *admin.ConnectorAuth `json:"auth,omitempty"`
 	Credential  string               `json:"credential,omitempty"` // new, kept or forgotten; never the credential
@@ -108,8 +110,8 @@ type about struct {
 
 func describe(e *admin.ConnectorEdit) about {
 	a := about{
-		Name: e.Name, Description: e.Description, BaseURL: e.BaseURL, Auth: &e.Auth, Networks: e.Networks, TimeoutMS: e.TimeoutMS, MaxRequest: e.MaxRequest,
-		MaxResponse: e.MaxResponse,
+		Name: e.Name, Description: e.Description, Kind: e.Kind, BaseURL: e.BaseURL, Auth: &e.Auth, Networks: e.Networks, TimeoutMS: e.TimeoutMS,
+		MaxRequest: e.MaxRequest, MaxResponse: e.MaxResponse,
 	}
 	if e.CA != "" {
 		sum := sha256.Sum256([]byte(e.CA))
@@ -118,7 +120,7 @@ func describe(e *admin.ConnectorEdit) about {
 	return a
 }
 
-// before has the old values of what an edit changes.
+// before has the old values of what an edit changes. The kind is never among them.
 func before(old, to about) *about {
 	var out about
 	for _, f := range []struct {
@@ -179,7 +181,7 @@ func tidy(e *admin.ConnectorEdit) (err error) {
 func settings(e *admin.ConnectorEdit, slug string, credential connector.Credential) *connector.Settings {
 	a := e.Auth
 	return &connector.Settings{
-		Slug: slug, Name: e.Name, BaseURL: e.BaseURL, CA: e.CA, Networks: e.Networks, Credential: credential,
+		Slug: slug, Name: e.Name, Kind: string(e.Kind), BaseURL: e.BaseURL, CA: e.CA, Networks: e.Networks, Credential: credential,
 		Auth: connector.Auth{
 			Kind: string(a.Kind), Header: a.Header, Prefix: a.Prefix, Username: a.Username, TokenURL: a.TokenURL, ClientID: a.ClientID, Scopes: a.Scopes,
 		},
@@ -207,6 +209,9 @@ func (s *Service) CreateConnector(ctx context.Context, p *core.Principal, e admi
 	c := admin.Change{Event: admin.EventConnectorCreate, Action: core.AdminTools, Resource: resource(e.Slug), Project: e.Project}
 	if err := s.may(ctx, p, c); err != nil {
 		return nil, err
+	}
+	if e.Kind = cmp.Or(e.Kind, admin.ConnectorAPI); e.Kind != admin.ConnectorAPI && e.Kind != admin.ConnectorMCP {
+		return nil, invalid("kind", "has to be api or mcp")
 	}
 	if err := tidy(&e); err != nil {
 		return nil, err
@@ -258,9 +263,10 @@ func (s *Service) CreateConnector(ctx context.Context, p *core.Principal, e admi
 			}
 		}
 		if err := q.InsertConnector(ctx, db.InsertConnectorParams{
-			ID: id, ProjectID: e.Project, Slug: e.Slug, Name: e.Name, Description: e.Description, BaseUrl: e.BaseURL, Auth: auth, SecretID: secretID,
-			CaPem: optional(e.CA), AllowNetworks: e.Networks, TimeoutMs: int32(e.TimeoutMS), MaxRequest: int32(e.MaxRequest), //nolint:gosec // G115: Check has seen them
-			MaxResponse: int32(e.MaxResponse), UpdatedBy: person(p), //nolint:gosec // G115: Check has seen it
+			ID: id, ProjectID: e.Project, Slug: e.Slug, Name: e.Name, Description: e.Description, Kind: string(e.Kind), BaseUrl: e.BaseURL, Auth: auth,
+			SecretID: secretID, CaPem: optional(e.CA), AllowNetworks: e.Networks,
+			TimeoutMs: int32(e.TimeoutMS), MaxRequest: int32(e.MaxRequest), MaxResponse: int32(e.MaxResponse), //nolint:gosec // G115: Check has seen them
+			UpdatedBy: person(p),
 		}); err != nil {
 			if taken(err) {
 				return nil, &core.Error{Kind: core.Conflict, Field: "slug", Message: "a connector with this short name exists already", Cause: err}
@@ -293,8 +299,8 @@ func (s *Service) read(ctx context.Context, q *db.Queries, slug string) (*admin.
 // editOf is a connector in the form of an edit that changes nothing.
 func editOf(r *db.ConnectorsRow) (*admin.ConnectorEdit, error) {
 	e := &admin.ConnectorEdit{
-		Slug: r.Slug, Name: r.Name, Description: r.Description, Project: r.ProjectID, BaseURL: r.BaseUrl, CA: value(r.CaPem), Networks: r.AllowNetworks,
-		TimeoutMS: int(r.TimeoutMs), MaxRequest: int(r.MaxRequest), MaxResponse: int(r.MaxResponse), Revision: int(r.Revision),
+		Slug: r.Slug, Name: r.Name, Description: r.Description, Kind: admin.ConnectorKind(r.Kind), Project: r.ProjectID, BaseURL: r.BaseUrl, CA: value(r.CaPem),
+		Networks: r.AllowNetworks, TimeoutMS: int(r.TimeoutMs), MaxRequest: int(r.MaxRequest), MaxResponse: int(r.MaxResponse), Revision: int(r.Revision),
 	}
 	if err := json.Unmarshal(r.Auth, &e.Auth); err != nil {
 		return nil, fmt.Errorf("the way to sign in of the connector %s: %w", r.Slug, err)
@@ -302,13 +308,18 @@ func editOf(r *db.ConnectorsRow) (*admin.ConnectorEdit, error) {
 	return e, nil
 }
 
-// UpdateConnector replaces the settings. The slug and the project stay.
+// UpdateConnector replaces the settings. The slug, the kind and the project stay.
 func (s *Service) UpdateConnector(ctx context.Context, p *core.Principal, slug string, e admin.ConnectorEdit) (*admin.Connector, error) {
 	w := what{event: admin.EventConnectorUpdate}
 	r, _, err := s.aim(ctx, p, slug, w)
 	if err != nil {
 		return nil, err
 	}
+	// Its operations fit no other kind. Passing over a wish for one would leave somebody with a connector that is not what they believe.
+	if k := admin.ConnectorKind(r.Kind); cmp.Or(e.Kind, k) != k {
+		return nil, invalid("kind", "never changes; make another connector for the other kind")
+	}
+	e.Kind = admin.ConnectorKind(r.Kind)
 	if err := tidy(&e); err != nil {
 		return nil, err
 	}
@@ -435,7 +446,7 @@ func (s *Service) DeleteConnector(ctx context.Context, p *core.Principal, slug s
 	return s.change(ctx, p, slug, what{event: admin.EventConnectorDelete}, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		was, err := editOf(now)
 		if err != nil {
-			was = &admin.ConnectorEdit{Name: now.Name, BaseURL: now.BaseUrl} // it has to be possible to delete a broken one
+			was = &admin.ConnectorEdit{Name: now.Name, Kind: admin.ConnectorKind(now.Kind), BaseURL: now.BaseUrl} // it has to be possible to delete a broken one
 		}
 		if err := q.DeleteConnector(ctx, now.ID); err != nil {
 			return nil, fmt.Errorf("delete a connector: %w", err)
@@ -451,13 +462,13 @@ func (s *Service) DeleteConnector(ctx context.Context, p *core.Principal, slug s
 
 // ---- Testing the connection ----
 
-// A test sends a request to an address that the caller may have chosen. So that nobody makes a scanner of it, there is one at a time for a
-// connector, and a person gets some in a minute.
+// A test sends a request to an address that the caller may have chosen, and so does whoever reads the tools of an MCP server. So that nobody makes a scanner
+// of it, there is one at a time for a connector, and a person gets some in a minute.
 const (
 	testsAtOnce  = 5
 	testsEach    = 6 * time.Second
 	mostTesters  = 1000
-	testsMessage = "you have made many tests in a short time; wait a little before the next one"
+	testsMessage = "you have tested connectors or read their tools many times in a short time; wait a little before the next try"
 )
 
 // enterTest takes the places of a test. The tests of a connector are not counted over all replicas: the calls of its tools are not, either.
@@ -469,7 +480,7 @@ func (s *Service) enterTest(p *core.Principal, id uuid.UUID) (leave func(), err 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.testing[id] {
-		return nil, &core.Error{Kind: core.Limited, RetryAfter: 2 * time.Second, Message: "somebody is testing this connector already; try again in a moment"}
+		return nil, &core.Error{Kind: core.Limited, RetryAfter: 2 * time.Second, Message: "somebody is testing this connector or reading its tools already; try again in a moment"}
 	}
 	now := s.now()
 	if len(s.tests) >= mostTesters {
@@ -482,7 +493,7 @@ func (s *Service) enterTest(p *core.Principal, id uuid.UUID) (leave func(), err 
 	l := s.tests[who]
 	if l == nil {
 		if len(s.tests) >= mostTesters {
-			return nil, &core.Error{Kind: core.Limited, RetryAfter: testsEach, Message: "many people test connectors at the moment; try again in a moment"}
+			return nil, &core.Error{Kind: core.Limited, RetryAfter: testsEach, Message: "many people test connectors or read their tools at the moment; try again in a moment"}
 		}
 		l = rate.NewLimiter(rate.Every(testsEach), testsAtOnce)
 		s.tests[who] = l
@@ -500,8 +511,7 @@ func (s *Service) enterTest(p *core.Principal, id uuid.UUID) (leave func(), err 
 
 // TestConnector tries out what is stored, also for a connector that is switched off.
 func (s *Service) TestConnector(ctx context.Context, p *core.Principal, slug string) (*admin.Probe, error) {
-	w := what{event: admin.EventConnectorTest, routine: true}
-	r, _, err := s.aim(ctx, p, slug, w)
+	r, _, err := s.aim(ctx, p, slug, what{event: admin.EventConnectorTest, routine: true})
 	if err != nil {
 		return nil, err
 	}
@@ -510,9 +520,25 @@ func (s *Service) TestConnector(ctx context.Context, p *core.Principal, slug str
 		return nil, err
 	}
 	defer leave()
-	var try *connector.Settings
-	// The event is written before anything is sent. The request itself is not part of the transaction, because it can take ten seconds.
-	if err := s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
+	try, _, err := s.announce(ctx, p, slug, nil)
+	if err != nil {
+		return nil, err
+	}
+	got := s.o.Runtime.Probe(ctx, try)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &admin.Probe{
+		Reached: got.Reached, Status: got.Status, TookMS: got.Took.Milliseconds(), Problem: got.Problem,
+		Server: clean(got.Server, maxName, false), Protocol: clean(got.Protocol, maxProtocol, false),
+	}, nil
+}
+
+// announce writes into the audit log that something is sent to the address of a connector, before it is sent, and returns what it is sent with and the
+// revision of the connector that this comes from. The request itself is not part of the transaction, because it can take a while.
+func (s *Service) announce(ctx context.Context, p *core.Principal, slug string, detail any) (try *connector.Settings, revision int32, err error) {
+	w := what{event: admin.EventConnectorTest, detail: detail, routine: true}
+	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		e, err := editOf(now)
 		if err != nil {
 			return nil, err
@@ -521,15 +547,9 @@ func (s *Service) TestConnector(ctx context.Context, p *core.Principal, slug str
 		if err != nil {
 			return nil, err
 		}
-		try = settings(e, slug, credential)
+		try, revision = settings(e, slug, credential), now.Revision
 		try.ID, try.Project = now.ID, now.ProjectID
 		return map[string]string{"base_url": now.BaseUrl}, nil
-	}); err != nil {
-		return nil, err
-	}
-	got := s.o.Runtime.Probe(ctx, try)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return &admin.Probe{Reached: got.Reached, Status: got.Status, TookMS: got.Took.Milliseconds(), Problem: got.Problem}, nil
+	})
+	return try, revision, err
 }

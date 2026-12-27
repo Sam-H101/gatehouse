@@ -169,6 +169,12 @@ func May(ctx context.Context, actions ...core.Action) bool {
 	return s.may == nil || holds(s.may, actions)
 }
 
+// Holds is the same question for a page that has no service behind it, which would decide about the right. While it is not known, the answer is no.
+func (u *UI) Holds(r *http.Request, actions ...core.Action) bool {
+	may := u.may(r)
+	return may.known && holds(func() rights { return may }, actions)
+}
+
 func holds(ask func() rights, actions []core.Action) bool {
 	may := ask()
 	return !may.known || slices.ContainsFunc(actions, func(a core.Action) bool { return slices.Contains(may.actions, string(a)) })

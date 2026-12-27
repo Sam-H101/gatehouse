@@ -87,12 +87,13 @@ func (s *Service) one(ctx context.Context, q *db.Queries, id uuid.UUID, name str
 
 func operation(v *view, r *db.OperationsRow) admin.Operation {
 	o := admin.Operation{
-		ID: r.ID, Slug: r.Slug, Tool: connector.ToolName(v.Slug, r.Slug), Title: r.Title, Description: r.Description, Method: r.Method, Path: r.Path,
-		Input: r.InputSchema, Output: r.OutputSchema, Params: r.Params, KeepFields: r.KeepFields, Mutates: r.Mutates, Destructive: r.Destructive,
-		AuditArgs: r.AuditArgs, On: r.Enabled, Imported: r.Imported, UpdatedAt: r.UpdatedAt, Revision: int(r.Revision),
+		ID: r.ID, Slug: r.Slug, Tool: connector.ToolName(v.Slug, r.Slug), Title: r.Title, Description: r.Description, Input: r.InputSchema,
+		Output: r.OutputSchema, KeepFields: r.KeepFields, Mutates: r.Mutates, Destructive: r.Destructive, AuditArgs: r.AuditArgs, On: r.Enabled,
+		Imported: r.Imported, UpdatedAt: r.UpdatedAt, Revision: int(r.Revision),
 	}
 	if v.whole {
-		o.UpdatedBy = ref(r.UpdatedBy, r.UpdatedByName)
+		o.Method, o.Path, o.Remote, o.Params, o.UpdatedBy = r.Method, r.Path, value(r.RemoteName), r.Params, ref(r.UpdatedBy, r.UpdatedByName)
+		o.EffectClaimed = value(r.ImportedEffect)
 	}
 	return o
 }
@@ -104,6 +105,7 @@ type aboutOperation struct {
 	Description string   `json:"description,omitempty"`
 	Method      string   `json:"method,omitempty"`
 	Path        string   `json:"path,omitempty"`
+	Remote      string   `json:"remote_name,omitempty"`
 	Forms       string   `json:"forms_sha256,omitempty"` // of both schemas and the places
 	KeepFields  []string `json:"keep_fields,omitempty"`
 	Mutates     bool     `json:"mutates"`
@@ -111,15 +113,16 @@ type aboutOperation struct {
 	AuditArgs   string   `json:"audit_args,omitempty"`
 }
 
-func describeOperation(e *admin.OperationEdit) aboutOperation {
+// describeOperation takes besides the edit what no edit says: what an MCP server calls the tool.
+func describeOperation(e *admin.OperationEdit, remote string) aboutOperation {
 	h := sha256.New()
 	for _, b := range []json.RawMessage{e.Input, e.Output, e.Params} {
 		h.Write(fmt.Appendf(nil, "%d ", len(b)))
 		h.Write(b)
 	}
 	return aboutOperation{
-		Slug: e.Slug, Title: e.Title, Description: e.Description, Method: e.Method, Path: e.Path, Forms: hex.EncodeToString(h.Sum(nil)), KeepFields: e.KeepFields,
-		Mutates: e.Mutates, Destructive: e.Destructive, AuditArgs: e.AuditArgs,
+		Slug: e.Slug, Title: e.Title, Description: e.Description, Method: e.Method, Path: e.Path, Remote: remote, Forms: hex.EncodeToString(h.Sum(nil)),
+		KeepFields: e.KeepFields, Mutates: e.Mutates, Destructive: e.Destructive, AuditArgs: e.AuditArgs,
 	}
 }
 
@@ -155,10 +158,10 @@ func tidyOperation(e *admin.OperationEdit) (err error) {
 	return nil
 }
 
-// check asks the runtime whether it could call the operation, with the way in which the connector signs in.
-func check(e *admin.OperationEdit, auth *admin.ConnectorAuth) error {
+// check asks the runtime whether it could call the operation, with the way in which the connector signs in. remote is empty for an operation of an HTTP API.
+func check(e *admin.OperationEdit, remote string, auth *admin.ConnectorAuth) error {
 	o := connector.Operation{
-		Slug: e.Slug, Title: e.Title, Description: e.Description, Method: e.Method, Path: e.Path, Input: e.Input, Output: e.Output, Params: e.Params,
+		Slug: e.Slug, Title: e.Title, Description: e.Description, Method: e.Method, Path: e.Path, Remote: remote, Input: e.Input, Output: e.Output, Params: e.Params,
 		Keep: e.KeepFields, Mutates: e.Mutates, Destructive: e.Destructive, AuditArgs: e.AuditArgs,
 	}
 	if err := o.Check(); err != nil {
@@ -186,20 +189,24 @@ func authOf(r *db.ConnectorsRow) (*admin.ConnectorAuth, error) {
 // CreateOperation adds an operation that somebody wrote by hand. It is off.
 func (s *Service) CreateOperation(ctx context.Context, p *core.Principal, slug string, e admin.OperationEdit) (*admin.Operation, error) {
 	w := what{event: admin.EventOperationCreate}
-	if _, _, err := s.aim(ctx, p, slug, w); err != nil { // before we say what is wrong with the rest
+	r, _, err := s.aim(ctx, p, slug, w) // before we say what is wrong with the rest
+	if err != nil {
 		return nil, err
+	}
+	if r.Kind == string(admin.ConnectorMCP) {
+		return nil, core.Errorf(core.Conflict, "this connector leads to an MCP server, which says itself what tools it has; read its tools and choose from them")
 	}
 	if err := tidyOperation(&e); err != nil {
 		return nil, err
 	}
-	w.detail = describeOperation(&e)
+	w.detail = describeOperation(&e, "")
 	var made admin.Operation
-	err := s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
+	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		auth, err := authOf(now)
 		if err != nil {
 			return nil, err
 		}
-		if err := check(&e, auth); err != nil {
+		if err := check(&e, "", auth); err != nil {
 			return nil, err
 		}
 		if now.Operations+now.Drafts >= mostOperations {
@@ -253,17 +260,20 @@ func (s *Service) UpdateOperation(ctx context.Context, p *core.Principal, slug, 
 	if err := tidyOperation(&e); err != nil {
 		return nil, err
 	}
+	remote := value(old.RemoteName)
 	if old.Imported {
-		places, err := withSlashes(old.Params, e.Params)
-		if err != nil {
-			return nil, err
+		places := old.Params
+		if remote == "" { // otherwise no argument has a place
+			if places, err = withSlashes(old.Params, e.Params); err != nil {
+				return nil, err
+			}
 		}
 		e.Method, e.Path, e.Input, e.Output, e.Params = old.Method, old.Path, old.InputSchema, old.OutputSchema, places
 	}
 	w.detail = struct {
 		Operation string         `json:"operation"`
 		To        aboutOperation `json:"to"`
-	}{old.Slug, describeOperation(&e)}
+	}{old.Slug, describeOperation(&e, remote)}
 	var after admin.Operation
 	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		was, err := s.one(ctx, q, now.ID, name)
@@ -280,7 +290,7 @@ func (s *Service) UpdateOperation(ctx context.Context, p *core.Principal, slug, 
 		if err != nil {
 			return nil, err
 		}
-		if err := check(&e, auth); err != nil {
+		if err := check(&e, remote, auth); err != nil {
 			return nil, err
 		}
 		if err := q.UpdateOperation(ctx, db.UpdateOperationParams{
@@ -292,7 +302,7 @@ func (s *Service) UpdateOperation(ctx context.Context, p *core.Principal, slug, 
 		if after, err = s.after(ctx, q, now, e.Slug); err != nil {
 			return nil, err
 		}
-		return map[string]any{"was": describeOperation(editOfOperation(was))}, nil
+		return map[string]any{"was": describeOperation(editOfOperation(was), remote)}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -377,7 +387,7 @@ func (s *Service) SwitchOperations(ctx context.Context, p *core.Principal, slug 
 				return nil, invalid("operations", "the operation %s has no description: a model reads it to decide when it uses the tool", name)
 			}
 			// It was checked when it was stored, perhaps by an earlier version and with another way to sign in.
-			if err := check(editOfOperation(o), auth); err != nil {
+			if err := check(editOfOperation(o), value(o.RemoteName), auth); err != nil {
 				return nil, invalid("operations", "the operation %s cannot be a tool: %s %s", name, core.Public(err).Field, core.Public(err).Message)
 			}
 		}
@@ -404,6 +414,6 @@ func (s *Service) DeleteOperation(ctx context.Context, p *core.Principal, slug, 
 		if _, err := q.DeleteOperation(ctx, db.DeleteOperationParams{ConnectorID: now.ID, Slug: name}); err != nil {
 			return nil, fmt.Errorf("delete an operation: %w", err)
 		}
-		return map[string]any{"was": describeOperation(editOfOperation(was)), "on": was.Enabled}, nil
+		return map[string]any{"was": describeOperation(editOfOperation(was), value(was.RemoteName)), "on": was.Enabled}, nil
 	})
 }

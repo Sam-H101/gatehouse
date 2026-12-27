@@ -64,6 +64,7 @@ func TestWhoMayDoWhat(t *testing.T) {
 			_, err := w.ImportDocument(ctx, p, slug, strings.NewReader(""))
 			return err
 		},
+		"ReadTools": func(p *core.Principal, slug string) error { _, err := w.ReadTools(ctx, p, slug); return err },
 		"ChooseOperations": func(p *core.Principal, slug string) error {
 			_, err := w.ChooseOperations(ctx, p, slug, m.ID, nil)
 			return err
@@ -236,11 +237,50 @@ func TestWhatPeopleSee(t *testing.T) {
 		t.Errorf("%+v %v", some, err)
 	}
 	page, err := w.Operations(t.Context(), w.session(bob), "crm", admin.Listing{})
-	if err != nil || len(page.Items) != 1 || page.Items[0].Tool != "api_crm_get_customer" || page.Items[0].UpdatedBy != nil {
+	if err != nil || len(page.Items) != 1 || page.Items[0].Tool != "api_crm_get_customer" || page.Items[0].UpdatedBy != nil ||
+		page.Items[0].Method != "" || page.Items[0].Path != "" || page.Items[0].Params != nil || page.Items[0].Input == nil {
 		t.Errorf("%+v %v", page, err)
+	}
+	if o, err := w.Operation(t.Context(), w.session(bob), "crm", "get_customer"); err != nil || o.Method != "" || o.Path != "" || o.Params != nil || o.Description == "" {
+		t.Errorf("%+v %v", o, err)
+	}
+	if o, err := w.Operation(t.Context(), w.session(carol), "crm", "get_customer"); err != nil || o.Method != "GET" || o.Path == "" || o.Params == nil {
+		t.Errorf("%+v %v", o, err)
 	}
 	if _, err := w.Operation(t.Context(), w.session(bob), "crm", "list_customers"); kind(err) != core.NotFound {
 		t.Error(err)
+	}
+	// Nor does a search tell it: a hit for a part of the path would lead to all of it, one character after the other.
+	found := func(who uuid.UUID, search string) (out []string) {
+		t.Helper()
+		page, err := w.Operations(t.Context(), w.session(who), "crm", admin.Listing{Search: search})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range page.Items {
+			out = append(out, o.Slug)
+		}
+		return out
+	}
+	searches := func(hidden string) {
+		t.Helper()
+		if got := found(carol, hidden); !slices.Contains(got, "get_customer") {
+			t.Errorf("carol finds %v with %q", got, hidden)
+		}
+		if got := found(bob, hidden); got != nil {
+			t.Errorf("bob finds %v with %q", got, hidden)
+		}
+		if got := found(bob, "GET_cust"); !slices.Equal(got, []string{"get_customer"}) {
+			t.Errorf("bob finds %v with the name", got)
+		}
+	}
+	searches("/{ID")
+	w.exec(t, "UPDATE tools.operations SET method = '', path = '', remote_name = 'Inside::Fetch@v7', imported_effect = 'destroys' WHERE slug = 'get_customer'")
+	searches("inside::fetch")
+	for who, want := range map[uuid.UUID]string{carol: "destroys", bob: ""} {
+		if o, err := w.Operation(t.Context(), w.session(who), "crm", "get_customer"); err != nil || o.EffectClaimed != want {
+			t.Errorf("%s reads that the server says %q, %v", who, o.EffectClaimed, err)
+		}
 	}
 	for _, state := range []string{admin.HealthWorking, admin.HealthFailing, admin.HealthPaused, admin.HealthTrying} {
 		if !slices.Contains([]string{connector.Working, connector.Failing, connector.Paused, connector.Trying}, state) {
@@ -288,14 +328,16 @@ func TestCreateConnector(t *testing.T) {
 	e := withToken(crm())
 	e.Name, e.Description = "  Customers ", "About\r\ncustomers"
 	c := w.create(t, e)
-	if c.Name != "Customers" || c.Description != "About\ncustomers" || c.TimeoutMS != 15000 || c.MaxRequest != 1<<20 || c.MaxResponse != 1<<20 || !c.Active || c.Revision != 1 || c.Operations != 0 || c.Networks == nil {
+	if c.Name != "Customers" || c.Description != "About\ncustomers" || c.TimeoutMS != 15000 || c.MaxRequest != 1<<20 || c.MaxResponse != 1<<20 || !c.Active || c.Revision != 1 || c.Operations != 0 || c.Networks == nil ||
+		c.Kind != admin.ConnectorAPI {
 		t.Errorf("%+v", c)
 	}
 	if got := w.text(t, `SELECT project_id FROM tools.secrets`); got != one.String() {
 		t.Error(got)
 	}
 	log := w.log.last(t)
-	if log.Status != audit.OK || log.Action != admin.EventConnectorCreate || !strings.Contains(string(log.Detail), `"credential":"new"`) || !strings.Contains(string(log.Detail), `"slug":"crm"`) {
+	if log.Status != audit.OK || log.Action != admin.EventConnectorCreate || !strings.Contains(string(log.Detail), `"credential":"new"`) || !strings.Contains(string(log.Detail), `"kind":"api","base_url"`) ||
+		!strings.Contains(string(log.Detail), `"slug":"crm"`) {
 		t.Errorf("%+v %s", log, log.Detail)
 	}
 	if strings.Contains(w.log.all(), planted) {
@@ -324,7 +366,8 @@ func TestCreateConnector(t *testing.T) {
 		"no credential":      {func(e *admin.ConnectorEdit) { e.Slug, e.Credential = "x", nil }, "credential", core.Invalid},
 		"empty credential":   {func(e *admin.ConnectorEdit) { e.Slug, e.Credential = "x", new(admin.NewSecret("")) }, "credential", core.Invalid},
 		"useless credential": {func(e *admin.ConnectorEdit) { e.Slug, e.Auth = "x", admin.ConnectorAuth{} }, "credential", core.Invalid},
-		"unknown kind":       {func(e *admin.ConnectorEdit) { e.Slug, e.Auth = "x", admin.ConnectorAuth{Kind: "ntlm"} }, "auth.kind", core.Invalid},
+		"unknown sign-in":    {func(e *admin.ConnectorEdit) { e.Slug, e.Auth = "x", admin.ConnectorAuth{Kind: "ntlm"} }, "auth.kind", core.Invalid},
+		"unknown kind":       {func(e *admin.ConnectorEdit) { e.Slug, e.Kind = "x", "soap" }, "kind", core.Invalid},
 		"time":               {func(e *admin.ConnectorEdit) { e.Slug, e.TimeoutMS = "x", 1 }, "timeout_ms", core.Invalid},
 		"negative size":      {func(e *admin.ConnectorEdit) { e.Slug, e.MaxResponse = "x", -1 }, "max_response", core.Invalid},
 		"size":               {func(e *admin.ConnectorEdit) { e.Slug, e.MaxRequest = "x", 1<<40 }, "max_request", core.Invalid},
@@ -495,7 +538,7 @@ func TestConnectionTest(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	s := w.probed[0]
-	if s.BaseURL != "https://crm.example.com/v1" || s.Auth.Kind != connector.Header || s.Project != one || s.Timeout != 15*time.Second || s.Check(w.o.Opened) != nil {
+	if s.Kind != connector.API || s.BaseURL != "https://crm.example.com/v1" || s.Auth.Kind != connector.Header || s.Project != one || s.Timeout != 15*time.Second || s.Check(w.o.Opened) != nil {
 		t.Errorf("%v", s.BaseURL)
 	}
 	if e := w.log.last(t); e.Action != admin.EventConnectorTest || e.Status != audit.OK || e.User != dave || strings.Contains(w.log.all(), planted) {

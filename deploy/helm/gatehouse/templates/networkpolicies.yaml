@@ -39,6 +39,16 @@ spec:
             matchExpressions: [{key: app.kubernetes.io/component, operator: In, values: [executor, datanode]}]
       ports: [{port: 7443, protocol: TCP}]
     {{- end }}
+    {{- with .Values.bridges }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: gatehouse, app.kubernetes.io/instance: {{ $.Release.Name }}}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [{{ range $i, $key := keys . | sortAlpha }}{{ if $i }}, {{ end }}bridge-{{ $key }}{{ end }}]
+      ports: [{port: 8080, protocol: TCP}]
+    {{- end }}
     {{- with $p.gatewayEgress }}{{ toYaml . | nindent 4 }}{{ end }}
 {{- if .Values.executor.enabled }}
 ---
@@ -74,6 +84,31 @@ spec:
   egress:
     {{- include "gatehouse.toDNS" . | nindent 4 }}
     {{- with $p.datanodeEgress }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- end }}
+{{- range $key, $v := .Values.bridges }}
+---
+# Somebody else's program. Only gateways reach it, and it reaches what "egress" names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-bridge-{{ $key }}
+  labels: {{- include "gatehouse.labels" (list $ (printf "bridge-%s" $key)) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "gatehouse.selector" (list $ (printf "bridge-%s" $key)) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "gatehouse.selector" (list $ "gateway") | nindent 14 }}
+      ports: [{port: http, protocol: TCP}]
+  {{- with $v.egress }}
+  egress:
+    {{- include "gatehouse.toDNS" $ | nindent 4 }}
+    {{- toYaml . | nindent 4 }}
+  {{- else }}
+  egress: [] # not even questions to the DNS: they can carry data out too
+  {{- end }}
 {{- end }}
 ---
 # The jobs that only need the database.

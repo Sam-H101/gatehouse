@@ -11,12 +11,13 @@ provider are not encrypted. It listens on the loopback address only, so other ma
 
 | Part | State |
 |---|---|
-| The stack: gateway, certificates, database, limits, sign-in provider, sample Git host, sample API, telemetry | Works |
+| The stack: gateway, certificates, database, limits, sign-in provider, sample Git host, sample API, sample MCP server, telemetry | Works |
 | Web pages for people, agents, roles, connected apps, tokens, approvals, the audit log and the system | Work |
 | REST API for the same | Works, see [api.md](api.md) |
 | MCP endpoint, with an API token or with a sign-in in the browser (OAuth) | Works. The tool `whoami` is always there |
 | Workspaces with files, and repositories, as tools | Work, see [files.md](files.md) and [repositories.md](repositories.md). They need the datanode, so the profile `tools` of [step 9](#9-add-more-parts) |
 | Internal APIs as tools, and a console to try a tool in the browser | Work, see [connectors.md](connectors.md). The import of an API description needs the executor, so the profile `tools` too |
+| The tools of other MCP servers, also of those that are only a command | Work, see [mcp-servers.md](mcp-servers.md). The sample server comes with the profile `tools` |
 | Tools, prompts and documents that people write in Gatehouse, with a review | Work, see [code.md](code.md). Programs need the executor, so the profile `tools` too |
 | Audit log | Works. The service `audit` writes finished days to the volume `audit-exports`, and removes them from the database after 90 days |
 
@@ -198,7 +199,7 @@ With make: `make up PROFILES="tools ha"`.
 
 | Profile | Adds |
 |---|---|
-| `tools` | The executor and the datanode, a Git host with sample repositories, and a sample API |
+| `tools` | The executor and the datanode, a Git host with sample repositories, a sample API, and a sample MCP server |
 | `ha` | A second gateway on port 8444, to see what happens when one stops |
 | `telemetry` | Metrics, traces, alerts and dashboards at <http://localhost:3000> |
 
@@ -218,6 +219,7 @@ difference of one second on, a warning in its log says so: see [administration.m
    | A workspace | Read, search and write files in a folder that you see in the browser too | [files.md](files.md#step-by-step) |
    | A repository, from the sample Git host | Search and read source code and its history | [repositories.md](repositories.md#step-by-step-with-a-sample-repository) |
    | A connector, to the sample API | List, read and create tickets, with a credential that the app never sees | [connectors.md](connectors.md#step-by-step-with-the-sample-api) |
+   | A connector, to the sample MCP server | Look at an inventory and add items, with tools that the server already has | [mcp-servers.md](mcp-servers.md#step-by-step-with-the-sample-server) |
    | A tool of your own | Whatever you put together from the others, such as the summary of a page | [Below](#a-tool-of-your-own) in five minutes, and [code.md](code.md#step-by-step) with a review by a second person |
 
 3. Write a role that allows the tools, and assign it to `My assistant`, as in step 5. You are an administrator and need nothing more. Anybody else
@@ -230,8 +232,11 @@ make a new token for it. An app that has signed in through the browser asks you 
 open. `https://git:8443/private/payroll.git` needs the user `gatehouse` and the password in `deploy/compose/secrets/git/password`. It speaks SSH too,
 on port 2222.
 
-**Sample API.** A small ticket system, reachable from the gateway only: `https://mock-api:8443`, described by `/openapi.yaml`. Its token is
-in `deploy/compose/secrets/mock-api/token`.
+**Sample API.** A small ticket system, reachable only from the network of the internal systems (`gatehouse_apis`), where the gateway and your own bridges
+are: `https://mock-api:8443`, described by `/openapi.yaml`. Its token is in `deploy/compose/secrets/mock-api/token`.
+
+**Sample MCP server.** A small inventory, reachable only from the same network: `http://mock-mcp:8080/mcp`. The server itself is only a command. The program
+`gatehouse-bridge` starts it in its container and gives it this address. Its token is in `deploy/compose/secrets/mock-mcp/token`.
 
 **Telemetry.** The gateway sends traces only when it knows where to:
 

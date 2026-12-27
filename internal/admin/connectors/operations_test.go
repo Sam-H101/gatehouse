@@ -32,7 +32,7 @@ func TestOperations(t *testing.T) {
 		"long slug":          {func(e *admin.OperationEdit) { e.Slug = strings.Repeat("a", 36) }, "slug", core.Invalid},
 		"no description":     {func(e *admin.OperationEdit) { e.Description = " \n" }, "description", core.Invalid},
 		"hidden text":        {func(e *admin.OperationEdit) { e.Description = "Read.\U000e0049\U000e0067" }, "description", core.Invalid},
-		"long description":   {func(e *admin.OperationEdit) { e.Description = strings.Repeat("a", 2001) }, "description", core.Invalid},
+		"long description":   {func(e *admin.OperationEdit) { e.Description = strings.Repeat("a", 4001) }, "description", core.Invalid},
 		"method":             {func(e *admin.OperationEdit) { e.Method = "TRACE" }, "method", core.Invalid},
 		"path":               {func(e *admin.OperationEdit) { e.Path = "/../{id}" }, "path", core.Invalid},
 		"place":              {func(e *admin.OperationEdit) { e.Params = json.RawMessage(`{}`) }, "params", core.Invalid},

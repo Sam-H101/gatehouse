@@ -30,7 +30,7 @@ func TestTheGuideNamesTheRightsThatCount(t *testing.T) {
 		"OAuth clients, their requests and consents": {`GET /(clients(/\{id\})?|client-requests|users/\{id\}/consents)`, `(POST|PATCH|DELETE) /(clients(/\{id\}(/secret)?)?|client-requests|users/\{id\}/consents)`},
 		"Workspaces, repositories and connectors, with their operations and documents": {
 			`GET /(workspaces|repositories|connectors)/\{slug\}(/(operations|imports)(/\{(operation|id)\})?)?`,
-			`(POST|PATCH|DELETE) /(workspaces|repositories|connectors)(/\{slug\})?|(POST|PATCH|DELETE) /connectors/\{slug\}/(status|tests|switches|(operations|imports)(/\{(operation|id)\}(/choices)?)?)`,
+			`(POST|PATCH|DELETE) /(workspaces|repositories|connectors)(/\{slug\})?|(POST|PATCH|DELETE) /connectors/\{slug\}/(status|tests|readings|switches|(operations|imports)(/\{(operation|id)\}(/choices)?)?)`,
 		},
 		"The shares for new workspaces":     {`GET /mounts`, ``},
 		"Asking for a sync of a repository": {``, `POST /repositories/\{slug\}/syncs`},

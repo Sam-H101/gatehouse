@@ -15,7 +15,7 @@ import (
 )
 
 const connectors = `-- name: Connectors :many
-SELECT c.id, c.slug, c.name, c.description, c.project_id, p.slug AS project_slug, p.name AS project_name, c.base_url, c.auth, c.secret_id, c.ca_pem,
+SELECT c.id, c.slug, c.name, c.description, c.kind, c.project_id, p.slug AS project_slug, p.name AS project_name, c.base_url, c.auth, c.secret_id, c.ca_pem,
   c.allow_networks, c.timeout_ms, c.max_request, c.max_response, (c.status = 'active')::boolean AS active, c.created_at, c.updated_at, c.updated_by,
   u.display_name AS updated_by_name, c.revision,
   (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND o.enabled) AS operations,
@@ -42,6 +42,7 @@ type ConnectorsRow struct {
 	Slug          string
 	Name          string
 	Description   string
+	Kind          string
 	ProjectID     uuid.UUID
 	ProjectSlug   string
 	ProjectName   string
@@ -84,6 +85,7 @@ func (q *Queries) Connectors(ctx context.Context, arg ConnectorsParams) ([]Conne
 			&i.Slug,
 			&i.Name,
 			&i.Description,
+			&i.Kind,
 			&i.ProjectID,
 			&i.ProjectSlug,
 			&i.ProjectName,
@@ -179,22 +181,27 @@ func (q *Queries) DeleteSecret(ctx context.Context, id uuid.UUID) error {
 }
 
 const forms = `-- name: Forms :many
-SELECT id, slug, title, method, path, input_schema, output_schema, params, enabled, imported, imported_text FROM tools.operations
+SELECT id, slug, title, method, path, remote_name, input_schema, output_schema, params, enabled, imported, imported_text, imported_effect,
+  mutates, destructive FROM tools.operations
 WHERE connector_id = $1 ORDER BY slug
 `
 
 type FormsRow struct {
-	ID           uuid.UUID
-	Slug         string
-	Title        string
-	Method       string
-	Path         string
-	InputSchema  []byte
-	OutputSchema []byte
-	Params       json.RawMessage
-	Enabled      bool
-	Imported     bool
-	ImportedText *string
+	ID             uuid.UUID
+	Slug           string
+	Title          string
+	Method         string
+	Path           string
+	RemoteName     *string
+	InputSchema    []byte
+	OutputSchema   []byte
+	Params         json.RawMessage
+	Enabled        bool
+	Imported       bool
+	ImportedText   *string
+	ImportedEffect *string
+	Mutates        bool
+	Destructive    bool
 }
 
 // What an import is compared with.
@@ -213,12 +220,16 @@ func (q *Queries) Forms(ctx context.Context, connectorID uuid.UUID) ([]FormsRow,
 			&i.Title,
 			&i.Method,
 			&i.Path,
+			&i.RemoteName,
 			&i.InputSchema,
 			&i.OutputSchema,
 			&i.Params,
 			&i.Enabled,
 			&i.Imported,
 			&i.ImportedText,
+			&i.ImportedEffect,
+			&i.Mutates,
+			&i.Destructive,
 		); err != nil {
 			return nil, err
 		}
@@ -326,10 +337,10 @@ func (q *Queries) Imports(ctx context.Context, arg ImportsParams) ([]ImportsRow,
 }
 
 const insertConnector = `-- name: InsertConnector :exec
-INSERT INTO tools.connectors (id, project_id, slug, name, description, base_url, auth, secret_id, ca_pem, allow_networks, timeout_ms, max_request,
+INSERT INTO tools.connectors (id, project_id, slug, name, description, kind, base_url, auth, secret_id, ca_pem, allow_networks, timeout_ms, max_request,
   max_response, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-  $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+  $15)
 `
 
 type InsertConnectorParams struct {
@@ -338,6 +349,7 @@ type InsertConnectorParams struct {
 	Slug          string
 	Name          string
 	Description   string
+	Kind          string
 	BaseUrl       string
 	Auth          json.RawMessage
 	SecretID      *uuid.UUID
@@ -356,6 +368,7 @@ func (q *Queries) InsertConnector(ctx context.Context, arg InsertConnectorParams
 		arg.Slug,
 		arg.Name,
 		arg.Description,
+		arg.Kind,
 		arg.BaseUrl,
 		arg.Auth,
 		arg.SecretID,
@@ -404,30 +417,32 @@ func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) erro
 }
 
 const insertOperation = `-- name: InsertOperation :exec
-INSERT INTO tools.operations (id, connector_id, slug, title, description, method, path, input_schema, output_schema, params, keep_fields, mutates,
-  destructive, audit_args, imported, imported_text, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-  $14, $15, $16, $17)
+INSERT INTO tools.operations (id, connector_id, slug, title, description, method, path, remote_name, input_schema, output_schema, params, keep_fields, mutates,
+  destructive, audit_args, imported, imported_text, imported_effect, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+  $15, $16, $17, $18, $19)
 `
 
 type InsertOperationParams struct {
-	ID           uuid.UUID
-	ConnectorID  uuid.UUID
-	Slug         string
-	Title        string
-	Description  string
-	Method       string
-	Path         string
-	InputSchema  []byte
-	OutputSchema []byte
-	Params       json.RawMessage
-	KeepFields   []string
-	Mutates      bool
-	Destructive  bool
-	AuditArgs    string
-	Imported     bool
-	ImportedText *string
-	UpdatedBy    *uuid.UUID
+	ID             uuid.UUID
+	ConnectorID    uuid.UUID
+	Slug           string
+	Title          string
+	Description    string
+	Method         string
+	Path           string
+	RemoteName     *string
+	InputSchema    []byte
+	OutputSchema   []byte
+	Params         json.RawMessage
+	KeepFields     []string
+	Mutates        bool
+	Destructive    bool
+	AuditArgs      string
+	Imported       bool
+	ImportedText   *string
+	ImportedEffect *string
+	UpdatedBy      *uuid.UUID
 }
 
 func (q *Queries) InsertOperation(ctx context.Context, arg InsertOperationParams) error {
@@ -439,6 +454,7 @@ func (q *Queries) InsertOperation(ctx context.Context, arg InsertOperationParams
 		arg.Description,
 		arg.Method,
 		arg.Path,
+		arg.RemoteName,
 		arg.InputSchema,
 		arg.OutputSchema,
 		arg.Params,
@@ -448,6 +464,7 @@ func (q *Queries) InsertOperation(ctx context.Context, arg InsertOperationParams
 		arg.AuditArgs,
 		arg.Imported,
 		arg.ImportedText,
+		arg.ImportedEffect,
 		arg.UpdatedBy,
 	)
 	return err
@@ -487,13 +504,14 @@ func (q *Queries) Lock(ctx context.Context, slug string) (uuid.UUID, error) {
 }
 
 const operations = `-- name: Operations :many
-SELECT o.id, o.slug, o.title, o.description, o.method, o.path, o.input_schema, o.output_schema, o.params, o.keep_fields, o.mutates, o.destructive,
-  o.audit_args, o.enabled, o.imported, o.imported_text, o.updated_at, o.updated_by, u.display_name AS updated_by_name, o.revision
+SELECT o.id, o.slug, o.title, o.description, o.method, o.path, o.remote_name, o.input_schema, o.output_schema, o.params, o.keep_fields, o.mutates, o.destructive,
+  o.audit_args, o.enabled, o.imported, o.imported_text, o.imported_effect, o.updated_at, o.updated_by, u.display_name AS updated_by_name, o.revision
 FROM tools.operations o LEFT JOIN iam.users u ON u.id = o.updated_by
 WHERE o.connector_id = $1 AND ($2::text = '' OR o.slug = $2::text) AND o.slug > $3::text
   AND (NOT $4::boolean OR o.enabled AND o.slug = ANY($5::text[]))
   AND ($6::text = '' OR strpos(lower(o.title), lower($6::text)) > 0 OR strpos(o.slug, lower($6::text)) > 0
-       OR strpos(lower(o.path), lower($6::text)) > 0 OR strpos(lower(o.description), lower($6::text)) > 0)
+       OR strpos(lower(o.description), lower($6::text)) > 0
+       OR NOT $4::boolean AND (strpos(lower(o.path), lower($6::text)) > 0 OR strpos(lower(o.remote_name), lower($6::text)) > 0))
 ORDER BY o.slug LIMIT $7
 `
 
@@ -508,29 +526,32 @@ type OperationsParams struct {
 }
 
 type OperationsRow struct {
-	ID            uuid.UUID
-	Slug          string
-	Title         string
-	Description   string
-	Method        string
-	Path          string
-	InputSchema   []byte
-	OutputSchema  []byte
-	Params        json.RawMessage
-	KeepFields    []string
-	Mutates       bool
-	Destructive   bool
-	AuditArgs     string
-	Enabled       bool
-	Imported      bool
-	ImportedText  *string
-	UpdatedAt     time.Time
-	UpdatedBy     *uuid.UUID
-	UpdatedByName *string
-	Revision      int32
+	ID             uuid.UUID
+	Slug           string
+	Title          string
+	Description    string
+	Method         string
+	Path           string
+	RemoteName     *string
+	InputSchema    []byte
+	OutputSchema   []byte
+	Params         json.RawMessage
+	KeepFields     []string
+	Mutates        bool
+	Destructive    bool
+	AuditArgs      string
+	Enabled        bool
+	Imported       bool
+	ImportedText   *string
+	ImportedEffect *string
+	UpdatedAt      time.Time
+	UpdatedBy      *uuid.UUID
+	UpdatedByName  *string
+	Revision       int32
 }
 
-// One operation with one, else a page in the order of the slugs. only is for somebody who may use some of the tools and nothing else.
+// One operation with one, else a page in the order of the slugs. only is for somebody who may use some of the tools and nothing else. They do not see the path and
+// the remote name, and a search for these would tell them bit by bit.
 func (q *Queries) Operations(ctx context.Context, arg OperationsParams) ([]OperationsRow, error) {
 	rows, err := q.db.Query(ctx, operations,
 		arg.ConnectorID,
@@ -555,6 +576,7 @@ func (q *Queries) Operations(ctx context.Context, arg OperationsParams) ([]Opera
 			&i.Description,
 			&i.Method,
 			&i.Path,
+			&i.RemoteName,
 			&i.InputSchema,
 			&i.OutputSchema,
 			&i.Params,
@@ -565,6 +587,7 @@ func (q *Queries) Operations(ctx context.Context, arg OperationsParams) ([]Opera
 			&i.Enabled,
 			&i.Imported,
 			&i.ImportedText,
+			&i.ImportedEffect,
 			&i.UpdatedAt,
 			&i.UpdatedBy,
 			&i.UpdatedByName,
@@ -599,18 +622,19 @@ func (q *Queries) Project(ctx context.Context, id uuid.UUID) (ProjectRow, error)
 
 const renewOperation = `-- name: RenewOperation :exec
 UPDATE tools.operations SET input_schema = $1, output_schema = $2, params = $3, imported_text = $4,
-  enabled = enabled AND NOT $5::boolean, updated_by = $6, updated_at = now(), revision = revision + 1
-WHERE id = $7
+  imported_effect = $5, enabled = enabled AND NOT $6::boolean, updated_by = $7, updated_at = now(), revision = revision + 1
+WHERE id = $8
 `
 
 type RenewOperationParams struct {
-	InputSchema  []byte
-	OutputSchema []byte
-	Params       json.RawMessage
-	ImportedText *string
-	Changed      bool
-	UpdatedBy    *uuid.UUID
-	ID           uuid.UUID
+	InputSchema    []byte
+	OutputSchema   []byte
+	Params         json.RawMessage
+	ImportedText   *string
+	ImportedEffect *string
+	SwitchOff      bool
+	UpdatedBy      *uuid.UUID
+	ID             uuid.UUID
 }
 
 func (q *Queries) RenewOperation(ctx context.Context, arg RenewOperationParams) error {
@@ -619,7 +643,8 @@ func (q *Queries) RenewOperation(ctx context.Context, arg RenewOperationParams) 
 		arg.OutputSchema,
 		arg.Params,
 		arg.ImportedText,
-		arg.Changed,
+		arg.ImportedEffect,
+		arg.SwitchOff,
 		arg.UpdatedBy,
 		arg.ID,
 	)

@@ -5,6 +5,7 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/ui"
 	"strconv"
+	"strings"
 )
 
 templ operationButtons(c *admin.Connector, o *admin.Operation) {
@@ -17,9 +18,15 @@ templ operationButtons(c *admin.Connector, o *admin.Operation) {
 
 templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
 	{{ tone, text := effect(o.Mutates, o.Destructive) }}
+	{{ t := termsOf(c.Kind) }}
+	{{ places := !t.mcp() && c.BaseURL != "" }}
 	if o.On && !c.Active {
 		@ui.Notice(ui.Warn, "The connector is switched off") {
-			<p>So this operation is no tool at the moment.</p>
+			if t.mcp() {
+				<p>So nobody can use this tool at the moment.</p>
+			} else {
+				<p>So this operation is no tool at the moment.</p>
+			}
 		}
 	}
 	@ui.Section("What models read", "") {
@@ -28,6 +35,9 @@ templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
 		}
 		for _, line := range paragraphs(o.Description) {
 			<p><bdi>{ line }</bdi></p>
+		}
+		if c.BaseURL != "" && strings.HasSuffix(o.Description, admin.CutMark) {
+			<p class="note">The end is missing, because { t.far } says more than Gatehouse keeps. Write what a model has to know in fewer words, with Edit.</p>
 		}
 	}
 	@ui.Facts() {
@@ -46,14 +56,23 @@ templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
 		}
 		@ui.Fact("Effect") {
 			@ui.Badge(tone, text)
+			if o.EffectClaimed != "" && o.EffectClaimed != admin.EffectOf(o.Mutates, o.Destructive) {
+				<span class="note">{ upper(source(t)) } says: { effectText(o.EffectClaimed) }</span>
+			}
 		}
 		if c.BaseURL != "" {
-			@ui.Fact("Sends") {
-				<code>{ o.Method } { ui.Visible(o.Path) }</code>
+			if t.mcp() {
+				@ui.Fact("Name at the server") {
+					<code>{ ui.Visible(o.Remote) }</code>
+				}
+			} else {
+				@ui.Fact("Sends") {
+					<code>{ sends(o.Method, ui.Visible(o.Path), "") }</code>
+				}
 			}
 			@ui.Fact("Comes from") {
 				if o.Imported {
-					The document of the API
+					{ upper(source(t)) }
 				} else {
 					Written by hand
 				}
@@ -86,14 +105,16 @@ templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
 		if len(args) == 0 {
 			<p>It takes none.</p>
 		} else {
-			@ui.Table("Arguments", ui.Columns("Name", "Goes to", "Needed", "Meaning")) {
+			@ui.Table("Arguments", argumentColumns(places)) {
 				for _, a := range args {
 					<tr>
 						@ui.MainCell() {
 							@ui.Identifier(a.Name)
 						}
-						@ui.Cell("Goes to") {
-							{ a.Place }
+						if places {
+							@ui.Cell("Goes to") {
+								{ a.Place }
+							}
 						}
 						@ui.Cell("Needed") {
 							if a.Must {
@@ -122,7 +143,34 @@ templ operationPage(c *admin.Connector, o *admin.Operation, args []argument) {
 	}
 }
 
+// source is where an operation comes from that nobody wrote by hand.
+func source(t terms) string {
+	if t.mcp() {
+		return t.far
+	}
+	return "the document of the API"
+}
+
+// argumentColumns: a server gets all arguments as they are, so there is no place to name. How an API gets them is for those who may read the
+// settings of the connector.
+func argumentColumns(places bool) []ui.Column {
+	if places {
+		return ui.Columns("Name", "Goes to", "Needed", "Meaning")
+	}
+	return ui.Columns("Name", "Needed", "Meaning")
+}
+
+func keepHint(t terms) string {
+	hint := "Such as /title, or /customer/name. In a list they count for each entry. Without any, a model gets the whole answer."
+	if t.mcp() {
+		hint += " Many servers answer with text, which has no fields: a call then ends with an error. The schema of the answer, on the page of the tool, names the fields if there are any."
+	}
+	return hint
+}
+
 templ operationFormOf(f operationForm, action, submit, cancel string) {
+	{{ t := termsOf(f.connector.Kind) }}
+	{{ effectHint, effectOptions := effectsOf(t) }}
 	@ui.Form(action, submit, cancel) {
 		if f.now != nil {
 			@ui.HiddenField("revision", strconv.Itoa(f.Revision))
@@ -138,7 +186,7 @@ templ operationFormOf(f operationForm, action, submit, cancel string) {
 		@ui.InputField(ui.Field{Name: "title", Label: "Title", Value: f.Title, Max: 200, Hint: "For people, such as Read a ticket."})
 		@ui.TextArea(ui.Field{
 			Name: "description", Label: "Description", Value: f.Description, Required: true, Rows: 4, Max: 4000,
-			Hint: "A model decides with it when to use the tool. Say what the operation does, when it is the right one, and what it needs.",
+			Hint: "A model decides with it when to use the tool. Say what the " + t.one + " does, when it is the right one, and what it needs.",
 		})
 		if !f.imported() {
 			@ui.Group("The request", "") {
@@ -155,10 +203,10 @@ templ operationFormOf(f operationForm, action, submit, cancel string) {
 				@ui.TextArea(ui.Field{Name: "output_schema", Label: "Answer, as a JSON schema", Value: f.Output, Rows: 6, Code: true, Hint: "It helps to notice when the API changes."})
 			}
 		}
-		@ui.RadioField(ui.Field{Name: "effect", Label: "What can it do?", Value: f.Effect, Required: true, Hint: "Roles, confirmations and apps rely on this."}, effects)
+		@ui.RadioField(ui.Field{Name: "effect", Label: "What can it do?", Value: f.Effect, Required: true, Hint: effectHint}, effectOptions)
 		@ui.ManyField(ui.Field{
 			Name: "keep_fields", Label: "Fields of the answer that a model gets", Code: true,
-			Hint: "Such as /title, or /customer/name. In a list they count for each entry. Without any, a model gets the whole answer.",
+			Hint: keepHint(t),
 		}, f.KeepFields)
 		if f.imported() && len(f.inPath()) > 0 {
 			@ui.ChecksField(ui.Field{

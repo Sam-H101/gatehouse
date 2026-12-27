@@ -18,6 +18,7 @@ import (
 // the whole form, and what is ticked but not in the list goes along in hidden fields.
 type chooser struct {
 	chooserFields
+	terms
 	Action, Cancel string
 	Submit         string
 	Label          string // what the rows are
@@ -44,8 +45,11 @@ type row struct {
 	Mutates       bool
 	Destructive   bool
 	// Of an import only.
-	Exists  bool
-	Changes []admin.OperationChange
+	Cut         bool // the end of the description is missing
+	Exists      bool
+	Here        string // its effect here, when that is another one than the document or the server says
+	SwitchesOff bool
+	Changes     []admin.OperationChange
 }
 
 // The steps, and what a list can be narrowed to.
@@ -104,7 +108,7 @@ func (c *chooser) step(all []row) {
 	c.Keys = slices.DeleteFunc(c.Keys, func(k string) bool { return !known[k] }) // of a draft that is older than a change
 	switch c.Do {
 	case stepNone:
-		c.Keys, c.note = nil, "Nothing is chosen."
+		c.Keys = nil
 	case stepReading:
 		before, over := len(c.Keys), false
 		for i := range all {
@@ -118,7 +122,7 @@ func (c *chooser) step(all []row) {
 			}
 			c.Keys = append(c.Keys, r.Key)
 		}
-		c.note = count(len(c.Keys)-before, "operation that only reads was added.", "operations that only read were added.")
+		c.note = c.count(len(c.Keys)-before, "that only reads was added.", "that only read were added.")
 		if over {
 			c.note += " No more than " + ui.Number(atOnce) + " can be chosen at once. Take the others in a second round."
 		}
@@ -160,7 +164,7 @@ func (c *chooser) summary() string {
 	if len(c.Keys) == 0 {
 		return "Nothing is chosen."
 	}
-	out := count(len(c.Keys), "operation is chosen", "operations are chosen")
+	out := c.count(len(c.Keys), "is chosen", "are chosen")
 	if n := c.writing(); n > 0 {
 		out += ", " + count(n, "of them changes something", "of them change something")
 	}
@@ -205,7 +209,7 @@ func (s *Screens) switchable(r *http.Request, p *core.Principal) (c *admin.Conne
 		}
 		for _, o := range page.Items {
 			if o.On != on {
-				all = append(all, row{Key: o.Slug, Name: o.Slug, Request: o.Method + " " + o.Path, Title: o.Title, Text: o.Description, Mutates: o.Mutates, Destructive: o.Destructive})
+				all = append(all, row{Key: o.Slug, Name: o.Slug, Request: sends(o.Method, o.Path, o.Remote), Title: o.Title, Text: o.Description, Mutates: o.Mutates, Destructive: o.Destructive})
 			}
 		}
 		if l.After = page.Next; l.After == "" {
@@ -216,8 +220,9 @@ func (s *Screens) switchable(r *http.Request, p *core.Principal) (c *admin.Conne
 }
 
 func switchChooser(c *admin.Connector, on bool) chooser {
+	t := termsOf(c.Kind)
 	x := chooser{
-		Cancel: ui.ConnectorPath(c.Slug), Label: "Operations",
+		terms: t, Cancel: ui.ConnectorPath(c.Slug), Label: t.title(),
 		Shows: []ui.Option{{Value: showAll, Text: "All"}, {Value: showReads, Text: "Only reading"}, {Value: showChanges, Text: "Changing or deleting"}},
 	}
 	x.Action, x.Submit = ui.With(switchPath(c.Slug), url.Values{"to": {"off"}}), "Switch off"
@@ -228,11 +233,12 @@ func switchChooser(c *admin.Connector, on bool) chooser {
 }
 
 func switchView(c *admin.Connector, on bool, x *chooser) ui.View {
-	v := ui.View{
-		Title: "Switch operations off", Lead: "Their tools are gone at once. The roles stay as they are.", Crumbs: above(c), Body: chooserForm(x),
+	v := ui.View{Title: "Switch " + x.many + " off", Lead: "Their tools are gone at once. The roles stay as they are.", Crumbs: above(c), Body: chooserForm(x)}
+	if x.mcp() {
+		v.Lead = "Nobody can use them from then on. The roles stay as they are."
 	}
 	if on {
-		v.Title, v.Lead = "Switch operations on", "Each becomes a tool, for everybody whose roles allow it."
+		v.Title, v.Lead = "Switch "+x.many+" on", "Each becomes a tool, for everybody whose roles allow it."
 	}
 	return v
 }
@@ -256,9 +262,12 @@ func (s *Screens) sendSwitch(w http.ResponseWriter, r *http.Request, p *core.Pri
 	if err != nil {
 		return s.ui.Retry(w, r, err, switchView(c, on, &x))
 	}
-	message := count(len(x.Keys), "operation is a tool now.", "operations are tools now.")
-	if !on {
-		message = count(len(x.Keys), "operation was switched off.", "operations were switched off.")
+	message := x.count(len(x.Keys), "is a tool now.", "are tools now.")
+	switch {
+	case !on:
+		message = x.count(len(x.Keys), "was switched off.", "were switched off.")
+	case x.mcp():
+		message = x.count(len(x.Keys), "is on now.", "are on now.")
 	}
 	return s.ui.Done(w, r, ui.ConnectorPath(c.Slug), message)
 }
@@ -266,40 +275,51 @@ func (s *Screens) sendSwitch(w http.ResponseWriter, r *http.Request, p *core.Pri
 func (c *chooser) enough() error {
 	switch n := len(c.Keys); {
 	case n == 0:
-		return ui.Faults{{Text: "Choose at least one operation."}}
+		return ui.Faults{{Text: "Choose at least one " + c.one + "."}}
 	case n > atOnce:
-		return ui.Faults{{Text: "Choose " + ui.Number(atOnce) + " operations at most, and take the others in a second round."}}
+		return ui.Faults{{Text: "Choose " + ui.Number(atOnce) + " " + c.many + " at most, and take the others in a second round."}}
 	}
 	return nil
 }
 
 // Choosing from an import.
 
-func titleOf(m *admin.Import) string {
-	if m.Title == "" {
-		return "A document without a title"
+// titleOf is what a document calls itself, or the server whose tools were read.
+func (t terms) titleOf(m *admin.Import) string {
+	switch {
+	case m.Title != "":
+		return first(m.Title, 200)
+	case t.mcp():
+		return "A server without a name"
 	}
-	return first(m.Title, 200)
+	return "A document without a title"
 }
 
 func rowsOf(m *admin.Import) []row {
 	out := make([]row, len(m.Operations))
 	for i, o := range m.Operations {
 		out[i] = row{
-			Key: keyOf(o.Key), Name: o.Slug, Request: o.Method + " " + o.Path, Title: o.Title, Text: o.Description, Mutates: o.Mutates, Destructive: o.Destructive,
-			Exists: o.Exists, Changes: o.Changes,
+			Key: keyOf(o.Key), Name: o.Slug, Request: sends(o.Method, o.Path, o.Remote), Title: o.Title, Text: o.Description, Mutates: o.Mutates, Destructive: o.Destructive,
+			Cut: o.Cut, Exists: o.Exists, SwitchesOff: o.SwitchesOff, Changes: o.Changes,
+		}
+		if o.Exists && o.Effect != "" && o.Effect != admin.EffectOf(o.Mutates, o.Destructive) {
+			out[i].Here = effectText(o.Effect)
 		}
 	}
 	return out
 }
 
 func importChooser(c *admin.Connector, m *admin.Import) chooser {
+	t := termsOf(c.Kind)
 	x := chooser{
-		Action: ui.ImportPath(c.Slug, m.ID), Cancel: ui.ConnectorPath(c.Slug), Submit: "Take the chosen ones", Label: "Operations of the document",
+		terms: t, Action: ui.ImportPath(c.Slug, m.ID), Cancel: ui.ConnectorPath(c.Slug), Submit: "Take the chosen ones", Label: "Operations of the document",
 		Shows: []ui.Option{{Value: showAll, Text: "All"}, {Value: showReads, Text: "Only reading"}, {Value: showChanges, Text: "Changing or deleting"}},
 	}
+	if t.mcp() {
+		x.Label = "Tools that the server offers"
+	}
 	for _, o := range m.Operations {
-		if o.Exists { // the document was imported before
+		if o.Exists { // this is not the first import
 			x.Shows = append(x.Shows, ui.Option{Value: showNew, Text: "New"}, ui.Option{Value: showChanged, Text: "Different now"})
 			break
 		}
@@ -309,7 +329,7 @@ func importChooser(c *admin.Connector, m *admin.Import) chooser {
 
 func importView(c *admin.Connector, m *admin.Import, x *chooser) ui.View {
 	return ui.View{
-		Title: "Choose operations", Lead: "From " + titleOf(m) + ". Take only what apps need: every tool that they see costs them attention.",
+		Title: "Choose " + x.many, Lead: "From " + x.titleOf(m) + ". Take only what apps need: every tool that they see costs them attention.",
 		Crumbs: above(c), Body: importBody(c, m, x),
 	}
 }
@@ -363,27 +383,40 @@ func (s *Screens) choose(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if err != nil {
 		return s.ui.Retry(w, r, explained(err), importView(c, m, &x))
 	}
-	on := 0
+	on, again := 0, false
 	for _, o := range made {
 		if o.On {
 			on++
 		}
+		again = again || slices.ContainsFunc(m.Operations, func(i admin.ImportOperation) bool { return i.Exists && i.Slug == o.Slug })
 	}
-	message := count(len(made), "operation was taken.", "operations were taken.")
-	switch {
+	message := x.count(len(made), "was taken.", "were taken.")
+	switch off := len(made) - on; {
+	case off == 0:
+	case off == 1 && on == 0 && again: // its description is the one that it had
+		message += " It is off: look at its arguments and its effect, and then switch it on."
+	case off == 1 && on == 0:
+		message += " It is off: read its description, and then switch it on."
+	case on == 0 && again:
+		message += " They are off: look at each one, and then switch them on."
 	case on == 0:
 		message += " They are off: read their descriptions, and then switch them on."
-	case on < len(made):
-		message += " Those that are new or different are off: look at them, and then switch them on."
+	default:
+		message += " " + count(off, "of them is off: look at it, and then switch it on.", "of them are off: look at them, and then switch them on.")
 	}
 	return s.ui.Done(w, r, ui.ConnectorPath(c.Slug), message)
 }
 
-func dropping(connector string, m *admin.Import) ui.Confirmation {
-	return ui.Confirmation{
-		Action: ui.ImportPath(connector, m.ID) + "/delete", Title: "Forget " + titleOf(m) + "?", Button: "Forget", About: titleOf(m), Mild: true,
-		Cancel: ui.ConnectorPath(connector), Effects: []string{"The operations that were chosen from it stay.", "To choose more, import the document again."},
+func dropping(c *admin.Connector, m *admin.Import) ui.Confirmation {
+	t := termsOf(c.Kind)
+	q := ui.Confirmation{
+		Action: ui.ImportPath(c.Slug, m.ID) + "/delete", Title: "Forget " + t.titleOf(m) + "?", Button: "Forget", About: t.titleOf(m), Mild: true,
+		Cancel: ui.ConnectorPath(c.Slug), Effects: []string{"The operations that were chosen from it stay.", "To choose more, import the document again."},
 	}
+	if t.mcp() {
+		q.Title, q.Effects = "Forget this list of "+t.titleOf(m)+"?", []string{"The tools that were taken from it stay.", "To choose more, read the tools of the server again."}
+	}
+	return q
 }
 
 func (s *Screens) askDrop(r *http.Request, p *core.Principal) (*question, error) {
@@ -391,21 +424,31 @@ func (s *Screens) askDrop(r *http.Request, p *core.Principal) (*question, error)
 	if err != nil {
 		return nil, err
 	}
+	thing := "document"
+	if termsOf(c.Kind).mcp() {
+		thing = "list"
+	}
 	return &question{
-		Confirmation: dropping(c.Slug, m), page: "Forget a document", crumbs: above(c), then: ui.ConnectorPath(c.Slug),
+		Confirmation: dropping(c, m), page: "Forget a " + thing, crumbs: above(c), then: ui.ConnectorPath(c.Slug),
 		do: func(ctx context.Context) (string, error) {
-			return "The document was forgotten.", s.Connectors.DropImport(ctx, p, c.Slug, m.ID)
+			return "The " + thing + " was forgotten.", s.Connectors.DropImport(ctx, p, c.Slug, m.ID)
 		},
 	}, nil
 }
 
-// changed says what is different in a document, for people.
+// changed says what is different since the last import, for people.
 func changed(x admin.OperationChange) (what, before, after string) {
 	switch x.What {
+	case admin.ChangedEffect:
+		return "Its effect is different", effectText(x.Before), effectText(x.After)
 	case admin.ChangedDescription:
 		what = "Its description"
 	case admin.ChangedArgument:
-		what = "The argument " + ui.Visible(x.Name)
+		if what = "The argument " + ui.Visible(x.Name); x.Name == "" {
+			what = "What its schema says about all arguments"
+		}
+	case admin.ChangedDefinition:
+		what = "The part " + ui.Visible(x.Name) + " of its schema, which arguments refer to,"
 	default:
 		what = "The answer"
 	}
@@ -418,4 +461,24 @@ func changed(x admin.OperationChange) (what, before, after string) {
 		what += " is different"
 	}
 	return what, ui.Visible(x.Before), ui.Visible(x.After)
+}
+
+// onceMore says what happens to an operation that is here already when somebody takes it again.
+func onceMore(r row) string {
+	is := func(what ...string) bool {
+		return slices.ContainsFunc(r.Changes, func(c admin.OperationChange) bool { return slices.Contains(what, c.What) })
+	}
+	out := "If you take it, only this note goes away: its description and its effect stay as they are here"
+	if is(admin.ChangedArgument, admin.ChangedDefinition, admin.ChangedAnswer) {
+		out = "If you take it, its arguments and its answer are renewed. Its description and its effect stay as they are here"
+	}
+	if r.SwitchesOff {
+		out += ", and it is off until you switch it on again."
+	} else { // it stays on, or it is off already
+		out += "."
+	}
+	if is(admin.ChangedEffect) {
+		out += " Correct the effect with Edit if the new one is right."
+	}
+	return out
 }

@@ -74,6 +74,13 @@ func (r *Runtime) Tools(ctx context.Context, tx pgx.Tx, log *slog.Logger) ([]*ca
 			ID: o.ID, Slug: o.Slug, Title: o.Title, Description: o.Description, Method: o.Method, Path: o.Path, Input: o.InputSchema, Output: o.OutputSchema,
 			Params: o.Params, Keep: o.KeepFields, Mutates: o.Mutates, Destructive: o.Destructive, AuditArgs: o.AuditArgs,
 		}
+		if o.RemoteName != nil {
+			op.Remote = *o.RemoteName
+		}
+		if (op.Remote != "") != (h.s.Kind == MCP) {
+			log.ErrorContext(ctx, "a tool is missing, because its operation is not of the kind of its connector", "connector", h.s.Slug, "operation", o.Slug)
+			continue
+		}
 		print := op.fingerprint()
 		ready := r.compiled[o.ID]
 		if ready == nil || ready.print != print { // compiling a schema can take milliseconds, and there can be thousands
@@ -103,7 +110,8 @@ func (o *Operation) fingerprint() [32]byte {
 		A, B, C, D, E, F string
 		G                []string
 		H                bool
-	}{o.Slug, o.Method, o.Path, string(o.Input), string(o.Output), string(o.Params), o.Keep, o.Mutates})
+		I                string
+	}{o.Slug, o.Method, o.Path, string(o.Input), string(o.Output), string(o.Params), o.Keep, o.Mutates, o.Remote})
 	if err != nil {
 		return [32]byte{} // a text that is no UTF-8; PostgreSQL has none
 	}
@@ -121,7 +129,10 @@ func (s *Settings) binding(o *Operation) string {
 		BaseURL, CA                  string
 		Auth                         Auth
 		Networks                     []netip.Prefix
-	}{s.ID, o.ID, s.Secret, o.Method, o.Path, string(o.Input), string(o.Params), o.Keep, o.Mutates, o.Destructive, s.BaseURL, s.CA, s.Auth, s.Networks})
+		// Left out for an API, so that what was decided before there were MCP servers still counts.
+		Server bool   `json:",omitzero"`
+		Remote string `json:",omitzero"`
+	}{s.ID, o.ID, s.Secret, o.Method, o.Path, string(o.Input), string(o.Params), o.Keep, o.Mutates, o.Destructive, s.BaseURL, s.CA, s.Auth, s.Networks, s.Kind == MCP, o.Remote})
 	if err != nil {
 		return uuid.NewV7().String() // a text that is no UTF-8; PostgreSQL has none. No decision counts for it
 	}
@@ -132,7 +143,7 @@ func (s *Settings) binding(o *Operation) string {
 // settings opens the credential.
 func (r *Runtime) settings(ctx context.Context, c *db.ConnectorsRow) (*Settings, error) {
 	s := &Settings{
-		ID: c.ID, Slug: c.Slug, Name: c.Name, Project: c.ProjectID, BaseURL: c.BaseUrl, Networks: c.AllowNetworks,
+		ID: c.ID, Slug: c.Slug, Name: c.Name, Kind: c.Kind, Project: c.ProjectID, BaseURL: c.BaseUrl, Networks: c.AllowNetworks,
 		Timeout: time.Duration(c.TimeoutMs) * time.Millisecond, MaxRequest: int(c.MaxRequest), MaxResponse: int(c.MaxResponse),
 	}
 	if c.CaPem != nil {
@@ -155,11 +166,15 @@ func (r *Runtime) settings(ctx context.Context, c *db.ConnectorsRow) (*Settings,
 
 // tool makes the entry of the catalogue.
 func (h *host) tool(o *Operation, op *operation) *catalog.Tool {
+	request := o.Method + " " + strings.TrimSuffix(h.s.BaseURL, "/") + o.Path
+	if o.Remote != "" {
+		request = "tools/call " + o.Remote + " at " + h.s.BaseURL
+	}
 	return &catalog.Tool{
 		Name: ToolName(h.s.Slug, o.Slug), Title: cmp.Or(o.Title, strings.ReplaceAll(o.Slug, "_", " ")), Description: o.Description, Family: catalog.API,
 		Project: h.s.Project, InputSchema: o.Input, Input: op.input, Scopes: []string{core.ScopeAPICall}, Mutates: o.Mutates, Destructive: o.Destructive,
 		Idempotent: !o.Mutates || o.Method == http.MethodPut || o.Method == http.MethodDelete, OpenWorld: true, Audit: catalog.AuditArgs(o.AuditArgs),
-		Timeout: h.s.Timeout + margin, Binding: h.s.binding(o), Request: o.Method + " " + strings.TrimSuffix(h.s.BaseURL, "/") + o.Path,
+		Timeout: h.s.Timeout + margin, Binding: h.s.binding(o), Request: request,
 		Run: func(ctx context.Context, call *catalog.Call) (*catalog.Result, error) {
 			q, err := h.build(op, call.Args)
 			if err != nil {

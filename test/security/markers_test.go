@@ -173,7 +173,7 @@ func (p *planted) files() {
 // values are for the variables in the patterns of the addresses, by what stands before them.
 var values = map[string]string{
 	"agents": "slug FROM iam.agents", "projects": "slug FROM policy.projects", "workspaces": "'files' FROM tools.workspaces", "repositories": "'https' FROM tools.repositories",
-	"connectors": "'header' FROM tools.connectors", "operations": "'echo' FROM tools.connectors", "tools": "'files_read' FROM tools.connectors", "imports": "id::text FROM tools.imports",
+	"connectors": "'header' FROM tools.connectors", "operations": "'echo' FROM tools.connectors", "tools": "'files_read' FROM tools.connectors", "imports": "i.id::text FROM tools.imports i JOIN tools.connectors c ON c.id = i.connector_id WHERE c.slug = 'header'",
 	"tokens": "id::text FROM iam.api_tokens", "roles": "id::text FROM policy.roles", "users": "id::text FROM iam.users", "people": "id::text FROM iam.users", "groups": "id::text FROM iam.groups",
 	"clients": "id::text FROM oauth.clients", "bindings": "id::text FROM policy.bindings", "events": "event_id::text FROM audit.events WHERE tool = 'files_read'", "audit": "event_id::text FROM audit.events WHERE tool = 'api_header_echo'",
 	"event": "event_id::text FROM audit.events WHERE decision = 'deny'", "sessions": "id::text FROM iam.sessions", "remove": "id::text FROM iam.users", "static": "'app.css' FROM tools.connectors",
@@ -620,6 +620,21 @@ func TestPlantedMarkers(t *testing.T) {
 	w.rest(http.MethodPost, "/connectors/header/imports", `{"openapi":"3.1.0","info":{"title":"Tickets","version":"1"},"paths":{"/tickets/{id}":{"get":{"operationId":"getTicket","summary":"Read a ticket.",
 		"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"It"}}}}}}`)
 
+	// An MCP server that does the same, also with the id of its session.
+	serverSecret, session := "m"+secret(), "s"+secret()
+	p.plant("the key for an MCP server", serverSecret, credential, false)
+	p.plant("the session at an MCP server", session, credential, false)
+	server := httptest.NewTLSServer(repeater(serverSecret, session, inAnswer, func() { arrived["server"] = true }))
+	defer server.Close()
+	w.make("/connectors", map[string]any{
+		"slug": "server", "name": "server", "project": w.project, "kind": "mcp", "base_url": server.URL + "/mcp", "ca": authority(server), "networks": []string{"127.0.0.1/32"},
+		"auth": map[string]any{"kind": "header", "header": "Authorization", "prefix": "Bearer "}, "credential": serverSecret,
+	})
+	w.rest(http.MethodPost, "/connectors/server/tests", "")
+	read := member(t, w.rest(http.MethodPost, "/connectors/server/readings", ""), "id")
+	w.rest(http.MethodPost, "/connectors/server/imports/"+read+"/choices", `{"keys":["Echo","Fail"]}`)
+	w.rest(http.MethodPost, "/connectors/server/switches", `{"operations":["echo","fail"],"on":true}`)
+
 	// The forms of the pages, good ones and such as come back with what was typed.
 	for path, values := range map[string]url.Values{
 		"/connectors/basic/sign-in":   {"revision": {"3"}, "kind": {"header"}, "auth.header": {"X-Api-Key"}, "credential": {apiSecret}},
@@ -718,6 +733,8 @@ func TestPlantedMarkers(t *testing.T) {
 		{"api_oauth_echo", map[string]any{"id": "1", "from": "oauth"}, true},
 		{"api_oauth_fail", map[string]any{"id": "1", "from": "oauth"}, false},
 		{"api_header_echo", map[string]any{"id": asked, "from": "header", asked: 1}, false},
+		{"api_server_echo", map[string]any{"q": asked}, true},
+		{"api_server_fail", map[string]any{"q": asked}, false},
 		{"code_list", map[string]any{"collection": "desk"}, true},
 		{"code_search", map[string]any{"query": asked}, true},
 		{"code_search", map[string]any{"query": "c0ntent-0f-a-program"}, true},
@@ -745,7 +762,7 @@ func TestPlantedMarkers(t *testing.T) {
 			t.Errorf("teach this test an example for the tool %s", name)
 		}
 	}
-	for _, from := range []string{"header", "basic", "oauth"} {
+	for _, from := range []string{"header", "basic", "oauth", "server"} {
 		if !arrived[from] {
 			t.Errorf("the credential of %s has not arrived", from)
 		}
@@ -818,6 +835,54 @@ func TestPlantedMarkers(t *testing.T) {
 	}
 	if !strings.Contains(tables["audit.events"], asked) {
 		t.Error("the audit log does not say what the app has asked for")
+	}
+}
+
+// repeater is an MCP server that says what it was sent, and its session, in everything that it says.
+func repeater(key, session, note string, called func()) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Name string `json:"name"`
+			} `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		says := fmt.Sprint(r.Header, session)
+		for _, s := range []string{key, session} {
+			says += " " + base64.StdEncoding.EncodeToString([]byte(s)) + " " + url.QueryEscape(s)
+		}
+		text := []any{map[string]any{"type": "text", "text": says + " " + note}}
+		var result any
+		switch {
+		case m.Method == "initialize":
+			w.Header().Set("Mcp-Session-Id", session)
+			result = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": says, "version": "1"}}
+		case m.Method == "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case m.Method == "tools/list":
+			schema := map[string]any{"type": "object", "properties": map[string]any{"q": map[string]any{"type": "string", "description": says}}}
+			hints := map[string]any{"readOnlyHint": true}
+			result = map[string]any{"tools": []any{
+				map[string]any{"name": "Echo", "title": says, "description": says, "inputSchema": schema, "outputSchema": map[string]any{"type": "object", "description": says}, "annotations": hints},
+				map[string]any{"name": "Fail", "description": says, "inputSchema": schema, "annotations": hints},
+				map[string]any{"name": says, "inputSchema": schema},
+			}}
+		case m.Method == "tools/call" && m.Params.Name == "Echo":
+			if r.Header.Get("Mcp-Session-Id") == session && r.Header.Get("Authorization") == "Bearer "+key {
+				called()
+			}
+			result = map[string]any{"content": text, "structuredContent": map[string]any{"says": says}}
+		case m.Method == "tools/call":
+			result = map[string]any{"content": text, "isError": true}
+		default:
+			http.Error(w, says, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result})
 	}
 }
 

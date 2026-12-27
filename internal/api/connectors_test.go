@@ -20,7 +20,7 @@ const (
 
 	// What the fake service has, as an edit that changes nothing.
 	authNow      = "Auth:{Kind:none Header:a Header Prefix:a Prefix Username:a Username TokenURL:a TokenURL ClientID:a ClientID Scopes:[a Scopes a Scopes]}"
-	connectorNow = "{Slug:a Slug Name:a Name Description:a Description Project:#1 BaseURL:a BaseURL " + authNow + " CA:a CA Networks:[192.0.2.0/24 192.0.2.0/24] TimeoutMS:3 MaxRequest:3 MaxResponse:3 Revision:3}"
+	connectorNow = "{Slug:a Slug Name:a Name Description:a Description Kind:api Project:#1 BaseURL:a BaseURL " + authNow + " CA:a CA Networks:[192.0.2.0/24 192.0.2.0/24] TimeoutMS:3 MaxRequest:3 MaxResponse:3 Revision:3}"
 	operationNow = `{Slug:a Slug Title:a Title Description:a Description Method:a Method Path:a Path Input:{"type":"object"} Output:{"type":"object"} Params:{"type":"object"} ` +
 		`KeepFields:[a KeepFields a KeepFields] Mutates:true Destructive:true AuditArgs:a AuditArgs Revision:3}`
 )
@@ -36,9 +36,9 @@ var connectorCalls = map[string][]call{
 	"createConnector": {
 		{want: []string{"Connectors.CreateConnector({Slug:crm Name:Customers Project:#1 BaseURL:https://crm.example.com/v1 Auth:{Kind:header Header:Authorization Prefix:Bearer } Credential:[secret]})"}},
 		{
-			body: `{"slug":"s","name":"n","description":"d","project":"` + id2 + `","base_url":"u","auth":{"kind":"oauth","token_url":"t","client_id":"c","scopes":["x"]},"ca":"p","networks":["192.0.2.0/24"],` +
+			body: `{"slug":"s","name":"n","description":"d","kind":"mcp","project":"` + id2 + `","base_url":"u","auth":{"kind":"oauth","token_url":"t","client_id":"c","scopes":["x"]},"ca":"p","networks":["192.0.2.0/24"],` +
 				`"timeout_ms":100,"max_request":2000,"max_response":3000}`,
-			want: []string{"Connectors.CreateConnector({Slug:s Name:n Description:d Project:#2 BaseURL:u Auth:{Kind:oauth TokenURL:t ClientID:c Scopes:[x]} CA:p Networks:[192.0.2.0/24] TimeoutMS:100 MaxRequest:2000 MaxResponse:3000})"},
+			want: []string{"Connectors.CreateConnector({Slug:s Name:n Description:d Kind:mcp Project:#2 BaseURL:u Auth:{Kind:oauth TokenURL:t ClientID:c Scopes:[x]} CA:p Networks:[192.0.2.0/24] TimeoutMS:100 MaxRequest:2000 MaxResponse:3000})"},
 		},
 	},
 	"connector": {{path: crmPath, want: []string{"Connectors.Connector(crm)"}}},
@@ -48,7 +48,7 @@ var connectorCalls = map[string][]call{
 			path: crmPath, body: `{"name":"n","description":null,"base_url":"u","auth":{"kind":"basic","username":"x"},"credential":"planted","ca":null,"networks":[],"max_request":1024,"max_response":2048}`,
 			want: []string{
 				"Connectors.Connector(crm)",
-				"Connectors.UpdateConnector(crm, {Slug:a Slug Name:n Project:#1 BaseURL:u Auth:{Kind:basic Username:x} Credential:[secret] Networks:[] TimeoutMS:3 MaxRequest:1024 MaxResponse:2048 Revision:3})",
+				"Connectors.UpdateConnector(crm, {Slug:a Slug Name:n Kind:api Project:#1 BaseURL:u Auth:{Kind:basic Username:x} Credential:[secret] Networks:[] TimeoutMS:3 MaxRequest:1024 MaxResponse:2048 Revision:3})",
 			},
 		},
 	},
@@ -98,6 +98,7 @@ var connectorCalls = map[string][]call{
 		{path: crmPath + "/imports", body: "openapi: 3.1.0", header: []string{"Content-Type", "application/yaml"}, want: []string{"Connectors.ImportDocument(crm, openapi: 3.1.0)"}},
 		{path: crmPath + "/imports", body: `{"openapi":"3.1.0"}`, header: []string{"Content-Type", "application/json"}, want: []string{`Connectors.ImportDocument(crm, {"openapi":"3.1.0"})`}},
 	},
+	"readConnectorTools":        {{path: crmPath + "/readings", want: []string{"Connectors.ReadTools(crm)"}}},
 	"connectorImport":           {{path: importPath, want: []string{"Connectors.Import(crm, #1)"}}},
 	"chooseConnectorOperations": {{path: importPath + "/choices", want: []string{"Connectors.ChooseOperations(crm, #1, [GET /customers GET /customers/{id}])"}}},
 	"deleteConnectorImport":     {{path: importPath, want: []string{"Connectors.DropImport(crm, #1)"}}},
@@ -155,6 +156,10 @@ func (s *services) DeleteOperation(c ctx, p who, connector, operation string) er
 	return s.did(c, p, "Connectors.DeleteOperation", connector, operation)
 }
 
+func (s *services) ReadTools(c ctx, p who, connector string) (*admin.Import, error) {
+	return answer[*admin.Import](s, c, p, "Connectors.ReadTools", connector)
+}
+
 func (s *services) ImportDocument(c ctx, p who, connector string, document io.Reader) (*admin.Import, error) {
 	b, err := io.ReadAll(document)
 	if err != nil {
@@ -186,7 +191,7 @@ func TestNamesOfConnectors(t *testing.T) {
 		missing       []string
 	}{
 		{reflect.TypeFor[newConnector](), reflect.TypeFor[admin.ConnectorEdit](), []string{"revision"}},
-		{reflect.TypeFor[connectorChange](), reflect.TypeFor[admin.ConnectorEdit](), []string{"slug", "project", "revision"}},
+		{reflect.TypeFor[connectorChange](), reflect.TypeFor[admin.ConnectorEdit](), []string{"slug", "kind", "project", "revision"}},
 		{reflect.TypeFor[newConnectorOperation](), reflect.TypeFor[admin.OperationEdit](), []string{"revision"}},
 		{reflect.TypeFor[connectorOperationChange](), reflect.TypeFor[admin.OperationEdit](), []string{"revision"}},
 	} {
@@ -215,6 +220,8 @@ func TestConnectorsOverHTTP(t *testing.T) {
 	}
 	w.refused(t, http.StatusBadRequest, "", http.MethodPatch, "/connectors/crm/status", `{}`)
 	w.refused(t, http.StatusBadRequest, "on", http.MethodPost, "/connectors/crm/switches", `{"operations":["a"]}`)
+	w.refused(t, http.StatusBadRequest, "kind", http.MethodPatch, "/connectors/crm", `{"kind":"mcp"}`) // it never changes
+	w.refused(t, http.StatusBadRequest, "kind", http.MethodPost, "/connectors", strings.Replace(w.op("createConnector").example, `{`, `{"kind": "soap", `, 1))
 	for body, field := range map[string]string{
 		`{"timeout_ms":0}`: "timeout_ms", `{"timeout_ms":120001}`: "timeout_ms", `{"max_request":16777217}`: "max_request", `{"max_response":1023}`: "max_response",
 		`{"auth":{"header":"X"}}`: "auth/kind", `{"auth":{"kind":"zz"}}`: "auth/kind", `{"networks":["10"]}`: "networks/0",
@@ -231,6 +238,9 @@ func TestConnectorsOverHTTP(t *testing.T) {
 		if rec := w.send(http.MethodPost, path, body); !strings.HasSuffix(strings.ReplaceAll(rec.Header().Get("Location"), "%20", " "), want) {
 			t.Errorf("%s: %d at %q", path, rec.Code, rec.Header().Get("Location"))
 		}
+	}
+	if rec := w.send(http.MethodPost, "/connectors/crm/readings", ""); rec.Code != http.StatusCreated || rec.Header().Get("Location") != Prefix+"/connectors/a Connector/imports/"+id1 {
+		t.Errorf("the tools of a server: %d at %q", rec.Code, rec.Header().Get("Location"))
 	}
 	rec := w.send(http.MethodPost, "/connectors/crm/imports", strings.Repeat("a", admin.MaxDocument+1), "Content-Type", "application/yaml")
 	if rec.Code != http.StatusRequestEntityTooLarge {

@@ -11,7 +11,7 @@ import (
 	"example.com/gatehouse/internal/core"
 )
 
-// This file is the contract of connectors: internal APIs whose chosen operations are tools. internal/admin/connectors implements it. What it
+// This file is the contract of connectors: internal APIs and MCP servers whose chosen operations are tools. internal/admin/connectors implements it. What it
 // says about rights in resources.go holds here for connector/<slug>.
 
 // What the audit log calls the changes of connectors. internal/ui/ops has words for them.
@@ -30,6 +30,14 @@ const (
 	EventImportCreate     = "tools.import.create"
 	EventImportChoose     = "tools.import.choose"
 	EventImportDelete     = "tools.import.delete"
+)
+
+// ConnectorKind says what is at the address of a connector. It never changes.
+type ConnectorKind string
+
+const (
+	ConnectorAPI ConnectorKind = "api" // an HTTP API: each operation is a method and a path
+	ConnectorMCP ConnectorKind = "mcp" // an MCP server with Streamable HTTP: each operation is one of its tools
 )
 
 // ConnectorAuthKind is how Gatehouse signs in at an API.
@@ -59,6 +67,7 @@ type Connector struct {
 	Slug          string         `json:"slug"` // letters and digits only, at most 24: it is part of the names of tools
 	Name          string         `json:"name"`
 	Description   string         `json:"description,omitzero"`
+	Kind          ConnectorKind  `json:"kind"`
 	Project       Ref            `json:"project"`
 	BaseURL       string         `json:"base_url,omitzero"` // empty for somebody who may only use the tools
 	Auth          ConnectorAuth  `json:"auth"`
@@ -95,7 +104,8 @@ type ConnectorHealth struct {
 	RetryAt  time.Time `json:"retry_at,omitzero"`
 }
 
-// ConnectorEdit creates or changes a connector. Slug and Project count only for a new one, and zero limits mean the default for a new one.
+// ConnectorEdit creates or changes a connector. Slug and Project count only for a new one, and zero limits mean the default for a new one. Kind is
+// ConnectorAPI for a new one when it is empty. In a change it is empty or what the connector has, and another one is Invalid (field "kind").
 //
 // Credential nil leaves the stored one. A change of BaseURL, Auth, CA or Networks without a Credential is Invalid (field "credential") when one
 // is stored, for the reason that RepositoryEdit gives. Only a change to no sign-in at all needs none: it forgets the stored one.
@@ -103,8 +113,9 @@ type ConnectorEdit struct {
 	Slug        string         `json:"slug"`
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
+	Kind        ConnectorKind  `json:"kind"`
 	Project     uuid.UUID      `json:"project"`
-	BaseURL     string         `json:"base_url"` // https://..., or http:// when httpx allows it for the networks named here
+	BaseURL     string         `json:"base_url"` // https://..., or http:// when httpx allows it for the networks named here. Of an MCP server it is the whole address
 	Auth        ConnectorAuth  `json:"auth"`
 	Credential  *Secret        `json:"credential,omitzero"`
 	CA          string         `json:"ca"`
@@ -117,25 +128,32 @@ type ConnectorEdit struct {
 
 // Operation is one thing that a connector can do. When it is on, it is the tool api_<connector>_<slug>.
 type Operation struct {
-	ID          uuid.UUID       `json:"id"`
-	Slug        string          `json:"slug"`
-	Tool        string          `json:"tool"`
-	Title       string          `json:"title,omitzero"`
-	Description string          `json:"description"` // what a model reads
-	Method      string          `json:"method"`
-	Path        string          `json:"path"` // "/customers/{id}"
+	ID          uuid.UUID `json:"id"`
+	Slug        string    `json:"slug"`
+	Tool        string    `json:"tool"`
+	Title       string    `json:"title,omitzero"`
+	Description string    `json:"description"` // what a model reads
+	// How the API or the server is called is for those who may read the settings of the connector. For somebody who may only use its tools these four are empty.
+	Method string          `json:"method,omitzero"`
+	Path   string          `json:"path,omitzero"`        // "/customers/{id}"
+	Remote string          `json:"remote_name,omitzero"` // what the MCP server calls the tool. Then there is no method and no path
+	Params json.RawMessage `json:"params,omitzero"`      // where each argument goes; {} for a tool of an MCP server, which gets all of them as they are
+
 	Input       json.RawMessage `json:"input_schema"`
 	Output      json.RawMessage `json:"output_schema,omitzero"`
-	Params      json.RawMessage `json:"params"`      // where each argument goes
 	KeepFields  []string        `json:"keep_fields"` // JSON pointers into the response; empty keeps all of it
 	Mutates     bool            `json:"mutates"`
 	Destructive bool            `json:"destructive"`
-	AuditArgs   string          `json:"audit_args"` // catalog.AuditArgs: what the audit log keeps of the arguments
-	On          bool            `json:"on"`
-	Imported    bool            `json:"imported"` // from a document; false: written by hand
-	UpdatedAt   time.Time       `json:"updated_at"`
-	UpdatedBy   *Ref            `json:"updated_by,omitzero"`
-	Revision    int             `json:"revision"`
+	// EffectClaimed is what the document or the MCP server said about the effect when the operation was taken the last time, as one of the words of EffectOf. It can be
+	// something else than what people have decided here. Empty for an operation that was written by hand, and for somebody who may only use the tools.
+	EffectClaimed string `json:"effect_claimed,omitzero"`
+
+	AuditArgs string    `json:"audit_args"` // catalog.AuditArgs: what the audit log keeps of the arguments
+	On        bool      `json:"on"`
+	Imported  bool      `json:"imported"` // from a document or an MCP server; false: written by hand
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy *Ref      `json:"updated_by,omitzero"`
+	Revision  int       `json:"revision"`
 }
 
 // OperationEdit creates or changes an operation. For a new one, Method, Path, Input and Params are needed; in a change they are ignored for an
@@ -163,12 +181,12 @@ type OperationEdit struct {
 // MaxDocument is the largest OpenAPI document.
 const MaxDocument = 4 << 20
 
-// Import is a document that was read and from which nobody has chosen yet. It is forgotten after a day.
+// Import is a document that was read, or the list of tools of an MCP server, from which nobody has chosen yet. It is forgotten after a day.
 type Import struct {
 	ID         uuid.UUID          `json:"id"`
-	Connector  string             `json:"connector"` // its slug
-	Title      string             `json:"title,omitzero"`
-	Servers    []string           `json:"servers"` // what the document says. Nothing uses it: the address of a connector is what a person wrote
+	Connector  string             `json:"connector"`      // its slug
+	Title      string             `json:"title,omitzero"` // of an MCP server its name and version
+	Servers    []string           `json:"servers"`        // what the document says. Nothing uses it: the address of a connector is what a person wrote
 	SHA256     string             `json:"sha256"`
 	Operations []ImportOperation  `json:"operations"`
 	Skipped    []SkippedOperation `json:"skipped"`
@@ -180,51 +198,83 @@ type Import struct {
 
 // ImportOperation is what can be chosen.
 type ImportOperation struct {
-	Key         string `json:"key"`  // "GET /customers/{id}"
+	Key         string `json:"key"`  // "GET /customers/{id}", or what the MCP server calls the tool
 	Slug        string `json:"slug"` // proposed: free, and short enough for the name of the tool
 	Title       string `json:"title,omitzero"`
-	Description string `json:"description,omitzero"` // from the document: text of somebody else that a model will read, so a person looks at it
-	Method      string `json:"method"`
-	Path        string `json:"path"`
-	Mutates     bool   `json:"mutates"`
+	Description string `json:"description,omitzero"`     // from the document: text of somebody else that a model will read, so a person looks at it
+	Cut         bool   `json:"description_cut,omitzero"` // the description was longer than what is kept, and says so at its end
+	Method      string `json:"method,omitzero"`
+	Path        string `json:"path,omitzero"`
+	Remote      string `json:"remote_name,omitzero"`
+	Mutates     bool   `json:"mutates"` // for a tool of an MCP server what the server says about it, and the worst when it says nothing
 	Destructive bool   `json:"destructive"`
-	// Exists: the connector has an imported operation with this method and path. Choosing it again renews its schemas, leaves its name, description
-	// and marks as they are, and switches it off when the schemas changed, until somebody has looked at it. Slug and Title are those that it has.
-	// An operation that was written by hand is never replaced.
-	Exists bool `json:"exists"`
+	// Exists: the connector has an imported operation with this method and path. Choosing it again renews its schemas and leaves its name, description
+	// and effect as they are. Slug and Title are those that it has. An operation that was written by hand is never replaced.
+	Exists bool   `json:"exists"`
+	Effect string `json:"effect_here,omitzero"` // of an operation that exists: what people have decided about it here
+	// SwitchesOff: it is on, and choosing it switches it off until somebody has looked at it, because its schemas are different now or because it is said
+	// to do more than people have decided about it.
+	SwitchesOff bool `json:"switches_off,omitzero"`
 	// Changes says what is different in this document, for an operation that exists.
 	Changes []OperationChange `json:"changes,omitempty"`
 }
 
+// CutMark ends a description that was longer than what is kept. A model that gets a part of its instructions should know that, and so should people.
+const CutMark = "[cut]"
+
 // What an OperationChange is about.
 const (
 	ChangedDescription = "description" // of the document. The one of the operation stays as it is
-	ChangedArgument    = "argument"
-	ChangedAnswer      = "answer" // the schema of what the API answers
+	ChangedArgument    = "argument"    // without a name: what the schema says about all of them together
+	ChangedDefinition  = "definition"  // a part of the schema that arguments refer to
+	ChangedAnswer      = "answer"      // the schema of what the API answers
+	ChangedEffect      = "effect"      // what the document or the server says about it, as one of the words below. That of the operation stays as it is
 )
+
+// What an operation does, in one word. A later one is worse than the ones before.
+const (
+	EffectReads    = "reads"
+	EffectChanges  = "changes"
+	EffectDestroys = "destroys" // it deletes or overwrites something
+)
+
+// EffectOf makes the word of the two marks.
+func EffectOf(mutates, destructive bool) string {
+	switch {
+	case destructive:
+		return EffectDestroys
+	case mutates:
+		return EffectChanges
+	}
+	return EffectReads
+}
 
 // OperationChange is one difference between two documents about the same operation. Before or After is empty for what was not there or is gone.
 type OperationChange struct {
 	What   string `json:"what"`
-	Name   string `json:"name,omitzero"` // of the argument
+	Name   string `json:"name,omitzero"` // of the argument or the definition
 	Before string `json:"before,omitzero"`
 	After  string `json:"after,omitzero"`
 }
 
 // SkippedOperation was in the document and cannot be a tool.
 type SkippedOperation struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
+	Method string `json:"method,omitzero"`
+	Path   string `json:"path,omitzero"`
+	Remote string `json:"remote_name,omitzero"`
 	Reason string `json:"reason"`
 }
 
 // Probe says whether an API can be reached with the settings and the credential that are stored. It has nothing from the answer but the
-// status, so that nobody reads an internal page with it.
+// status, so that nobody reads an internal page with it. An MCP server also says who it is.
 type Probe struct {
 	Reached bool   `json:"reached"`
 	Status  int    `json:"status,omitzero"`
 	TookMS  int64  `json:"took_ms"`
 	Problem string `json:"problem,omitzero"` // for a person: "the certificate is not from a known authority"
+	// Of an MCP server that answered as one: its name and version, and the revision of the protocol that Gatehouse speaks with it.
+	Server   string `json:"server,omitzero"`
+	Protocol string `json:"protocol,omitzero"`
 }
 
 // Connectors manages connectors. Every change demands a fresh sign-in, except those that only take something away: switching off a connector or
@@ -236,7 +286,7 @@ type Connectors interface {
 	UpdateConnector(ctx context.Context, p *core.Principal, slug string, e ConnectorEdit) (*Connector, error)
 	SwitchConnector(ctx context.Context, p *core.Principal, slug string, on bool) error
 	DeleteConnector(ctx context.Context, p *core.Principal, slug string) error
-	// TestConnector sends one GET to the base address, with admin:tools for the connector. It is an event in the audit log.
+	// TestConnector sends one GET to the base address, or greets the MCP server there, with admin:tools for the connector. It is an event in the audit log.
 	TestConnector(ctx context.Context, p *core.Principal, slug string) (*Probe, error)
 
 	Operations(ctx context.Context, p *core.Principal, connector string, l Listing) (Page[Operation], error)
@@ -247,8 +297,14 @@ type Connectors interface {
 	SwitchOperations(ctx context.Context, p *core.Principal, connector string, operations []string, on bool) error
 	DeleteOperation(ctx context.Context, p *core.Principal, connector, operation string) error
 
-	// ImportDocument has the executor read an OpenAPI document of at most MaxDocument bytes. It changes nothing but the list of imports.
+	// ImportDocument has the executor read an OpenAPI document of at most MaxDocument bytes. It changes nothing but the list of imports. A connector of the
+	// kind ConnectorMCP has no document: ReadTools asks its server for the list of its tools, and makes an import of the answer. The two are otherwise the
+	// same, down to the event in the audit log. Each is a Conflict for the other kind, and so is CreateOperation for ConnectorMCP.
+	//
+	// ReadTools sends something to the address of the connector, so it takes the places of TestConnector, and the log has an event of that test before
+	// anything goes out. When the connector changes while its server is asked, nothing is kept, and the caller hears a Conflict.
 	ImportDocument(ctx context.Context, p *core.Principal, connector string, document io.Reader) (*Import, error)
+	ReadTools(ctx context.Context, p *core.Principal, connector string) (*Import, error)
 	Imports(ctx context.Context, p *core.Principal, connector string) ([]Import, error) // without their operations; at most 10 are kept
 	Import(ctx context.Context, p *core.Principal, connector string, id uuid.UUID) (*Import, error)
 	// ChooseOperations makes operations of an import's keys, at most 200. All of them are off.

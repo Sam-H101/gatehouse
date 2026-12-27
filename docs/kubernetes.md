@@ -11,6 +11,7 @@ secret. The chart is in `deploy/helm/gatehouse`. Its settings are explained in `
 | Gateway | Deployment | 3 to 6, by an autoscaler | Database, Valkey, executors, datanode, and HTTPS outside of private networks |
 | Executor | Deployment | 2 to 6, by an autoscaler | Nothing, not even the DNS |
 | Datanode | StatefulSet with a volume | Always 1 | DNS and Git hosts |
+| Bridge, one for each entry in `bridges` | Deployment | Always 1 | What its `egress` names, and nothing as it comes. Only the gateways reach it |
 | Migration | Job before each installation and upgrade | | Database, with a login of its own |
 | Retention of the audit log | Deployment | Always 1 | Database, with a login of its own |
 | Certificates between the parts | Job before each installation and upgrade, and a CronJob | | The API server of Kubernetes |
@@ -66,6 +67,8 @@ docker tag gatehouse-datanode:0.1.0 registry.example.com/gatehouse-datanode:0.1.
 docker push registry.example.com/gatehouse:0.1.0
 docker push registry.example.com/gatehouse-datanode:0.1.0
 ```
+
+The third image, `gatehouse-bridge`, is needed only for MCP servers that are only a command: see [below](#mcp-servers-behind-a-bridge).
 
 The registry answers each push with a digest. Put the digests into `image.digest` and `datanode.image.digest`: then nobody can put another image under the same
 name. The job for certificates also needs a small image with a shell and `curl`, which is pinned by its digest in `internalTLS.job.image`. Copy it into your registry too if
@@ -337,6 +340,8 @@ Everything else is explained in `values.yaml`.
 | `datanode.image` | | It is another image, because it has `git` in it |
 | `datanode.volume` | 50 GiB | A class that replicates, on encrypted disks. Mount options `nodev`, `nosuid` and `noexec` cost nothing |
 | `datanode.mounts` | | Existing shares that become workspaces |
+| `bridges` | None | MCP servers that are only a command, one entry for each: see [below](#mcp-servers-behind-a-bridge) |
+| `bridgeImage.repository`, `bridgeImage.tag`, `bridgeImage.digest` | The version of the chart | Needed as soon as there is a bridge. Name the digest, as for the other images |
 | `migration.enabled`, `migration.timeoutSeconds` | On, 900 | Turn it off if your pipeline runs `gatehouse migrate` itself, before each upgrade |
 | `retention.enabled`, `retention.claim` | On | How long events stay is `audit.retention` in `config` |
 | `internalTLS.mode` | `job` | `certManager` if you have cert-manager: no job of ours then talks to Kubernetes. `existingSecret` if your own authority makes them |
@@ -353,6 +358,24 @@ Everything else is explained in `values.yaml`.
 | `dashboards.enabled`, `dashboards.labels`, `dashboards.annotations` | Off | Three dashboards as ConfigMaps, with the label that the sidecar of Grafana looks for |
 
 `nodeSelector`, `tolerations`, `affinity`, `priorityClassName`, `podAnnotations` and `podLabels` exist for the gateway, the executor and the datanode.
+
+### MCP servers behind a bridge
+
+An MCP server that is only a command can run beside Gatehouse, and be attached like one with an address. [mcp-servers.md](mcp-servers.md#a-server-that-is-only-a-command) leads through it, and the page *Make a bridge* writes the
+values. This is what the chart makes of an entry `tickets`:
+
+- A Deployment with one replica. It runs the image of the server, and an init container puts `gatehouse-bridge` beside it. It has the same fences as everything else here: no root, a root file system that is read-only, no
+  capabilities, no token of a service account. If the image needs another user, set `podSecurityContext`. It cannot be root.
+- A Service. The address for the connector is `http://gatehouse-bridge-tickets:8080/mcp`, with the name of your release in front. With `tls.secret` it is `https://`.
+- A NetworkPolicy. Only the gateways reach the bridge, and the server reaches only what `egress` names. When `egress` names something, the chart lets the server ask the DNS as well.
+
+The connector has to name the network of the Service, and `egress.private_networks` in `config` has to allow it. Name the one address and not the network of all Services, because the API of the cluster is in there too:
+
+```sh
+kubectl --namespace gatehouse get service gatehouse-bridge-tickets --output jsonpath='{.spec.clusterIP}/32'
+```
+
+The address stays the same until the Service is deleted. **Whoever may change these values decides which programs run in the cluster.** Nobody can do that from the pages or the API of Gatehouse.
 
 ### An authority that others use too
 
@@ -421,6 +444,7 @@ kubectl --namespace gatehouse rollout status deployment/gatehouse-gateway
 
 | Secret | How |
 |---|---|
+| Token of a bridge, and the secrets of the server behind it | Change the Secret, and run `kubectl --namespace gatehouse rollout restart deployment/gatehouse-bridge-NAME`. Then replace the credential of the connector. Its tools fail in between |
 | Certificates between the parts, mode `job` | By itself, 30 days before their end. The job first gives everybody the new authority beside the old one, waits `settleSeconds`, and then changes the certificates. No restart, and no call fails. To do it at once: delete the three Secrets `gatehouse-*-tls` and upgrade. That interrupts tools until every pod has the new files |
 | Mode `certManager` | cert-manager does it. The authority that the chart makes lives for ten years. Before its end, delete the certificate `gatehouse-internal` and all others at a quiet time |
 | Mode `existingSecret` | You do. When the authority changes, put the old and the new one into every `ca.crt` first, wait three minutes, and change the certificates then. Each certificate needs the URI `spiffe://gatehouse.internal/role/ROLE`, the DNS name `ROLE.gatehouse.internal`, and both server and client authentication. There can be a name of your own in front of `gatehouse.internal`, the same one in all three: see [above](#an-authority-that-others-use-too) |
@@ -488,6 +512,7 @@ helm upgrade gatehouse deploy/helm/gatehouse --namespace gatehouse --values valu
 | "the peer does not answer" | A gateway does not reach an executor or the datanode. Right after a start this is normal for some seconds |
 | Published code does not run, drafts do | `executor.manifestKeys` has no line for the key |
 | Streams end after a fixed time | The ingress controller or a load balancer in front of it has a limit: [does a stream stay open?](#does-a-stream-stay-open) |
+| A bridge does not become ready | `kubectl logs` of its pod has the reason in the last line: mostly the program ended, wants a variable, or wants to write to a folder that is not in `writable` |
 | Tools for repositories are missing | The node of the datanode has no Landlock. See its log |
 
 ## What the chart does not do
@@ -520,6 +545,9 @@ primary and two standbys, Valkey, cert-manager, Envoy Gateway and Traefik, two g
 | A node is emptied, after the primary of the database has moved away from it | 0 of 3840 | 0 of 960 |
 
 Ten streams stayed open for more than six minutes, five through each way in. From inside each pod, only what the table at the top names could be reached.
+
+A [bridge](#mcp-servers-behind-a-bridge) was added later, and `make cluster-check` ran again as a whole with one in the release. The gateways reached it, no other pod did, and it reached nothing. The upgrade, the rollback, the new certificates
+and the emptied node went as above; no app called the tools of the bridge meanwhile. The failures and attacks below were not repeated with it, and `tls` and `egress` of a bridge were only rendered.
 
 **What happens without being asked,** with 54 calls a second of a hundred and one apps, all tools together, and a hundred streams. The time is the longest one in which one kind of call got no good answer:
 

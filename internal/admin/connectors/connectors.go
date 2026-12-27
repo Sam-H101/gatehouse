@@ -29,6 +29,8 @@ import (
 // Runtime is what sends the calls of the tools. *connector.Runtime fits.
 type Runtime interface {
 	Probe(ctx context.Context, s *connector.Settings) *connector.Reached
+	// ReadTools is for connectors of the kind connector.MCP.
+	ReadTools(ctx context.Context, s *connector.Settings) (*connector.Offer, error)
 	// Health is false before the first call.
 	Health(id uuid.UUID) (connector.Health, bool)
 }
@@ -258,7 +260,7 @@ func (s *Service) Connector(ctx context.Context, p *core.Principal, slug string)
 func (s *Service) connector(v *view) (*admin.Connector, error) {
 	r := v.ConnectorsRow
 	c := &admin.Connector{
-		ID: r.ID, Slug: r.Slug, Name: r.Name, Description: r.Description, Project: admin.Ref{ID: r.ProjectID, Slug: r.ProjectSlug, Name: r.ProjectName},
+		ID: r.ID, Slug: r.Slug, Name: r.Name, Description: r.Description, Kind: admin.ConnectorKind(r.Kind), Project: admin.Ref{ID: r.ProjectID, Slug: r.ProjectSlug, Name: r.ProjectName},
 		Networks: r.AllowNetworks, Active: r.Active, Operations: int(r.Operations), Drafts: int(r.Drafts), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Revision: int(r.Revision),
 	}

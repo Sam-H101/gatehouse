@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -35,7 +37,7 @@ const (
 	keptImports = 10
 	importLives = 24 * time.Hour
 	readingTime = time.Minute // of a document
-	maxForms    = 12 << 20    // bytes of all operations of an import; the executor stops earlier
+	maxForms    = 12 << 20    // bytes of all operations of an import; whoever reads for us stops earlier
 )
 
 // Importer reads OpenAPI documents. *executor.Client fits.
@@ -43,28 +45,57 @@ type Importer interface {
 	ReadOpenAPI(ctx context.Context, document []byte) (*executorv1.ImportOpenAPIResponse, error)
 }
 
-// found is an operation of a document, in the form of tools.imports.operations.
+// found is an operation of a document or a tool of an MCP server, in the form of tools.imports.operations.
 type found struct {
 	Slug        string          `json:"slug"`
 	Title       string          `json:"title,omitzero"`
 	Description string          `json:"description"`
 	Method      string          `json:"method"`
 	Path        string          `json:"path"`
+	Remote      string          `json:"remote_name,omitzero"` // what the server calls the tool; then there is no method, no path and no place
 	Input       json.RawMessage `json:"input_schema"`
 	Output      json.RawMessage `json:"output_schema,omitzero"`
 	Params      json.RawMessage `json:"params"`
 	Mutates     bool            `json:"mutates"`
 	Destructive bool            `json:"destructive"`
+	Cut         bool            `json:"cut,omitzero"` // the description was longer
 }
 
-func (f *found) key() string { return f.Method + " " + f.Path }
+func (f *found) effect() string { return admin.EffectOf(f.Mutates, f.Destructive) }
+
+func (f *found) key() string { return keyOf(f.Method, f.Path, f.Remote) }
+
+// keyOf tells the operations of a connector apart. It has those of an API or the tools of a server, and never both.
+func keyOf(method, path, remote string) string {
+	if remote != "" {
+		return remote
+	}
+	return method + " " + path
+}
+
+// reading is what a document or an MCP server says, before anything of it is believed.
+type reading struct {
+	title    string
+	servers  []string
+	sum      [32]byte // of what was read
+	bytes    int
+	offered  []found
+	skipped  []admin.SkippedOperation // by whoever read it
+	detail   map[string]any           // for the audit log, besides what every import has
+	tooLarge string                   // what to say when it is
+	// The connector whose server was asked, and its revision. A document does not depend on them, and has 0.
+	from  uuid.UUID
+	since int32
+}
 
 // ImportDocument reads a document and keeps what can be chosen. The document itself is not kept.
 func (s *Service) ImportDocument(ctx context.Context, p *core.Principal, slug string, document io.Reader) (*admin.Import, error) {
-	w := what{event: admin.EventImportCreate}
-	r, _, err := s.aim(ctx, p, slug, w) // before anybody works for the caller
+	r, _, err := s.aim(ctx, p, slug, what{event: admin.EventImportCreate}) // before anybody works for the caller
 	if err != nil {
 		return nil, err
+	}
+	if r.Kind == string(admin.ConnectorMCP) {
+		return nil, core.Errorf(core.Conflict, "this connector leads to an MCP server, which has no document; read its tools instead")
 	}
 	if s.o.Importer == nil {
 		return nil, core.Errorf(core.Unavailable, "this installation runs no executor, which reads documents (internal.executor_addr is not set). Operations can be written by hand")
@@ -85,16 +116,25 @@ func (s *Service) ImportDocument(ctx context.Context, p *core.Principal, slug st
 	if err != nil {
 		return nil, err
 	}
-	reading, cancel := context.WithTimeout(ctx, readingTime)
+	limited, cancel := context.WithTimeout(ctx, readingTime)
 	defer cancel()
-	answer, err := s.o.Importer.ReadOpenAPI(reading, text)
+	answer, err := s.o.Importer.ReadOpenAPI(limited, text)
 	if err != nil {
-		if reading.Err() != nil && ctx.Err() == nil {
+		if limited.Err() != nil && ctx.Err() == nil {
 			return nil, core.Errorf(core.Timeout, "the document was not read within %v; take out the parts that are not needed", readingTime).Because(err)
 		}
 		return nil, err
 	}
-	all, skipped := take(answer, auth)
+	offered, skipped := ofDocument(answer)
+	return s.keep(ctx, p, slug, auth, &reading{
+		title: answer.GetTitle(), servers: answer.GetServers(), sum: sha256.Sum256(text), bytes: len(text), offered: offered, skipped: skipped,
+		tooLarge: "the operations of this document are too large together; take out the parts that are not needed",
+	})
+}
+
+// keep makes an import of what was read.
+func (s *Service) keep(ctx context.Context, p *core.Principal, slug string, auth *admin.ConnectorAuth, r *reading) (*admin.Import, error) {
+	all, skipped := take(r.offered, r.skipped, auth)
 	operations, err := inJSON(all)
 	if err != nil {
 		return nil, err
@@ -104,20 +144,24 @@ func (s *Service) ImportDocument(ctx context.Context, p *core.Principal, slug st
 		return nil, err
 	}
 	if len(operations)+len(left) > maxForms {
-		return nil, core.Errorf(core.TooLarge, "the operations of this document are too large together; take out the parts that are not needed")
+		return nil, core.Errorf(core.TooLarge, "%s", r.tooLarge)
 	}
-	id, sum, now := uuid.NewV7(), sha256.Sum256(text), s.now()
-	servers := make([]string, 0, len(answer.GetServers()))
-	for _, a := range answer.GetServers()[:min(len(answer.GetServers()), 20)] {
+	id, title, now := uuid.NewV7(), clean(r.title, maxName, false), s.now()
+	servers := make([]string, 0, len(r.servers))
+	for _, a := range r.servers[:min(len(r.servers), 20)] {
 		servers = append(servers, clean(a, 500, false))
 	}
-	w.detail = map[string]any{"id": id, "bytes": len(text), "sha256": hex.EncodeToString(sum[:]), "title": clean(answer.GetTitle(), maxName, false), "operations": len(all), "skipped": len(skipped)}
+	detail := map[string]any{"id": id, "bytes": r.bytes, "sha256": hex.EncodeToString(r.sum[:]), "title": title, "operations": len(all), "skipped": len(skipped)}
+	maps.Copy(detail, r.detail)
 
 	var out *admin.Import
-	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, row *db.ConnectorsRow) (any, error) {
+	err = s.change(ctx, p, slug, what{event: admin.EventImportCreate, detail: detail}, func(ctx context.Context, q *db.Queries, row *db.ConnectorsRow) (any, error) {
+		if r.since != 0 && (r.since != row.Revision || r.from != row.ID) {
+			return nil, core.Errorf(core.Conflict, "somebody changed the connector while its server was asked, so the answer was not kept; read the tools again")
+		}
 		if err := q.InsertImport(ctx, db.InsertImportParams{
-			ID: id, ConnectorID: row.ID, Title: clean(answer.GetTitle(), maxName, false), Servers: servers, Sha256: sum[:], Operations: operations, Skipped: left,
-			CreatedAt: now, CreatedBy: person(p), ExpiresAt: now.Add(importLives),
+			ID: id, ConnectorID: row.ID, Title: title, Servers: servers, Sha256: r.sum[:], Operations: operations, Skipped: left, CreatedAt: now, CreatedBy: person(p),
+			ExpiresAt: now.Add(importLives),
 		}); err != nil {
 			return nil, fmt.Errorf("store an import: %w", err)
 		}
@@ -133,45 +177,66 @@ func (s *Service) ImportDocument(ctx context.Context, p *core.Principal, slug st
 	return out, nil
 }
 
-// take keeps the operations that can be tools. The executor has made them from text of somebody else, so nothing is believed that can be checked.
-func take(answer *executorv1.ImportOpenAPIResponse, auth *admin.ConnectorAuth) (all []found, skipped []admin.SkippedOperation) {
+func ofDocument(answer *executorv1.ImportOpenAPIResponse) (offered []found, skipped []admin.SkippedOperation) {
+	for _, o := range answer.GetOperations() {
+		offered = append(offered, found{
+			Slug: o.GetId(), Title: o.GetSummary(), Description: o.GetDescription(), Method: o.GetMethod(), Path: o.GetPath(), Input: o.GetInputSchema(),
+			Output: o.GetOutputSchema(), Params: o.GetParams(), Mutates: o.GetMutates(), Destructive: o.GetDestructive(),
+		})
+	}
+	for _, o := range answer.GetSkipped() {
+		skipped = append(skipped, admin.SkippedOperation{Method: o.GetMethod(), Path: o.GetPath(), Reason: o.GetReason()})
+	}
+	return offered, skipped
+}
+
+// take keeps the operations that can be tools. They were made from text of somebody else, so nothing is believed that can be checked. What was left out
+// before is added at the end.
+func take(offered []found, before []admin.SkippedOperation, auth *admin.ConnectorAuth) (all []found, skipped []admin.SkippedOperation) {
 	all, skipped = []found{}, []admin.SkippedOperation{}
-	skip := func(method, path, reason string) {
+	skip := func(o admin.SkippedOperation) {
 		if len(skipped) < mostOperations {
-			skipped = append(skipped, admin.SkippedOperation{Method: clean(method, 20, false), Path: clean(path, 500, false), Reason: clean(reason, 500, false)})
+			skipped = append(skipped, admin.SkippedOperation{
+				Method: clean(o.Method, 20, false), Path: clean(o.Path, 500, false), Remote: clean(o.Remote, maxName, false), Reason: clean(o.Reason, 500, false),
+			})
 		}
 	}
 	keys, slugs := map[string]bool{}, map[string]bool{}
-	for _, o := range answer.GetOperations() {
-		f := found{
-			Slug: o.GetId(), Title: clean(o.GetSummary(), maxName, false), Description: clean(o.GetDescription(), maxDescription, true), Method: o.GetMethod(),
-			Path: o.GetPath(), Input: o.GetInputSchema(), Output: o.GetOutputSchema(), Params: o.GetParams(), Mutates: o.GetMutates() || o.GetDestructive(), Destructive: o.GetDestructive(),
+	for _, f := range offered {
+		leave := func(reason string) {
+			skip(admin.SkippedOperation{Method: f.Method, Path: f.Path, Remote: f.Remote, Reason: reason})
 		}
-		if len(f.Output) == 0 {
-			f.Output = nil
-		}
-		f.Description = cmp.Or(f.Description, f.Title, f.key()+".")
 		if len(all) == mostOperations {
-			skip(f.Method, f.Path, fmt.Sprintf("a connector has at most %d operations", mostOperations))
+			leave(fmt.Sprintf("a connector has at most %d operations", mostOperations))
 			continue
 		}
 		if keys[f.key()] {
-			skip(f.Method, f.Path, "the document has it twice")
+			leave("it is there twice")
 			continue
+		}
+		if clean(f.Remote, maxName, false) != f.Remote { // on a page, it would look like another one
+			leave("its name is too long or has characters that nobody can see")
+			continue
+		}
+		f.Title, f.Mutates = clean(f.Title, maxName, false), f.Mutates || f.Destructive
+		f.Description, f.Cut = described(f.Description)
+		f.Description = cmp.Or(f.Description, f.Title, f.key()+".")
+		if len(f.Output) == 0 {
+			f.Output = nil
 		}
 		var err error
 		if f.Input, f.Params, err = withoutForbidden(f.Input, f.Params, auth); err == nil {
 			e := admin.OperationEdit{Slug: f.Slug, Title: f.Title, Description: f.Description, Method: f.Method, Path: f.Path, Input: f.Input, Output: f.Output, Params: f.Params}
-			if err = check(&e, auth); err != nil && len(f.Output) > 0 { // a tool can do without
+			if err = check(&e, f.Remote, auth); err != nil && len(f.Output) > 0 { // a tool can do without
 				e.Output = nil
-				if check(&e, auth) == nil {
+				if check(&e, f.Remote, auth) == nil {
 					f.Output, err = nil, nil
 				}
 			}
 		}
 		if err != nil {
 			reason := core.Public(err)
-			skip(f.Method, f.Path, strings.TrimSpace(strings.ReplaceAll(reason.Field, "_", " ")+" "+reason.Message))
+			leave(strings.TrimSpace(strings.ReplaceAll(reason.Field, "_", " ") + " " + reason.Message))
 			continue
 		}
 		if !operationSlug.MatchString(f.Slug) {
@@ -181,8 +246,8 @@ func take(answer *executorv1.ImportOpenAPIResponse, auth *admin.ConnectorAuth) (
 		keys[f.key()] = true
 		all = append(all, f)
 	}
-	for _, o := range answer.GetSkipped() {
-		skip(o.GetMethod(), o.GetPath(), o.GetReason())
+	for _, o := range before {
+		skip(o)
 	}
 	return all, skipped
 }
@@ -286,38 +351,42 @@ func object(ms []member) jsontext.Value {
 	return append(b, '}')
 }
 
-// ---- What a document would change ----
+// ---- What an import would change ----
 
-// arguments writes each argument of an operation as people read it: whether it is needed, where it goes, and its schema.
-func arguments(input, places json.RawMessage) (names []string, texts map[string]string, err error) {
+// arguments writes each argument of an operation as people read it: whether it is needed, where it goes, and its schema. An MCP server gets all of them in
+// one place, which nobody has to read. definitions are the parts of the schema that arguments refer to, and rest is what else stands beside them: together the
+// three are the whole schema, so nothing in it can change without a word.
+func arguments(input, places json.RawMessage) (args, definitions *parts, rest string, err error) {
 	p, err := params.Parse(places)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	top, err := members(input)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	var needed []string
-	texts = map[string]string{}
+	var others []member
+	args, definitions = &parts{texts: map[string]string{}}, &parts{texts: map[string]string{}}
 	for _, m := range top {
 		switch m.name {
 		case "required":
 			if err := jsonv2.Unmarshal(m.value, &needed); err != nil {
-				return nil, nil, invalid("input_schema", "has a list of required arguments that cannot be read")
+				return nil, nil, "", invalid("input_schema", "has a list of required arguments that cannot be read")
 			}
 		case "properties":
-			props, err := members(json.RawMessage(m.value))
-			if err != nil {
-				return nil, nil, err
+			if err := args.add("", m.value); err != nil {
+				return nil, nil, "", err
 			}
-			for _, prop := range props {
-				names = append(names, prop.name)
-				texts[prop.name] = canonical(json.RawMessage(prop.value))
+		case "$defs", "definitions":
+			if err := definitions.add("#/"+m.name+"/", m.value); err != nil {
+				return nil, nil, "", err
 			}
+		default:
+			others = append(others, m)
 		}
 	}
-	for _, name := range names {
+	for _, name := range args.names {
 		at := p[name]
 		at.Slashes = false // a person decided about it, and no document
 		place := string(at.In)
@@ -333,9 +402,27 @@ func arguments(input, places json.RawMessage) (names []string, texts map[string]
 		if slices.Contains(needed, name) {
 			word = "required"
 		}
-		texts[name] = word + ", in " + place + ": " + texts[name]
+		if place != "" {
+			word += ", in " + place
+		}
+		args.texts[name] = word + ": " + args.texts[name]
 	}
-	return names, texts, nil
+	return args, definitions, canonical(json.RawMessage(object(others))), nil
+}
+
+// parts are members of a schema, in their order and as text that can be compared.
+type parts struct {
+	names []string
+	texts map[string]string
+}
+
+func (p *parts) add(prefix string, raw jsontext.Value) error {
+	all, err := members(json.RawMessage(raw))
+	for _, m := range all {
+		p.names = append(p.names, prefix+m.name)
+		p.texts[prefix+m.name] = canonical(json.RawMessage(m.value))
+	}
+	return err
 }
 
 // canonical has the same text for the same JSON, whatever the order of its members.
@@ -350,57 +437,97 @@ func canonical(raw json.RawMessage) string {
 	return string(v)
 }
 
-const maxDifference = 1000 // characters of one side of a change
+const (
+	maxDifference = 1000 // characters of one side of a change
+	aroundIt      = 60   // of what comes before the first difference in a long text
+)
 
-// differences compares an operation with a new document. forms says whether the schemas or the places changed, and not only the description.
-func differences(old *db.FormsRow, f *found) (out []admin.OperationChange, forms bool) {
+// differences compares an operation with what was read now. off says whether somebody has to look at it before it is a tool again: its schemas or the places
+// changed, and not only the description, or it is said to do more than people have decided about it here.
+func differences(old *db.FormsRow, f *found) (out []admin.OperationChange, off bool) {
 	add := func(what, name, before, after string) {
 		if before != after {
+			before, after = apart(before, after)
 			out = append(out, admin.OperationChange{What: what, Name: name, Before: short(before, maxDifference), After: short(after, maxDifference)})
-			forms = forms || what != admin.ChangedDescription
+			off = off || what != admin.ChangedDescription && what != admin.ChangedEffect
 		}
 	}
 	if old.ImportedText != nil {
 		add(admin.ChangedDescription, "", *old.ImportedText, f.Description)
 	}
-	was, before, err1 := arguments(old.InputSchema, old.Params)
-	is, after, err2 := arguments(f.Input, f.Params)
-	if err1 != nil || err2 != nil { // it has to be compared as a whole
-		add(admin.ChangedArgument, "", canonical(old.InputSchema), canonical(f.Input))
+	if says := value(old.ImportedEffect); says != "" {
+		add(admin.ChangedEffect, "", says, f.effect())
+		off = off || says != f.effect() && worse(f.effect(), admin.EffectOf(old.Mutates, old.Destructive))
 	}
-	for _, name := range is {
-		add(admin.ChangedArgument, name, before[name], after[name])
-	}
-	for _, name := range was {
-		if _, still := after[name]; !still {
-			add(admin.ChangedArgument, name, before[name], "")
+	compare := func(what string, was, is *parts) {
+		for _, name := range is.names {
+			add(what, name, was.texts[name], is.texts[name])
+		}
+		for _, name := range was.names {
+			if _, still := is.texts[name]; !still {
+				add(what, name, was.texts[name], "")
+			}
 		}
 	}
+	was, wasDefined, before, err1 := arguments(old.InputSchema, old.Params)
+	is, defined, after, err2 := arguments(f.Input, f.Params)
+	if err1 != nil || err2 != nil { // it has to be compared as a whole
+		add(admin.ChangedArgument, "", canonical(old.InputSchema), canonical(f.Input))
+	} else {
+		compare(admin.ChangedArgument, was, is)
+		compare(admin.ChangedDefinition, wasDefined, defined)
+		add(admin.ChangedArgument, "", before, after)
+	}
 	add(admin.ChangedAnswer, "", canonical(old.OutputSchema), canonical(f.Output))
-	return out, forms
+	return out, off
 }
 
-// proposal is what choosing an operation of a document would do now.
+// worse reports whether one effect does more than another.
+func worse(a, b string) bool {
+	order := []string{admin.EffectReads, admin.EffectChanges, admin.EffectDestroys}
+	return slices.Index(order, a) > slices.Index(order, b)
+}
+
+// apart leaves out what two long texts have in common before their first difference, or nobody would see it.
+func apart(a, b string) (string, string) {
+	if max(utf8.RuneCountInString(a), utf8.RuneCountInString(b)) <= maxDifference || a == "" || b == "" {
+		return a, b
+	}
+	from := 0
+	for from < min(len(a), len(b)) && a[from] == b[from] {
+		from++
+	}
+	for n := 0; from > 0 && n < aroundIt; n++ {
+		_, size := utf8.DecodeLastRuneInString(a[:from])
+		from -= size
+	}
+	if from == 0 {
+		return a, b
+	}
+	return "..." + a[from:], "..." + b[from:]
+}
+
+// proposal is what choosing an operation of an import would do now.
 type proposal struct {
 	*found
 	old     *db.FormsRow // nil: it would be new
 	changes []admin.OperationChange
-	forms   bool
+	off     bool // see differences
 }
 
-// propose compares a document with the operations of the connector. An operation that was written by hand counts only for the names that are taken.
+// propose compares an import with the operations of the connector. An operation that was written by hand counts only for the names that are taken.
 func propose(all []found, forms []db.FormsRow) (out []proposal, gone []string) {
 	taken, have := map[string]bool{}, map[string]*db.FormsRow{}
 	for i := range forms {
 		taken[forms[i].Slug] = true
 		if forms[i].Imported {
-			have[forms[i].Method+" "+forms[i].Path] = &forms[i]
+			have[keyOf(forms[i].Method, forms[i].Path, value(forms[i].RemoteName))] = &forms[i]
 		}
 	}
 	for i := range all {
 		p := proposal{found: &all[i], old: have[all[i].key()]}
 		if p.old != nil {
-			p.changes, p.forms = differences(p.old, p.found)
+			p.changes, p.off = differences(p.old, p.found)
 			delete(have, all[i].key())
 		} else {
 			p.Slug = unique(taken, p.Slug)
@@ -453,11 +580,12 @@ func (s *Service) read1(ctx context.Context, q *db.Queries, row *db.ConnectorsRo
 	out.Gone = gone
 	for _, p := range proposals {
 		o := admin.ImportOperation{
-			Key: p.key(), Slug: p.Slug, Title: p.Title, Description: p.Description, Method: p.Method, Path: p.Path, Mutates: p.Mutates, Destructive: p.Destructive,
-			Changes: p.changes,
+			Key: p.key(), Slug: p.Slug, Title: p.Title, Description: p.Description, Method: p.Method, Path: p.Path, Remote: p.Remote, Mutates: p.Mutates,
+			Destructive: p.Destructive, Cut: p.Cut, Changes: p.changes,
 		}
 		if p.old != nil {
-			o.Exists, o.Slug, o.Title = true, p.old.Slug, p.old.Title
+			o.Exists, o.Slug, o.Title, o.SwitchesOff = true, p.old.Slug, p.old.Title, p.off && p.old.Enabled
+			o.Effect = admin.EffectOf(p.old.Mutates, p.old.Destructive)
 		}
 		out.Operations = append(out.Operations, o)
 	}
@@ -476,7 +604,7 @@ func (s *Service) manages(ctx context.Context, p *core.Principal, slug string) (
 	return v.ConnectorsRow, nil
 }
 
-// Imports lists the documents from which something can still be chosen, the newest first.
+// Imports lists the documents and answers of MCP servers from which something can still be chosen, the newest first.
 func (s *Service) Imports(ctx context.Context, p *core.Principal, slug string) ([]admin.Import, error) {
 	r, err := s.manages(ctx, p, slug)
 	if err != nil {
@@ -496,7 +624,7 @@ func (s *Service) Imports(ctx context.Context, p *core.Principal, slug string) (
 	return out, nil
 }
 
-// Import returns a document with everything that can be chosen, and what that would change.
+// Import returns everything that can be chosen from a document or an answer of an MCP server, and what that would change.
 func (s *Service) Import(ctx context.Context, p *core.Principal, slug string, id uuid.UUID) (*admin.Import, error) {
 	r, err := s.manages(ctx, p, slug)
 	if err != nil {
@@ -538,22 +666,27 @@ func (s *Service) ChooseOperations(ctx context.Context, p *core.Principal, slug 
 		for _, key := range chosen {
 			f, ok := of[key]
 			if !ok {
-				return nil, invalid("keys", "the document has no operation %s that can be chosen", strconv.Quote(short(clean(key, 200, false), 200)))
+				says := "the document has no operation %s that can be chosen"
+				if now.Kind == string(admin.ConnectorMCP) {
+					says = "the server offered no tool %s that can be chosen"
+				}
+				return nil, invalid("keys", says, strconv.Quote(short(clean(key, 200, false), 200)))
 			}
 			if err := clash(f.Params, auth); err != nil { // the connector signs in differently since the import
 				return nil, core.Errorf(core.Conflict, "the operation %s does not fit the way in which the connector signs in now; import the document again", f.key()).Because(err)
 			}
+			effect := f.effect()
 			if f.old == nil {
 				made = append(made, f.Slug)
 				err = q.InsertOperation(ctx, db.InsertOperationParams{
-					ID: uuid.NewV7(), ConnectorID: now.ID, Slug: f.Slug, Title: f.Title, Description: f.Description, Method: f.Method, Path: f.Path, InputSchema: f.Input,
-					OutputSchema: f.Output, Params: f.Params, KeepFields: []string{}, Mutates: f.Mutates, Destructive: f.Destructive, AuditArgs: "redacted", Imported: true,
-					ImportedText: &f.Description, UpdatedBy: person(p),
+					ID: uuid.NewV7(), ConnectorID: now.ID, Slug: f.Slug, Title: f.Title, Description: f.Description, Method: f.Method, Path: f.Path,
+					RemoteName: optional(f.Remote), InputSchema: f.Input, OutputSchema: f.Output, Params: f.Params, KeepFields: []string{}, Mutates: f.Mutates,
+					Destructive: f.Destructive, AuditArgs: "redacted", Imported: true, ImportedText: &f.Description, ImportedEffect: &effect, UpdatedBy: person(p),
 				})
 				slugs = append(slugs, f.Slug)
 			} else {
 				renewed = append(renewed, f.old.Slug)
-				if f.forms && f.old.Enabled {
+				if f.off && f.old.Enabled {
 					off = append(off, f.old.Slug)
 				}
 				places, bad := withSlashes(f.Params, f.old.Params)
@@ -561,7 +694,8 @@ func (s *Service) ChooseOperations(ctx context.Context, p *core.Principal, slug 
 					return nil, bad
 				}
 				err = q.RenewOperation(ctx, db.RenewOperationParams{
-					ID: f.old.ID, InputSchema: f.Input, OutputSchema: f.Output, Params: places, ImportedText: &f.Description, Changed: f.forms, UpdatedBy: person(p),
+					ID: f.old.ID, InputSchema: f.Input, OutputSchema: f.Output, Params: places, ImportedText: &f.Description, ImportedEffect: &effect,
+					SwitchOff: f.off, UpdatedBy: person(p),
 				})
 				slugs = append(slugs, f.old.Slug)
 			}
@@ -590,7 +724,7 @@ func (s *Service) ChooseOperations(ctx context.Context, p *core.Principal, slug 
 	return out, nil
 }
 
-// DropImport forgets a document. The operations that were chosen from it stay.
+// DropImport forgets an import. The operations that were chosen from it stay.
 func (s *Service) DropImport(ctx context.Context, p *core.Principal, slug string, id uuid.UUID) error {
 	w := what{event: admin.EventImportDelete, detail: map[string]any{"id": id}, routine: true}
 	return s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {

@@ -302,6 +302,9 @@ def main(input):
 `http.call("tickets", "get_ticket", {"id": "4711"})` calls the tool `api_tickets_get_ticket`. Name this tool under *Operations of connectors*. A program cannot
 call an address, and it never sees the credential of the connector.
 
+A connector to an [MCP server](mcp-servers.md) works in the same way, with the name that the tool has here:
+`http.call("inventory", "get_item", {"id": "A-101"})`. A program gets the JSON or the text of the answer, and no pictures.
+
 ### kv: the store of the collection
 
 Small values under names, for all tools of the collection: where the last run has stopped, or an answer that takes long to work out.

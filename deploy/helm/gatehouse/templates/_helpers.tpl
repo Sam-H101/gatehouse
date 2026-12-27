@@ -68,7 +68,7 @@ tolerations: {{ toYaml . | nindent 2 }}
 affinity: {{ toYaml . | nindent 2 }}
 {{- end }}
 {{- with $v.priorityClassName }}
-priorityClassName: {{ . }}
+priorityClassName: {{ . | quote }}
 {{- end }}
 {{- if ne (index . 1) "datanode" }}
 topologySpreadConstraints:
@@ -138,13 +138,13 @@ too signs for more than one installation, so there each has a name of its own. A
 {{- toJson (concat $out $s.files) -}}
 {{- end }}
 
-{{/* A volume with keys of Secrets as files. Called with a list of {file, name, key}. */}}
+{{/* A volume with keys of Secrets as files. Called with a list of {file, name, key}. Without quotes, a name such as "no" or "1" would not be a text. */}}
 {{- define "gatehouse.secretVolume" -}}
 projected:
   defaultMode: 0440
   sources:
     {{- range . }}
-    - secret: {name: {{ .name }}, items: [{key: {{ .key }}, path: {{ .file }}}]}
+    - secret: {name: {{ .name | quote }}, items: [{key: {{ .key | quote }}, path: {{ .file | quote }}}]}
     {{- end }}
 {{- end }}
 
@@ -155,7 +155,7 @@ projected:
 {{- end }}
 {{- define "gatehouse.databaseTrustVolume" -}}
 {{- with .Values.trust.database }}{{ if .configMap }}
-- {name: database-ca, configMap: {name: {{ .configMap }}, items: [{key: {{ .key }}, path: ca.crt}]}}
+- {name: database-ca, configMap: {name: {{ .configMap | quote }}, items: [{key: {{ .key | quote }}, path: ca.crt}]}}
 {{- end }}{{ end }}
 {{- end }}
 

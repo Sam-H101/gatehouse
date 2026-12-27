@@ -22,12 +22,21 @@ For installations that were built from the repository before this section was wr
 - Calls that wait for a decision, or have one that was not used yet, may have to be made again.
 - After a restore of the database, gateways do not start until `gatehouse restore finish` has run. See [runbooks.md](docs/runbooks.md#restore).
 - The dashboard of the Compose stack has moved from `deploy/compose/telemetry` to `deploy/monitoring/dashboards`, and there are three of them.
+- In the Compose stack, the metrics of a gateway answer only in the network `telemetry`, as `gateways:9090`, `gateway-admin:9090` and `gateway-2-admin:9090`. A program in another network
+  that reads `gateway:9090` finds nothing there any more.
+- `GET /connectors/{slug}/operations` and `GET /connectors/{slug}/operations/{operation}` no longer give the method, the path, the parameters and the name at the server to people who may
+  only use the tools of a connector. A search does not find these people anything by the path or that name either.
 
 ### Added
 
 - An endpoint for MCP apps, with sign-in through OAuth in the browser or with an API token.
 - Roles for people, groups and agents, confirmation and approval of calls, and limits.
 - Workspaces with files, repositories, connectors for internal APIs, and stored code with review, signatures and a sandbox.
+- Connectors to MCP servers over Streamable HTTP: Gatehouse reads the tools of a server, and an administrator decides which ones agents get. Gatehouse compares the list when an
+  administrator reads it again. A tool that is taken with other arguments, another answer or a worse effect is off until somebody switches it on.
+- `gatehouse-bridge`, a small program with an image of its own. It puts an MCP server that is only a command on the network, behind a token. A page writes the Compose file and the values of
+  the chart for it, and the chart has the new values `bridges` and `bridgeImage`. See [mcp-servers.md](docs/mcp-servers.md).
+- In the Compose stack, a sample MCP server behind the bridge, with the profile `tools`.
 - Web pages and a REST API for the administration.
 - An audit log whose damage can be seen, a stream of its events, and its retention.
 - A Helm chart, and a Compose stack for a look around.
@@ -36,4 +45,5 @@ For installations that were built from the repository before this section was wr
   outside of the database says which rights and tokens were taken away since then. One that has holes or ends too early is not accepted.
 - Alerts with a runbook for each, and dashboards. The chart installs both when `prometheusRule.enabled` and `dashboards.enabled` are set.
 - `cmd/loadgen`, which plays the calls of many apps, and [a guide about capacity](docs/capacity.md) with what was measured.
+- `gatehouse healthcheck` works when `http.admin_listen` names one address of the machine and not all of them.
 - Signed images with a bill of materials and a provenance.

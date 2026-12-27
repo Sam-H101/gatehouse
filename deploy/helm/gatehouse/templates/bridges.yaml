@@ -1,0 +1,102 @@
+{{- range $key, $v := .Values.bridges }}
+{{- $name := printf "%s-bridge-%s" (include "gatehouse.name" $) $key }}
+{{- $id := list $ (printf "bridge-%s" $key) }}
+{{- $tls := ($v.tls | default dict).secret }}
+{{- $files := list (dict "file" "token" "name" $v.token.secret "key" $v.token.key) }}
+{{- $command := list "/bridge/gatehouse-bridge" "serve" "--token-file" "/run/secrets/token" }}
+{{- range $variable, $from := $v.secretEnv }}
+{{- $files = append $files (dict "file" (printf "env/%s" $variable) "name" $from.secret "key" $from.key) }}
+{{- $command = concat $command (list "--secret-env" (printf "%s=/run/secrets/env/%s" $variable $variable)) }}
+{{- end }}
+{{- if $tls }}{{ $command = concat $command (list "--tls-cert" "/run/tls/tls.crt" "--tls-key" "/run/tls/tls.key") }}{{ end }}
+{{- $command = append $command "--" }}
+{{- /* Not with "merge", for which "false" is the same as nothing. */ -}}
+{{- $pod := include "gatehouse.pod" $ | fromYaml }}
+{{- range $k, $x := $v.podSecurityContext }}{{ $_ := set $pod.securityContext $k $x }}{{ end }}
+{{- $container := include "gatehouse.container" $ | fromYaml }}
+{{- range $k, $x := $v.securityContext }}{{ $_ := set $container $k $x }}{{ end }}
+---
+# The gateway reaches the MCP server here: {{ ternary "https" "http" (not (not $tls)) }}://{{ $name }}:8080/mcp
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  selector: {{- include "gatehouse.selector" $id | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gatehouse.labels" $id | nindent 4 }}
+spec:
+  replicas: 1 # many of these servers remember something, and two would answer differently
+  revisionHistoryLimit: 5
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector:
+    matchLabels: {{- include "gatehouse.selector" $id | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gatehouse.selector" $id | nindent 8 }}
+    spec:
+      {{- toYaml $pod | nindent 6 }}
+      terminationGracePeriodSeconds: 50 # 5 for the network, 20 for calls that run, and the rest for the program to end
+      initContainers:
+        # The image of the MCP server knows nothing of the bridge, so the program comes from another one.
+        - name: install
+          image: {{ include "gatehouse.image" (list $ $.Values.bridgeImage) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: [install, /bridge]
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: 500m, memory: 128Mi}}
+          securityContext: {{- include "gatehouse.container" $ | nindent 12 }}
+          volumeMounts:
+            - {name: work, mountPath: /bridge}
+      containers:
+        - name: server
+          image: {{ $v.image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: {{- toYaml $command | nindent 12 }}
+          args: # Kubernetes would put variables where it sees $(NAME). Two of these signs are one for it
+            {{- range $v.command }}
+            - {{ . | replace "$" "$$" | quote }}
+            {{- end }}
+          {{- with $v.env }}
+          env:
+            {{- range $variable, $value := . }}
+            - {name: {{ $variable | quote }}, value: {{ $value | replace "$" "$$" | quote }}}
+            {{- end }}
+          {{- end }}
+          ports: [{name: http, containerPort: 8080}]
+          {{- range $probe, $times := dict "startupProbe" (dict "periodSeconds" 2 "failureThreshold" 60) "livenessProbe" (dict "periodSeconds" 10 "timeoutSeconds" 5 "failureThreshold" 6) "readinessProbe" (dict "periodSeconds" 3 "timeoutSeconds" 3 "failureThreshold" 2) }}
+          {{ $probe }}:
+            httpGet: {path: /healthz, port: http, scheme: {{ ternary "HTTPS" "HTTP" (not (not $tls)) }}}
+            {{- toYaml $times | nindent 12 }}
+          {{- end }}
+          lifecycle: {preStop: {sleep: {seconds: 5}}} # until nobody sends anything here any more
+          resources: {{- toYaml ($v.resources | default (dict "requests" (dict "cpu" "50m" "memory" "128Mi") "limits" (dict "cpu" "1" "memory" "512Mi"))) | nindent 12 }}
+          securityContext: {{- toYaml $container | nindent 12 }}
+          volumeMounts:
+            - {name: work, mountPath: /bridge, readOnly: true}
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            {{- if $tls }}
+            - {name: tls, mountPath: /run/tls, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+            {{- range $i, $path := $v.writable }}
+            - {name: writable-{{ $i }}, mountPath: {{ $path | quote }}}
+            {{- end }}
+      volumes:
+        - {name: work, emptyDir: {sizeLimit: 128Mi}}
+        - name: secrets
+          {{- include "gatehouse.secretVolume" $files | nindent 10 }}
+        {{- with $tls }}
+        - {name: tls, secret: {secretName: {{ . | quote }}, defaultMode: 0440}}
+        {{- end }}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+        {{- range $i, $path := $v.writable }}
+        - {name: writable-{{ $i }}, emptyDir: {sizeLimit: 1Gi}}
+        {{- end }}
+{{- end }}

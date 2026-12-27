@@ -453,7 +453,7 @@ func TestProbeEndsAPause(t *testing.T) {
 }
 
 func TestErrorsOfTheClientKeepTheirAddress(t *testing.T) {
-	err := &errMasked{"text", &url.Error{Op: "Get", URL: "https://api.example.com/secret", Err: httpx.ErrRedirect}}
+	err := &errMasked{text: "text", err: &url.Error{Op: "Get", URL: "https://api.example.com/secret", Err: httpx.ErrRedirect}}
 	if err.Error() != "text" || !errors.Is(err, httpx.ErrRedirect) {
 		t.Error(err)
 	}
