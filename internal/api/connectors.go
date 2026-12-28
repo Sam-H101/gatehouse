@@ -10,11 +10,12 @@ import (
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
 )
 
 // This file has the operations of connectors, and everything else in the tables that belongs to them.
 //
-// The paths: /connectors and /connectors/{slug}; .../operations and .../operations/{operation}; .../imports, .../imports/{id} and
+// The paths: /connectors and /connectors/{slug}; .../sign-in, which can only be deleted; .../operations and .../operations/{operation}; .../imports, .../imports/{id} and
 // .../imports/{id}/choices; .../tests; .../readings. A document is uploaded as the content of POST .../imports, as JSON or YAML, and POST .../readings makes
 // an import of what an MCP server offers. What switches something on or off has a path of its own, .../status and .../switches, because it is a change of
 // its own in the audit log.
@@ -22,6 +23,10 @@ import (
 // ConnectorServices are the services behind this file. All are required.
 type ConnectorServices struct {
 	Connectors admin.Connectors
+	// SignIns ends the sign-in of a person. Nothing here begins one: that needs a person who reads a page.
+	SignIns interface {
+		SignOut(ctx context.Context, p *core.Principal, slug string) (*admin.SignedOut, error)
+	}
 }
 
 var connectorTags = []tag{
@@ -63,7 +68,7 @@ type (
 		Name        *string              `json:"name,omitzero" doc:"Name for people. Models read it in answers and errors."`
 		Description clearable[string]    `json:"description,omitzero" doc:"What the API or the MCP server is for."`
 		BaseURL     *string              `json:"base_url,omitzero" doc:"Where the API or the MCP server is. A change needs the credential again."`
-		Auth        *admin.ConnectorAuth `json:"auth,omitzero" doc:"How Gatehouse signs in there, as a whole. A change needs the credential again. The kind none forgets the stored one."`
+		Auth        *admin.ConnectorAuth `json:"auth,omitzero" doc:"How Gatehouse signs in there, as a whole. A change needs the credential again. The kinds none and browser forget the stored one."`
 		Credential  *admin.Secret        `json:"credential,omitzero" doc:"A new credential. Without it, the stored one stays."`
 		CA          clearable[string]    `json:"ca,omitzero" doc:"Certificates of the authorities that vouch for the address, as PEM text. A change needs the credential again."`
 		Networks    *[]netip.Prefix      `json:"networks,omitzero" doc:"Private networks that the connector may connect to. The new list replaces the old one. A change needs the credential again."`
@@ -180,7 +185,7 @@ func connectors() []operation {
 		create(about{
 			at: "POST /connectors", tag: "Connectors", calls: "Connectors.CreateConnector", fails: conflict, maxBody: connectorBody,
 			summary: "Create a connector", answer: "The new connector.",
-			text: "It has no operations yet. Import the document of an API or write them by hand, or read the tools of an MCP server, and then switch them on.",
+			text: "It has no operations yet. Import the document of an API or write them by hand, or read the tools of an MCP server, and then switch them on. With `auth.kind` browser, a person has to sign in on the page of the connector first.",
 			example: `{"slug": "crm", "name": "Customers", "project": "019b0a4e-5c1d-7e52-a3a4-0c52d3a1f0b7", "base_url": "https://crm.example.com/v1", ` +
 				`"auth": {"kind": "header", "header": "Authorization", "prefix": "Bearer "}, "credential": "the-token-of-the-api"}`,
 		}, func(n *admin.Connector) string { return "/connectors/" + n.Slug },
@@ -208,7 +213,7 @@ func connectors() []operation {
 			at: "PATCH /connectors/{slug}", tag: "Connectors", calls: "Connectors.UpdateConnector", reads: "Connectors.Connector", fails: missingConflict, maxBody: connectorBody,
 			summary: "Change a connector", answer: "The connector as it is now.",
 			text: "When a credential is stored, a change of base_url, auth, ca or networks needs `credential` again. Otherwise somebody who does not know it could have it sent to another " +
-				"address.",
+				"address. For the same reason such a change ends the sign-in of a person, and somebody has to sign in again on the page of the connector.",
 			example: `{"timeout_ms": 30000}`,
 		}, func(ctx context.Context, c caller, in *struct {
 			bySlug
@@ -236,18 +241,27 @@ func connectors() []operation {
 		}),
 		act(about{
 			at: "DELETE /connectors/{slug}", tag: "Connectors", calls: "Connectors.DeleteConnector", fails: missingConflict,
-			summary: "Delete a connector", text: "Its operations, imports and credential go with it. Roles that name its tools stay, and count again for a connector that gets the same slug.",
+			summary: "Delete a connector", text: "Its operations, imports, credential and sign-in go with it. Roles that name its tools stay, and count again for a connector that gets the same slug.",
 		}, func(ctx context.Context, c caller, in *bySlug) error {
 			return c.Connectors.DeleteConnector(ctx, c.p, in.Slug)
 		}),
 		read(about{
 			at: "POST /connectors/{slug}/tests", id: "testConnector", tag: "Connectors", calls: "Connectors.TestConnector", fails: missingConflict,
 			summary: "Test the connection of a connector",
-			text: "Gatehouse sends one GET to the address of the connector and signs in with the stored credential. The answer of the API is not shown. It greets an MCP server, and " +
+			text: "Gatehouse sends one GET to the address of the connector and signs in with the stored credential, or with the account of the person who signed in. The answer of the API is not shown. It greets an MCP server, and " +
 				"shows who the server says it is. One test of a connector runs at a time, and you have a few in a minute.",
 			answer: "Whether the address was reached, and otherwise what a person can do about it.",
 		}, func(ctx context.Context, c caller, in *bySlug) (*admin.Probe, error) {
 			return c.Connectors.TestConnector(ctx, c.p, in.Slug)
+		}),
+		read(about{
+			at: "DELETE /connectors/{slug}/sign-in", id: "signOutConnector", tag: "Connectors", calls: "SignIns.SignOut", fails: missingConflict,
+			summary: "Sign out at the MCP server of a connector",
+			text: "For a connector whose `auth.kind` is browser. Gatehouse forgets the access to the account, and asks the server to end it. Calls of its tools fail until a person signs in again " +
+				"on the page of the connector: a program cannot do that. When nobody is signed in, it is 404.",
+			answer: "What has become of the access at the server.",
+		}, func(ctx context.Context, c caller, in *bySlug) (*admin.SignedOut, error) {
+			return c.SignIns.SignOut(ctx, c.p, in.Slug)
 		}),
 
 		read(about{
@@ -398,9 +412,21 @@ var (
 		"Connector.operations":            "How many operations are tools. For somebody who may only use the tools, how many they can use.",
 		"Connector.drafts":                "How many operations are switched off.",
 		"Connector.health":                "How the API or the MCP server answers the calls of the Gatehouse process that gave this answer. It is missing before the first call.",
+		"Connector.sign_in":               "Who has signed in at the MCP server, when auth.kind is browser. Every call uses that account. It is missing when nobody has signed in, and no call works then.",
+		"ConnectorSignIn.state":           "active, or ended: calls fail until a person signs in again on the page of the connector.",
+		"ConnectorSignIn.issuer":          "The authorization server that signed the person in.",
+		"ConnectorSignIn.scopes":          "The rights that it gave. When it did not say, those that were asked for.",
+		"ConnectorSignIn.asked":           "The rights that were asked for.",
+		"ConnectorSignIn.signed_in_by":    "The person at Gatehouse. It is missing when their account here was deleted.",
+		"ConnectorSignIn.refreshed_at":    "When Gatehouse got its newest access token.",
+		"ConnectorSignIn.renewable":       "Whether Gatehouse can renew the access. If not, somebody has to sign in again when it ends, and only a call or a test shows an end that is not known before.",
+		"ConnectorSignIn.ends_at":         "When the access ends and nothing can renew it. It is missing when no end is known: Gatehouse renews the access, or the server did not say how long it lasts.",
+		"ConnectorSignIn.ended_reason":    "refused: the server does not renew it any more; client_refused: the server does not know this Gatehouse any more; restored: Gatehouse came back from a backup; expired: ends_at has passed.",
+		"SignedOut.access":                "ended: the server says so; unconfirmed: the server did not confirm it, or not yet; stays: the server cannot end it from here, so somebody has to take it back in the account there.",
+		"SignedOut.host":                  "Where the account is.",
 		"ConnectorHealth.state":           "working; failing: the last calls failed; paused: calls end at once until retry_at; trying: one call finds out whether it works again.",
 		"ConnectorHealth.failures":        "How many calls failed in a row.",
-		"ConnectorAuth.kind":              "none, a header, a user name with a password (basic), OAuth client credentials, or a client certificate.",
+		"ConnectorAuth.kind":              "none, a header, a user name with a password (basic), OAuth client credentials, a client certificate, or browser: a person signs in at the MCP server on the page of the connector.",
 		"ConnectorAuth.header":            "For header: its name, such as Authorization.",
 		"ConnectorAuth.prefix":            "For header: what stands before the credential, such as `Bearer ` with a space at the end.",
 		"ConnectorAuth.username":          "For basic.",
@@ -452,6 +478,6 @@ var (
 	}
 	connectorWords = map[reflect.Type][]string{
 		reflect.TypeFor[admin.ConnectorKind]():     texts(admin.ConnectorAPI, admin.ConnectorMCP),
-		reflect.TypeFor[admin.ConnectorAuthKind](): texts(admin.ConnectorPublic, admin.ConnectorHeader, admin.ConnectorBasic, admin.ConnectorOAuth, admin.ConnectorCertificate),
+		reflect.TypeFor[admin.ConnectorAuthKind](): texts(admin.ConnectorPublic, admin.ConnectorHeader, admin.ConnectorBasic, admin.ConnectorOAuth, admin.ConnectorCertificate, admin.ConnectorBrowser),
 	}
 )

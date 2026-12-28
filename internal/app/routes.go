@@ -53,8 +53,61 @@ func (t *table) add(pattern string, a Access, h http.Handler) {
 		t.errs = append(t.errs, fmt.Errorf("the route %q does not say who may use it", pattern))
 		return
 	}
+	t.put(pattern, a, h)
+}
+
+func (t *table) put(pattern string, a Access, h http.Handler) {
 	t.mux.Handle(pattern, h)
 	t.routes = append(t.routes, Route{pattern, a})
+}
+
+// arrival adds an address for visitors where another site sends people back to, with something in it that nobody else may read. No page is shown there, not even
+// when there is no answer from the session or too many people ask at once: the browser goes on to where the handler leads, and else to clean.
+func (t *table) arrival(pattern, clean string, h http.Handler) {
+	t.put(pattern, Visitor, arrive(t.sessions.Middleware(t.settle(t.limit(h))), clean))
+}
+
+func arrive(h http.Handler, clean string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := &arriving{ResponseWriter: w, clean: clean}
+		h.ServeHTTP(a, r)
+		if !a.begun {
+			a.WriteHeader(http.StatusOK)
+		}
+	})
+}
+
+// arriving makes a redirect of every answer that is none.
+type arriving struct {
+	http.ResponseWriter
+	clean       string
+	begun, drop bool
+}
+
+func (a *arriving) WriteHeader(status int) {
+	if status < 200 || a.begun { // the second one is for net/http to complain about
+		a.ResponseWriter.WriteHeader(status)
+		return
+	}
+	a.begun = true
+	if status/100 != 3 {
+		a.drop, status = true, http.StatusSeeOther
+		for _, name := range []string{"Content-Type", "Content-Length", "Refresh", "Retry-After"} {
+			a.Header().Del(name)
+		}
+		a.Header().Set("Location", a.clean)
+	}
+	a.ResponseWriter.WriteHeader(status)
+}
+
+func (a *arriving) Write(b []byte) (int, error) {
+	if !a.begun {
+		a.WriteHeader(http.StatusOK)
+	}
+	if a.drop {
+		return len(b), nil
+	}
+	return a.ResponseWriter.Write(b)
 }
 
 // all fits packages that bring several routes of one kind.

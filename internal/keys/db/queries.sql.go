@@ -40,6 +40,54 @@ func (q *Queries) Add(ctx context.Context, arg AddParams) error {
 	return err
 }
 
+const attemptsLeft = `-- name: AttemptsLeft :one
+SELECT count(*) FROM tools.sign_in_attempts WHERE substr(sealed, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) AttemptsLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, attemptsLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const attemptsToRewrap = `-- name: AttemptsToRewrap :many
+SELECT id_hash, sealed FROM tools.sign_in_attempts
+WHERE id_hash > $1::bytea AND substr(sealed, 1, length($2::bytea)) <> $2::bytea
+ORDER BY id_hash LIMIT $3 FOR UPDATE SKIP LOCKED
+`
+
+type AttemptsToRewrapParams struct {
+	After []byte
+	Head  []byte
+	Most  int32
+}
+
+type AttemptsToRewrapRow struct {
+	IDHash []byte
+	Sealed []byte
+}
+
+func (q *Queries) AttemptsToRewrap(ctx context.Context, arg AttemptsToRewrapParams) ([]AttemptsToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, attemptsToRewrap, arg.After, arg.Head, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AttemptsToRewrapRow{}
+	for rows.Next() {
+		var i AttemptsToRewrapRow
+		if err := rows.Scan(&i.IDHash, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clock = `-- name: Clock :one
 SELECT clock_timestamp()::timestamptz
 `
@@ -168,6 +216,20 @@ func (q *Queries) Reseal(ctx context.Context, arg ResealParams) error {
 	return err
 }
 
+const resealAttempt = `-- name: ResealAttempt :exec
+UPDATE tools.sign_in_attempts SET sealed = $1 WHERE id_hash = $2
+`
+
+type ResealAttemptParams struct {
+	Sealed []byte
+	IDHash []byte
+}
+
+func (q *Queries) ResealAttempt(ctx context.Context, arg ResealAttemptParams) error {
+	_, err := q.db.Exec(ctx, resealAttempt, arg.Sealed, arg.IDHash)
+	return err
+}
+
 const resealResult = `-- name: ResealResult :exec
 UPDATE tools.idempotency SET sealed_result = $1 WHERE principal = $2 AND tool = $3 AND key = $4
 `
@@ -214,6 +276,20 @@ type ResealSessionParams struct {
 
 func (q *Queries) ResealSession(ctx context.Context, arg ResealSessionParams) error {
 	_, err := q.db.Exec(ctx, resealSession, arg.Sealed, arg.ID)
+	return err
+}
+
+const resealSignIn = `-- name: ResealSignIn :exec
+UPDATE tools.sign_ins SET sealed = $1 WHERE id = $2
+`
+
+type ResealSignInParams struct {
+	Sealed []byte
+	ID     uuid.UUID
+}
+
+func (q *Queries) ResealSignIn(ctx context.Context, arg ResealSignInParams) error {
+	_, err := q.db.Exec(ctx, resealSignIn, arg.Sealed, arg.ID)
 	return err
 }
 
@@ -406,6 +482,58 @@ type SetStatusParams struct {
 func (q *Queries) SetStatus(ctx context.Context, arg SetStatusParams) error {
 	_, err := q.db.Exec(ctx, setStatus, arg.Status, arg.At, arg.KeyID)
 	return err
+}
+
+const signInsLeft = `-- name: SignInsLeft :one
+SELECT count(*) FROM tools.sign_ins WHERE length(sealed) > 0 AND substr(sealed, 1, length($1::bytea)) <> $1::bytea
+`
+
+func (q *Queries) SignInsLeft(ctx context.Context, head []byte) (int64, error) {
+	row := q.db.QueryRow(ctx, signInsLeft, head)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const signInsToRewrap = `-- name: SignInsToRewrap :many
+
+SELECT connector_id, id, sealed FROM tools.sign_ins
+WHERE connector_id > $1 AND length(sealed) > 0 AND substr(sealed, 1, length($2::bytea)) <> $2::bytea
+ORDER BY connector_id LIMIT $3 FOR UPDATE SKIP LOCKED
+`
+
+type SignInsToRewrapParams struct {
+	After uuid.UUID
+	Head  []byte
+	Most  int32
+}
+
+type SignInsToRewrapRow struct {
+	ConnectorID uuid.UUID
+	ID          uuid.UUID
+	Sealed      []byte
+}
+
+// Nothing here changes the generation of a sign-in. A renewal that is stored afterwards replaces the whole value, and one that is being stored has the row locked. The
+// empty value of a sign-in that was taken away has nothing to open.
+func (q *Queries) SignInsToRewrap(ctx context.Context, arg SignInsToRewrapParams) ([]SignInsToRewrapRow, error) {
+	rows, err := q.db.Query(ctx, signInsToRewrap, arg.After, arg.Head, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SignInsToRewrapRow{}
+	for rows.Next() {
+		var i SignInsToRewrapRow
+		if err := rows.Scan(&i.ConnectorID, &i.ID, &i.Sealed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const tryLock = `-- name: TryLock :one

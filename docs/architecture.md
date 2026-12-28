@@ -121,7 +121,7 @@ A disk that was put back from a snapshot while no replica ran has neither a new 
 restore, and the job that copies the checkpoints notices that the database has less than its files.
 
 `gatehouse restore finish` reads a copy of the audit log and takes away again what the copy shows. It only trusts the copy to be complete when each event that the database lacks is there, in an unbroken chain up to a checkpoint that Gatehouse has signed: otherwise
-whoever keeps the copy could take one line out, and a revoked right would be back without a word. It never gives anything back. A role can also refuse, so before it removes a role from somebody it binds the refusals of that role to the same person.
+whoever keeps the copy could take one line out, and a revoked right would be back without a word. It also ends the sign-ins at the servers of connectors, and sends their tokens nowhere: those of a backup were probably used since. It never gives anything back. A role can also refuse, so before it removes a role from somebody it binds the refusals of that role to the same person.
 
 **Internal gRPC.** Every server has the recovery interceptor (the library does not recover from a panic, and one bad run would end all
 others), and so does every goroutine that a handler starts. `MaxConnectionAge` is one to two minutes, with a grace time above the longest
@@ -132,7 +132,8 @@ call: clients look for new replicas only when a connection ends.
 **Outgoing requests** of the gateway use the guarded client of `httpx`. It checks the address at the moment of connecting, refuses private,
 loopback, link-local and other special ranges unless the object names them, and never follows a redirect to another origin. An object can name only
 what the operator has opened (`egress.private_networks`): the right to manage the tools of a project is no right to reach the services next to Gatehouse. No answer names the next address: not a
-redirect, not a link in a result, not a schema that points somewhere else, and not the authorization server that an MCP server would like.
+redirect, not a link in a result, not a schema that points somewhere else, and not the authorization server that an MCP server would like. There is one exception, for as long as a person is signing in at such a server:
+[The sign-in of a person at an MCP server](#the-sign-in-of-a-person-at-an-mcp-server).
 
 **Limits** come in two kinds. `invoke` admits calls of tools for each pair of person and agent. Before that, `mcpserver` limits the requests of one
 caller, whatever they ask for, because lists and refused calls cost time as well. It also sets memory aside for each body before it reads it, and
@@ -224,7 +225,7 @@ Imports go downwards only.
 | `cmd/gatehouse` | The commands. Each is a few lines around `app` | `app` and what the commands read |
 | `cmd/gatehouse-worker` | The small program for work that could turn against whoever does it, with a file for each kind: `code.go` and `git.go` | `sandbox/worker`, `gitrun/fence` |
 | `bridge`, `cmd/gatehouse-bridge` | The program that starts an MCP server and offers it over HTTP. No package of `gatehouse` imports `bridge`, and besides `mcpserver` it is the only one that uses the MCP SDK | `httpx` |
-| `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), an executor in the process of the test (`testexecutor`), versions of stored code in every state (`codetest`), and calls of a tool through the real engine and a real policy (`calls`) | what they stand for |
+| `testutil/...` | Only for tests: a database of their own (`testdb`), a bad network in front of it (`badnet`), the program for stored code and `git` (`testworker`), a datanode that answers from memory (`fakenode`), an executor in the process of the test (`testexecutor`), versions of stored code in every state (`codetest`), calls of a tool through the real engine and a real policy (`calls`), and an MCP server where people sign in (`authserver`) | what they stand for |
 
 ## Between the roles
 
@@ -254,15 +255,15 @@ background in files of its own, and the shared places only call them.
 | REST | `api/resources.go` | `api/connectors.go` | `api/code.go` | None: whoever has a token calls the tools at `/mcp` |
 | Pages | `ui/files` | `ui/connectors` | `ui/code` | `ui/console` |
 | Wiring | `app/files.go` | `app/connectors.go` | `app/stored.go`, `app/code.go`, `app/codepages.go` | `app/console.go` |
-| Migrations | 0020 | 0020, 0021, 0025, 0026 | 0007, 0022, 0023 | – |
+| Migrations | 0020 | 0020, 0021, 0025, 0026, 0027 | 0007, 0022, 0023 | – |
 | Other role | Datanode: `datanode`, `gitrun`, `cmd/gatehouse-worker/git.go`, `app/datanode.go`, `config/datanode.go` | Executor, to read documents: `executor`, `sandbox`, `cmd/gatehouse-worker/code.go`, `app/executor.go`, `config/executor.go` | Executor, to check and run programs: the same | – |
 
 Files of one kind belong together: whoever changes the contract of a family changes its service, operations and pages as well, and nothing else. What a
 family adds to a shared place goes through these:
 
 - **Catalogue, menu, jobs, services and pages:** the `family` that its function in `app` returns. `family.provider` puts tools into the
-  snapshot, and reads all that a call needs from the tables, so a call asks the database nothing. `family.serve` gets the `Guard`, the engine
-  and the pages.
+  snapshot, and reads all that a call needs from the tables, so a call asks the database nothing. The tokens of a person who signed in at an MCP server are the exception, because they change every hour or so: the call that needs new ones looks for them.
+  `family.serve` gets the `Guard`, the engine and the pages. `family.tasks` run as long as the process does.
 - **Resources and prompts** for apps: `family.resources` and `family.prompts`. One family can have them, and stored code does.
 - **What one family needs from another before it:** `base.runner` and `serving.code`. `everyFamily` has the order.
 - **REST:** the services in `ResourceServices`, `ConnectorServices` or `CodeServices`, and the tables beside them (`resources()`, `resourceTags`,
@@ -295,7 +296,7 @@ manages things in the project of the role. An upload travels beside the argument
 audit log are bound to its size and SHA-256.
 
 **Credentials** of repositories and connectors are sealed in `tools.secrets` for the id of the row. No service returns them. An edit that sends a
-stored credential somewhere else, by another address, host key or authority, needs the credential again.
+stored credential somewhere else, by another address, host key or authority, needs the credential again. It ends the sign-in of a person, whose tokens are in `tools.sign_ins`.
 
 **Deleting.** A workspace or repository is gone for everybody when its row is. Its files are deleted on the datanode by a job from
 `tools.removals`, which repeats until the datanode has confirmed it. A mounted share is never deleted.
@@ -329,6 +330,37 @@ row is off. Nothing reads the list again by itself. So the text that a model see
 **The bridge uses the SDK on both sides,** because the threat is another one: whoever runs the containers has chosen the program behind it, and it talks to one gateway. It changes nothing of what the program offers and answers. It keeps no
 session, has one program for all callers, and ends when the program ends or reads nothing any more, so that the container starts both again. Gatehouse and the bridge know nothing of each other: for Gatehouse it is an MCP server, and it works with
 any other client that has the token. The page *Make a bridge* (`ui/connectors/bridge.go`) only writes text. The contract in `admin/connectors.go` has no method for it, because there is nothing to do or to store.
+
+## The sign-in of a person at an MCP server
+
+Many servers on the internet give out no token that somebody could copy. A person signs in there with a browser, by OAuth 2.1 as the MCP specification wants it, and Gatehouse is the client. This is the way to sign in `browser`, for connectors of the
+kind `mcp` only. The account of that person then serves everybody who may call the tools, like a credential that was entered. The contract is `admin/sign_ins.go`, the steps are in `admin/connectors/sign_ins.go`, and all that is sent and
+understood is in `tools/connector`: `discover.go` and `clerk.go` for the sign-in, `browser.go` for the calls.
+
+**Three steps, with a person between them.**
+
+1. `Look` greets the server without a credential. Its refusal and its published descriptions (RFC 9728, RFC 8414) say where people sign in. Nothing but questions for these descriptions goes to the hosts that it names. The page then shows who gets the access, where
+   the person signs in, who renews the access, and which other hosts hear from Gatehouse. When these are not one site, the person has to type the name of the first.
+2. `Begin` registers Gatehouse at the authorization server (RFC 7591), unless somebody has entered a client ID, and sends the browser there, with PKCE.
+3. `Finish` gets the answer at `/auth/connector/<key>` and exchanges the code. The key is made from the name of the authorization server, so each has an address of its own, and none can pass off the answer of another one as its own.
+
+A connector that signs in in another way goes on doing so until `Finish` stores the tokens. The same transaction makes `browser` its way to sign in and deletes its credential. So a server that does not answer, or a person who thinks better of it, stops no call.
+
+What has to be remembered in between is in `tools.sign_in_attempts`, sealed, for ten minutes. The name of a row is a hash that covers the session of the person, and each row counts once. What the server says later is not asked for again: what the person saw is what is used.
+
+**What is stored** is one row in `tools.sign_ins` for each connector. Its sealed value has the tokens, the client, all addresses that they may be sent to, and the address, the networks and the authorities that the connector had. When the connector has others, the
+sign-in does not count. The columns in the clear are for people and for clocks. The `id` is new for each sign-in by a person and stays the same over all renewals, so an approval is bound to it: nobody's decision about one account is used for another.
+
+**One gateway renews the access, for all of them.** Many servers take each refresh token once, and end the whole access when one comes twice. So a gateway first claims the row for 45 seconds, asks the server while no transaction is open, and stores the new tokens before
+anybody uses them. The others wait for the row. This begins in the background up to five minutes before the end, and calls wait only when it is nearly over. It does not end with the call that began it, and a process that stops waits for it, in the task *sign-ins of
+connectors*. All times are those of the clock of the database.
+
+**Giving an access back** (RFC 7009) happens when somebody signs out, when a sign-in replaces another one, and for tokens that arrive and cannot be stored. Some servers end every access of a client with that. So Gatehouse does it only when no sign-in that is in use has the same client
+at the same authorization server. Otherwise the access stays there until it runs out, and nobody has it any more.
+
+**The end** comes only from the authorization server, with an answer that says that the refresh token or the client counts no more. A 401 from the MCP server leads to one renewal for each token at most. Nothing watches `tools.sign_ins`, because a new version of the policy for each
+renewal would be too much. **So whoever ends a sign-in locks the row in `tools.connectors` first, and changes it in the same transaction.** By that all gateways hear of it. The one whose change counted writes the audit event. `recovery` does the same with all of them
+after a restore, and empties the sealed values.
 
 ## Stored code
 
@@ -593,7 +625,7 @@ that ends the process at once, for somebody at a terminal who does not want to w
 1. `/readyz` says no, and `shutdown_delay` gives load balancers time to notice. New requests are still served.
 2. Listen streams end, no new ones are accepted, and running calls get the rest of `shutdown_grace`. Calls that still run then are cancelled
    and have 5 s to end.
-3. Everything that does not need the rest ends at the same time: the background work, which takes the replica off the list, the audit writer,
+3. Everything that does not need the rest ends at the same time: the background work, which takes the replica off the list and stores the tokens of a renewal that is on its way, the audit writer,
    which stores what it still holds for 10 s at most, the limiter, the snapshot and the traces.
 4. The connections to the other roles and to the database close, for 2 s at most, and last the admin listener.
 
@@ -624,6 +656,7 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 | `POST /oauth/register` | Anyone | RFC 7591. Answers 404 unless `oauth.dynamic_registration` is on |
 | `/oauth/jwks.json` | Anyone | The public keys that sign access tokens |
 | `/auth/{login,callback,logout,backchannel}` | Browser, provider | OIDC sign-in |
+| `/auth/connector/{key}` | Browser | Where a person comes back to from the server of a connector. Every answer is a redirect to an address without the code. `/auth/connector` is the page for somebody whom nobody knows here |
 | `/api/v1/...` | Session or API token with the scope `admin` | Described in [api.md](api.md) and `api/openapi.json` |
 | `/confirm/{id}` | Session | The page where a person confirms or approves a call |
 | `/` | Anyone | The choice of a provider, or the start page of the person who is signed in |

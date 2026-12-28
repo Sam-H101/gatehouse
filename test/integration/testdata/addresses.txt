@@ -11,6 +11,7 @@ caller     DELETE /api/v1/collections/{slug}/items/{item}/versions/{number}
 caller     DELETE /api/v1/connectors/{slug}
 caller     DELETE /api/v1/connectors/{slug}/imports/{id}
 caller     DELETE /api/v1/connectors/{slug}/operations/{operation}
+caller     DELETE /api/v1/connectors/{slug}/sign-in
 caller     DELETE /api/v1/groups/{id}
 caller     DELETE /api/v1/groups/{id}/members/{user}
 caller     DELETE /api/v1/me/consents
@@ -114,6 +115,8 @@ person     GET /audit/export
 person     GET /audit/live
 person     GET /audit/{id}
 visitor    GET /auth/callback
+public     GET /auth/connector
+visitor    GET /auth/connector/{key}
 visitor    GET /auth/login
 person     GET /bindings
 person     GET /bindings/{id}/remove
@@ -157,6 +160,8 @@ person     GET /connectors/{slug}/operations/{operation}/disable
 person     GET /connectors/{slug}/operations/{operation}/edit
 person     GET /connectors/{slug}/operations/{operation}/enable
 person     GET /connectors/{slug}/sign-in
+person     GET /connectors/{slug}/sign-in/browser
+person     GET /connectors/{slug}/sign-out
 person     GET /connectors/{slug}/switch
 person     GET /connectors/{slug}/test
 person     GET /console
@@ -351,6 +356,8 @@ person     POST /connectors/{slug}/operations/{operation}/disable
 person     POST /connectors/{slug}/operations/{operation}/edit
 person     POST /connectors/{slug}/operations/{operation}/enable
 person     POST /connectors/{slug}/sign-in
+person     POST /connectors/{slug}/sign-in/browser
+person     POST /connectors/{slug}/sign-out
 person     POST /connectors/{slug}/switch
 person     POST /connectors/{slug}/test
 person     POST /console

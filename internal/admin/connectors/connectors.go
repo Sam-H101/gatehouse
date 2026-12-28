@@ -1,8 +1,9 @@
-// Package connectors implements admin.Connectors: internal APIs, the operations of them that are tools, and the documents they are imported from.
+// Package connectors implements admin.Connectors and admin.ConnectorSignIns: internal APIs and MCP servers, the operations of them that are tools, the documents they
+// are imported from, and the sign-in of a person at such a server.
 //
-// Three rules hold together here. A credential goes only to the address that it was entered for, so a new address needs it again. What a document
-// says is text of somebody else: it becomes a tool only when a person has chosen it and has switched it on, and a later document changes nothing
-// that a person decided. And whoever may not see a connector hears the same as for one that does not exist.
+// Three rules hold together here. A credential goes only to the address that it was entered for, so a new address needs it again, and ends the sign-in of a
+// person. What a document says is text of somebody else: it becomes a tool only when a person has chosen it and has switched it on, and a later document
+// changes nothing that a person decided. And whoever may not see a connector hears the same as for one that does not exist.
 package connectors
 
 import (
@@ -33,6 +34,12 @@ type Runtime interface {
 	ReadTools(ctx context.Context, s *connector.Settings) (*connector.Offer, error)
 	// Health is false before the first call.
 	Health(id uuid.UUID) (connector.Health, bool)
+
+	// For the sign-in of a person. Nothing but FindSignIn may be called before that person has seen the hosts.
+	FindSignIn(ctx context.Context, s *connector.Settings) (*connector.Way, error)
+	Register(ctx context.Context, s *connector.Settings, w *connector.Way, redirect string, asked []string) (*connector.Client, error)
+	Exchange(ctx context.Context, s *connector.Settings, b *connector.Begun, code string) (*connector.Received, error)
+	RevokeSoon(ctx context.Context, s *connector.Settings, g *connector.Grant) <-chan error
 }
 
 // Options are what a Service needs besides the Guard.
@@ -41,9 +48,11 @@ type Options struct {
 	Runtime  Runtime
 	Opened   *httpx.Opened // egress.private_networks: what a connector may name
 	Importer Importer      // nil: this installation has no executor, and documents cannot be imported
+	// PublicURL is public_url, without a slash at its end: people come back to it from an authorization server. Without it nobody can sign in at a server.
+	PublicURL string
 }
 
-// Service implements admin.Connectors.
+// Service implements admin.Connectors and admin.ConnectorSignIns.
 type Service struct {
 	guard *admin.Guard
 	q     *db.Queries
@@ -56,7 +65,7 @@ type Service struct {
 
 var _ admin.Connectors = (*Service)(nil)
 
-// New needs all options but Importer.
+// New needs a Box and a Runtime.
 func New(g *admin.Guard, o Options) (*Service, error) {
 	if o.Box == nil || o.Runtime == nil {
 		return nil, errors.New("connectors: a box for the credentials and a runtime are needed")
@@ -277,6 +286,7 @@ func (s *Service) connector(v *view) (*admin.Connector, error) {
 	if h, ok := s.o.Runtime.Health(r.ID); ok && r.Active {
 		c.Health = &admin.ConnectorHealth{State: h.State, Failures: h.Failures, RetryAt: h.RetryAt}
 	}
+	c.SignIn = signIn(r)
 	return c, nil
 }
 

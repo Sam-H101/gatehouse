@@ -191,6 +191,7 @@ func (g *gateway) pages(t *table, w web, s services, offered *api.Services, endp
 	programs.Routes(t.all(Person))
 	if err := serveFamilies(g.families, &serving{
 		guard: s.guard, invoker: w.invoker, others: s, rest: offered, pages: pages, fresh: g.sessions.RequireFresh, handle: t.all(Person),
+		public: t.all(Public), arrival: t.arrival,
 	}); err != nil {
 		return err
 	}

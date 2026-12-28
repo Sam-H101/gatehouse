@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"example.com/gatehouse/internal/authn"
+	"example.com/gatehouse/internal/config"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/testutil/testdb"
 	"example.com/gatehouse/internal/tlsid"
@@ -35,7 +37,7 @@ func send(t *testing.T, a *App, method, path string, header http.Header, body []
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Host = "gatehouse.example.com"
+	req.Host = strings.TrimPrefix(a.o.Config.PublicURL, "https://")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	for k, v := range header {
@@ -57,19 +59,25 @@ func send(t *testing.T, a *App, method, path string, header http.Header, body []
 type office struct {
 	t              *testing.T
 	a              *App
+	db             *testdb.DB
 	project, token string
 	manager        http.Header // cookie and what goes with it
 }
 
-func newOffice(t *testing.T, tools string) *office {
+func newOffice(t *testing.T, tools string, log *slog.Logger, change ...func(*config.Config)) *office {
 	t.Helper()
-	d, o := testdb.New(t), &office{t: t}
+	d := testdb.New(t)
+	o := &office{t: t, db: d}
 	dir := t.TempDir()
 	if _, err := tlsid.Generate(t.Context(), dir, tlsid.GenerateOptions{Roles: []string{"gateway"}, Valid: 24 * time.Hour, RenewBefore: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	o.a = launch(t, gatewayConfig(t, d.App, fmt.Sprintf(`egress: {private_networks: ["127.0.0.0/8"]}
-internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gateway"))), quiet)
+	cfg := gatewayConfig(t, d.App, fmt.Sprintf(`egress: {private_networks: ["127.0.0.0/8"]}
+internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gateway")))
+	for _, f := range change {
+		f(cfg)
+	}
+	o.a = launch(t, cfg, log)
 
 	if _, err := d.Pool.Exec(t.Context(), `INSERT INTO policy.roles (name, grants) VALUES ('reader', jsonb_build_array(jsonb_build_object('action', 'tool:call', 'resource', $1::text)))`, "tool/"+tools); err != nil {
 		t.Fatal(err)
@@ -84,22 +92,28 @@ internal: {cert_dir: %s, executor_addr: "127.0.0.1:1"}`, filepath.Join(dir, "gat
 		t.Fatal(err)
 	}
 	o.token = helper.Text
-	cookie := strings.Repeat("c", 43)
-	sum := sha256.Sum256([]byte(cookie))
-	if _, err := d.Pool.Exec(t.Context(), `WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ('Alice Example', 'alice@example.com') RETURNING id),
-		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = 'administrator')
-		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at)
-		SELECT $1, id, 'https://idp.example.com', 'alice', now(), now() + interval '8 hours' FROM who`, sum[:]); err != nil {
-		t.Fatal(err)
-	}
-	o.manager = http.Header{
-		"Cookie": {authn.SessionCookie + "=" + cookie}, "Origin": {"https://gatehouse.example.com"}, httpx.FormTokenHeader: {httpx.FormToken(cookie)},
-	}
+	o.manager = o.person("Alice Example", "alice", "administrator")
 	wait(t, "the rights are known", func() bool {
 		code, _ := send(t, o.a, http.MethodGet, "/api/v1/connectors", o.manager, nil)
 		return code == http.StatusOK
 	})
 	return o
+}
+
+// person makes somebody who has a role, or none, and returns what their browser sends.
+func (o *office) person(name, subject, role string) http.Header {
+	o.t.Helper()
+	cookie := strings.Repeat(subject[:1], 43)
+	sum := sha256.Sum256([]byte(cookie))
+	if _, err := o.db.Pool.Exec(o.t.Context(), `WITH who AS (INSERT INTO iam.users (display_name, email) VALUES ($2::text, $3::text || '@example.com') RETURNING id),
+		may AS (INSERT INTO policy.bindings (role_id, user_id) SELECT r.id, who.id FROM policy.roles r, who WHERE r.name = $4)
+		INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, signed_in_at, expires_at)
+		SELECT $1, id, 'https://idp.example.com', $3, now(), now() + interval '8 hours' FROM who`, sum[:], name, subject, role); err != nil {
+		o.t.Fatal(err)
+	}
+	return http.Header{
+		"Cookie": {authn.SessionCookie + "=" + cookie}, "Origin": {o.a.o.Config.PublicURL}, httpx.FormTokenHeader: {httpx.FormToken(cookie)},
+	}
 }
 
 // rest sends something to the REST API below /connectors and wants to see a text in the status and the answer. None of the secrets may be there.
@@ -148,7 +162,7 @@ func TestServersFromSettingToCall(t *testing.T) {
 	}))
 	defer inventory.Close()
 
-	o := newOffice(t, "api_inventory_*")
+	o := newOffice(t, "api_inventory_*", quiet)
 	made, err := json.Marshal(map[string]any{
 		"slug": "inventory", "name": "Inventory", "kind": "mcp", "project": o.project, "base_url": inventory.URL + "/mcp", "networks": []string{"127.0.0.1/32"},
 		"ca":   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: inventory.Certificate().Raw})),
@@ -219,7 +233,7 @@ func TestConnectorsFromSettingToCall(t *testing.T) {
 	defer tickets.Close()
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tickets.Certificate().Raw}))
 
-	o := newOffice(t, "api_tickets_get_*")
+	o := newOffice(t, "api_tickets_get_*", quiet)
 	a, call := o.a, o.call
 	if code, page := send(t, a, http.MethodGet, "/connectors", o.manager, nil); code != http.StatusOK || !strings.Contains(page, "No connectors yet") {
 		t.Errorf("the page of the connectors: %d", code)

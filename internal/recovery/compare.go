@@ -106,7 +106,7 @@ type asked struct {
 // passing are events that change no configuration.
 var passing = []string{
 	"tool:", "session.", "audit.", "oauth.grant.", "oauth.request.", "oauth.consent.show", "oauth.consent.refuse", "oauth.client.blocked", "oauth.client_request.",
-	"oauth.consent.give", "code.test.run", "approval.", "tools.connector.test", "tools.repository.sync", "iam.token.refuse", EventFailover,
+	"oauth.consent.give", "code.test.run", "approval.", "tools.connector.test", "tools.connector.sign_in_ended", "tools.repository.sync", "iam.token.refuse", EventFailover,
 }
 
 // step is one side of a change: its beginning or its end.

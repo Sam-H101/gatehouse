@@ -101,6 +101,7 @@ type about struct {
 	BaseURL     string               `json:"base_url,omitempty"`
 	Auth        *admin.ConnectorAuth `json:"auth,omitempty"`
 	Credential  string               `json:"credential,omitempty"` // new, kept or forgotten; never the credential
+	SignIn      string               `json:"sign_in,omitempty"`    // of a person: kept or forgotten
 	CA          string               `json:"ca_sha256,omitempty"`
 	Networks    []netip.Prefix       `json:"networks,omitempty"`
 	TimeoutMS   int                  `json:"timeout_ms,omitempty"`
@@ -330,17 +331,25 @@ func (s *Service) UpdateConnector(ctx context.Context, p *core.Principal, slug s
 	if e.Credential != nil && e.Credential.Reveal() == "" {
 		e.Credential = nil
 	}
-	forget := e.Auth.Kind == admin.ConnectorPublic
+	unlock := e.Auth.Kind == admin.ConnectorPublic || e.Auth.Kind == admin.ConnectorBrowser // what is stored has no use any more
 	was, detail := describe(old), describe(&e)
+	moved := was.BaseURL != detail.BaseURL || !sameAuth(was.Auth, detail.Auth) || was.CA != detail.CA || !slices.Equal(was.Networks, detail.Networks)
+	// Somebody who may change the connector could have the access to the account of a colleague sent to a server of their own. So a sign-in counts for the
+	// connector as it was, and it is not among the credentials below: nobody can enter it again here.
+	if r.SignInID != nil {
+		if detail.SignIn = "kept"; moved {
+			detail.SignIn = "forgotten"
+		}
+	}
 	var credential connector.Credential
 	switch {
 	case e.Credential != nil:
 		detail.Credential, credential = "new", connector.NewCredential(e.Credential.Reveal())
 	case r.SecretID == nil:
-	case forget:
+	case unlock:
 		detail.Credential = "forgotten"
-	case was.BaseURL != detail.BaseURL || !sameAuth(was.Auth, detail.Auth) || was.CA != detail.CA || !slices.Equal(was.Networks, detail.Networks):
-		// Otherwise somebody who may change the connector, and never saw the credential, could have it sent to a server of their own.
+	case moved:
+		// The same goes for a credential that they never saw.
 		return nil, invalid("credential", "enter the credential again: it was given for the address, the way to sign in, the certificates and the networks as they were")
 	default:
 		detail.Credential = "kept"
@@ -363,6 +372,7 @@ func (s *Service) UpdateConnector(ctx context.Context, p *core.Principal, slug s
 	w.detail = detail
 
 	var after *admin.Connector
+	var gone *forgotten
 	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		if int(now.Revision) != e.Revision || now.Revision != r.Revision { // so what was compared above is what is replaced here
 			return nil, stale
@@ -376,13 +386,18 @@ func (s *Service) UpdateConnector(ctx context.Context, p *core.Principal, slug s
 				return nil, invalid("auth.header", "is what the operation %s fills with its argument %s; delete the operation or change it first", forms[i].Slug, arg)
 			}
 		}
+		if moved {
+			if gone, err = forget(ctx, q, now); err != nil {
+				return nil, err
+			}
+		}
 		keep := now.SecretID
 		if secretID != nil {
 			if err := q.InsertSecret(ctx, db.InsertSecretParams{ID: *secretID, ProjectID: now.ProjectID, Sealed: sealed, UpdatedBy: person(p)}); err != nil {
 				return nil, fmt.Errorf("store a credential: %w", err)
 			}
 			keep = secretID
-		} else if forget {
+		} else if unlock {
 			keep = nil
 		}
 		if err := q.UpdateConnector(ctx, db.UpdateConnectorParams{
@@ -405,6 +420,7 @@ func (s *Service) UpdateConnector(ctx context.Context, p *core.Principal, slug s
 	if err != nil {
 		return nil, err
 	}
+	s.revoke(ctx, gone) // nobody waits for it: the page has nothing to say about it
 	return after, nil
 }
 
@@ -441,12 +457,20 @@ func (s *Service) SwitchConnector(ctx context.Context, p *core.Principal, slug s
 	})
 }
 
-// DeleteConnector removes a connector with its operations, imports and credential.
+// DeleteConnector removes a connector with its operations, imports, credential and sign-in.
 func (s *Service) DeleteConnector(ctx context.Context, p *core.Principal, slug string) error {
-	return s.change(ctx, p, slug, what{event: admin.EventConnectorDelete}, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
+	var gone *forgotten
+	err := s.change(ctx, p, slug, what{event: admin.EventConnectorDelete}, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
 		was, err := editOf(now)
 		if err != nil {
 			was = &admin.ConnectorEdit{Name: now.Name, Kind: admin.ConnectorKind(now.Kind), BaseURL: now.BaseUrl} // it has to be possible to delete a broken one
+		}
+		about := describe(was)
+		if gone, err = forget(ctx, q, now); err != nil { // before it goes with the connector, and nobody could end the access at the server
+			return nil, err
+		}
+		if gone != nil {
+			about.SignIn = "forgotten"
 		}
 		if err := q.DeleteConnector(ctx, now.ID); err != nil {
 			return nil, fmt.Errorf("delete a connector: %w", err)
@@ -456,8 +480,12 @@ func (s *Service) DeleteConnector(ctx context.Context, p *core.Principal, slug s
 				return nil, fmt.Errorf("forget a credential: %w", err)
 			}
 		}
-		return map[string]any{"was": describe(was), "tools": now.Operations}, nil // nothing else remembers it
+		return map[string]any{"was": about, "tools": now.Operations}, nil // nothing else remembers it
 	})
+	if err == nil {
+		s.revoke(ctx, gone)
+	}
+	return err
 }
 
 // ---- Testing the connection ----
@@ -520,7 +548,7 @@ func (s *Service) TestConnector(ctx context.Context, p *core.Principal, slug str
 		return nil, err
 	}
 	defer leave()
-	try, _, err := s.announce(ctx, p, slug, nil)
+	try, _, err := s.announce(ctx, p, slug, nil, s.asStored)
 	if err != nil {
 		return nil, err
 	}
@@ -530,25 +558,37 @@ func (s *Service) TestConnector(ctx context.Context, p *core.Principal, slug str
 	}
 	return &admin.Probe{
 		Reached: got.Reached, Status: got.Status, TookMS: got.Took.Milliseconds(), Problem: got.Problem,
-		Server: clean(got.Server, maxName, false), Protocol: clean(got.Protocol, maxProtocol, false),
+		Server: clean(got.Server, maxName, false), Protocol: clean(got.Protocol, maxProtocol, false), SignIn: got.SignIn,
 	}, nil
+}
+
+// use reads what a request to the address of a connector is sent with.
+type use func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (*connector.Settings, error)
+
+// asStored is the use of a connector as it is, with its credential.
+func (s *Service) asStored(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (*connector.Settings, error) {
+	e, err := editOf(now)
+	if err != nil {
+		return nil, err
+	}
+	credential, err := s.open(ctx, q, now)
+	if err != nil {
+		return nil, err
+	}
+	try := settings(e, now.Slug, credential)
+	try.ID, try.Project, try.SignIn = now.ID, now.ProjectID, value(now.SignInID)
+	return try, nil
 }
 
 // announce writes into the audit log that something is sent to the address of a connector, before it is sent, and returns what it is sent with and the
 // revision of the connector that this comes from. The request itself is not part of the transaction, because it can take a while.
-func (s *Service) announce(ctx context.Context, p *core.Principal, slug string, detail any) (try *connector.Settings, revision int32, err error) {
+func (s *Service) announce(ctx context.Context, p *core.Principal, slug string, detail any, with use) (try *connector.Settings, revision int32, err error) {
 	w := what{event: admin.EventConnectorTest, detail: detail, routine: true}
 	err = s.change(ctx, p, slug, w, func(ctx context.Context, q *db.Queries, now *db.ConnectorsRow) (any, error) {
-		e, err := editOf(now)
-		if err != nil {
+		revision = now.Revision
+		if try, err = with(ctx, q, now); err != nil {
 			return nil, err
 		}
-		credential, err := s.open(ctx, q, now)
-		if err != nil {
-			return nil, err
-		}
-		try, revision = settings(e, slug, credential), now.Revision
-		try.ID, try.Project = now.ID, now.ProjectID
 		return map[string]string{"base_url": now.BaseUrl}, nil
 	})
 	return try, revision, err

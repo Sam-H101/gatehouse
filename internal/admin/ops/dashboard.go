@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"example.com/gatehouse/internal/admin"
@@ -29,13 +30,14 @@ type overview struct {
 	replicas []admin.Replica
 	notices  []admin.Notice
 	leftOut  []string // see health
+	signIns  []db.SignInsThatEndRow
 	asOf     time.Time
 }
 
 // Dashboard needs admin:read for the resource "maintenance". What it has beyond that, the policy decides part by part: denied calls need
 // audit:read and are those that the caller could find in the log, calls that wait need admin:approvals, and requests of clients need
 // admin:clients or admin:read for "clients". A part without the permission is empty. Of the tools it names those that the caller finds in the list of
-// tools. The number of calls has all of them.
+// tools. The number of calls has all of them. It is the same with connectors in the notices.
 //
 // The figures come from the hourly sums that Run keeps, and one replica makes the shared part once in 15 seconds, however many look at it.
 func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dashboard, error) {
@@ -60,6 +62,7 @@ func (s *Service) Dashboard(ctx context.Context, p *core.Principal) (*admin.Dash
 		s.log().WarnContext(ctx, "the denied calls are missing on a dashboard", "error", err)
 		d.Notices = append(d.Notices, admin.Notice{Level: "warning", Code: "denials_unread", Text: "The latest denied calls could not be read. The other figures are right."})
 	}
+	d.Notices = append(d.Notices, s.signedOut(p, o.signIns)...)
 	ctx, cancel := context.WithTimeout(ctx, askLimit)
 	defer cancel()
 	if approvals.MayDecide(p) == nil {
@@ -96,6 +99,57 @@ func (s *Service) known(p *core.Principal, used []admin.ToolUse) ([]admin.ToolUs
 		}
 	}
 	return out, nil
+}
+
+// signedOut are the notices about sign-ins of people at the servers of connectors. Everybody who sees the dashboard hears how many there are, and which ones
+// only somebody who may read the connector: its name can tell what others work on.
+func (s *Service) signedOut(p *core.Principal, all []db.SignInsThatEndRow) (out []admin.Notice) {
+	var over, soon partly
+	for _, r := range all {
+		about := "connector/" + r.Slug
+		sees := s.guard.Can(p, core.AdminRead, about, r.ProjectID) || s.guard.Can(p, core.AdminTools, about, r.ProjectID)
+		if r.Over {
+			over.add(r.Name, sees)
+		} else {
+			soon.add(r.Name+" (on "+r.EndsAt.UTC().Format("2006-01-02 15:04")+" UTC)", sees)
+		}
+	}
+	if over.any() {
+		out = append(out, admin.Notice{Level: "warning", Code: "connector_signed_out", Text: "The sign-in at the server of a connector has ended, and its tools do not work: " + over.String() +
+			". Open the connector and sign in there again, or switch it off if nobody needs it any more."})
+	}
+	if soon.any() {
+		out = append(out, admin.Notice{Level: "warning", Code: "connector_sign_in_ends", Text: "The sign-in at the server of a connector ends soon, and Gatehouse cannot renew it: " + soon.String() +
+			". Open the connector and sign in there again before that. Otherwise its tools stop working."})
+	}
+	return out
+}
+
+// partly is a list of things of which the caller may know some by name.
+type partly struct {
+	names  []string
+	hidden int
+}
+
+func (n *partly) add(name string, sees bool) {
+	if sees {
+		n.names = append(n.names, name)
+	} else {
+		n.hidden++
+	}
+}
+
+func (n *partly) any() bool { return len(n.names)+n.hidden > 0 }
+
+func (n *partly) String() string {
+	text := some(n.names)
+	if n.hidden > 0 {
+		if text != "" {
+			text += ", and "
+		}
+		text += fmt.Sprintf("%d that you may not see", n.hidden)
+	}
+	return text
 }
 
 // denials adds the latest calls that did not run: the same ones that Hour counts as denied or refused. What else the log has as denied, such
@@ -165,6 +219,9 @@ func (s *Service) look(ctx context.Context) (o *overview, err error) {
 	}
 	for _, m := range missing {
 		o.leftOut = append(o.leftOut, m.Person+" ("+m.GroupName+")")
+	}
+	if o.signIns, err = s.q.SignInsThatEnd(ctx); err != nil {
+		return nil, err
 	}
 	o.notices = s.notices(ctx, o)
 	return o, nil

@@ -182,6 +182,14 @@ groups:
           summary: An API behind a connector does not answer
           description: Calls to the connector {{ $labels.connector }} are refused at once, and it is tried again now and then.
           runbook: docs/runbooks.md#gatehouseapipaused
+      - alert: GatehouseConnectorSignedOut
+        expr: max by (namespace, connector) (gatehouse_connector_sign_in_ended) == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Somebody has to sign in at the server of a connector again
+          description: The sign-in for the connector {{ $labels.connector }} has ended, and every call of its tools fails until then.
+          runbook: docs/runbooks.md#gatehouseconnectorsignedout
       - alert: GatehouseLimitsNotShared
         expr: min by (namespace) (gatehouse_ratelimit_valkey_up) == 0
         for: 5m

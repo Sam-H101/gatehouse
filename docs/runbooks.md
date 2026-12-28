@@ -231,7 +231,7 @@ trash of the largest workspaces, or lower their quotas. Do not delete anything o
 
 **Means.** An API or an MCP server behind a connector did not answer several times in a row. Calls to it are refused at once, so that nobody waits, and it is tried again every few seconds.
 
-**Look.** The page of the connector, *Test the connection*. The metric `gatehouse_connector_requests_total` has what became of the requests: `timeout`, `5xx`, or `error` when there was no
+**Look.** The page of the connector: press *Test*, and then *Test the connection*. The metric `gatehouse_connector_requests_total` has what became of the requests: `timeout`, `5xx`, or `error` when there was no
 connection. An address such as `http://bridge-tickets:8080/mcp` or `http://gatehouse-bridge-tickets:8080/mcp` belongs to a [bridge](mcp-servers.md#a-server-that-is-only-a-command) that you run yourself: its container ends when the
 program behind it ends, and the last lines of its log say why.
 
@@ -239,6 +239,32 @@ program behind it ends, and the last lines of its log say why.
 tools.
 
 **Over when** a call of one of its tools works. It needs no help to come back.
+
+### GatehouseConnectorSignedOut
+
+**Means.** Somebody signed in with a browser at the MCP server of a connector, and that does not count any more. All calls of its tools fail at once, for everybody, and say that an administrator has to sign in there again. Trying again does not help, and Gatehouse
+does not do it.
+
+**Look.** The page of the connector says since when, and why. The dashboard names all such connectors, and it warns up to a day before an end that is known. When the server has refused to renew the access, the audit log has the event `tools.connector.sign_in_ended`, and
+`logs gateway 24h | grep "a sign-in has ended"` has the name of the error.
+
+| `ended_reason` in the REST API | What it means |
+|---|---|
+| `refused` | The server does not renew the access. Somebody has taken it back in the account there, nobody has used it for a long time, or two installations have used the same sign-in: see [a copy beside the original](#a-copy-beside-the-original) |
+| `client_refused` | The server does not know this Gatehouse any more. It has forgotten the registration, or its owners have taken back the client ID or changed its secret |
+| `restored` | `gatehouse restore finish` has ended it: see [Restore](#restore). It has no event of its own |
+| `expired` | The server had given the access for a time only, and nothing to renew it with. This has no event either |
+
+An end that was known from the start (`expired`) is on the dashboard at once. A gateway notices it with the next call of a tool or the next change of any connector, so the alert can come later.
+
+If the page knows of no end, press *Test* there, and then *Test the connection*: it says what is wrong with the sign-in, for example that the master keys of this installation do not open it.
+
+A server that is away for a while is no reason. Gatehouse goes on by itself then: `logs gateway 24h | grep "a sign-in could not be renewed"`, and the metric `gatehouse_connector_token_refreshes_total` counts the renewals as `ok`, `failed` and `refused`.
+
+**Do.** Open the connector and press *Sign in again*. That needs the right to change it, and the account at the server. Calls that wait for an approval have to be asked for again, because an approval counts for one sign-in only. If the sign-in ends again and again
+after the same time, the server gives no lasting access: its documentation says what to ask for. If nobody needs the connector any more, switch it off.
+
+**Over when** the page of the connector no longer says that the sign-in has ended. All gateways hear of a new one at once.
 
 ### GatehouseLimitsNotShared
 
@@ -330,7 +356,7 @@ something is missing and not what.
 
 **Do.** With the copy, `gatehouse restore finish --copy /dev/stdin < copy.jsonl` takes everything away again that was taken away in the lost time. It refuses a copy that is not complete. Without a complete one, choose:
 `gatehouse restore finish --revoke-tokens` revokes all API tokens, and `--keep-tokens` leaves them. Give the incomplete copy as well, with `--copy`: what it shows is still taken away. Each of these ends every session and every connection of an
-app, so people sign in again and apps ask for a new consent. Then look at the list of other changes that the check has printed, and make them again by hand.
+app, so people sign in again and apps ask for a new consent. It also ends the sign-ins of people at the servers of connectors, which somebody has to renew on the pages of these connectors. Then look at the list of other changes that the check has printed, and make them again by hand.
 
 **Over when** `gatehouse restore check` ends without a problem. If the old primary still has its disk, keep it switched off until you know what was lost. Then delete it.
 
@@ -671,9 +697,11 @@ What you need: a base backup and the archived write-ahead log, the master keys, 
 
    Only tokens can be ended all at once. A person, a role or a membership that was taken away in a part that nobody has is back, so without a complete copy, go through *People*, *Groups* and *Roles* before you start the gateways for everybody.
 
-   Except in the last case it ends all sessions, all connections of apps and all open approvals, and makes new signing keys, because access tokens and sessions from the lost time could otherwise be valid. It gives nothing back that somebody had taken away.
+   Except in the last case it ends all sessions, all connections of apps, all open approvals and all sign-ins of people at the servers of connectors, and makes new signing keys, because access tokens and sessions from the lost time could otherwise be valid.
+   The sign-ins at servers end because their tokens are those of the backup. Most servers take such a token once, and end the whole access when an old one comes again. Gatehouse sends them nowhere, and tells no server that they have ended. It gives nothing back that somebody had taken away.
    That is also why refusals stay: when a role was taken away that allows some things and refuses others, its refusals remain in a role of their own, with "refuses" in its name. The command prints them, and you delete them when they are no longer wanted. Running it twice does no harm.
-8. **Start the gateways.** Sign in, which everybody has to do again. If the last administrator was made in the lost time: [Locked out](administration.md#locked-out).
+8. **Start the gateways.** Sign in, which everybody has to do again. If the last administrator was made in the lost time: [Locked out](administration.md#locked-out). Then open each connector that the dashboard names, and sign in at its server again. Until then its
+   tools fail and [GatehouseConnectorSignedOut](#gatehouseconnectorsignedout) fires. A client ID that somebody had entered by hand, and its secret, have to be entered again as well.
 9. **Let the copy of the audit log go on,** and start the process for the retention again. It refuses to write behind the old files, because they show what the database misses. So move `anchors-*.jsonl` into another folder first,
    with the command in [the files of the retention job](#the-files-of-the-retention-job), and keep them.
 10. **Prove it:**
@@ -695,6 +723,7 @@ What you need: a base backup and the archived write-ahead log, the master keys, 
 |---|---|
 | API tokens | Those made since are gone. Those revoked since are revoked again with a copy, or all of them without one |
 | Sessions, connections of apps, open approvals | All ended |
+| Sign-ins of people at the servers of connectors | All ended. Somebody has to sign in at each of these servers again. In the account at the server, the old access can stay in the list until somebody removes it there |
 | People, roles, assignments, apps, published versions | As at the moment of the backup. What was taken away since is taken away again with a copy, except refusals. What was added is gone |
 | Signing keys for access tokens and sessions | New ones. The key for the audit log and the one for published code stay, unless they were replaced since |
 | Credentials of connectors and repositories | As at the moment of the backup. One that was changed since is the old one: enter the new one again |
@@ -707,6 +736,12 @@ What you need: a base backup and the archived write-ahead log, the master keys, 
 
 **One case that Gatehouse cannot see by itself.** If the disk of the database is put back from a snapshot while no gateway runs, the server looks as it always did. Therefore run `gatehouse restore finish` after *every* restore, also when the gateways would start. If
 somebody forgets it, the copy of the audit log notices it: [GatehouseAuditNoCopy](#gatehouseauditnocopy) fires within half an hour.
+
+### A copy beside the original
+
+A second installation can be made from a backup while the first one goes on, to try an upgrade for example. Do not finish that one with `--nothing-lost`. This keeps the sign-ins of people at the servers of connectors, and then both installations have the same tokens. A
+server that takes each of them once ends the access when the second one comes with it, also for the original. With `gatehouse restore finish --revoke-tokens`, the copy forgets them before its first gateway starts, and no server hears of it. The credentials of the other connectors are still in the copy,
+and its tools reach the same systems as those of the original.
 
 ### Commands without a gateway
 

@@ -132,6 +132,9 @@ POST /api/v1/connectors/{slug}/readings
     tools.connector.test ok connector/name-1 in a project {"asked":{"for":"tools.import.create"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"base_url":"https://address-1/mcp"}}
     tools.import.create started connector/name-1 in a project {"asked":{"bytes":685,"id":"id-2","operations":2,"protocol":"2025-11-25","sha256":"f17f39a68eb0925dd22a6aa202c528141e5e6b75b60560dac781242c08013f99","skipped":0,"title":"inventory 1.4.2"}}
     tools.import.create ok connector/name-1 in a project {"asked":{"bytes":685,"id":"id-2","operations":2,"protocol":"2025-11-25","sha256":"f17f39a68eb0925dd22a6aa202c528141e5e6b75b60560dac781242c08013f99","skipped":0,"title":"inventory 1.4.2"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+DELETE /api/v1/connectors/{slug}/sign-in
+    tools.connector.sign_out started connector/name-1 in a project {}
+    tools.connector.sign_out ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"issuer":"https://address-1/as","sign_in":"id-2"}}
 PATCH /api/v1/connectors/{slug}/status
     tools.connector.disable started connector/name-1 in a project {}
     tools.connector.disable ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
@@ -336,6 +339,12 @@ POST /connectors/{slug}/operations/{operation}/enable
 POST /connectors/{slug}/sign-in
     tools.connector.update started connector/name-1 in a project {"asked":{"name":"name-1","kind":"api","base_url":"https://address-1","auth":{"kind":"header","header":"X-Api-Key"},"credential":"new","ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576}}
     tools.connector.update ok connector/name-1 in a project {"asked":{"name":"name-1","kind":"api","base_url":"https://address-1","auth":{"kind":"header","header":"X-Api-Key"},"credential":"new","ca_sha256":"4bf9786af942540c8b9f0b5275dbf658d9950f523b199b77b07aa8921c6cbdbf","networks":["127.0.0.1/32"],"timeout_ms":15000,"max_request":1048576,"max_response":1048576},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"auth":{"kind":"none"}}}}
+POST /connectors/{slug}/sign-in/browser
+    tools.connector.sign_in started connector/name-1 in a project {"asked":{"step":"begin","receives":"address-1","signs_in":"address-1","renews":"address-1","issuer":"https://address-1/as","asked":["songs:read","offline_access"],"client":"entered"}}
+    tools.connector.sign_in ok connector/name-1 in a project {"asked":{"step":"begin","receives":"address-1","signs_in":"address-1","renews":"address-1","issuer":"https://address-1/as","asked":["songs:read","offline_access"],"client":"entered"},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}}}
+POST /connectors/{slug}/sign-out
+    tools.connector.sign_out started connector/name-1 in a project {}
+    tools.connector.sign_out ok connector/name-1 in a project {"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"issuer":"https://address-1/as","sign_in":"id-2"}}
 POST /connectors/{slug}/switch
     tools.operation.enable started connector/name-1 in a project {"asked":{"operations":["look"]}}
     tools.operation.enable ok connector/name-1 in a project {"asked":{"operations":["look"]},"names":{"connector":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"changed":["look"]}}

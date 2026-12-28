@@ -324,7 +324,7 @@
 
   .check { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr); gap: 0 0.625rem; align-items: start; }
   .check input { width: 1.125rem; height: 1.125rem; min-height: 0; margin: 0.1875rem 0 0; padding: 0; }
-  .check label { display: block; }
+  .check label { display: block; overflow-wrap: anywhere; } /* other systems name some of the choices */
   .pick .choices { margin-top: 0.75rem; }
   .choices .check { margin-top: 0.5rem; }
   .choices .check label { font-weight: 400; }
@@ -648,6 +648,7 @@
   .toasts { position: fixed; z-index: 4; right: 1rem; bottom: 1rem; display: grid; gap: 0.5rem; width: min(26rem, calc(100vw - 2rem)); pointer-events: none; }
   .toast { display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.75rem; border: 1px solid var(--edge); border-left: 3px solid var(--good); border-radius: var(--round); background: var(--raised); box-shadow: 0 0.5rem 1.5rem var(--shade); pointer-events: auto; }
   .toast.bad { border-left-color: var(--bad); }
+  .toast.warn { border-left-color: var(--warn); }
   .toast p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .toast .icon { margin-top: 0.0625rem; }
   .toast .icon-button { width: 1.75rem; min-height: 1.75rem; margin: -0.125rem; }

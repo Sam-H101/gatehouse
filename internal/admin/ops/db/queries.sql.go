@@ -413,6 +413,49 @@ func (q *Queries) SetAsOf(ctx context.Context, asOf time.Time) error {
 	return err
 }
 
+const signInsThatEnd = `-- name: SignInsThatEnd :many
+SELECT c.slug, c.name, c.project_id, (i.state = 'ended' OR i.ends_at <= clock_timestamp())::boolean AS over, i.ends_at
+FROM tools.sign_ins i JOIN tools.connectors c ON c.id = i.connector_id
+WHERE c.status = 'active' AND (i.state = 'ended' OR i.ends_at <= clock_timestamp() + least(interval '1 day', (i.ends_at - i.signed_in_at) / 4))
+ORDER BY c.name, c.slug LIMIT 200
+`
+
+type SignInsThatEndRow struct {
+	Slug      string
+	Name      string
+	ProjectID uuid.UUID
+	Over      bool
+	EndsAt    *time.Time
+}
+
+// The connectors in use whose sign-in at their server is over, or will be soon without a way to renew it: in the last quarter of its time and at most a
+// day before, as on the page of the connector. One where nobody has signed in yet is not finished, and that is nothing to report.
+func (q *Queries) SignInsThatEnd(ctx context.Context) ([]SignInsThatEndRow, error) {
+	rows, err := q.db.Query(ctx, signInsThatEnd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SignInsThatEndRow{}
+	for rows.Next() {
+		var i SignInsThatEndRow
+		if err := rows.Scan(
+			&i.Slug,
+			&i.Name,
+			&i.ProjectID,
+			&i.Over,
+			&i.EndsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const topTools = `-- name: TopTools :many
 SELECT h.tool, h.result, h.took, sum(h.calls)::bigint AS calls FROM ops.call_hours h
 JOIN (SELECT tool FROM ops.call_hours WHERE hour >= $1::timestamptz AND tool <> '' GROUP BY tool ORDER BY sum(calls) DESC, tool LIMIT $2::int) t ON t.tool = h.tool

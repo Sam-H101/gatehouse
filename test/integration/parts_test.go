@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,6 +35,7 @@ import (
 	"example.com/gatehouse/internal/gitrun/gittest"
 	"example.com/gatehouse/internal/keys"
 	datanodev1 "example.com/gatehouse/internal/rpc/gatehouse/datanode/v1"
+	"example.com/gatehouse/internal/testutil/authserver"
 	"example.com/gatehouse/internal/testutil/codetest"
 	"example.com/gatehouse/internal/tlsid"
 )
@@ -46,6 +49,7 @@ type parts struct {
 	node    *datanodetest.Node
 	host    *gittest.Host
 	api     *httptest.Server // and at /mcp an MCP server
+	site    *authserver.Site // an MCP server where a person has to sign in
 	project string           // ids
 	files   *datanodev1.Workspace
 	shop    string
@@ -106,6 +110,7 @@ func installWithParts(t *testing.T, extra string) *installation {
 		_, _ = fmt.Fprintf(w, `{"asked":%q}`, r.Method+" "+r.URL.RequestURI())
 	}))
 	t.Cleanup(p.api.Close)
+	p.site = authserver.New(t)
 	x := &things{in: in}
 	p.files = onNode(x.workspace("files"))
 
@@ -292,6 +297,58 @@ func (x *things) server() string {
 	return slug
 }
 
+// account makes a connector for the server where a person signs in, with one tool that is off, who. Nobody has signed in yet.
+func (x *things) account() string {
+	x.in.t.Helper()
+	slug, p := name(), x.in.parts
+	id := x.add(`INSERT INTO tools.connectors (project_id, slug, name, kind, base_url, ca_pem, allow_networks, auth)
+		VALUES ($1, $2, $2, 'mcp', $3, $4, '{127.0.0.1/32}', '{"kind":"browser"}')`, p.project, slug, p.site.Address(), p.site.CA)
+	x.in.exec(`INSERT INTO tools.operations (connector_id, slug, description, method, path, remote_name, input_schema, params, mutates, imported)
+		VALUES ($1, 'who', 'For the tests.', '', '', 'who', '{"type":"object","additionalProperties":false,"properties":{}}', '{}', false, true)`, id)
+	return slug
+}
+
+// joined is a connector with a sign-in in the database. No key opens it, which is enough for whoever wants to end it.
+func (x *things) joined() string { slug := x.account(); x.join(slug); return slug }
+
+func (x *things) join(slug string) {
+	x.in.exec(`INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked, signed_in_by)
+		SELECT id, gen_random_uuid(), 'x', $2, '{songs:read}', '{songs:read}', $3 FROM tools.connectors WHERE slug = $1`, slug, x.in.parts.site.Issuer(), x.me)
+}
+
+var aTicket = regexp.MustCompile(`name="ticket" value="([^"]+)"`)
+
+// ask has the server of a connector say how people sign in, as somebody does it on the page, and adds what the next page needs to know which answer it was.
+func ask(r *replica, s staff, a *asked) {
+	page := r.form(s, "/connectors/"+a.vars[0]+"/sign-in?kind=browser", fields("revision", "1", "kind", "browser"))
+	ticket := "none"
+	if m := aTicket.FindStringSubmatch(page.body); m != nil {
+		ticket = m[1]
+	}
+	a.form = maps.Clone(a.form)
+	a.form.Set("ticket", ticket)
+}
+
+// signInAt has somebody sign in at the server of a connector, with the pages of a replica.
+func (r *replica) signInAt(s staff, slug string) {
+	t := r.in.t
+	t.Helper()
+	a := asked{vars: []string{slug}, form: fields("rights", "songs:read")}
+	ask(r, s, &a)
+	way := r.form(s, "/connectors/"+slug+"/sign-in/browser", a.form)
+	address, ok := strings.CutPrefix(way.header.Get("Refresh"), "0; url=")
+	if !ok {
+		t.Fatalf("%d %s", way.status, words(way.body))
+	}
+	back := r.in.parts.site.SignIn(t, address)
+	if came := r.sends(s, http.MethodGet, back.RequestURI(), "", ""); came.header.Get("Location") != "/connectors/"+slug {
+		t.Fatalf("%d %v", came.status, came.header)
+	}
+	if n := one[int](r.in, `SELECT count(*) FROM tools.sign_ins s JOIN tools.connectors c ON c.id = s.connector_id WHERE c.slug = $1`, slug); n != 1 {
+		t.Fatalf("nobody is signed in at the server of %s", slug)
+	}
+}
+
 func authorityOf(s *httptest.Server) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}))
 }
@@ -427,6 +484,7 @@ var (
 	repository = about((*things).newRepository)
 	connector  = about((*things).newConnector)
 	server     = about((*things).server)
+	joined     = about((*things).joined)
 	operation  = example(func(x *things) asked { return asked{vars: []string{x.newConnector(), "look"}} })
 	remoteTool = example(func(x *things) asked { return asked{vars: []string{x.server(), "count_items"}} })
 	anImport   = example(func(x *things) asked { c, id := x.imported(); return asked{vars: []string{c, id}} })

@@ -739,17 +739,23 @@ func (s *Service) DropImport(ctx context.Context, p *core.Principal, slug string
 	})
 }
 
-// Clean removes imports whose day is over, a part at a time, and returns how many. It is a job, not a part of the Service: nobody asked for it, so
-// it has no rights to check and nothing to write into the audit log.
+// Clean removes imports whose day is over and sign-ins that nobody finished, a part at a time, and returns how many. It is a job, not a part of the Service:
+// nobody asked for it, so it has no rights to check and nothing to write into the audit log.
 func Clean(ctx context.Context, pool *pgxpool.Pool, now time.Time) (removed int64, err error) {
 	q := db.New(pool)
-	for {
-		n, err := q.DeleteExpired(ctx, now)
-		if removed += n; err != nil {
-			return removed, fmt.Errorf("remove expired imports: %w", err)
-		}
-		if n == 0 {
-			return removed, nil
+	for what, remove := range map[string]func(context.Context) (int64, error){
+		"imports":             func(ctx context.Context) (int64, error) { return q.DeleteExpired(ctx, now) },
+		"attempts to sign in": q.DeleteExpiredAttempts,
+	} {
+		for {
+			n, err := remove(ctx)
+			if removed += n; err != nil {
+				return removed, fmt.Errorf("remove expired %s: %w", what, err)
+			}
+			if n == 0 {
+				break
+			}
 		}
 	}
+	return removed, nil
 }

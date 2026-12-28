@@ -31,7 +31,7 @@ func (s *Service) ReadTools(ctx context.Context, p *core.Principal, slug string)
 		return nil, err
 	}
 	defer leave()
-	try, revision, err := s.announce(ctx, p, slug, map[string]string{"for": admin.EventImportCreate})
+	try, revision, err := s.announce(ctx, p, slug, map[string]string{"for": admin.EventImportCreate}, s.asStored)
 	if err != nil {
 		return nil, err
 	}

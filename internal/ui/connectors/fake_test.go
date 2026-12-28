@@ -51,10 +51,11 @@ type store struct {
 	offer      admin.Import     // what an MCP server has
 	probe      admin.Probe
 	plain      bool // the caller only uses the tools
+	people          // see browser_test.go
 }
 
 func newStore() *store {
-	return &store{operations: map[string][]*admin.Operation{}, imports: map[string][]*admin.Import{}, fail: map[string]error{}, probe: admin.Probe{Reached: true, Status: 200, TookMS: 38}, offer: inventory()}
+	return &store{operations: map[string][]*admin.Operation{}, imports: map[string][]*admin.Import{}, fail: map[string]error{}, probe: admin.Probe{Reached: true, Status: 200, TookMS: 38}, offer: inventory(), people: newPeople()}
 }
 
 func (s *store) called(name string, args ...any) error {
@@ -130,7 +131,7 @@ func (s *store) see(c *admin.Connector) *admin.Connector {
 		}
 	}
 	if s.plain {
-		now.BaseURL, now.Auth, now.HasCredential, now.CA, now.Networks, now.Drafts, now.Health = "", admin.ConnectorAuth{}, false, "", nil, 0, nil
+		now.BaseURL, now.Auth, now.HasCredential, now.CA, now.Networks, now.Drafts, now.Health, now.SignIn = "", admin.ConnectorAuth{}, false, "", nil, 0, nil, nil
 	}
 	return &now
 }
@@ -201,9 +202,12 @@ func (s *store) UpdateConnector(_ context.Context, _ *core.Principal, slug strin
 	if e.Revision != c.Revision {
 		return nil, core.Errorf(core.Conflict, "somebody has changed this in the meantime; load it again")
 	}
+	if e.BaseURL != c.BaseURL || e.Auth.Kind != c.Auth.Kind || e.CA != c.CA || !slices.Equal(e.Networks, c.Networks) {
+		c.SignIn = nil
+	}
 	c.Name, c.Description, c.BaseURL, c.Auth, c.CA, c.Networks = e.Name, e.Description, e.BaseURL, e.Auth, e.CA, e.Networks
 	c.TimeoutMS, c.MaxRequest, c.MaxResponse, c.Revision = e.TimeoutMS, e.MaxRequest, e.MaxResponse, c.Revision+1
-	c.HasCredential = e.Auth.Kind != admin.ConnectorPublic && (c.HasCredential || e.Credential != nil)
+	c.HasCredential = e.Auth.Kind != admin.ConnectorPublic && e.Auth.Kind != admin.ConnectorBrowser && (c.HasCredential || e.Credential != nil)
 	return s.see(c), nil
 }
 
@@ -481,7 +485,7 @@ func newApp(t testing.TB, change ...func(*connectors.Options)) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := connectors.Options{UI: a.ui, Connectors: a.store, Projects: a.store, Reads: true}
+	o := connectors.Options{UI: a.ui, Connectors: a.store, Projects: a.store, SignIns: a.store, Reads: true}
 	for _, f := range change {
 		f(&o)
 	}
@@ -497,6 +501,8 @@ func newApp(t testing.TB, change ...func(*connectors.Options)) *app {
 	})
 	mux.HandleFunc("/", ui.NotFound)
 	a.screens.Routes(mux.Handle)
+	mux.HandleFunc("GET "+admin.ConnectorCallback+"{key}", a.screens.Callback)
+	mux.HandleFunc("GET "+connectors.Unfinished, connectors.ServeUnfinished)
 	a.Handler = httpx.Front(httpx.FrontOptions{Log: slog.New(slog.DiscardHandler)})(httpx.SecurityHeaders(true)(httpx.Routes(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if p, ok := a.sessions.Load(authn.SessionToken(r)); ok {
 			r = r.WithContext(core.WithPrincipal(r.Context(), p.(*core.Principal)))

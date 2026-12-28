@@ -22,14 +22,17 @@ import (
 type signer interface {
 	// sign returns the masker for the answer.
 	sign(ctx context.Context, r *http.Request) (*masker, error)
-	// refused hears that the API answered 401, and says whether another credential is worth a second attempt.
-	refused(ctx context.Context, used *masker) bool
+	// refused hears that the API answered 401 and what it said to that, and says whether another credential is worth a second attempt. An error means that there is
+	// none at the moment.
+	refused(ctx context.Context, used *masker, said *challenge) (bool, error)
 }
 
 type plain struct{}
 
 func (plain) sign(context.Context, *http.Request) (*masker, error) { return nil, nil }
-func (plain) refused(context.Context, *masker) bool                { return false }
+func (plain) refused(context.Context, *masker, *challenge) (bool, error) {
+	return false, nil
+}
 
 // fixed is a credential that never changes.
 type fixed struct {
@@ -41,10 +44,10 @@ func (f *fixed) sign(_ context.Context, r *http.Request) (*masker, error) {
 	r.Header.Set(f.header, f.value)
 	return f.mask, nil
 }
-func (f *fixed) refused(context.Context, *masker) bool { return false }
+func (f *fixed) refused(context.Context, *masker, *challenge) (bool, error) { return false, nil }
 
 // signerOf makes the signer.
-func signerOf(s *Settings, send func(*http.Request) (*http.Response, error), now func() time.Time) signer {
+func (r *Runtime) signerOf(s *Settings, send func(*http.Request) (*http.Response, error)) signer {
 	secret := s.Credential.reveal()
 	switch s.Auth.Kind {
 	case Header:
@@ -53,7 +56,9 @@ func signerOf(s *Settings, send func(*http.Request) (*http.Response, error), now
 		pair := s.Auth.Username + ":" + secret
 		return &fixed{"Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(pair)), newMasker(secret, pair)}
 	case OAuth:
-		return &clientCredentials{s: s, send: send, now: now, turn: make(chan struct{}, 1)}
+		return &clientCredentials{s: s, send: send, now: r.o.Now, turn: make(chan struct{}, 1)}
+	case Browser:
+		return newPerson(r, s)
 	}
 	return plain{} // a certificate is part of the connection
 }
@@ -157,15 +162,15 @@ func (c *clientCredentials) sign(ctx context.Context, r *http.Request) (*masker,
 }
 
 // refused throws the token away, unless another call has fetched a new one since. A server can take a token back before its end.
-func (c *clientCredentials) refused(ctx context.Context, used *masker) bool {
+func (c *clientCredentials) refused(ctx context.Context, used *masker, _ *challenge) (bool, error) {
 	if c.lock(ctx) != nil {
-		return false
+		return false, nil // the caller has left
 	}
 	defer func() { <-c.turn }()
 	if c.mask == used {
 		c.token = ""
 	}
-	return true
+	return true, nil
 }
 
 func (c *clientCredentials) fetch(ctx context.Context) error {
@@ -255,14 +260,18 @@ var (
 	errAway          = errors.New("not there at the moment")
 )
 
-// known keeps the codes of RFC 6749 for the log, and nothing that a server could have made of the request.
+// known keeps the codes of the standards (RFC 6749, 7009, 7591 and 8707) for the log and for pages, and nothing that a server could have made of the request.
 func known(code string) string {
 	switch code {
-	case "", "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope":
+	case "", "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope", "access_denied",
+		"unsupported_response_type", "server_error", "temporarily_unavailable", "invalid_target", "unsupported_token_type", "invalid_redirect_uri",
+		"invalid_client_metadata", "invalid_software_statement", "unapproved_software_statement":
 		return code
 	}
-	return "another one"
+	return unknownCode
 }
+
+const unknownCode = "another one"
 
 // expired reports when the certificate of a connector ends, for its test.
 func expired(pair tls.Certificate, now time.Time) bool {

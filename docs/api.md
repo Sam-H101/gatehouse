@@ -52,6 +52,9 @@ For a script that runs without a person, make a headless agent of its own with a
 | Calls that wait for a person | `admin:approvals` for those of others | not possible here |
 | Own account, below `/me` | `account:manage`, with the session of a browser | the same |
 
+Nobody can sign in with a browser at the MCP server of a connector over this API. A program can prepare such a connector, see in `sign_in` whether somebody is signed in, and sign out
+with `DELETE /connectors/{slug}/sign-in`: see [mcp-servers.md](mcp-servers.md#over-the-rest-api).
+
 "For a person" means that the token acts for one. An agent on its own changes no code, whatever its roles say: see [code.md](code.md).
 
 The lists of workspaces, repositories, connectors, collections, items and reviews and the search in code are for everybody and have what the caller
@@ -90,7 +93,7 @@ a role or a binding, a missing `project` means **everywhere**, not "unknown".
 | `POST` | Creates something, or asks for something to be done | 201 with the new thing and its address in `Location`; 200 or 204 when nothing is created |
 | `PATCH` | Changes the members that are in the body and leaves all others. Null takes a member away where the description allows it. A list replaces the whole old list | 200 with the new state; 204 for a person |
 | `PUT` | Puts a person into a group. Doing it again changes nothing | 204 |
-| `DELETE` | Removes, revokes or ends | 204, or 200 with the number of sessions that ended |
+| `DELETE` | Removes, revokes or ends | 204, or 200 with what came of it, such as the number of sessions that ended |
 
 **Changes at the same time.** A change to a role needs the header `If-Match` with the `revision` that you have read, in quotation marks. If
 somebody else was faster, you get 409 and nothing happens: read the role again and decide again. For an agent, a group, a project or a client, the

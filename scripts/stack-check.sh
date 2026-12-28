@@ -118,8 +118,9 @@ check "a look at the history of the database finds nothing" gatehouse restore ch
 
 # The alerts and the dashboards, with the figures of a program that runs. "make lint-files" and the tests of deploy/ look at the rest.
 ask() { docker run --rm --network "container:$(stack ps -q prometheus)" "$image" curl -fsS --max-time 10 "http://127.0.0.1:9090/api/v1/$1"; }
-# Nobody reads the executor and the datanode here, there is no standby, no app has signed in with OAuth, and these things have not happened.
-absent='gatehouse_(code_(places|places_taken|processes_ready|run_seconds_count)|datanode_[a-z_]+|database_standby_lag_bytes|audit_failures_total|tool_masked_total|oauth_answers_total)'
+# Nobody reads the executor and the datanode here, there is no standby, no app has signed in with OAuth, no connector has a server where a person signs in, and
+# these things have not happened.
+absent='gatehouse_(code_(places|places_taken|processes_ready|run_seconds_count)|datanode_[a-z_]+|database_standby_lag_bytes|audit_failures_total|tool_masked_total|oauth_answers_total|connector_sign_in_ended)'
 missing() {
   grep -ohE '\bgatehouse_[a-z0-9_]+' deploy/monitoring/rules.yaml deploy/monitoring/dashboards/*.json | sort -u | grep -vxE "$absent" |
     grep -vxFf <(ask label/__name__/values | grep -oE 'gatehouse_[a-z0-9_]+')

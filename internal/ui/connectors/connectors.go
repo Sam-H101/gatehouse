@@ -8,6 +8,7 @@
 package connectors
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -29,11 +30,12 @@ type Projects interface {
 	ConnectorProjects(ctx context.Context, p *core.Principal) ([]admin.Ref, error)
 }
 
-// Options are the parts that the screens work with. Those up to Projects are required.
+// Options are the parts that the screens work with. Those up to SignIns are required.
 type Options struct {
 	UI         *ui.UI
 	Connectors admin.Connectors
 	Projects   Projects
+	SignIns    admin.ConnectorSignIns
 	// Reads says that there is an executor, which reads the documents. Without it the page of an import says why it cannot work. The tools of an MCP server
 	// are read without one.
 	Reads bool
@@ -52,7 +54,7 @@ type Screens struct {
 
 // New checks the options.
 func New(o Options) (*Screens, error) {
-	if o.UI == nil || o.Connectors == nil || o.Projects == nil {
+	if o.UI == nil || o.Connectors == nil || o.Projects == nil || o.SignIns == nil {
 		return nil, errors.New("ui/connectors: a part is missing in the options")
 	}
 	if o.Version == "" {
@@ -92,7 +94,7 @@ func newConnectorPath(kind admin.ConnectorKind) string {
 	return ui.With(ui.NewPath("connector"), url.Values{"kind": {string(kind)}})
 }
 
-// Routes registers every address. All of them need a session.
+// Routes registers every address that needs a session. Callback and ServeUnfinished are for the others.
 func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	page := func(path string, h ui.Handler) { handle("GET "+path, s.ui.Handle(h)) }
 	form := func(path string, show, send ui.Handler) {
@@ -113,6 +115,8 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	page(one, s.show)
 	form(one+"/edit", s.edit, s.update)
 	form(one+"/sign-in", s.signIn, s.updateSignIn)
+	form(one+"/sign-in/browser", s.signIn, s.begin) // whoever loads the answer to this form again gets the page where it begins
+	ask(one+"/sign-out", s.askSignOut)
 	form(one+"/test", s.test, s.sendTest)
 	form(one+"/switch", s.chooseSwitch, s.sendSwitch)
 	ask(one+"/enable", s.askEnable)
@@ -144,7 +148,8 @@ type question struct {
 	page   string // title of that page
 	crumbs []ui.Link
 	do     func(ctx context.Context) (message string, err error)
-	then   string // where it leads
+	then   string  // where it leads
+	tone   ui.Tone // of the message, when do sets another one than ui.Good
 }
 
 type asker func(r *http.Request, p *core.Principal) (*question, error)
@@ -174,7 +179,7 @@ func (s *Screens) ask(find asker) ui.Handler {
 		if err != nil {
 			return s.ui.Retry(w, r, err, v)
 		}
-		return s.ui.Done(w, r, q.then, message)
+		return s.ui.Tell(w, r, q.then, cmp.Or(q.tone, ui.Good), message)
 	}
 }
 
@@ -190,6 +195,7 @@ var things = map[string]string{ //nolint:gosec // G101: words about credentials
 	"credential": "The credential", "auth.header": "The name of the header", "auth.prefix": "The word before it", "auth.username": "The user name",
 	"auth.token_url": "The address for tokens", "auth.client_id": "The client ID", "auth.scopes": "The list of scopes", "auth.kind": "The way to sign in",
 	"title": "The title", "method": "The method", "path": "The path", "input_schema": "The schema of the arguments", "output_schema": "The schema of the answer",
+	"client_id": "The client ID", "client_secret": "The client secret", "rights": "The choice of rights", "others": "The list of other rights",
 	"params": "The list of places", "keep_fields": "The list of fields", "audit_args": "What the audit log keeps", "document": "The document",
 }
 

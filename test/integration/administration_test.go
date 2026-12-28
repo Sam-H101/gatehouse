@@ -31,6 +31,8 @@ type asked struct {
 	file  string     // sends the form as one with a file of this name in its field content, or document
 	mixed bool       // sends the form in parts, as one with a file, without a file in it
 	kind  string     // of the body, when it is not JSON
+	// first is what the caller does before they send the form.
+	first func(r *replica, s staff, a *asked)
 }
 
 func (a asked) path(t *testing.T, pattern string) string {
@@ -214,6 +216,7 @@ var examples = map[string]example{
 	"GET /api/v1/connectors/{slug}/imports":                   connector,
 	"POST /api/v1/connectors/{slug}/imports":                  connector.saying("%s", func(*things) string { return document }),
 	"POST /api/v1/connectors/{slug}/readings":                 server,
+	"DELETE /api/v1/connectors/{slug}/sign-in":                joined,
 	"DELETE /api/v1/connectors/{slug}/operations/{operation}": operation,
 	"GET /api/v1/connectors/{slug}/operations/{operation}":    operation,
 	"PATCH /api/v1/connectors/{slug}/operations/{operation}":  operation.saying(`{"description":"Changed"}`),
@@ -388,7 +391,11 @@ var examples = map[string]example{
 	"/connectors/{slug}/sign-in": connector.filled(func(*things, asked) url.Values {
 		return fields("revision", "1", "kind", "header", "auth.header", "X-Api-Key", "credential", "a-made-up-key")
 	}),
-	"/connectors/{slug}/test": connector,
+	"/connectors/{slug}/sign-in/browser": func(x *things) asked { // with a client ID, or each of them would be one more request that counts
+		return asked{vars: []string{x.account()}, form: fields("rights", "songs:read", "client_id", "client-of-the-tests"), first: ask}
+	},
+	"/connectors/{slug}/sign-out": joined,
+	"/connectors/{slug}/test":     connector,
 	"/connectors/{slug}/switch": func(x *things) asked {
 		return asked{vars: []string{x.newConnector()}, query: fields("to", "on"), form: fields("do", "choose", "keys", "look")}
 	},
@@ -531,6 +538,9 @@ func (r *replica) open(s, helper staff, method, pattern string, a asked) answer 
 	}
 	if method == http.MethodGet {
 		return r.sends(s, method, to, "", "")
+	}
+	if a.first != nil {
+		a.first(r, s, &a)
 	}
 	form := maps.Clone(a.form)
 	if form == nil {

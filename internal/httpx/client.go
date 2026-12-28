@@ -106,7 +106,7 @@ func NewClient(o ClientOptions) (*http.Client, error) {
 			if len(via) > follow {
 				return ErrRedirect
 			}
-			if !sameOrigin(r.URL, via[0].URL) {
+			if !SameOrigin(r.URL, via[0].URL) {
 				return fmt.Errorf("%w: it leads to another origin", ErrRedirect)
 			}
 			return nil
@@ -114,7 +114,8 @@ func NewClient(o ClientOptions) (*http.Client, error) {
 	}, nil
 }
 
-func sameOrigin(a, b *url.URL) bool {
+// SameOrigin reports whether two absolute addresses have the same scheme, host and port. The port may be left out where it is the usual one.
+func SameOrigin(a, b *url.URL) bool {
 	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 

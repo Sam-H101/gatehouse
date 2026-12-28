@@ -1,0 +1,266 @@
+package connectors
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/ui"
+)
+
+// browserPage is the tab for this way to sign in. It says what comes, and its button asks the server.
+templ browserPage(f signInForm) {
+	<p>
+		For a server where people sign in themselves, as many services on the internet want it. One person signs in there once. From then on every call uses the
+		account of that person, whoever makes it.
+	</p>
+	if f.now.HasCredential {
+		@ui.Notice(ui.Wait, "The stored credential goes on working until somebody has signed in") {
+			<p>At the moment: { current(f.now) }. After the sign-in the credential is forgotten. To use it again, somebody has to enter it again.</p>
+		}
+	}
+	if x := f.now.SignIn; x != nil && signedIn(f.now) {
+		@ui.Notice(ui.Wait, "Somebody is signed in") {
+			<p>
+				@signedInBy(x)
+				{ " " }signed in at <code>{ hostOf(x.Issuer) }</code>. This stays as it is until another sign-in there has worked.
+			</p>
+		}
+	}
+	<p>Gatehouse asks the server first how people sign in there. The next page shows what it says, and you decide there whether to go on.</p>
+	@ui.Form(f.action(), "Ask the server", ui.ConnectorPath(f.now.Slug)) {
+		@ui.HiddenField("kind", string(f.Kind))
+	}
+}
+
+// signedInBy is the person, as far as they are still known here.
+templ signedInBy(x *admin.ConnectorSignIn) {
+	if x.SignedInBy != nil {
+		<bdi>{ ui.Visible(x.SignedInBy.Name) }</bdi>
+	} else {
+		Somebody who has no account here any more
+	}
+}
+
+// offerPage has what the person has to know before they go there. The hosts come first and look the same: which of them matters is what a hostile server would like
+// to hide.
+templ offerPage(f offerForm) {
+	{{ o := f.offer }}
+	@ui.Section("Who takes part", "If you do not know one of these, do not go on.") {
+		@ui.Facts() {
+			@ui.Fact("Gets the access") {
+				<strong><code>{ ui.Visible(o.Receives) }</code></strong>
+				<p class="note">The server of this connector. It gets the access to your account with every call.</p>
+			}
+			@ui.Fact("Where you sign in") {
+				<strong><code>{ ui.Visible(o.SignsIn) }</code></strong>
+				<p class="note">
+					Your browser goes there next. It can lead you on to the usual sign-in page of the service. Before you enter a password, look at the address in the
+					browser: it has to be one that you know from this service.
+				</p>
+			}
+			@ui.Fact("Renews the access") {
+				<strong><code>{ ui.Visible(o.Renews) }</code></strong>
+				<p class="note">Gives the access to Gatehouse, and a new one when the old one has ended.</p>
+			}
+			if len(o.Also) > 0 {
+				@ui.Fact("Also takes part") {
+					<strong>
+						@words(o.Also, "")
+					</strong>
+					<p class="note">Gatehouse registers itself or ends the access there. It sends its client secret or the access for that.</p>
+				}
+			}
+			if o.Resource != "" {
+				@ui.Fact("The access is for") {
+					<code>{ ui.Visible(o.Resource) }</code>
+					<p class="note">That is more than the address of the connector.</p>
+				}
+			}
+		}
+		<p class="note">The name of the sign-in (issuer): <code>{ ui.Visible(o.Issuer) }</code></p>
+	}
+	@ui.Section("What you give away", "") {
+		<ul class="effects">
+			<li>Everybody whose role allows a tool of this connector acts with your account, and uses up its credits.</li>
+			<li>The administrators of the project <strong><bdi>{ ui.Visible(o.Project.Name) }</bdi></strong> decide which tools there are.</li>
+			<li>This goes on after you have left, until somebody signs out here.</li>
+			<li>So use an account that was made for this purpose, if you can.</li>
+		</ul>
+	}
+	@ui.Form(beginPath(f.now.Slug), "Go on and sign in", browserPath(f.now.Slug)) {
+		@ui.HiddenField("ticket", o.Ticket)
+		if o.MustType {
+			@ui.Notice(ui.Warn, "These hosts can belong to different owners") {
+				<p>
+					Then <code>{ ui.Visible(o.Receives) }</code> gets the access to your account at <code>{ ui.Visible(o.SignsIn) }</code>. That can be right. It is also how
+					somebody would get at the accounts of others.
+				</p>
+			}
+			@ui.InputField(ui.Field{
+				Name: "host", Label: "Host that gets the access", Value: f.Host, Required: true, Max: 300, Code: true,
+				Hint: "Type its name as it stands at the top of this page. Do so only if you trust its owners with your account.",
+			})
+		}
+		if len(o.Rights) > 0 {
+			@ui.ChecksField(ui.Field{Name: "rights", Label: "Rights to ask for", Required: true, Hint: "These are the words of the server. Its documentation says what they mean. Leave out what you do not need."}, f.options())
+		} else {
+			@ui.Notice(ui.Wait, "The server names no rights") {
+				<p>Without an entry below it decides by itself what it gives, and that can be everything.</p>
+			}
+		}
+		@ui.InputField(ui.Field{
+			Name: "others", Label: "Other rights", Value: f.Others, Max: 4000, Code: true,
+			Hint: "Words from the documentation of the server, with blanks between them. Most servers need none.",
+		})
+		if o.Lasting {
+			<p class="note">Gatehouse also asks to stay signed in (<code>offline_access</code>). Without that, somebody would have to sign in again and again.</p>
+		}
+		if o.Registers && !f.refused {
+			@ui.Fold("Client ID", f.ClientID != "" || f.client) {
+				<p>Leave this empty, and Gatehouse registers itself at the server. Fill it in if the owners of the server have given you a client ID.</p>
+				@clientFields(f)
+			}
+		} else {
+			@ui.Group("Client ID", f.notRegistered()+" Its owners, or a page of theirs for developers, give you a client ID.") {
+				@clientFields(f)
+			}
+		}
+		<p class="note">
+			If you take longer than ten minutes, ask the server again. This page counts until{ " " }
+			@ui.Exact(o.ExpiresAt, "")
+		</p>
+	}
+}
+
+func (f *offerForm) notRegistered() string {
+	if f.refused {
+		return "The server did not register Gatehouse."
+	}
+	return "The server does not let Gatehouse register itself."
+}
+
+templ clientFields(f offerForm) {
+	<p>
+		They want to know the redirect address of Gatehouse:{ " " }
+		@ui.Copyable(f.offer.Redirect, "the redirect address")
+	</p>
+	@ui.InputField(ui.Field{Name: "client_id", Label: "Client ID", Value: f.ClientID, Required: f.refused || !f.offer.Registers, Max: 2000, Code: true})
+	@ui.InputField(ui.Field{Name: "client_secret", Label: "Client secret", Type: "password", Code: true, Hint: "Only if there is one. It is stored encrypted and never shown again."})
+	if f.offer.HasSecret {
+		@ui.CheckboxField(ui.Field{Name: "keep_secret", Label: "Use the stored client secret", Hint: "It belongs to the client ID that is filled in. A new one takes its place."}, f.KeepSecret)
+	}
+}
+
+// onwardPage is there for a moment only, unless the browser does not go on by itself.
+templ onwardPage(address string) {
+	<p>Your browser now goes to <strong><code>{ hostOf(address) }</code></strong>, where you sign in. If nothing happens, go on by hand.</p>
+	<div class="buttons">
+		<a class="button" href={ address }>Go on</a>
+	</div>
+	<p class="note">You have ten minutes. After the sign-in, the server sends you back, and Gatehouse says what has come of it.</p>
+}
+
+// ---- On the page of the connector ----
+
+// signInNotices say what somebody has to do about the sign-in.
+templ signInNotices(c *admin.Connector) {
+	if byBrowser(c) && c.SignIn == nil {
+		@ui.Notice(ui.Wait, "Nobody is signed in at the server") {
+			<p>Its tools are refused until somebody signs in there with a browser.</p>
+			@signInButton(c, "Sign in with a browser")
+		}
+	} else if byBrowser(c) && !signedIn(c) {
+		@ui.Notice(ui.Bad, "The sign-in at the server has ended") {
+			<p>{ whyEnded(c.SignIn) }</p>
+			<p>Its tools are refused until somebody signs in again.</p>
+			@signInButton(c, "Sign in again")
+		}
+	} else if byBrowser(c) {
+		if endsSoon(ctx, c) {
+			@ui.Notice(ui.Warn, "The sign-in at the server ends soon") {
+				<p>
+					The server gave nothing to renew it with, so somebody has to sign in again. It ends at{ " " }
+					@ui.Exact(c.SignIn.EndsAt, "")
+				</p>
+				@signInButton(c, "Sign in again")
+			}
+		}
+		if c.SignIn.PersonDisabled {
+			@ui.Notice(ui.Warn, "Whoever signed in at the server may not use Gatehouse any more") {
+				<p>The calls still use their account there. Sign in with another one, or sign out.</p>
+			}
+		}
+	}
+}
+
+templ signInButton(c *admin.Connector, text string) {
+	if ui.May(ctx, core.AdminTools) {
+		<div class="buttons">
+			@ui.ActionLink(text, browserPath(c.Slug), "", true)
+		</div>
+	}
+}
+
+// account is what is known about the sign-in of a person.
+templ account(c *admin.Connector) {
+	{{ x := c.SignIn }}
+	@ui.Section("The account at the server", "All calls of its tools use this account, whoever makes them.") {
+		@ui.Facts() {
+			@ui.Fact("Signed in by") {
+				@signedInBy(x)
+				<p class="note">
+					@ui.Ago(x.SignedInAt, "")
+				</p>
+			}
+			@ui.Fact("Signed in at") {
+				<code>{ hostOf(x.Issuer) }</code>
+				<p class="note">Its full name (issuer) is <code>{ ui.Visible(x.Issuer) }</code></p>
+			}
+			@ui.Fact("Rights") {
+				@words(x.Scopes, "The server did not say")
+			}
+			if missing := notGiven(x); len(missing) > 0 {
+				@ui.Fact("Asked for and not given") {
+					@words(missing, "")
+				}
+			}
+			if signedIn(c) {
+				if x.Renewable {
+					@ui.Fact("Renewed") {
+						@ui.Ago(x.RefreshedAt, "")
+					}
+					@ui.Fact("Ends") {
+						@ui.Exact(x.EndsAt, "Not known: Gatehouse renews the access")
+					}
+				} else {
+					@ui.Fact("Ends") {
+						@ui.Exact(x.EndsAt, "Not known: the server did not say")
+						<p class="note">Gatehouse cannot renew the access. Somebody has to sign in again when it ends.</p>
+					}
+				}
+			} else {
+				@ui.Fact("Has ended") {
+					@ui.Ago(x.EndedAt, "")
+				}
+			}
+		}
+		if ui.May(ctx, core.AdminTools) {
+			<div class="buttons">
+				@ui.ActionLink("Sign in with another account", browserPath(c.Slug), "", false)
+				@ui.ConfirmButton(signingOut(c))
+			</div>
+		}
+	}
+}
+
+// words are names that a server gave to its rights.
+templ words(names []string, none string) {
+	if len(names) == 0 {
+		<span class="none">{ none }</span>
+	}
+	for i, name := range names {
+		if i > 0 {
+			{ " " }
+		}
+		<code>{ ui.Visible(name) }</code>
+	}
+}

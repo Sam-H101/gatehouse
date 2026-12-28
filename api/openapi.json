@@ -1392,6 +1392,10 @@
           "revision": {
             "type": "integer"
           },
+          "sign_in": {
+            "$ref": "#/components/schemas/ConnectorSignIn",
+            "description": "Who has signed in at the MCP server, when auth.kind is browser. Every call uses that account. It is missing when nobody has signed in, and no call works then."
+          },
           "slug": {
             "description": "Short name, part of the names of the tools. It never changes.",
             "type": "string"
@@ -1440,13 +1444,14 @@
             "type": "string"
           },
           "kind": {
-            "description": "none, a header, a user name with a password (basic), OAuth client credentials, or a client certificate.",
+            "description": "none, a header, a user name with a password (basic), OAuth client credentials, a client certificate, or browser: a person signs in at the MCP server on the page of the connector.",
             "enum": [
               "none",
               "header",
               "basic",
               "oauth",
-              "certificate"
+              "certificate",
+              "browser"
             ],
             "type": "string"
           },
@@ -1480,7 +1485,7 @@
         "properties": {
           "auth": {
             "$ref": "#/components/schemas/ConnectorAuth",
-            "description": "How Gatehouse signs in there, as a whole. A change needs the credential again. The kind none forgets the stored one."
+            "description": "How Gatehouse signs in there, as a whole. A change needs the credential again. The kinds none and browser forget the stored one."
           },
           "base_url": {
             "description": "Where the API or the MCP server is. A change needs the credential again.",
@@ -1633,6 +1638,68 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ConnectorSignIn": {
+        "properties": {
+          "asked": {
+            "description": "The rights that were asked for.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ended_reason": {
+            "description": "refused: the server does not renew it any more; client_refused: the server does not know this Gatehouse any more; restored: Gatehouse came back from a backup; expired: ends_at has passed.",
+            "type": "string"
+          },
+          "ends_at": {
+            "description": "When the access ends and nothing can renew it. It is missing when no end is known: Gatehouse renews the access, or the server did not say how long it lasts.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "issuer": {
+            "description": "The authorization server that signed the person in.",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "description": "When Gatehouse got its newest access token.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "renewable": {
+            "description": "Whether Gatehouse can renew the access. If not, somebody has to sign in again when it ends, and only a call or a test shows an end that is not known before.",
+            "type": "boolean"
+          },
+          "scopes": {
+            "description": "The rights that it gave. When it did not say, those that were asked for.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "signed_in_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "signed_in_by": {
+            "$ref": "#/components/schemas/Ref",
+            "description": "The person at Gatehouse. It is missing when their account here was deleted."
+          },
+          "state": {
+            "description": "active, or ended: calls fail until a person signs in again on the page of the connector.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "issuer",
+          "scopes",
+          "asked",
+          "signed_in_at",
+          "refreshed_at",
+          "renewable"
         ],
         "type": "object"
       },
@@ -5031,6 +5098,22 @@
           "signed",
           "left",
           "refused"
+        ],
+        "type": "object"
+      },
+      "SignedOut": {
+        "properties": {
+          "access": {
+            "description": "ended: the server says so; unconfirmed: the server did not confirm it, or not yet; stays: the server cannot end it from here, so somebody has to take it back in the account there.",
+            "type": "string"
+          },
+          "host": {
+            "description": "Where the account is.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access"
         ],
         "type": "object"
       },
@@ -10615,7 +10698,7 @@
         ]
       },
       "post": {
-        "description": "It has no operations yet. Import the document of an API or write them by hand, or read the tools of an MCP server, and then switch them on.",
+        "description": "It has no operations yet. Import the document of an API or write them by hand, or read the tools of an MCP server, and then switch them on. With `auth.kind` browser, a person has to sign in on the page of the connector first.",
         "operationId": "createConnector",
         "requestBody": {
           "content": {
@@ -10697,7 +10780,7 @@
     },
     "/connectors/{slug}": {
       "delete": {
-        "description": "Its operations, imports and credential go with it. Roles that name its tools stay, and count again for a connector that gets the same slug.",
+        "description": "Its operations, imports, credential and sign-in go with it. Roles that name its tools stay, and count again for a connector that gets the same slug.",
         "operationId": "deleteConnector",
         "parameters": [
           {
@@ -10802,7 +10885,7 @@
         ]
       },
       "patch": {
-        "description": "When a credential is stored, a change of base_url, auth, ca or networks needs `credential` again. Otherwise somebody who does not know it could have it sent to another address.",
+        "description": "When a credential is stored, a change of base_url, auth, ca or networks needs `credential` again. Otherwise somebody who does not know it could have it sent to another address. For the same reason such a change ends the sign-in of a person, and somebody has to sign in again on the page of the connector.",
         "operationId": "updateConnector",
         "parameters": [
           {
@@ -11717,6 +11800,66 @@
         ]
       }
     },
+    "/connectors/{slug}/sign-in": {
+      "delete": {
+        "description": "For a connector whose `auth.kind` is browser. Gatehouse forgets the access to the account, and asks the server to end it. Calls of its tools fail until a person signs in again on the page of the connector: a program cannot do that. When nobody is signed in, it is 404.",
+        "operationId": "signOutConnector",
+        "parameters": [
+          {
+            "description": "The slug, as the list shows it.",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            },
+            "description": "What has become of the access at the server."
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "$ref": "#/components/responses/Timeout"
+          }
+        },
+        "summary": "Sign out at the MCP server of a connector",
+        "tags": [
+          "Connectors"
+        ]
+      }
+    },
     "/connectors/{slug}/status": {
       "patch": {
         "operationId": "switchConnector",
@@ -11874,7 +12017,7 @@
     },
     "/connectors/{slug}/tests": {
       "post": {
-        "description": "Gatehouse sends one GET to the address of the connector and signs in with the stored credential. The answer of the API is not shown. It greets an MCP server, and shows who the server says it is. One test of a connector runs at a time, and you have a few in a minute.",
+        "description": "Gatehouse sends one GET to the address of the connector and signs in with the stored credential, or with the account of the person who signed in. The answer of the API is not shown. It greets an MCP server, and shows who the server says it is. One test of a connector runs at a time, and you have a few in a minute.",
         "operationId": "testConnector",
         "parameters": [
           {

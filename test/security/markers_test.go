@@ -634,6 +634,7 @@ func TestPlantedMarkers(t *testing.T) {
 	read := member(t, w.rest(http.MethodPost, "/connectors/server/readings", ""), "id")
 	w.rest(http.MethodPost, "/connectors/server/imports/"+read+"/choices", `{"keys":["Echo","Fail"]}`)
 	w.rest(http.MethodPost, "/connectors/server/switches", `{"operations":["echo","fail"],"on":true}`)
+	p.account(inAnswer, func() { arrived["account"] = true })
 
 	// The forms of the pages, good ones and such as come back with what was typed.
 	for path, values := range map[string]url.Values{
@@ -735,6 +736,8 @@ func TestPlantedMarkers(t *testing.T) {
 		{"api_header_echo", map[string]any{"id": asked, "from": "header", asked: 1}, false},
 		{"api_server_echo", map[string]any{"q": asked}, true},
 		{"api_server_fail", map[string]any{"q": asked}, false},
+		{"api_account_echo", map[string]any{"q": asked}, true},
+		{"api_account_fail", map[string]any{"q": asked}, false},
 		{"code_list", map[string]any{"collection": "desk"}, true},
 		{"code_search", map[string]any{"query": asked}, true},
 		{"code_search", map[string]any{"query": "c0ntent-0f-a-program"}, true},
@@ -762,7 +765,7 @@ func TestPlantedMarkers(t *testing.T) {
 			t.Errorf("teach this test an example for the tool %s", name)
 		}
 	}
-	for _, from := range []string{"header", "basic", "oauth", "server"} {
+	for _, from := range []string{"header", "basic", "oauth", "server", "account"} {
 		if !arrived[from] {
 			t.Errorf("the credential of %s has not arrived", from)
 		}
@@ -771,6 +774,7 @@ func TestPlantedMarkers(t *testing.T) {
 		{http.MethodPatch, "/repositories/https", `{"credential":"` + gittest.Password + `"}`},
 		{http.MethodPatch, "/connectors/header", `{"credential":"` + apiSecret + `"}`},
 		{http.MethodDelete, "/connectors/oauth", ""},
+		{http.MethodDelete, "/connectors/account/sign-in", ""},
 		{http.MethodDelete, "/repositories/ssh", ""},
 	} {
 		w.rest(x.method, x.path, x.body)

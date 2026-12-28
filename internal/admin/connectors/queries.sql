@@ -4,10 +4,15 @@ SELECT c.id, c.slug, c.name, c.description, c.kind, c.project_id, p.slug AS proj
   c.allow_networks, c.timeout_ms, c.max_request, c.max_response, (c.status = 'active')::boolean AS active, c.created_at, c.updated_at, c.updated_by,
   u.display_name AS updated_by_name, c.revision,
   (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND o.enabled) AS operations,
-  (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND NOT o.enabled) AS drafts
+  (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND NOT o.enabled) AS drafts,
+  i.id AS sign_in_id, i.issuer AS sign_in_issuer, i.scopes AS sign_in_scopes, i.asked AS sign_in_asked, i.ends_at AS sign_in_ends_at, i.renewable AS sign_in_renewable,
+  coalesce(i.ended_reason, CASE WHEN i.ends_at <= clock_timestamp() THEN 'expired' END, '')::text AS sign_in_ended, i.ended_at AS sign_in_ended_at, i.signed_in_by, w.display_name AS signed_in_by_name,
+  coalesce(w.status = 'disabled', false)::boolean AS signed_in_by_disabled, i.signed_in_at, i.refreshed_at
 FROM tools.connectors c
 JOIN policy.projects p ON p.id = c.project_id
 LEFT JOIN iam.users u ON u.id = c.updated_by
+LEFT JOIN tools.sign_ins i ON i.connector_id = c.id
+LEFT JOIN iam.users w ON w.id = i.signed_in_by
 WHERE (@one::text = '' OR c.slug = @one::text) AND c.slug > @after::text
   AND (sqlc.narg('project')::uuid IS NULL OR c.project_id = sqlc.narg('project')::uuid)
   AND (@search::text = '' OR strpos(lower(c.name), lower(@search::text)) > 0 OR strpos(c.slug, lower(@search::text)) > 0)
@@ -118,3 +123,43 @@ DELETE FROM tools.imports WHERE connector_id = @connector_id AND id = @id;
 
 -- name: DeleteExpired :execrows
 DELETE FROM tools.imports WHERE id IN (SELECT i.id FROM tools.imports i WHERE i.expires_at <= @now::timestamptz ORDER BY i.expires_at LIMIT 100);
+
+-- Signing in with a browser. Whoever changes a sign-in has locked its connector.
+
+-- name: SignIn :one
+SELECT id, sealed, asked, (state = 'ended')::boolean AS ended FROM tools.sign_ins WHERE connector_id = @connector_id;
+
+-- name: ForgetSignIn :one
+DELETE FROM tools.sign_ins WHERE connector_id = @connector_id RETURNING id, sealed;
+
+-- name: InsertSignIn :exec
+INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked, expires_at, ends_at, renewable, signed_in_by, signed_in_at, refreshed_at)
+VALUES (@connector_id, @id, @sealed, @issuer, @scopes, @asked, clock_timestamp() + make_interval(secs => sqlc.narg('life')::float8),
+  clock_timestamp() + make_interval(secs => sqlc.narg('ends')::float8), @renewable, @signed_in_by, clock_timestamp(), clock_timestamp());
+
+-- name: UseBrowser :exec
+UPDATE tools.connectors SET auth = @auth, secret_id = NULL WHERE id = @id;
+
+-- name: MarkConnector :exec
+-- For a change that is in another table. The new revision tells whoever has the connector open that something is different.
+UPDATE tools.connectors SET updated_by = @updated_by, updated_at = now(), revision = revision + 1 WHERE id = @id;
+
+-- name: KeepAttempt :exec
+INSERT INTO tools.sign_in_attempts (id_hash, connector_id, sealed, expires_at)
+VALUES (@id_hash, @connector_id, @sealed, clock_timestamp() + make_interval(secs => @life::float8));
+
+-- name: TrimAttempts :exec
+-- The newest ones stay.
+DELETE FROM tools.sign_in_attempts WHERE id_hash IN (
+  SELECT a.id_hash FROM tools.sign_in_attempts a WHERE a.connector_id = @connector_id ORDER BY a.expires_at DESC, a.id_hash OFFSET @keep);
+
+-- name: Attempt :one
+SELECT sealed FROM tools.sign_in_attempts WHERE id_hash = @id_hash AND expires_at > clock_timestamp();
+
+-- name: TakeAttempt :one
+-- It counts once, also when two answers come at the same moment.
+DELETE FROM tools.sign_in_attempts WHERE id_hash = @id_hash AND expires_at > clock_timestamp() RETURNING sealed;
+
+-- name: DeleteExpiredAttempts :execrows
+DELETE FROM tools.sign_in_attempts WHERE id_hash IN (
+  SELECT a.id_hash FROM tools.sign_in_attempts a WHERE a.expires_at <= clock_timestamp() ORDER BY a.expires_at LIMIT 100);

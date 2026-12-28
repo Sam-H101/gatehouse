@@ -20,6 +20,7 @@ import (
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/secrets"
 	"example.com/gatehouse/internal/testutil/testdb"
+	"example.com/gatehouse/internal/tools/connector"
 )
 
 func ring(t *testing.T, ids ...string) *secrets.Keyring {
@@ -37,7 +38,7 @@ func ring(t *testing.T, ids ...string) *secrets.Keyring {
 }
 
 // store is a database with sealed values in every table, made with the master key "old". The results of calls and the keys come from the code
-// that makes them, so that a change of their labels shows here. The label of sessions is tested in authn.
+// that makes them, so that a change of their labels shows here, and so do the sign-ins of connectors. The label of sessions is tested in authn.
 type store struct {
 	*testdb.DB
 	t        *testing.T
@@ -45,6 +46,9 @@ type store struct {
 	sessions []uuid.UUID
 	secrets  []uuid.UUID
 	claims   []*invoke.Claim
+	accounts []uuid.UUID // the connectors that somebody has signed in for
+	signIns  []uuid.UUID
+	attempts [][]byte
 	signed   map[string][]byte // by the id of an audit key: a signature
 }
 
@@ -96,9 +100,23 @@ func newStore(t *testing.T) *store {
 			t.Fatal(err)
 		}
 		s.claims = append(s.claims, c)
+
+		of := uuid.NewV7()
+		s.exec(`INSERT INTO tools.connectors (id, project_id, kind, slug, name, base_url) VALUES ($1, $2, 'mcp', $3, 'C', 'https://mcp.example.com')`, of, project, fmt.Sprint("c", i))
+		id = uuid.New()
+		s.exec(`INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked) VALUES ($1, $2, $3, 'https://as.example.com', '{}', '{}')`,
+			of, id, s.grant(old, of, id, fmt.Sprint("token ", i)))
+		s.accounts, s.signIns = append(s.accounts, of), append(s.signIns, id)
+		hash = sha256.Sum256(id[:])
+		s.exec(`INSERT INTO tools.sign_in_attempts (id_hash, connector_id, sealed, expires_at) VALUES ($1, $2, $3, now() + interval '10 minutes')`,
+			hash[:], of, s.seal(old, connector.AttemptLabel(hash[:]), fmt.Sprint("attempt ", i)))
+		s.attempts = append(s.attempts, hash[:])
 	}
-	// Rows without a value: a session whose token was too long, and a call that still runs.
+	// Rows without a value: a session whose token was too long, a sign-in that was taken away, and a call that still runs.
 	s.exec(`INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, expires_at) VALUES (sha256('x'), $1, 'i', 's', now() + interval '1 day')`, user)
+	var gone uuid.UUID
+	s.scan(&gone, `INSERT INTO tools.connectors (project_id, kind, slug, name, base_url) VALUES ($1, 'mcp', 'gone', 'C', 'https://mcp.example.com') RETURNING id`, project)
+	s.exec(`INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked, state, ended_reason) VALUES ($1, gen_random_uuid(), '', 'i', '{}', '{}', 'ended', 'restored')`, gone)
 	if _, err := invoke.NewKeys(s.Pool, old, time.Hour, nil).Begin(t.Context(), &invoke.Claim{Principal: "p", Tool: "t", Key: "running", Lease: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +142,29 @@ func (s *store) seal(box secrets.Box, label, v string) []byte {
 		s.t.Fatal(err)
 	}
 	return b
+}
+
+// grant is the sign-in with a mark in it, at a place that can be read again: a token cannot.
+func (s *store) grant(box secrets.Box, of, id uuid.UUID, mark string) []byte {
+	s.t.Helper()
+	b, err := (&connector.Grant{Connector: of, Refresh: connector.NewCredential("r"), Resource: mark}).Seal(s.t.Context(), box, id)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return b
+}
+
+// mark opens a sign-in with the new master key alone.
+func (s *store) mark(i int) string {
+	s.t.Helper()
+	var sealed []byte
+	s.scan(&sealed, `SELECT sealed FROM tools.sign_ins WHERE id = $1`, s.signIns[i])
+	g, err := connector.OpenGrant(s.t.Context(), ring(s.t, "new"), s.accounts[i], s.signIns[i], sealed)
+	if err != nil {
+		s.t.Errorf("sign-in %d: %v", i, err)
+		return ""
+	}
+	return g.Resource
 }
 
 func (s *store) exec(q string, args ...any) {
@@ -167,6 +208,14 @@ func (s *store) opens(except ...uuid.UUID) {
 		if got, err := invoke.NewKeys(s.Pool, box, time.Hour, nil).Begin(s.t.Context(), &c); err != nil || string(got) != fmt.Sprint("result ", i) {
 			s.t.Errorf("result of %s %s %q: %q, %v", c.Principal, c.Tool, c.Key, got, err)
 		}
+		if got := s.mark(i); got != fmt.Sprint("token ", i) {
+			s.t.Errorf("sign-in %d has %q", i, got)
+		}
+		var sealed []byte
+		s.scan(&sealed, `SELECT sealed FROM tools.sign_in_attempts WHERE id_hash = $1`, s.attempts[i])
+		if got, err := box.Open(s.t.Context(), connector.AttemptLabel(s.attempts[i]), sealed); err != nil || string(got) != fmt.Sprint("attempt ", i) {
+			s.t.Errorf("attempt %d: %q, %v", i, got, err)
+		}
 	}
 	verifiers := s.manager(box).Verifiers(keys.AuditSigning)
 	for id, signature := range s.signed {
@@ -176,7 +225,7 @@ func (s *store) opens(except ...uuid.UUID) {
 	}
 }
 
-var tables = []string{"ops.keys", "iam.sessions", "tools.secrets", "tools.idempotency"}
+var tables = []string{"ops.keys", "iam.sessions", "tools.secrets", "tools.idempotency", "tools.sign_ins", "tools.sign_in_attempts"}
 
 func TestRewrap(t *testing.T) {
 	s, both := newStore(t), ring(t, "new", "old")
@@ -273,7 +322,7 @@ func TestRewrapGoesOnAfterAnInterruption(t *testing.T) {
 			t.Errorf("%+v", r)
 		}
 	}
-	if want := 3*each + len(keys.Purposes) + 2; done != want {
+	if want := 5*each + len(keys.Purposes) + 2; done != want {
 		t.Errorf("%d values were changed in all runs, want each of %d once", done, want)
 	}
 	s.opens()
@@ -333,4 +382,45 @@ func TestRewrapSideBySide(t *testing.T) {
 		}
 	}
 	s.opens()
+}
+
+// A gateway renews sign-ins while the job goes through them, and still seals with the old master key. A refresh token counts once, so what the job writes
+// must never be the one before the newest.
+func TestRewrapKeepsTheNewestTokens(t *testing.T) {
+	s := newStore(t)
+	old, stop := ring(t, "old"), make(chan struct{})
+	var wg sync.WaitGroup
+	rounds := make([]int, 4)
+	for i := range rounds {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				rounds[i]++
+				if _, err := s.Pool.Exec(t.Context(), `UPDATE tools.sign_ins SET sealed = $2, generation = generation + 1 WHERE id = $1`,
+					s.signIns[i], s.grant(old, s.accounts[i], s.signIns[i], fmt.Sprint("round ", rounds[i]))); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for range 10 {
+		if _, err := s.rewrap(t.Context(), ring(t, "new", "old")); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if got, err := s.rewrap(t.Context(), ring(t, "new", "old")); err != nil || got["tools.sign_ins"].Left != 0 {
+		t.Errorf("%+v, %v", got, err)
+	}
+	for i, n := range rounds {
+		if got := s.mark(i); got != fmt.Sprint("round ", n) {
+			t.Errorf("sign-in %d has %q after %d renewals", i, got, n)
+		}
+	}
 }

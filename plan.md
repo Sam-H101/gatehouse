@@ -1,6 +1,6 @@
 # Gatehouse: plan for a secure MCP server platform in Go
 
-Written 2026-12-24, revised 2026-12-27 with the results of phases 0 to 7. "Gatehouse" is a working name; rename it freely.
+Written 2026-12-24, revised 2026-12-28 with the results of phases 0 to 7. "Gatehouse" is a working name; rename it freely.
 
 ## Status
 
@@ -13,7 +13,7 @@ Written 2026-12-24, revised 2026-12-27 with the results of phases 0 to 7. "Gateh
 | 4. Built-in tools | Files, repositories and internal API connectors | L | Done, as far as one machine can show it: every "Done when" item has a passing test. The complete tests of the datanode have not run with the version of `git` in its image. See [phase 4](#4-built-in-tools). |
 | 5. Code storage and execution | Versioned tool code, review, search, and sandboxed runs | L | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 5](#5-code-storage-and-execution). |
 | 6. Kubernetes, scale and security review | Helm chart, load and failure tests at the target, an outside review. Version 1.0 | L | Done, as far as one machine can show it, except the review by somebody from outside: that is open, and so is version 1.0. See [phase 6](#6-kubernetes-scale-and-security-review). |
-| 7. Attached MCP servers | Tools of other MCP servers as connectors, and a bridge for servers that are only a command | M | Done, as far as one machine can show it: every "Done when" item has a passing test. See [phase 7](#7-attached-mcp-servers). |
+| 7. Attached MCP servers | Tools of other MCP servers as connectors, and a bridge for servers that are only a command | M | Done, as far as one machine can show it: every "Done when" item has a passing test. Signing in at a server with a browser came afterwards, and nobody has done it at a real server yet. See [phase 7](#7-attached-mcp-servers). |
 | 8. Later | WebAssembly tools, semantic search, object-storage workspaces and more | – | Not planned in detail |
 
 Sizes are relative guesses for one engineer (S about a week, M two to three, L four to six), not commitments.
@@ -86,6 +86,7 @@ These readings of the request change the design. Correct any that are wrong.
 | Language | Go, current stable (1.27.5), toolchain pinned in `go.mod` | Asked for. Goroutines give concurrency across all cores without a framework. | – |
 | MCP library | The official Go SDK, `github.com/modelcontextprotocol/go-sdk` (v1.9.1), imported by one package of the gateway, `mcpserver`, and by the bridge | The original idea named FastMCP, which is a Python framework. This is its counterpart in Go, and it tracks the specification. | `mark3labs/mcp-go` |
 | MCP client in the gateway | Our own, small, on the guarded client of the connectors | The client of the SDK decides itself where it connects, what it repeats, how much it reads and what it answers. For a server that nobody here knows, these are questions of safety. See [Attached MCP servers](#attached-mcp-servers). | The client of the SDK behind a filtering transport |
+| Sign-in at attached MCP servers | Besides a credential that somebody enters: a person signs in with a browser, once for each connector, and all calls use that account. The tokens are sealed in PostgreSQL, and one gateway at a time renews them | Most public servers give out no token. Many take each refresh token once and end the access when it comes twice, so several gateways must not renew side by side. | An account for each person: see [Later](#8-later). A token copied by hand, which ends after an hour |
 | Protocol | Revisions 2026-07-28, 2025-11-25 and 2025-06-18, all without server-side sessions. Older ones, and requests that name no revision, are refused. | See the next section. | Only the newest |
 | Transport | Streamable HTTP only | Remote, multi-user server | – |
 | HTTP | The standard library's `net/http` and its router | No framework needed | chi, echo |
@@ -448,7 +449,7 @@ thing with another way of calling, and no second system: address, sign-in, netwo
 - **What a server says is a claim.** Its hints decide the first guess about the effect of a tool, and none means the worst one. An administrator corrects it, because roles and confirmations rely on it.
 - **A client of our own** speaks Streamable HTTP in the revisions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26. It uses the way of the API connectors, with their guard for addresses and their budget of memory. It offers the server nothing: no
   sampling, no elicitation, no roots. It opens no stream of its own, and does not go on with one that the server has ended. A server that names 2024-11-05 in its greeting and speaks this transport works too. The older transport does not.
-- **One account and one session for everybody.** The token of an app is never passed on. The server does not hear who asks.
+- **One account and one session for everybody.** The account comes from a credential that somebody has entered, or from a person who has signed in at the server with a browser. The token of an app is never passed on. The server does not hear who asks.
 - **Gatehouse starts no command.** Most MCP servers are one. The program `gatehouse-bridge` starts such a server in a container and offers it behind a token. It is copied into the container when that starts, so the image of the server stays as it
   is. A page writes the files for Compose and for the Helm chart, and whoever runs the containers decides what to do with them.
 
@@ -571,7 +572,7 @@ in every phase. The short version:
 | Content returned by a tool tells the model to do something (prompt injection) | It cannot be stopped at the server. It is contained by narrow grants per agent, separate read and write permissions, confirmation for destructive tools, limits, the risky-profile warning and the audit log. |
 | A stored tool's description is changed to mislead the model | Immutable versions, review of model-visible text, signatures |
 | An attached MCP server lies about its tools, changes them later, or answers with instructions | A person chooses and reads each tool, nothing changes by itself, text from outside is marked, and no hint means the worst effect. Whether a claim is true cannot be checked |
-| An attached MCP server wants the credential elsewhere, asks for the model, or sends without end | No address that a server names is followed, no question of a server is answered, limits on size, time and pages |
+| An attached MCP server wants the credential elsewhere, asks for the model, or sends without end | No address that a server names is followed, except while a person signs in there and sees each host. No question of a server is answered. Limits on size, time and pages |
 | Somebody has Gatehouse start a program of theirs | There is no way to: only whoever runs the containers starts a bridge |
 | The server is tricked into using its own authority for a caller (confused deputy) | Audience-bound tokens, no token forwarding, approval and consent per client |
 | A stolen token | Short lifetimes, rotating refresh tokens with reuse detection, revocation on all replicas |
@@ -1010,7 +1011,7 @@ happened. Both are needed before this can be called version 1.0.
 | The Helm chart: network policies, autoscaling, budgets, probes, certificates in three ways, secrets | `test/cluster/check.sh` in the cluster, with two ingress products and streams of six minutes; `deploy.TestChartClosesTheNetwork`, `deploy.TestChartIsHardened` and the other tests of the chart with every combination of values that matters |
 | An upgrade, a rollback, a node that is emptied and new certificates, while apps work | `test/cluster/check.sh`, numbers below |
 | Backup and restore | `scripts/restore-check.sh` loses an installation twice and brings it back as the runbook says; `integration.TestTakenAwayStaysAwayAfterARestore`, `recovery.TestTokensOfAnEarlierRestore`, `recovery.TestFinishNeedsACopyWithoutHoles` |
-| Dashboards, alerts, runbooks | Three dashboards and 43 alerts, each with a runbook. `promtool` plays the rules, `deploy.TestAlerts` wants a case and a runbook for each, and `deploy.TestChartBringsTheMonitoring` keeps the copy in the chart the same |
+| Dashboards, alerts, runbooks | Three dashboards and 44 alerts, each with a runbook. `promtool` plays the rules, `deploy.TestAlerts` wants a case and a runbook for each, and `deploy.TestChartBringsTheMonitoring` keeps the copy in the chart the same |
 | No high-severity finding is open | None was found by three reviews of our own, see below. **The review by somebody from outside is open** |
 | The guides | [kubernetes.md](docs/kubernetes.md), [operations.md](docs/operations.md), [runbooks.md](docs/runbooks.md), [capacity.md](docs/capacity.md), [administration.md](docs/administration.md), [code.md](docs/code.md). `test/guides` follows the short one in a browser |
 
@@ -1160,15 +1161,38 @@ What came out of it:
 
 Not shown yet:
 
-- OAuth sign-in at a real MCP server: only the token endpoint of the tests was used.
+- OAuth sign-in at a real MCP server, with client credentials or with a browser: only the servers of the tests were used.
 - In the cluster, calls of the tools of a bridge while the release changes, and a bridge during failures, with TLS, and with rules in `egress`.
 - The three images on arm64, and the release workflow with the third image.
-- What people miss without a sign-in of their own at an attached server. Many public servers offer nothing else.
+- What people miss without an account of their own at an attached server.
+
+**Added on 2026-12-28: signing in at a server with a browser.** Many public MCP servers give out no token that an administrator could enter. They want a person to sign in, by OAuth 2.1 with PKCE. Now one person can do that for a connector, and
+[architecture.md](docs/architecture.md#the-sign-in-of-a-person-at-an-mcp-server) says how it works.
+
+**Done when:** a person signs in once and the tools work until the server ends the access, with several gateways, through restarts and failures; the person sees beforehand who gets the access; nobody can have it sent elsewhere; and whoever runs Gatehouse hears of its end.
+
+| Item | Shown by |
+|---|---|
+| From the first question to a call, and what servers do otherwise than the standards say | `tools/connector.TestSignInOfAPerson`, `tools/connector.TestFindSignIn`, `tools/connector.TestFindSignInAtOddServers`, `tools/connector.TestExchange`, `admin/connectors.TestSignInAtAServer` |
+| From the settings to a call through the whole program, and the pages on the way | `app.TestSignInFromSettingToCall`, `ui/connectors.TestWhatTheServerOffers`, `ui/connectors.TestGoToTheServer`, `ui/connectors.TestComeBack` |
+| Two gateways, many calls, one renewal. The server of the tests ends the access when a refresh token comes twice | `tools/connector.TestGatewaysRenewOnce` |
+| A caller who leaves, a gateway that dies, an answer of the database that is lost, a database that is away, a process that stops | `tools/connector.TestCallerLeavesDuringARenewal`, `tools/connector.TestHolderThatNeverReturns`, `tools/connector.TestAnswerOfTheDatabaseIsLost`, `tools/connector.TestDatabaseIsAway`, `tools/connector.TestShutdownDuringARenewal`, `app.TestGatewayEndsDuringARenewal` |
+| A credential that was there before works until somebody has signed in | `admin/connectors.TestSignInInsteadOfACredential`, `ui/connectors.TestAskTheServer` |
+| Hostile servers, and whoever would like to have the access or the sign-in of somebody else | Rows 6.20 to 6.27 of the [threat model](docs/threat-model.md#6-gateway-to-outside-http), each with its tests |
+| The end reaches all gateways, and people | `tools/connector.TestEndOfASignIn`, `tools/connector.TestTheEndReachesThePolicy`, `app.TestServerEndsASignIn`, `admin/ops.TestNoticesAboutSignIns`, `deploy.TestAlerts` |
+| After a restore, no old token goes to a server | `recovery.TestSignInsAtConnectorsEnd` |
+
+Not shown yet:
+
+- A person at a real server. No test asks one, and nobody has tried it by hand. How long such a server lets the access live, and what it does about an account that nobody uses, shows only there.
+- Two gateways that are two processes. The tests have two of them in one process, with one database.
+- A Compose stack or a cluster with such a connector, an egress proxy in front of these servers, and a rolling upgrade to the first version that knows them.
 
 ### 8. Later
 
 WebAssembly tools. Semantic search. An object-storage driver for workspaces. The tasks extension for long calls.
-Enterprise-managed authorization. A sign-in of each person at attached MCP servers. Collections synchronised from Git. Sender-constrained tokens. Sharding the datanode.
+Enterprise-managed authorization. An account for each person at attached MCP servers, instead of one for each connector. A document at a public address that describes Gatehouse as a client (client ID metadata documents), for the
+day when servers no longer let clients register themselves: the specification can take that out in its first revision on or after 2027-07-28. Collections synchronised from Git. Sender-constrained tokens. Sharding the datanode.
 
 ## Risks
 

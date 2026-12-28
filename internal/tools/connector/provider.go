@@ -57,6 +57,11 @@ func (r *Runtime) Tools(ctx context.Context, tx pgx.Tx, log *slog.Logger) ([]*ca
 				h, err = r.newHost(s)
 			}
 		}
+		if err == nil && s.Auth.Kind == Browser {
+			if p, ok := h.signer.(*person); ok {
+				p.is(c.SignInEnded)
+			}
+		}
 		if err != nil {
 			log.ErrorContext(ctx, "the tools of a connector are missing, because it cannot be used", "connector", c.Slug, "error", err)
 			continue
@@ -101,6 +106,11 @@ func (r *Runtime) Tools(ctx context.Context, tx pgx.Tx, log *slog.Logger) ([]*ca
 			}
 		}
 	}
+	for i := range connectors { // after what is gone was forgotten: a new one can have its name
+		if c := &connectors[i]; hosts[c.ID] != nil {
+			r.metrics.signIn(c.Slug, hosts[c.ID].s.Auth.Kind == Browser, c.SignInOver)
+		}
+	}
 	r.hosts, r.compiled = hosts, compiled
 	return out, nil
 }
@@ -132,7 +142,9 @@ func (s *Settings) binding(o *Operation) string {
 		// Left out for an API, so that what was decided before there were MCP servers still counts.
 		Server bool   `json:",omitzero"`
 		Remote string `json:",omitzero"`
-	}{s.ID, o.ID, s.Secret, o.Method, o.Path, string(o.Input), string(o.Params), o.Keep, o.Mutates, o.Destructive, s.BaseURL, s.CA, s.Auth, s.Networks, s.Kind == MCP, o.Remote})
+		// A person can sign in with another account the next time. What was approved counts for one sign-in, and goes on when its tokens are renewed.
+		SignIn uuid.UUID `json:",omitzero"`
+	}{s.ID, o.ID, s.Secret, o.Method, o.Path, string(o.Input), string(o.Params), o.Keep, o.Mutates, o.Destructive, s.BaseURL, s.CA, s.Auth, s.Networks, s.Kind == MCP, o.Remote, s.SignIn})
 	if err != nil {
 		return uuid.NewV7().String() // a text that is no UTF-8; PostgreSQL has none. No decision counts for it
 	}
@@ -148,6 +160,9 @@ func (r *Runtime) settings(ctx context.Context, c *db.ConnectorsRow) (*Settings,
 	}
 	if c.CaPem != nil {
 		s.CA = *c.CaPem
+	}
+	if c.SignInID != nil {
+		s.SignIn = *c.SignInID
 	}
 	if err := jsonv2.Unmarshal(c.Auth, &s.Auth); err != nil {
 		return nil, errors.New("the way to sign in cannot be read")

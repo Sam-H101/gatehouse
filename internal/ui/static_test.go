@@ -152,6 +152,11 @@ func TestStylesAndScriptFit(t *testing.T) {
 			}
 		}
 	}
+	for _, tone := range []Tone{Warn, Bad} { // of a message. Without a rule of its own it has the colour of a good one
+		if !strings.Contains(css, ".toast."+string(tone)+" {") {
+			t.Errorf("app.css has no colour for a message with the tone %s", tone)
+		}
+	}
 	defined := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(--[a-z-]+):`).FindAllStringSubmatch(css, -1) {
 		defined[m[1]] = true

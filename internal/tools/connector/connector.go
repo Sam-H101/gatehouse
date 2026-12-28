@@ -5,7 +5,9 @@
 // A connector can lead to an MCP server instead. Then an operation is one of its tools, and a call is one message to the one address of the server. The
 // rest is the same, so there is a client of our own for it: one that asks once and reads one answer, and that a server cannot ask anything.
 //
-// What an API or a server says is untrusted. It never decides where the next request goes, and its text is passed on as text.
+// What an API or a server says is untrusted, and its text is passed on as text. It never decides where the next request goes, with one exception: when a person
+// signs in with a browser, the server says once where (discover.go). The person sees these hosts first, and afterwards only the addresses count that were sealed with
+// the sign-in (grant.go).
 package connector
 
 import (
@@ -31,6 +33,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/httpx"
 	"example.com/gatehouse/internal/secrets"
@@ -49,6 +52,7 @@ const (
 	Basic       = "basic"
 	OAuth       = "oauth"
 	Certificate = "certificate"
+	Browser     = "browser" // a person has signed in, see person
 )
 
 // Limits of a connector. The database has the same.
@@ -93,6 +97,7 @@ type Settings struct {
 	Timeout     time.Duration
 	MaxRequest  int
 	MaxResponse int
+	SignIn      uuid.UUID // of a person, for Browser; zero: nobody has signed in. The tokens are read when they are needed
 }
 
 // Credential is a secret in the clear: a token, a password, a client secret, or for Certificate a chain and its key as PEM text. It is behind a
@@ -101,6 +106,9 @@ type Credential struct{ v *string }
 
 // NewCredential wraps a secret.
 func NewCredential(s string) Credential { return Credential{&s} }
+
+// Empty reports whether there is none.
+func (c Credential) Empty() bool { return c.reveal() == "" }
 
 func (Credential) String() string               { return hidden }
 func (Credential) GoString() string             { return hidden }
@@ -130,7 +138,8 @@ func (s *Settings) fingerprint() [32]byte {
 		H             int64
 		I, J          int
 		K             bool
-	}{s.Slug, s.Name, s.BaseURL, s.Credential.reveal(), s.CA, s.Auth, s.Networks, int64(s.Timeout), s.MaxRequest, s.MaxResponse, s.Kind == MCP})
+		L             uuid.UUID
+	}{s.Slug, s.Name, s.BaseURL, s.Credential.reveal(), s.CA, s.Auth, s.Networks, int64(s.Timeout), s.MaxRequest, s.MaxResponse, s.Kind == MCP, s.SignIn})
 	if err != nil {
 		panic(err) // strings and numbers
 	}
@@ -267,8 +276,8 @@ func checkAuthorities(text string) error {
 	return nil
 }
 
-// NeedsCredential reports whether a way to sign in has one.
-func (a *Auth) NeedsCredential() bool { return a.Kind != Public && a.Kind != "" }
+// NeedsCredential reports whether a way to sign in has one that somebody enters.
+func (a *Auth) NeedsCredential() bool { return a.Kind != Public && a.Kind != "" && a.Kind != Browser }
 
 func (s *Settings) checkAuth(base *url.URL, guard *httpx.Guard) error {
 	a := &s.Auth
@@ -294,6 +303,14 @@ func (s *Settings) checkAuth(base *url.URL, guard *httpx.Guard) error {
 	case Public:
 		if s.Credential.reveal() != "" {
 			return invalid("credential", "means nothing without a way to sign in")
+		}
+		return nil
+	case Browser:
+		if s.Kind != MCP {
+			return invalid("auth.kind", "can be browser for an MCP server only: a sign-in with a browser is not possible for an HTTP API")
+		}
+		if s.Credential.reveal() != "" {
+			return invalid("credential", "means nothing here: a person signs in at the server with a browser")
 		}
 		return nil
 	case Header:
@@ -322,7 +339,7 @@ func (s *Settings) checkAuth(base *url.URL, guard *httpx.Guard) error {
 			return invalid("base_url", "has to begin with https://, because a certificate is shown while TLS begins")
 		}
 	default:
-		return invalid("auth.kind", "has to be none, header, basic, oauth or certificate")
+		return invalid("auth.kind", "has to be none, header, basic, oauth, certificate or browser")
 	}
 	return s.checkCredential()
 }
@@ -373,7 +390,7 @@ func protocolHeader(name string) bool {
 
 // ---- The process ----
 
-// Options are what a Runtime works with. Only Box is required.
+// Options are what a Runtime works with. Only Box is required, and SignIns for connectors with a sign-in of a person.
 type Options struct {
 	Box     secrets.Box
 	Proxy   string        // egress.proxy
@@ -382,19 +399,22 @@ type Options struct {
 	Metrics prometheus.Registerer
 	Tracer  trace.Tracer
 	Now     func() time.Time
+	SignIns SignIns
+	Audit   audit.Recorder // hears of the end of a sign-in
 
 	pause func(ctx context.Context, d time.Duration) error // between two attempts, for tests
 }
 
-// Runtime holds what lasts longer than a snapshot: the connections to the APIs, their tokens, and what is known about their health. The only
-// goroutines that it starts are those of giveUp, and they end soon. Every replica has its own.
+// Runtime holds what lasts longer than a snapshot: the connections to the APIs, their tokens, and what is known about their health. It starts
+// two kinds of goroutines: those of giveUp, which end soon, and the renewals of sign-ins, for which KeepSignIns waits. Every replica has its own.
 type Runtime struct {
 	o         Options
 	metrics   *metrics
 	answers   *httpx.Budget
 	comparing chan struct{} // see compare
+	renewals  renewals
 
-	mu       sync.Mutex
+	mu       sync.Mutex // before the one of person
 	hosts    map[uuid.UUID]*host
 	compiled map[uuid.UUID]*operation
 }
@@ -422,7 +442,8 @@ func New(o Options) (*Runtime, error) {
 	}
 	return &Runtime{
 		o: o, metrics: m, answers: httpx.NewBudget(answerMemory, answerShare), comparing: make(chan struct{}, compareAtOnce),
-		hosts: map[uuid.UUID]*host{}, compiled: map[uuid.UUID]*operation{},
+		renewals: renewals{stop: make(chan struct{})},
+		hosts:    map[uuid.UUID]*host{}, compiled: map[uuid.UUID]*operation{},
 	}, nil
 }
 
@@ -476,6 +497,8 @@ type metrics struct {
 	seconds    *prometheus.HistogramVec
 	paused     *prometheus.GaugeVec
 	mismatches *prometheus.CounterVec
+	signedOut  *prometheus.GaugeVec
+	renewals   *prometheus.CounterVec
 }
 
 func newMetrics(r prometheus.Registerer) (*metrics, error) {
@@ -493,16 +516,34 @@ func newMetrics(r prometheus.Registerer) (*metrics, error) {
 		mismatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gatehouse_connector_output_mismatches_total", Help: "Answers of APIs that did not fit the output schema of their operation. They were passed on.",
 		}, []string{"connector"}),
+		signedOut: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "gatehouse_connector_sign_in_ended", Help: "1 when the sign-in of a person at a server does not work any more and somebody has to sign in again.",
+		}, []string{"connector"}),
+		renewals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gatehouse_connector_token_refreshes_total", Help: "Renewed sign-ins of people at servers, by what came of it: ok, refused or failed.",
+		}, []string{"connector", "result"}),
 	}
 	if r == nil {
 		return m, nil
 	}
-	for _, c := range []prometheus.Collector{m.requests, m.seconds, m.paused, m.mismatches} {
+	for _, c := range []prometheus.Collector{m.requests, m.seconds, m.paused, m.mismatches, m.signedOut, m.renewals} {
 		if err := r.Register(c); err != nil {
 			return nil, fmt.Errorf("connector: metrics: %w", err)
 		}
 	}
 	return m, nil
+}
+
+// signIn keeps the figure for connectors where a person signs in: whether that does not work any more. That nobody has signed in yet is no reason for an alert.
+func (m *metrics) signIn(slug string, person, over bool) {
+	switch {
+	case !person:
+		m.signedOut.DeleteLabelValues(slug)
+	case over:
+		m.signedOut.WithLabelValues(slug).Set(1)
+	default:
+		m.signedOut.WithLabelValues(slug).Set(0)
+	}
 }
 
 // forget drops the figures of a connector that is gone, or the list would only grow.
@@ -512,4 +553,6 @@ func (m *metrics) forget(slug string) {
 	m.seconds.DeletePartialMatch(of)
 	m.paused.DeletePartialMatch(of)
 	m.mismatches.DeletePartialMatch(of)
+	m.signedOut.DeletePartialMatch(of)
+	m.renewals.DeletePartialMatch(of)
 }

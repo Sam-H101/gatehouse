@@ -5,8 +5,9 @@ them to apps beside its own, with the same roles, confirmations and limits and t
 its credential.
 
 An attached server is a connector, like an [HTTP API](connectors.md). This page is for administrators. It attaches the sample server of the Compose stack
-step by step, shows what to do with a server that is only a command, and says what does not work. The same can be done over the [REST API](api.md): look
-for *Connectors* in its description.
+step by step, shows what to do with a server [where a person signs in with a browser](#a-server-where-a-person-signs-in-with-a-browser) and with one that is
+[only a command](#a-server-that-is-only-a-command), and says what does not work. The same can be done over the [REST API](api.md): look for *Connectors* in its
+description.
 
 ## The idea
 
@@ -20,7 +21,7 @@ for *Connectors* in its description.
 Four things follow from that:
 
 - **An app sees only what you have taken.** A tool that the server adds later is not here until somebody chooses it.
-- **The credential stays in Gatehouse.** Every call uses the same one. No app and no model gets to see it, and nobody can read it on a page, also not
+- **The credential stays in Gatehouse.** Every call uses the same one, also when it comes from the sign-in of a person. No app and no model gets to see it, and nobody can read it on a page, also not
   you. When the server repeats it in an answer, Gatehouse takes it out.
 - **The server does not know who asked.** It sees the account of the connector. Who may do what is decided by the roles in Gatehouse, and who did what is
   in the audit log of Gatehouse. So give the connector an account at the server that can do no more than the tools need.
@@ -30,7 +31,9 @@ Four things follow from that:
 ## What you need
 
 - A role with the action `admin:tools` in the project of the connector, or the role `administrator`.
-- The address of the server, often with `/mcp` at its end, and an account for Gatehouse there. The server has to speak MCP over *Streamable HTTP*, in the
+- The address of the server, often with `/mcp` at its end, and an account for Gatehouse there: a token, a user name and password, a client certificate, OAuth with
+  a client ID and a client secret that its owners gave you, or the account of a person who [signs in with a browser](#a-server-where-a-person-signs-in-with-a-browser). When the documentation of a
+  server says OAuth and you have neither an ID nor a secret, the last one is meant. The server has to speak MCP over *Streamable HTTP*, in the
   revision 2025-03-26 or a later one. Some servers speak it and still name the revision 2024-11-05. They work too.
 - For a server that is only a command: somebody who may start containers where Gatehouse runs.
 
@@ -155,6 +158,219 @@ One thing you do not see there. A server can do something else from one day to t
 When a tool begins to fail after an update of the server, the message often says that the tool is not there any more, or that the server wants other
 arguments. Then read the tools again.
 
+## A server where a person signs in with a browser
+
+Many public MCP servers have no token that you could copy. Their documentation gives an address and says that you sign in with your browser. Gatehouse can do
+that: one person signs in at the server once. From then on Gatehouse renews the access by itself, and every call uses the account of that person.
+
+**Decide first whose account it will be.** These four things follow:
+
+- **Everybody acts with it.** Whoever has a role for a tool of this connector reads what is in the account, changes it, and uses up its credits. The server cannot
+  tell them apart.
+- **The administrators of the project decide which tools there are,** also after you have signed in.
+- **It goes on when you are not there,** and also after you have left, until somebody signs out.
+- **The terms of the service still hold.** Read whether others may use an account in this way, and who answers for what they do.
+
+So take an account that was made for this purpose, and that can do no more than the tools need. Your own one, with your own things in it, is rarely right.
+
+Signing in needs a person at the pages of Gatehouse, with the rights from [above](#what-you-need) and a [fresh sign-in](administration.md#fresh-sign-in). A
+program cannot do it. Everything else is as in the steps above.
+
+### 1. Make the connector
+
+Open *Connectors*, *New connector*, *An MCP server*. Enter a name, a short name, the project, and the address from the documentation of the server. Press *Create connector*. On the
+page about the sign-in, choose *Sign in with a browser*.
+
+If you do not know what a server wants, save *No sign-in* and press *Test the connection*. When it wants a person, the page says so and leads you to the right place.
+
+### 2. Ask the server
+
+Press *Ask the server*. Gatehouse reads what the server says about signing in. Nobody gets anything yet, and nothing changes: a connector that has a credential goes on using it until
+somebody has signed in, and forgets it then. The next page shows the answer. Read it before you go on:
+
+| On the page | What it is |
+|---|---|
+| *Gets the access* | The server of your connector. It gets the access to the account with every call |
+| *Where you sign in* | Your browser goes there next. It can lead you on to the usual sign-in page of the service |
+| *Renews the access* | Gives Gatehouse the access, and later a new one |
+| *Also takes part* | Most servers have no such host. Gatehouse registers itself or ends the access there |
+
+You should know all of them, or find them in the documentation of the server. **When they can belong to different owners, the page warns you,** and you have to type the
+name of the first one. That can be right: some companies have one name for the service and another one for the sign-in. But a stranger can also put up a server that sends
+you to the genuine sign-in of a well-known service, and gets the access to your account there. The page of that service would not show you anything wrong.
+
+### 3. Choose the rights
+
+Under *Rights to ask for* are the words with which the server names what it can allow. Only its documentation says what each one means. Leave out what the tools do
+not need, above all what costs money or deletes something. When a right is missing later, a call says so, and somebody signs in again and ticks it.
+
+*Other rights* is for words that the documentation names and the page does not. Most servers need none. *Client ID* is empty for most servers too: Gatehouse registers itself.
+Otherwise see [below](#a-server-that-wants-a-client-id).
+
+### 4. Sign in there
+
+Press *Go on and sign in*. Your browser goes to the server, which can lead you on to another host. **Before you enter a password, look at the address at the top of the browser.** It has
+to be one that you know from this service. If it is not, close the page. Sign in with the account that you have chosen. If the browser is signed in there already, the server may take
+that account without a question: sign out there first, or use another browser profile from the beginning.
+
+Allow the access. The server sends you back, and the page of the connector says that you are signed in. Under *The account at the server* it shows who has signed in,
+where, and which rights the server gave.
+
+There are ten minutes for this, in the browser in which you began. If it took longer, begin again at *Ask the server*. Nothing has changed in the meantime.
+
+### 5. Test, choose, and look whose account it is
+
+Press *Test*. Then read the tools, choose some, and give them to people with a role, as in the steps [3 to 6](#3-test-the-connection) above.
+
+If the server has a tool that names its account, take that one first and call it once, for example in the *Tool console*. Then you know that the tools use the account
+that you meant.
+
+### When the sign-in ends
+
+Nobody has to do anything while the server renews the access. It ends when
+
+- somebody takes the access back in the account at the server, or the server does so, for example after a new password,
+- nobody has used the connector for a long time. Gatehouse renews the access only when there are calls, and many servers drop one that is not used for weeks,
+- the server gave an access for some time only, and nothing to renew it with. The page says so after the sign-in. When the server has said how long it lasts, the page of the connector
+  shows the end, and warns a day before, or in the last quarter of a shorter time. When it has not, only a call or *Test* shows that it is over,
+- somebody changes the address, the networks, the certificates or the way to sign in of the connector. So nobody can have your access sent to another place,
+- Gatehouse was restored from a backup.
+
+Then the tools are refused, and say that an administrator has to sign in at the server again. The list of the connectors shows it too. When nobody here has caused the end, the
+dashboard names the connector, and there is an [alert](runbooks.md#gatehouseconnectorsignedout). After a change of the connector there is neither: whoever makes it hears of it on the page.
+Open the connector and press the button in its notice, such as *Sign in again*. The tools and the roles are still there.
+
+### Signing out
+
+*Sign out* on the page of the connector ends the sign-in for everybody. Gatehouse forgets the access and asks the server to end it. The page says whether the server did. If not, take
+it back in the account at the server, where such pages are often called "connected apps".
+
+*Switch off* takes only the tools away. The sign-in stays. When the person who signed in is disabled in Gatehouse, the calls go on with their account at the
+server, and the page of the connector says so. Press *Sign in with another account*, or sign out.
+
+When somebody signs in again while the old sign-in still works, Gatehouse asks the server to end the old access, too. It does not when both have the same client ID, as with one
+that you have entered: some servers would end the new access as well. Then the old one goes on at the server until it runs out, or until you take it back in the account there.
+
+### A server that wants a client ID
+
+Some servers do not let Gatehouse register itself, or refuse it. Then the page with the rights says so and asks for a *Client ID*. Its owners give you one, often on a page for developers. They ask for the
+redirect address of Gatehouse: copy it from the page. It is another one for each server. If you get a secret as well, enter it under *Client secret*. Gatehouse keeps both and
+offers them again at the next sign-in.
+
+Other servers know an app by a document on the internet. Put this file at a public address with `https://`, and enter this address as the *Client ID*, without a secret:
+
+```json
+{
+  "client_id": "https://www.example.com/gatehouse.json",
+  "client_name": "Gatehouse",
+  "redirect_uris": ["https://gatehouse.example.com/auth/connector/0123456789abcdef0123456789abcdef"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+`client_id` has to be the address of the file itself, and the redirect address the one from the page.
+
+### Over the REST API
+
+A program can make such a connector, with `"auth": {"kind": "browser"}`, and test it. It cannot sign in: that needs a person at the pages. The connector then has `sign_in`, with who signed in, when, with which rights,
+whether Gatehouse can renew the access, and whether it has ended. `DELETE /connectors/{slug}/sign-in` signs out.
+
+## Example: Suno
+
+[Suno](https://suno.com) makes songs, and has an MCP server of its own where a person signs in. This part shows what to look at when you attach a service that costs something.
+
+**It was not tried with a real account yet.** The address, the rights and the names of the tools are what Suno published in December 2026. What a tool does, and what it costs, you have to read on the pages
+and in the documentation of Suno. If something is different from what stands here, believe the pages.
+
+Before you begin:
+
+- **Songs cost credits of the account.** Everybody who has the role uses the same ones.
+- **The account serves everybody who has the role.** They all see its library, and what one of them makes is there for the others.
+- **Whoever holds the account is responsible** for what happens with it, under the [terms of Suno](https://suno.com/terms). So is it for the texts that people have sung.
+- **Commercial use depends on the plan.** Read [what Suno says about it](https://help.suno.com/en/articles/14551425) before a song goes into an advertisement or a video of your company.
+
+### 1. Make the connector
+
+If you have no project for it yet, create one under *Projects*, such as `Music`. This address fills in the form. Put the name of your own Gatehouse into it:
+
+```
+https://gatehouse.example.com/new/connector?kind=mcp&name=Suno&slug=suno&base_url=https%3A%2F%2Fapi.suno.com%2Fmcp&timeout=1m
+```
+
+It only fills in, and says so. Compare the fields, choose the project, and press *Create connector*. Without the link, enter this:
+
+| Field | Value |
+|---|---|
+| Name | `Suno` |
+| Short name | `suno` |
+| Project | `Music` |
+| Address of the MCP server | `https://api.suno.com/mcp` |
+| Time for a call | `1m`. It is under *Limits* |
+
+The time is longer than usual because a song takes a while. The server has a tool that waits for it, `audio-wait`, and that one answers after up to 50 seconds. With less than a
+minute, its calls would end before the answer is there.
+
+### 2. Sign in
+
+Choose *Sign in with a browser*, press *Ask the server*, and read the page. The hosts are `suno.com` or end with `.suno.com`. If one does not, stop there and look at the address of the connector.
+
+Among the rights in December 2026 were `library:read` and `library:search`, `library:write`, `download`, `profile:read` and `credits:spend`. For a connector that only listens and looks, leave
+out `credits:spend` and `library:write`. Then the server itself refuses what costs something, if it keeps to its words, whatever a role in Gatehouse allows. To make songs, `credits:spend` has to be ticked.
+
+Press *Go on and sign in*, and sign in at Suno with the account that you have chosen. The address in the browser has to be `suno.com` or end with `.suno.com` as well, before you enter anything. If you
+sign in at Suno with an account of another service, it leads you on to that one, as on its own pages.
+
+### 3. Choose the tools
+
+Press *Test*, *Go on to the tools* and *Read its tools*. The server has about 80 of them. Take few. These names were there in December 2026:
+
+| For | Tools to look for |
+|---|---|
+| Seeing which account it is and how many credits it has | `account-usage` |
+| Listening and looking | `library-list`, `library-search`, `audio-retrieve`, `audio-lyrics-alignment` |
+| Making songs | `audio-create`, `audio-wait` |
+
+**Check what each tool does before you take it.** Read its description, and look at the column *Effect*. Everything that makes a song costs credits, so it must not be *Only reads*. If it is, correct it with
+*Edit* before you switch the tool on: roles and apps rely on it. When a description does not say whether a tool costs credits, look into the documentation of Suno, or leave the tool out.
+
+Take and switch on `account-usage` first. Call it in the *Tool console*, and see whether it is the right account.
+
+### 4. Two roles
+
+The first role listens and looks. Its name is `songs-listener`:
+
+```json
+[
+  { "action": "tool:call", "resource": "tool/api_suno_account_usage" },
+  { "action": "tool:call", "resource": "tool/api_suno_library_list" },
+  { "action": "tool:call", "resource": "tool/api_suno_library_search" },
+  { "action": "tool:call", "resource": "tool/api_suno_audio_retrieve" },
+  { "action": "tool:call", "resource": "tool/api_suno_audio_lyrics_alignment" }
+]
+```
+
+It names each tool in full. With `tool/api_suno_*` it would also allow every tool that somebody takes later.
+
+The second one makes songs. Its name is `songs-maker`:
+
+```json
+[
+  {
+    "action": "tool:call", "resource": "tool/api_suno_audio_create",
+    "confirm": "user", "limits": { "per_day": 10 }
+  },
+  { "action": "tool:call", "resource": "tool/api_suno_audio_wait" }
+]
+```
+
+Before each song, the person sees what will be sent, and has to agree. There can be 10 calls in a day for each person with each agent, so choose the number with the credits of the plan in mind: one call can make more than one song.
+
+Give the first role to everybody who may use the account, and to their agents. Give the second one, in addition, to those who may spend credits. As always, the token or the sign-in of the app needs the scope `api:call`.
+
+Then ask your app: "Make a calm song without words for our waiting room, and tell me when it is ready."
+
 ## A server that is only a command
 
 Most MCP servers that you find have no address. Their documentation says which command an app starts on the computer of a person, and the two talk over the
@@ -255,10 +471,10 @@ the reason.
 
 ## What does not work
 
-- **Servers where each person signs in with a browser.** Many public MCP servers want that. Gatehouse has one account for all calls: a token, a user name and
-  password, a client certificate, or OAuth with a client ID and a client secret. If the server offers none of them, it cannot be attached.
-- **Servers that have to know the person.** Every call comes from the same account. If the server itself has to decide what Alice may see, a connector is the
-  wrong way.
+- **An account for each person.** Every call comes from the same account, also at a server where people sign in with a browser. If the server itself has to decide what
+  Alice may see, a connector is the wrong way.
+- **Servers with an unusual sign-in.** Where a person signs in with a browser, the server has to describe it as the MCP specification wants it (OAuth 2.1 with PKCE and S256). One that wants a query in the
+  addresses of its sign-in cannot be used either. The page says what is missing.
 - **The old transport,** HTTP with SSE, of revision 2024-11-05. It has two addresses, often `/sse` and `/messages`. Look whether a newer version of the server
   speaks Streamable HTTP. If the server can also be started as a command, a bridge is the other way.
 - **Servers that hang up and want to be asked for the result later.** Some do that when a tool takes long. The call fails and says so. Look for a setting that
@@ -313,7 +529,8 @@ such a network.
 | Tools of a server | 2,000, and 4 MiB for the whole list. Gatehouse waits one minute for it |
 | Tools in a connector | 2,000. At most 200 are taken or switched at once |
 | Lists that were read | The last 10 of a connector, for a day. The tools that you took stay |
-| Tests and readings | 5 in quick succession for one person, then one every 6 seconds. One at a time for each connector |
+| Tests and readings | 5 in quick succession for one person, then one every 6 seconds. One at a time for each connector. A sign-in with a browser counts as up to two |
+| Sign-in with a browser | Ten minutes to read the answer of the server, and ten more to sign in there. At most 50 rights |
 | Name of a tool at the server | 200 characters |
 | Description of a tool | 4,000 characters. What is longer ends with `[cut]`, and the page of the tool says so. Write a shorter one with *Edit* |
 | What the server says about the arguments of a tool | It may send 512 KiB and 20,000 names and values. Gatehouse shortens that, and 64 KiB and 5,000 parts may be left. A tool with more cannot be chosen, and the list says so |
@@ -334,7 +551,9 @@ from OAuth had ended and Gatehouse got a new one. Otherwise the app hears that n
 *Switch off* on the page of the connector takes all its tools away at once, for everybody, and keeps everything else. That is the right button when something
 looks wrong. A bridge goes on running: stop it where you have started it.
 
-*Delete connector* removes its tools and its credential for good. Roles are not changed. A new connector with the same short name gives its tools the same
+When a person has signed in there with a browser, that stays as well: [sign out](#signing-out) to end it.
+
+*Delete connector* removes its tools and its credential for good, and signs out at the server. Roles are not changed. A new connector with the same short name gives its tools the same
 names, so **old roles count for them again**. Look through the roles first, or take another short name.
 
 ## When it does not work
@@ -346,7 +565,14 @@ Start with *Test* at the top of the page of the connector. For a connection that
 |---|---|
 | "answers, but not as an MCP server. Look at the path" | The path is missing or wrong. It is often `/mcp`. A slash at the end counts: `/mcp/` can be another address |
 | "it does not accept the credential" | It is wrong or has expired. For a bridge, compare it with the file `secrets/bridge-token`, and start the bridge again when you have changed the file |
-| "it wants a credential" | *Change the sign-in*. If the documentation of the server speaks only of signing in with a browser, it cannot be attached |
+| "it wants a credential" | *Change the sign-in*. If the documentation of the server speaks only of signing in with a browser, choose [*Sign in with a browser*](#a-server-where-a-person-signs-in-with-a-browser) |
+| "it wants a person to sign in with a browser" | Follow the button on the page |
+| "Gatehouse is not signed in at the MCP server", "it does not accept the sign-in" | Open the connector and sign in. If somebody has done so before, the page says [why it has ended](#when-the-sign-in-ends) |
+| "the account may not do this", or "it needs a right that this sign-in" | *Sign in with another account* on the page of the connector leads to the page with the rights. Tick the missing one there. You can sign in with the same account |
+| "does not let Gatehouse register itself", "did not register Gatehouse" | It wants a [client ID](#a-server-that-wants-a-client-id) |
+| "No sign-in waits for this answer" | It took longer than ten minutes, you came back in another browser, or you have loaded the page of the server again. Begin again |
+| "The sign-in at the server of a connector was not finished" | Your session at Gatehouse ended while you were at the server. Sign in here and begin again |
+| "Somebody has changed the connector, or has signed in or out there, in the meantime" | Look at the page of the connector, and begin again |
 | "it does not let Gatehouse in" | The account may not use MCP. Or the server accepts only some names of hosts: many are set to `localhost` at first, and have a setting such as "allowed hosts" for the name in your address |
 | "sends the visitor to another address" | Enter the address to which it leads. Often a slash at the end is missing or too much |
 | "speaks only the old transport" | Update the server, or put a bridge in front of its command, see [above](#what-does-not-work) |

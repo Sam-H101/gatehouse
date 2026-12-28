@@ -52,13 +52,22 @@ func TestWithoutAProject(t *testing.T) {
 func addresses(a *app) (methods map[string][]string) {
 	fill(a)
 	m := a.document("tickets", tickets())
+	join(a)
 	methods = map[string][]string{}
 	a.screens.Routes(func(pattern string, _ http.Handler) {
 		method, path, _ := strings.Cut(pattern, " ")
-		path = strings.NewReplacer("{slug}", "tickets", "{operation}", "create_ticket", "{id}", m.ID.String()).Replace(path)
+		path = strings.NewReplacer("{slug}", slugFor(path, "tickets"), "{operation}", "create_ticket", "{id}", m.ID.String()).Replace(path)
 		methods[path] = append(methods[path], method)
 	})
 	return methods
+}
+
+// slugFor is the connector for which an address has a page: signing out needs one where somebody is signed in.
+func slugFor(path, other string) string {
+	if strings.HasSuffix(path, "/sign-out") {
+		return "songs"
+	}
+	return other
 }
 
 // Every address wants a session, and every form the token of our own forms. An address that takes a form has a page as well.

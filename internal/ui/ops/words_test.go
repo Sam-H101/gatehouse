@@ -55,7 +55,7 @@ func source(t *testing.T, f func(path, text string)) {
 // Whatever the program writes into the audit log and shows on the dashboard has words for people.
 func TestEverythingHasWords(t *testing.T) {
 	action := regexp.MustCompile(`"((?:session|iam|policy|approval|audit|key|oauth|tools|code|system)\.[a-z_]+(?:\.[a-z_]+)*)"`)
-	noAction := []string{"audit.events_", "audit.export_dir", "iam.sessions", "tools.secrets", "tools.idempotency", "tools.cursor"} // tables, a setting and the label of a sealed value
+	noAction := []string{"audit.events_", "audit.export_dir", "iam.sessions", "tools.secrets", "tools.idempotency", "tools.sign_ins", "tools.sign_in_attempts", "tools.cursor"} // tables, a setting and the label of a sealed value
 	reason := regexp.MustCompile(`(?:\b[Rr]eason += "|\bWhy += "|\bWhy: +"|refuse\(user, ")([a-z_]+)"`)
 	found := map[string]bool{}
 	reasons := 0

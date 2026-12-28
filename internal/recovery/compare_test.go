@@ -203,6 +203,11 @@ func TestCompare(t *testing.T) {
 			c.did("session.start", "account", "")
 			c.did("oauth.grant.revoke", "clients", "")
 		}, nil, nil, 6},
+		{"sign-ins at the server of a connector", func(c *copied) { // that one has ended is no decision of anybody, and all of them end in any case
+			c.did("tools.connector.sign_in", "connector/songs", "")
+			c.did("tools.connector.sign_in_ended", "connector/songs", `{"asked":{"reason":"refused"}}`)
+			c.did("tools.connector.sign_out", "connector/songs", "")
+		}, nil, []string{"tools.connector.sign_in", "tools.connector.sign_out"}, 2},
 		{"two groups at one sign-in", func(c *copied) {
 			c.line(uuid.NewV7(), "iam.membership.create", "groups/x", "ok", `{"by":"sign-in","group":"x"}`)
 			c.line(c.last, "iam.membership.create", "groups/x", "ok", `{"by":"sign-in","group":"y"}`)

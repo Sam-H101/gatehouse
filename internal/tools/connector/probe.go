@@ -25,6 +25,8 @@ type Reached struct {
 	// Of an MCP server that answered as one.
 	Server   string // its name and version
 	Protocol string // the revision that Gatehouse speaks with it
+	// SignIn: a sign-in with a browser is the way on, or could be one.
+	SignIn bool
 }
 
 const probeWait = 10 * time.Second
@@ -78,6 +80,8 @@ func (r *Runtime) testHost(s *Settings) (*host, error) {
 func (s *Settings) problem(status int) string {
 	what := "The " + s.what()
 	switch {
+	case status == http.StatusUnauthorized && s.Auth.Kind == Browser:
+		return what + " answers, but it does not accept the sign-in. Sign in again."
 	case status == http.StatusUnauthorized && s.Auth.NeedsCredential():
 		return what + " answers, but it does not accept the credential. Enter a valid one."
 	case status == http.StatusUnauthorized:
@@ -104,7 +108,7 @@ func (h *host) meet(ctx context.Context) *Reached {
 	if g != nil {
 		return &Reached{Reached: true, Status: http.StatusOK, Server: g.server, Protocol: g.revision}
 	}
-	out := &Reached{Problem: h.trouble(ctx, a, err)}
+	out := &Reached{Problem: h.trouble(ctx, a, err), SignIn: h.wantsPerson(a, err)}
 	var from *errMasked
 	switch {
 	case a != nil:
@@ -115,12 +119,24 @@ func (h *host) meet(ctx context.Context) *Reached {
 	return out
 }
 
+// wantsPerson reports whether a sign-in with a browser is the way on: for a connector that has this kind already, and for one whose server says where people sign in.
+func (h *host) wantsPerson(a *answer, err error) bool {
+	if h.s.Auth.Kind != Browser {
+		return a != nil && a.status == http.StatusUnauthorized && a.said.metadata != ""
+	}
+	return a != nil && (a.status == http.StatusUnauthorized || a.said.insufficient()) || errors.As(err, new(*errSignIn))
+}
+
 // trouble explains to a person why an MCP server cannot be used: it refused, or there was no answer that counts. What the server itself says is not in it.
 func (h *host) trouble(ctx context.Context, a *answer, err error) string {
 	var server *errServer
 	switch {
 	case a != nil && a.status == http.StatusTooManyRequests:
 		return "The MCP server says that it gets too many requests. Try it again later."
+	case a != nil && h.s.Auth.Kind == Browser && a.said.insufficient():
+		return "The MCP server answers, but the account may not do this. Sign in again and choose more rights."
+	case a != nil && a.status == http.StatusUnauthorized && h.s.Auth.Kind == Public && a.said.metadata != "":
+		return "The MCP server answers, and it wants a person to sign in with a browser. Choose this as the way to sign in."
 	case a != nil && h.s.problem(a.status) != "":
 		return h.s.problem(a.status)
 	case a != nil && a.fault != nil:
@@ -178,32 +194,36 @@ func (h *host) speaksOld(ctx context.Context) bool {
 }
 
 func (h *host) probe(ctx context.Context) (int, error) {
-	try := func() (int, *masker, error) {
+	try := func() (int, *masker, *challenge, error) {
 		r, err := http.NewRequestWithContext(ctx, http.MethodGet, h.s.BaseURL, http.NoBody)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		r.Header.Set("User-Agent", userAgent)
 		mask, err := h.signer.sign(ctx, r)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		resp, err := h.do(r)
 		if errors.Is(err, httpx.ErrRedirect) && resp != nil {
-			return resp.StatusCode, mask, nil
+			return resp.StatusCode, mask, nil, nil
 		}
 		if errors.Is(err, httpx.ErrResponseTooLarge) {
-			return http.StatusOK, mask, nil // it was reached, and nobody wants the content
+			return http.StatusOK, mask, nil, nil // it was reached, and nobody wants the content
 		}
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		_, _ = io.CopyN(io.Discard, resp.Body, 1) // the rest is not of interest
-		return resp.StatusCode, mask, resp.Body.Close()
+		return resp.StatusCode, mask, new(parseChallenge(resp.Header)), resp.Body.Close()
 	}
-	status, mask, err := try()
-	if err == nil && status == http.StatusUnauthorized && h.signer.refused(ctx, mask) {
-		status, _, err = try()
+	status, mask, said, err := try()
+	if err != nil || status != http.StatusUnauthorized {
+		return status, err
+	}
+	again, err := h.signer.refused(ctx, mask, said)
+	if again {
+		status, _, _, err = try()
 	}
 	return status, err
 }
@@ -211,7 +231,14 @@ func (h *host) probe(ctx context.Context) (int, error) {
 // why explains to a person. The details of the network are in no text.
 func (h *host) why(err error) string {
 	var sign *errSignIn
+	var moment *errMoment
 	where := "The " + h.s.what()
+	if errors.As(err, &moment) {
+		return "The sign-in " + moment.text + ". Try it again in a moment."
+	}
+	if errors.As(err, &sign) && h.s.Auth.Kind == Browser {
+		return "Gatehouse is not signed in at the MCP server: " + sign.text + ". Open the connector and sign in."
+	}
 	if errors.As(err, &sign) {
 		where = "The server that gives out the tokens"
 		if errors.Is(err, errRefusedSignIn) {
@@ -221,6 +248,11 @@ func (h *host) why(err error) string {
 			return where + " answers, but not with a token. Look at its address."
 		}
 	}
+	return tell(where, err, h.s.Auth.Kind == Certificate && expired(h.pair, h.r.o.Now()))
+}
+
+// tell explains why somebody could not be asked. expired is about the certificate that Gatehouse shows.
+func tell(where string, err error, expired bool) string {
 	var unknown x509.UnknownAuthorityError
 	var name x509.HostnameError
 	var bad x509.CertificateInvalidError
@@ -241,7 +273,7 @@ func (h *host) why(err error) string {
 		return where + " does not speak TLS at this port. Look at the port, and at https:// in the address."
 	case errors.As(err, &dns):
 		return "No address can be found for the name of the host. Look for a mistake in it, or ask whether Gatehouse can resolve internal names."
-	case h.s.Auth.Kind == Certificate && expired(h.pair, h.r.o.Now()):
+	case expired:
 		return "The certificate that Gatehouse shows has expired."
 	case errors.As(err, new(tls.AlertError)):
 		return where + " refuses the connection while TLS begins. It may want a client certificate, or another one."

@@ -108,6 +108,10 @@ func TestRestoreCommands(t *testing.T) {
 	// The database is that of a moment before the token was made. The server has another timeline.
 	exec(`SET session_replication_role = replica; DELETE FROM audit.events; DELETE FROM audit.checkpoints; DELETE FROM iam.api_tokens;
 		UPDATE ops.lineage SET timeline = timeline + 1; DELETE FROM ops.replicas`)
+	// In it, somebody is signed in at the server of a connector.
+	exec(`INSERT INTO policy.projects (slug, name) VALUES ('songs', 'Songs');
+		INSERT INTO tools.connectors (project_id, kind, slug, name, base_url, auth) SELECT id, 'mcp', 'songs', 'Songs', 'https://songs.example.com/mcp', '{"kind":"browser"}' FROM policy.projects WHERE slug = 'songs';
+		INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked) SELECT id, gen_random_uuid(), 'x', 'https://songs.example.com', '{}', '{}' FROM tools.connectors`)
 	if code, log := serve(t, file, &buffer{})(); code != 1 || !strings.Contains(log, `gatehouse restore finish`) {
 		t.Errorf("the gateway starts with a backup: %d\n%s", code, log)
 	}
@@ -118,7 +122,13 @@ func TestRestoreCommands(t *testing.T) {
 	command(1, "is missing or different", "audit", "verify", "--copy", names)
 	command(1, "has no events, so nobody can see", "restore", "finish", "--copy", names)
 	command(1, "do not start with this database until", "restore", "check") // still
-	command(0, "The gateways can start", "restore", "finish", "--copy", copied)
+	command(1, " 1 sign-ins at servers of connectors", "restore", "check")
+	if out := command(0, "The gateways can start", "restore", "finish", "--copy", copied); !strings.Contains(out, " 1 sign-ins at servers of connectors") || !strings.Contains(out, "signs in at the server again") {
+		t.Errorf("it does not say that somebody has to sign in at a server:\n%s", out)
+	}
+	if out := command(0, "The gateways can start", "restore", "finish", "--keep-tokens"); !strings.Contains(out, " 0 sign-ins at servers of connectors") || strings.Contains(out, "signs in at the server again") {
+		t.Errorf("once more:\n%s", out)
+	}
 	command(0, "history that Gatehouse knows", "restore", "check")
 	if code, log := serve(t, file, &buffer{})(); code != 0 {
 		t.Errorf("%d\n%s", code, log)

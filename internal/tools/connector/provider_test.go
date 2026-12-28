@@ -217,6 +217,7 @@ func TestBinding(t *testing.T) {
 		"credential":               func(s *Settings, _ *Operation) { s.Secret = uuid.NewV7() },
 		"kind":                     func(s *Settings, _ *Operation) { s.Kind = MCP },
 		"name at the server":       func(_ *Settings, o *Operation) { o.Remote = "Book-Ticket" },
+		"account of a person":      func(s *Settings, _ *Operation) { s.SignIn = uuid.NewV7() },
 	} {
 		s, o := base()
 		if change(s, o); s.binding(o) == was {
@@ -231,6 +232,14 @@ func TestBinding(t *testing.T) {
 	if s.binding(o) != was {
 		t.Error("an approval ends with a change of words, times or sizes")
 	}
+	// What was approved for a sign-in counts until somebody signs in again, over versions of Gatehouse as well.
+	s, o = base()
+	s.Kind, s.Auth, s.Secret, s.SignIn, o.Remote = MCP, Auth{Kind: Browser}, uuid.UUID{}, uuid.MustParse("00000000-0000-7000-8000-000000000004"), "Book-Ticket"
+	if got := s.binding(o); got != "b6d65257fb01a9ac702110eb7e1fafc148751fe8e2f46f7004c6de931903b6a9" {
+		t.Errorf("%s: what was approved for the account of a person does not count any more", got)
+	}
+	s, o = base()
+	s.Kind = API
 	if got := (&host{s: s}).tool(o, &operation{}); got.Binding != was || got.Request != "POST https://crm.example.com/v1/tickets/{id}" {
 		t.Errorf("%q, %q", got.Binding, got.Request)
 	}

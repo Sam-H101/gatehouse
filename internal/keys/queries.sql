@@ -59,6 +59,31 @@ UPDATE tools.secrets SET sealed = @sealed WHERE id = @id;
 -- name: SecretsLeft :one
 SELECT count(*) FROM tools.secrets WHERE substr(sealed, 1, length(@head::bytea)) <> @head::bytea;
 
+-- Nothing here changes the generation of a sign-in. A renewal that is stored afterwards replaces the whole value, and one that is being stored has the row locked. The
+-- empty value of a sign-in that was taken away has nothing to open.
+
+-- name: SignInsToRewrap :many
+SELECT connector_id, id, sealed FROM tools.sign_ins
+WHERE connector_id > @after AND length(sealed) > 0 AND substr(sealed, 1, length(@head::bytea)) <> @head::bytea
+ORDER BY connector_id LIMIT @most FOR UPDATE SKIP LOCKED;
+
+-- name: ResealSignIn :exec
+UPDATE tools.sign_ins SET sealed = @sealed WHERE id = @id;
+
+-- name: SignInsLeft :one
+SELECT count(*) FROM tools.sign_ins WHERE length(sealed) > 0 AND substr(sealed, 1, length(@head::bytea)) <> @head::bytea;
+
+-- name: AttemptsToRewrap :many
+SELECT id_hash, sealed FROM tools.sign_in_attempts
+WHERE id_hash > @after::bytea AND substr(sealed, 1, length(@head::bytea)) <> @head::bytea
+ORDER BY id_hash LIMIT @most FOR UPDATE SKIP LOCKED;
+
+-- name: ResealAttempt :exec
+UPDATE tools.sign_in_attempts SET sealed = @sealed WHERE id_hash = @id_hash;
+
+-- name: AttemptsLeft :one
+SELECT count(*) FROM tools.sign_in_attempts WHERE substr(sealed, 1, length(@head::bytea)) <> @head::bytea;
+
 -- name: ResultsToRewrap :many
 SELECT principal, tool, key, arguments_sha, sealed_result FROM tools.idempotency
 WHERE (principal, tool, key) > (@principal::text, @tool::text, @key::text) AND substr(sealed_result, 1, length(@head::bytea)) <> @head::bytea

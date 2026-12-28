@@ -96,6 +96,33 @@ func (q *Queries) Distrust(ctx context.Context, arg DistrustParams) error {
 	return err
 }
 
+const endConnectorAttempts = `-- name: EndConnectorAttempts :exec
+DELETE FROM tools.sign_in_attempts
+`
+
+func (q *Queries) EndConnectorAttempts(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, endConnectorAttempts)
+	return err
+}
+
+const endConnectorSignIns = `-- name: EndConnectorSignIns :execrows
+WITH ended AS (
+  UPDATE tools.sign_ins SET state = 'ended', ended_reason = 'restored', ended_at = clock_timestamp(), sealed = '', leased_by = NULL, leased_until = NULL
+  WHERE state = 'active' RETURNING connector_id
+)
+UPDATE tools.connectors c SET updated_at = c.updated_at FROM ended e WHERE c.id = e.connector_id
+`
+
+// Most servers take a refresh token once. The one of the restored moment was probably used since, and a server can take the second time for theft and end the
+// whole access, also for another installation that goes on with it. Nothing watches tools.sign_ins, so the gateways hear of it through tools.connectors.
+func (q *Queries) EndConnectorSignIns(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, endConnectorSignIns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endConsentForms = `-- name: EndConsentForms :exec
 DELETE FROM oauth.transactions
 `
@@ -222,6 +249,18 @@ func (q *Queries) Lineage(ctx context.Context) (LineageRow, error) {
 	return i, err
 }
 
+const liveConnectorSignIns = `-- name: LiveConnectorSignIns :one
+SELECT count(*) FROM tools.sign_ins WHERE state = 'active' AND (ends_at IS NULL OR ends_at > clock_timestamp())
+`
+
+// Of people at the servers of connectors.
+func (q *Queries) LiveConnectorSignIns(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, liveConnectorSignIns)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const liveGrants = `-- name: LiveGrants :one
 SELECT count(*) FROM oauth.grants WHERE revoked_at IS NULL
 `
@@ -253,6 +292,16 @@ func (q *Queries) LiveTokens(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const lockConnectorsWithSignIn = `-- name: LockConnectorsWithSignIn :exec
+SELECT c.id FROM tools.connectors c WHERE EXISTS (SELECT 1 FROM tools.sign_ins s WHERE s.connector_id = c.id) ORDER BY c.id FOR UPDATE
+`
+
+// As whoever ends a sign-in does. After a failover the gateways are running.
+func (q *Queries) LockConnectorsWithSignIn(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockConnectorsWithSignIn)
+	return err
 }
 
 const lockPolicy = `-- name: LockPolicy :exec

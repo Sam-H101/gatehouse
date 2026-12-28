@@ -109,6 +109,8 @@ var sealedTables = []sealedTable{
 	{"iam.sessions", "sealed_id_token", false, sessionPages, (*db.Queries).SessionsLeft},
 	{"tools.secrets", "sealed", false, secretPages, (*db.Queries).SecretsLeft},
 	{"tools.idempotency", "sealed_result", false, resultPages, (*db.Queries).ResultsLeft},
+	{"tools.sign_ins", "sealed", false, signInPages, (*db.Queries).SignInsLeft},
+	{"tools.sign_in_attempts", "sealed", false, attemptPages, (*db.Queries).AttemptsLeft},
 }
 
 // rewrap goes through a table once.
@@ -212,6 +214,38 @@ func resultPages() func(context.Context, *db.Queries, []byte) ([]sealedRow, erro
 			l := strings.Join([]string{"tools.idempotency", r.Principal, r.Tool, hash, hex.EncodeToString(r.ArgumentsSha)}, "/")
 			out = append(out, sealedRow{r.Principal + "/" + r.Tool + "/" + hash, l, r.SealedResult, func(ctx context.Context, q *db.Queries, sealed []byte) error {
 				return q.ResealResult(ctx, db.ResealResultParams{Sealed: sealed, Principal: r.Principal, Tool: r.Tool, Key: r.Key})
+			}})
+		}
+		return out, err
+	}
+}
+
+// signInPages can meet a gateway that renews the same sign-in. Whoever comes second waits for the row, and a renewal puts whole new tokens there, so the
+// newest refresh token stays in either order.
+func signInPages() func(context.Context, *db.Queries, []byte) ([]sealedRow, error) {
+	var after uuid.UUID
+	return func(ctx context.Context, q *db.Queries, head []byte) (out []sealedRow, err error) {
+		rows, err := q.SignInsToRewrap(ctx, db.SignInsToRewrapParams{After: after, Head: head, Most: rewrapBatch})
+		for _, s := range rows {
+			after = s.ConnectorID
+			l := "tools.sign_ins/" + s.ConnectorID.String() + "/" + s.ID.String()
+			out = append(out, sealedRow{s.ConnectorID.String(), l, s.Sealed, func(ctx context.Context, q *db.Queries, sealed []byte) error {
+				return q.ResealSignIn(ctx, db.ResealSignInParams{Sealed: sealed, ID: s.ID})
+			}})
+		}
+		return out, err
+	}
+}
+
+func attemptPages() func(context.Context, *db.Queries, []byte) ([]sealedRow, error) {
+	after := []byte{}
+	return func(ctx context.Context, q *db.Queries, head []byte) (out []sealedRow, err error) {
+		rows, err := q.AttemptsToRewrap(ctx, db.AttemptsToRewrapParams{After: after, Head: head, Most: rewrapBatch})
+		for _, a := range rows {
+			after = a.IDHash
+			name := hex.EncodeToString(a.IDHash)
+			out = append(out, sealedRow{name, "tools.sign_in_attempts/" + name, a.Sealed, func(ctx context.Context, q *db.Queries, sealed []byte) error {
+				return q.ResealAttempt(ctx, db.ResealAttemptParams{Sealed: sealed, IDHash: a.IDHash})
 			}})
 		}
 		return out, err

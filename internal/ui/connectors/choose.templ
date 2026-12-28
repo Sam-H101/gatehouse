@@ -31,10 +31,13 @@ templ (s *Screens) uploadPage(c *admin.Connector) {
 
 // readPage asks before the server is asked, because the answer can take a while, and because this needs a recent sign-in.
 templ readPage(c *admin.Connector) {
+	@signInNotices(c)
 	<p>
 		Gatehouse asks <code>{ ui.Visible(c.BaseURL) }</code> what tools there are. That can take some seconds.
 		if c.HasCredential {
 			It sends the stored credential.
+		} else if signedIn(c) {
+			It uses the account of the person who signed in.
 		}
 	</p>
 	if c.Operations+c.Drafts > 0 {

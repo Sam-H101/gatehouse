@@ -3,12 +3,15 @@ package connectors_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/internal/ui/connectors"
 	"example.com/gatehouse/test/browser"
@@ -176,4 +179,121 @@ func TestScreensOfServers(t *testing.T) {
 	shoot("/connectors/inventory/operations/long", "server-tool-hostile")
 	shoot("/new/import/inventory", "server-read-hostile")
 	shoot(ui.ImportPath("inventory", h.ID), "server-import-hostile")
+}
+
+// The pages on which a person signs in at a server, and what the others say about that.
+func TestScreensOfSignIns(t *testing.T) {
+	a := newApp(t)
+	shoot := func(path, name string, first ...func(*browser.Tab)) {
+		a := a
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tab := open(t, a)
+			tab.Open(path)
+			for _, f := range first {
+				f(tab)
+			}
+			tab.Screens("connectors-sign-in-" + name)
+			tab.Walk()
+		})
+	}
+	ask := func(tab *browser.Tab) { tab.Follow("Ask the server") }
+	state := func(slug, name string, change func(*admin.ConnectorSignIn)) {
+		c := join(a)
+		c.Slug, c.Name = slug, name
+		if change == nil {
+			c.SignIn = nil
+			return
+		}
+		change(c.SignIn)
+	}
+	attach(a)
+	join(a)
+	state("nobody", "Maps", nil)
+	state("ended", "Weather", func(x *admin.ConnectorSignIn) {
+		x.State, x.EndedReason, x.EndedAt = admin.SignInEnded, admin.SignInRefused, time.Now().Add(-3*time.Hour)
+	})
+	state("soon", "Pictures", func(x *admin.ConnectorSignIn) {
+		x.EndsAt, x.Renewable, x.PersonDisabled = time.Now().Add(30*time.Minute), false, true
+	})
+	shoot("/connectors", "list")
+	shoot("/connectors/inventory/sign-in?kind=browser", "tab")
+	shoot(askPath, "tab-again")
+	shoot(songsPath, "one")
+	shoot("/connectors/nobody", "nobody")
+	shoot("/connectors/ended", "ended")
+	shoot("/connectors/soon", "soon")
+	shoot(songsPath+"/edit", "edit")
+	shoot(songsPath+"/sign-out", "sign-out")
+	shoot("/new/import/ended", "read-ended")
+	shoot(askPath, "offer", ask)
+
+	a = newApp(t)
+	join(a)
+	a.way.MustType, a.way.Registers, a.way.Resource, a.way.ClientID, a.way.HasSecret = true, false, "https://mcp.example.com", "client-1", true
+	a.way.Also = []string{"clients.example.net", "end.example.org"}
+	shoot(askPath, "offer-apart", ask)
+
+	a = newApp(t)
+	join(a)
+	a.fail["Begin"] = (&core.Error{
+		Kind: core.Invalid, Field: "client_id", Message: "the server login.example.com did not register Gatehouse (403 Forbidden). Ask its owners for a client ID, and enter it here",
+	}).Because(admin.ErrNotRegistered)
+	shoot(askPath, "offer-fault", ask, func(tab *browser.Tab) {
+		tab.Expect(400)
+		tab.Follow("Go on and sign in")
+		tab.See("The server login.example.com did not register Gatehouse")
+	})
+
+	a = newApp(t)
+	attach(a).Auth = admin.ConnectorAuth{Kind: admin.ConnectorPublic}
+	a.connectors[0].HasCredential = false
+	a.probe = admin.Probe{Reached: true, Status: 401, Problem: "The MCP server answers, and it wants a person to sign in with a browser. Choose this as the way to sign in.", SignIn: true}
+	shoot("/connectors/inventory/test", "test", func(tab *browser.Tab) { tab.Follow("Test the connection") })
+
+	a = newApp(t)
+	c, long := join(a), strings.Repeat("a-very-long-name.", 12)+"example.com"
+	a.way = admin.SignInOffer{
+		Ticket: "t", ExpiresAt: time.Now().Add(time.Minute), Project: admin.Ref{Name: hostileName + strings.Repeat("Donaudampfschiffahrtsgesellschaft", 4)}, Receives: long, SignsIn: long + ":8443", Renews: long,
+		MustType: true, Issuer: "https://" + long + "/" + strings.Repeat("path", 60), Resource: "https://" + long, Redirect: redirectTo, Lasting: true, Also: []string{long + ":1", long + ":2"},
+	}
+	for i := range 50 {
+		a.way.Rights = append(a.way.Rights, admin.OfferedRight{Name: fmt.Sprintf("%s%d", strings.Repeat("https://example.com/right.", 3), i), Ticked: i%2 == 0})
+	}
+	c.SignIn.Issuer, c.SignIn.SignedInBy = a.way.Issuer, &admin.Ref{Name: hostileName}
+	for _, x := range a.way.Rights {
+		c.SignIn.Scopes = append(c.SignIn.Scopes, x.Name)
+		c.SignIn.Asked = append(c.SignIn.Asked, "not/"+x.Name)
+	}
+	shoot(askPath, "offer-hostile", ask)
+	shoot(songsPath, "one-hostile")
+}
+
+// Whoever comes back without a session gets a page all the same.
+func TestScreenOfAnUnfinishedSignIn(t *testing.T) {
+	tab := browser.Serve(t, newApp(t)).Tab()
+	tab.Expect(401)
+	tab.Open(connectors.Unfinished)
+	tab.Screens("connectors-sign-in-unfinished")
+	tab.Walk()
+}
+
+// The page before the browser leaves goes on by itself. Here the other site answers without a page, so the browser stays.
+func TestScreenOnTheWay(t *testing.T) {
+	stays := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer stays.Close()
+	a := newApp(t)
+	join(a)
+	a.to = "http://login.example.com/authorize?state=x"
+	site := browser.Serve(t, a)
+	site.Route("login.example.com:80", stays.Listener.Addr().String())
+	tab := site.Tab()
+	tab.Open("/")
+	tab.Follow("Continue with Example")
+	tab.Open(askPath)
+	tab.Follow("Ask the server")
+	tab.Follow("Go on and sign in")
+	tab.See("Your browser now goes to login.example.com")
+	tab.Screens("connectors-sign-in-on-the-way")
+	tab.Walk()
 }

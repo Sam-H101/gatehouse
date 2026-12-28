@@ -52,6 +52,14 @@ SELECT u.display_name AS person, g.name AS group_name FROM iam.left_out l
 JOIN iam.users u ON u.id = l.user_id JOIN iam.groups g ON g.id = l.group_id
 WHERE u.status = 'active' ORDER BY g.name, u.display_name, u.id LIMIT 200;
 
+-- name: SignInsThatEnd :many
+-- The connectors in use whose sign-in at their server is over, or will be soon without a way to renew it: in the last quarter of its time and at most a
+-- day before, as on the page of the connector. One where nobody has signed in yet is not finished, and that is nothing to report.
+SELECT c.slug, c.name, c.project_id, (i.state = 'ended' OR i.ends_at <= clock_timestamp())::boolean AS over, i.ends_at
+FROM tools.sign_ins i JOIN tools.connectors c ON c.id = i.connector_id
+WHERE c.status = 'active' AND (i.state = 'ended' OR i.ends_at <= clock_timestamp() + least(interval '1 day', (i.ends_at - i.signed_in_at) / 4))
+ORDER BY c.name, c.slug LIMIT 200;
+
 -- name: Replicas :many
 SELECT name, version, started_at, seen_at FROM ops.replicas ORDER BY name, started_at LIMIT 200;
 

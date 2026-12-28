@@ -14,15 +14,31 @@ import (
 	"uuid"
 )
 
+const attempt = `-- name: Attempt :one
+SELECT sealed FROM tools.sign_in_attempts WHERE id_hash = $1 AND expires_at > clock_timestamp()
+`
+
+func (q *Queries) Attempt(ctx context.Context, idHash []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, attempt, idHash)
+	var sealed []byte
+	err := row.Scan(&sealed)
+	return sealed, err
+}
+
 const connectors = `-- name: Connectors :many
 SELECT c.id, c.slug, c.name, c.description, c.kind, c.project_id, p.slug AS project_slug, p.name AS project_name, c.base_url, c.auth, c.secret_id, c.ca_pem,
   c.allow_networks, c.timeout_ms, c.max_request, c.max_response, (c.status = 'active')::boolean AS active, c.created_at, c.updated_at, c.updated_by,
   u.display_name AS updated_by_name, c.revision,
   (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND o.enabled) AS operations,
-  (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND NOT o.enabled) AS drafts
+  (SELECT count(*) FROM tools.operations o WHERE o.connector_id = c.id AND NOT o.enabled) AS drafts,
+  i.id AS sign_in_id, i.issuer AS sign_in_issuer, i.scopes AS sign_in_scopes, i.asked AS sign_in_asked, i.ends_at AS sign_in_ends_at, i.renewable AS sign_in_renewable,
+  coalesce(i.ended_reason, CASE WHEN i.ends_at <= clock_timestamp() THEN 'expired' END, '')::text AS sign_in_ended, i.ended_at AS sign_in_ended_at, i.signed_in_by, w.display_name AS signed_in_by_name,
+  coalesce(w.status = 'disabled', false)::boolean AS signed_in_by_disabled, i.signed_in_at, i.refreshed_at
 FROM tools.connectors c
 JOIN policy.projects p ON p.id = c.project_id
 LEFT JOIN iam.users u ON u.id = c.updated_by
+LEFT JOIN tools.sign_ins i ON i.connector_id = c.id
+LEFT JOIN iam.users w ON w.id = i.signed_in_by
 WHERE ($1::text = '' OR c.slug = $1::text) AND c.slug > $2::text
   AND ($3::uuid IS NULL OR c.project_id = $3::uuid)
   AND ($4::text = '' OR strpos(lower(c.name), lower($4::text)) > 0 OR strpos(c.slug, lower($4::text)) > 0)
@@ -38,30 +54,43 @@ type ConnectorsParams struct {
 }
 
 type ConnectorsRow struct {
-	ID            uuid.UUID
-	Slug          string
-	Name          string
-	Description   string
-	Kind          string
-	ProjectID     uuid.UUID
-	ProjectSlug   string
-	ProjectName   string
-	BaseUrl       string
-	Auth          json.RawMessage
-	SecretID      *uuid.UUID
-	CaPem         *string
-	AllowNetworks []netip.Prefix
-	TimeoutMs     int32
-	MaxRequest    int32
-	MaxResponse   int32
-	Active        bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	UpdatedBy     *uuid.UUID
-	UpdatedByName *string
-	Revision      int32
-	Operations    int64
-	Drafts        int64
+	ID                 uuid.UUID
+	Slug               string
+	Name               string
+	Description        string
+	Kind               string
+	ProjectID          uuid.UUID
+	ProjectSlug        string
+	ProjectName        string
+	BaseUrl            string
+	Auth               json.RawMessage
+	SecretID           *uuid.UUID
+	CaPem              *string
+	AllowNetworks      []netip.Prefix
+	TimeoutMs          int32
+	MaxRequest         int32
+	MaxResponse        int32
+	Active             bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	UpdatedBy          *uuid.UUID
+	UpdatedByName      *string
+	Revision           int32
+	Operations         int64
+	Drafts             int64
+	SignInID           *uuid.UUID
+	SignInIssuer       *string
+	SignInScopes       []string
+	SignInAsked        []string
+	SignInEndsAt       *time.Time
+	SignInRenewable    *bool
+	SignInEnded        string
+	SignInEndedAt      *time.Time
+	SignedInBy         *uuid.UUID
+	SignedInByName     *string
+	SignedInByDisabled bool
+	SignedInAt         *time.Time
+	RefreshedAt        *time.Time
 }
 
 // One connector with one, else some of them in the order of their slugs. The caller leaves out what somebody may not see.
@@ -105,6 +134,19 @@ func (q *Queries) Connectors(ctx context.Context, arg ConnectorsParams) ([]Conne
 			&i.Revision,
 			&i.Operations,
 			&i.Drafts,
+			&i.SignInID,
+			&i.SignInIssuer,
+			&i.SignInScopes,
+			&i.SignInAsked,
+			&i.SignInEndsAt,
+			&i.SignInRenewable,
+			&i.SignInEnded,
+			&i.SignInEndedAt,
+			&i.SignedInBy,
+			&i.SignedInByName,
+			&i.SignedInByDisabled,
+			&i.SignedInAt,
+			&i.RefreshedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -131,6 +173,19 @@ DELETE FROM tools.imports WHERE id IN (SELECT i.id FROM tools.imports i WHERE i.
 
 func (q *Queries) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpired, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredAttempts = `-- name: DeleteExpiredAttempts :execrows
+DELETE FROM tools.sign_in_attempts WHERE id_hash IN (
+  SELECT a.id_hash FROM tools.sign_in_attempts a WHERE a.expires_at <= clock_timestamp() ORDER BY a.expires_at LIMIT 100)
+`
+
+func (q *Queries) DeleteExpiredAttempts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredAttempts)
 	if err != nil {
 		return 0, err
 	}
@@ -178,6 +233,22 @@ DELETE FROM tools.secrets WHERE id = $1
 func (q *Queries) DeleteSecret(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteSecret, id)
 	return err
+}
+
+const forgetSignIn = `-- name: ForgetSignIn :one
+DELETE FROM tools.sign_ins WHERE connector_id = $1 RETURNING id, sealed
+`
+
+type ForgetSignInRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+}
+
+func (q *Queries) ForgetSignIn(ctx context.Context, connectorID uuid.UUID) (ForgetSignInRow, error) {
+	row := q.db.QueryRow(ctx, forgetSignIn, connectorID)
+	var i ForgetSignInRow
+	err := row.Scan(&i.ID, &i.Sealed)
+	return i, err
 }
 
 const forms = `-- name: Forms :many
@@ -491,6 +562,63 @@ func (q *Queries) InsertSecret(ctx context.Context, arg InsertSecretParams) erro
 	return err
 }
 
+const insertSignIn = `-- name: InsertSignIn :exec
+INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked, expires_at, ends_at, renewable, signed_in_by, signed_in_at, refreshed_at)
+VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7::float8),
+  clock_timestamp() + make_interval(secs => $8::float8), $9, $10, clock_timestamp(), clock_timestamp())
+`
+
+type InsertSignInParams struct {
+	ConnectorID uuid.UUID
+	ID          uuid.UUID
+	Sealed      []byte
+	Issuer      string
+	Scopes      []string
+	Asked       []string
+	Life        *float64
+	Ends        *float64
+	Renewable   bool
+	SignedInBy  *uuid.UUID
+}
+
+func (q *Queries) InsertSignIn(ctx context.Context, arg InsertSignInParams) error {
+	_, err := q.db.Exec(ctx, insertSignIn,
+		arg.ConnectorID,
+		arg.ID,
+		arg.Sealed,
+		arg.Issuer,
+		arg.Scopes,
+		arg.Asked,
+		arg.Life,
+		arg.Ends,
+		arg.Renewable,
+		arg.SignedInBy,
+	)
+	return err
+}
+
+const keepAttempt = `-- name: KeepAttempt :exec
+INSERT INTO tools.sign_in_attempts (id_hash, connector_id, sealed, expires_at)
+VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::float8))
+`
+
+type KeepAttemptParams struct {
+	IDHash      []byte
+	ConnectorID uuid.UUID
+	Sealed      []byte
+	Life        float64
+}
+
+func (q *Queries) KeepAttempt(ctx context.Context, arg KeepAttemptParams) error {
+	_, err := q.db.Exec(ctx, keepAttempt,
+		arg.IDHash,
+		arg.ConnectorID,
+		arg.Sealed,
+		arg.Life,
+	)
+	return err
+}
+
 const lock = `-- name: Lock :one
 SELECT id FROM tools.connectors WHERE slug = $1 FOR UPDATE
 `
@@ -501,6 +629,21 @@ func (q *Queries) Lock(ctx context.Context, slug string) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const markConnector = `-- name: MarkConnector :exec
+UPDATE tools.connectors SET updated_by = $1, updated_at = now(), revision = revision + 1 WHERE id = $2
+`
+
+type MarkConnectorParams struct {
+	UpdatedBy *uuid.UUID
+	ID        uuid.UUID
+}
+
+// For a change that is in another table. The new revision tells whoever has the connector open that something is different.
+func (q *Queries) MarkConnector(ctx context.Context, arg MarkConnectorParams) error {
+	_, err := q.db.Exec(ctx, markConnector, arg.UpdatedBy, arg.ID)
+	return err
 }
 
 const operations = `-- name: Operations :many
@@ -662,6 +805,31 @@ func (q *Queries) Secret(ctx context.Context, id uuid.UUID) ([]byte, error) {
 	return sealed, err
 }
 
+const signIn = `-- name: SignIn :one
+
+SELECT id, sealed, asked, (state = 'ended')::boolean AS ended FROM tools.sign_ins WHERE connector_id = $1
+`
+
+type SignInRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+	Asked  []string
+	Ended  bool
+}
+
+// Signing in with a browser. Whoever changes a sign-in has locked its connector.
+func (q *Queries) SignIn(ctx context.Context, connectorID uuid.UUID) (SignInRow, error) {
+	row := q.db.QueryRow(ctx, signIn, connectorID)
+	var i SignInRow
+	err := row.Scan(
+		&i.ID,
+		&i.Sealed,
+		&i.Asked,
+		&i.Ended,
+	)
+	return i, err
+}
+
 const switchConnector = `-- name: SwitchConnector :execrows
 UPDATE tools.connectors SET status = CASE WHEN $1::boolean THEN 'active' ELSE 'disabled' END, updated_by = $2, updated_at = now(),
   revision = revision + 1
@@ -718,6 +886,34 @@ func (q *Queries) SwitchOperations(ctx context.Context, arg SwitchOperationsPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeAttempt = `-- name: TakeAttempt :one
+DELETE FROM tools.sign_in_attempts WHERE id_hash = $1 AND expires_at > clock_timestamp() RETURNING sealed
+`
+
+// It counts once, also when two answers come at the same moment.
+func (q *Queries) TakeAttempt(ctx context.Context, idHash []byte) ([]byte, error) {
+	row := q.db.QueryRow(ctx, takeAttempt, idHash)
+	var sealed []byte
+	err := row.Scan(&sealed)
+	return sealed, err
+}
+
+const trimAttempts = `-- name: TrimAttempts :exec
+DELETE FROM tools.sign_in_attempts WHERE id_hash IN (
+  SELECT a.id_hash FROM tools.sign_in_attempts a WHERE a.connector_id = $1 ORDER BY a.expires_at DESC, a.id_hash OFFSET $2)
+`
+
+type TrimAttemptsParams struct {
+	ConnectorID uuid.UUID
+	Keep        int32
+}
+
+// The newest ones stay.
+func (q *Queries) TrimAttempts(ctx context.Context, arg TrimAttemptsParams) error {
+	_, err := q.db.Exec(ctx, trimAttempts, arg.ConnectorID, arg.Keep)
+	return err
 }
 
 const trimImports = `-- name: TrimImports :exec
@@ -817,5 +1013,19 @@ func (q *Queries) UpdateOperation(ctx context.Context, arg UpdateOperationParams
 		arg.UpdatedBy,
 		arg.ID,
 	)
+	return err
+}
+
+const useBrowser = `-- name: UseBrowser :exec
+UPDATE tools.connectors SET auth = $1, secret_id = NULL WHERE id = $2
+`
+
+type UseBrowserParams struct {
+	Auth json.RawMessage
+	ID   uuid.UUID
+}
+
+func (q *Queries) UseBrowser(ctx context.Context, arg UseBrowserParams) error {
+	_, err := q.db.Exec(ctx, useBrowser, arg.Auth, arg.ID)
 	return err
 }

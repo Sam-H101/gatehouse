@@ -56,8 +56,9 @@ var connectorCalls = map[string][]call{
 		{path: crmPath + "/status", want: []string{"Connectors.SwitchConnector(crm, false)"}},
 		{path: crmPath + "/status", body: `{"active":true}`, want: []string{"Connectors.SwitchConnector(crm, true)"}},
 	},
-	"deleteConnector": {{path: crmPath, want: []string{"Connectors.DeleteConnector(crm)"}}},
-	"testConnector":   {{path: crmPath + "/tests", want: []string{"Connectors.TestConnector(crm)"}}},
+	"deleteConnector":  {{path: crmPath, want: []string{"Connectors.DeleteConnector(crm)"}}},
+	"testConnector":    {{path: crmPath + "/tests", want: []string{"Connectors.TestConnector(crm)"}}},
+	"signOutConnector": {{path: crmPath + "/sign-in", want: []string{"SignIns.SignOut(crm)"}}},
 
 	"connectorOperations": {{path: crmPath + "/operations" + listed, want: []string{"Connectors.Operations(crm, " + listing + ")"}}},
 	"createConnectorOperation": {
@@ -126,6 +127,10 @@ func (s *services) SwitchConnector(c ctx, p who, slug string, on bool) error {
 
 func (s *services) DeleteConnector(c ctx, p who, slug string) error {
 	return s.did(c, p, "Connectors.DeleteConnector", slug)
+}
+
+func (s *services) SignOut(c ctx, p who, slug string) (*admin.SignedOut, error) {
+	return answer[*admin.SignedOut](s, c, p, "SignIns.SignOut", slug)
 }
 
 func (s *services) TestConnector(c ctx, p who, slug string) (*admin.Probe, error) {

@@ -43,6 +43,10 @@ SELECT count(*) FROM iam.sessions WHERE expires_at > clock_timestamp();
 -- name: WaitingApprovals :one
 SELECT count(*) FROM tools.approvals WHERE status IN ('pending', 'approved') AND expires_at > clock_timestamp();
 
+-- name: LiveConnectorSignIns :one
+-- Of people at the servers of connectors.
+SELECT count(*) FROM tools.sign_ins WHERE state = 'active' AND (ends_at IS NULL OR ends_at > clock_timestamp());
+
 -- name: EndSessions :execrows
 DELETE FROM iam.sessions;
 
@@ -55,6 +59,22 @@ DELETE FROM oauth.transactions;
 -- name: WithdrawApprovals :execrows
 -- An approval that was used after the restored moment would let the same call run once more.
 UPDATE tools.approvals SET status = 'withdrawn', decided_at = clock_timestamp() WHERE status IN ('pending', 'approved');
+
+-- name: LockConnectorsWithSignIn :exec
+-- As whoever ends a sign-in does. After a failover the gateways are running.
+SELECT c.id FROM tools.connectors c WHERE EXISTS (SELECT 1 FROM tools.sign_ins s WHERE s.connector_id = c.id) ORDER BY c.id FOR UPDATE;
+
+-- name: EndConnectorSignIns :execrows
+-- Most servers take a refresh token once. The one of the restored moment was probably used since, and a server can take the second time for theft and end the
+-- whole access, also for another installation that goes on with it. Nothing watches tools.sign_ins, so the gateways hear of it through tools.connectors.
+WITH ended AS (
+  UPDATE tools.sign_ins SET state = 'ended', ended_reason = 'restored', ended_at = clock_timestamp(), sealed = '', leased_by = NULL, leased_until = NULL
+  WHERE state = 'active' RETURNING connector_id
+)
+UPDATE tools.connectors c SET updated_at = c.updated_at FROM ended e WHERE c.id = e.connector_id;
+
+-- name: EndConnectorAttempts :exec
+DELETE FROM tools.sign_in_attempts;
 
 -- name: RevokeAllTokens :execrows
 UPDATE iam.api_tokens SET revoked_at = clock_timestamp() WHERE revoked_at IS NULL;

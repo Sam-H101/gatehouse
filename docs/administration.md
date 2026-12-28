@@ -63,6 +63,9 @@ apps and API tokens do not sign in there. Disabling a person works at once:
 - What they allowed to apps is revoked. If you enable them later, they have to connect their apps again.
 - Their API tokens stop. If you enable them later, those that have not expired work again. Revoke them if you do not want that.
 
+One thing goes on. If the person has signed in with a browser at the MCP server of a connector, its tools use their account at that server for everybody, until somebody
+signs out there or signs in with another account. The page of the connector says so: see [Signing out](mcp-servers.md#signing-out).
+
 *Sign out everywhere* does less: it ends their browser sessions and nothing else. Apps and API tokens go on working.
 
 *Last sign-in* stays when the session has ended. "Not known" means that it was before Gatehouse began to keep this time.
@@ -495,7 +498,9 @@ If somebody could read the database together with the master key, or a backup of
    somebody else has the key*.
 3. Replace the master key, as the section about `secrets` in [configuration.md](configuration.md) describes.
 4. Replace the passwords of the database, and the client secret at the sign-in provider if the configuration may be known as well.
-5. The key that signs the audit log can no longer prove that nothing was changed since the leak. Check the log against a signature from before the
+5. Replace the credentials of the connectors and repositories, at the systems that they lead to as well. Where a person has signed in with a browser at the server of a
+   connector, sign out there and sign in again.
+6. The key that signs the audit log can no longer prove that nothing was changed since the leak. Check the log against a signature from before the
    leak that was stored outside of the database: `gatehouse audit verify --from <day> --anchor <checkpoint>`. Compare what came later with the copy
    that your log system has.
 

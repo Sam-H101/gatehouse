@@ -354,7 +354,7 @@ Everything else is explained in `values.yaml`.
 | `httpRoute.enabled`, `httpRoute.parentRefs`, `httpRoute.annotations` | Off | The way in through the Gateway API |
 | `ingress.enabled`, `ingress.className`, `ingress.annotations`, `ingress.tlsSecret` | Off | The way in through an Ingress. If your controller limits the time of a request, its annotation belongs here |
 | `podMonitor.enabled`, `podMonitor.interval`, `podMonitor.labels` | Off | For the operator of Prometheus. **Turn it on, and the next two as well,** or build the same with what you have: see [operations.md](operations.md#monitoring) |
-| `prometheusRule.enabled`, `prometheusRule.labels` | Off | The 43 alerts, for the same operator. Each has a section in [runbooks.md](runbooks.md) |
+| `prometheusRule.enabled`, `prometheusRule.labels` | Off | The 44 alerts, for the same operator. Each has a section in [runbooks.md](runbooks.md) |
 | `dashboards.enabled`, `dashboards.labels`, `dashboards.annotations` | Off | Three dashboards as ConfigMaps, with the label that the sidecar of Grafana looks for |
 
 `nodeSelector`, `tolerations`, `affinity`, `priorityClassName`, `podAnnotations` and `podLabels` exist for the gateway, the executor and the datanode.
@@ -432,6 +432,12 @@ helm rollback gatehouse REVISION --namespace gatehouse --wait --timeout 15m
 
 This brings back the images and the settings and leaves the database as it is. The program before works with the newer schema. A rollback runs no migration, and
 there is no way to take one back other than a backup.
+
+**Connectors where a person signs in with a browser** are unknown to versions from before they were added:
+
+- Set up the first one when all gateways have the new version. An older gateway leaves the tools of such a connector out and says so in its log, so while both run, some calls of an app are answered with "unknown tool".
+- After going back, these tools are missing until you upgrade again. Nobody renews the access in the meantime, so the server may have ended it by then, and somebody has to sign in there again.
+- Use `gatehouse restore finish` and `gatehouse secrets rewrap` of the new version only. The older ones do not see these sign-ins: the first would let old ones go on, and the second would say that nothing is left to do.
 
 ## Rotation of every secret
 

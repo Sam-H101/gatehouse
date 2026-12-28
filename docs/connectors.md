@@ -152,6 +152,8 @@ marks stay. Whether it stays on depends on what was different, and the list says
 | Certificate | Gatehouse shows a client certificate. The address has to begin with `https://` |
 | No sign-in | APIs that let everybody in who reaches them |
 
+An MCP server can have one more: a person [signs in with a browser](mcp-servers.md#a-server-where-a-person-signs-in-with-a-browser). An API cannot.
+
 Gatehouse asks for the credential again whenever you change the address, the networks, the certificates or the way to sign in. Otherwise somebody
 who does not know it could have it sent to a place of their own.
 
@@ -245,3 +247,6 @@ Start with *Test* at the top of the page of the connector.
 Every call is in the audit log, also a refused one. The metrics `gatehouse_connector_requests_total`, `gatehouse_connector_request_seconds` and
 `gatehouse_connector_paused` show how each API is doing. `gatehouse_connector_output_mismatches_total` counts answers that did not fit the document:
 the call still works, but the document is not up to date.
+
+For an MCP server where a person has signed in with a browser there are two more. `gatehouse_connector_sign_in_ended` is 1 when somebody has to sign in again, which is also an
+[alert](runbooks.md#gatehouseconnectorsignedout). `gatehouse_connector_token_refreshes_total` counts the renewals of the access by `connector` and `result`: `ok`, `refused` or `failed`.

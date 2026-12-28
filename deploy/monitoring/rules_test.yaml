@@ -370,6 +370,19 @@ tests:
         eval_time: 20m
         exp_samples:
           - {labels: '{alertname="GatehouseApiPaused"}', value: 1}
+  - name: the sign-in of a connector is over, and that of another one works
+    interval: 1m
+    input_series:
+      - {series: 'up{job="gatehouse-gateway",instance="a"}', values: 1x2000}
+      - {series: 'gatehouse_connector_sign_in_ended{connector="songs",instance="a"}', values: 0x5 1x30}
+      - {series: 'gatehouse_connector_sign_in_ended{connector="songs",instance="b"}', values: 0x35}
+      - {series: 'gatehouse_connector_sign_in_ended{connector="mail",instance="a"}', values: 0x35}
+    promql_expr_test:
+      - {expr: *firing, eval_time: 9m, exp_samples: []}
+      - expr: *firing
+        eval_time: 15m
+        exp_samples:
+          - {labels: '{alertname="GatehouseConnectorSignedOut"}', value: 1}
   - name: Valkey is down
     interval: 1m
     input_series:

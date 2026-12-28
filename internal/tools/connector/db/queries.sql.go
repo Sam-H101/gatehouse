@@ -13,9 +13,38 @@ import (
 	"uuid"
 )
 
+const claimSignIn = `-- name: ClaimSignIn :one
+UPDATE tools.sign_ins SET leased_by = $1::uuid, leased_until = clock_timestamp() + make_interval(secs => $2::float8)
+WHERE id = $3 AND connector_id = $4 AND generation = $5 AND state = 'active' AND (leased_until IS NULL OR leased_until <= clock_timestamp())
+RETURNING sealed
+`
+
+type ClaimSignInParams struct {
+	Holder      uuid.UUID
+	Lease       float64
+	ID          uuid.UUID
+	ConnectorID uuid.UUID
+	Generation  int64
+}
+
+func (q *Queries) ClaimSignIn(ctx context.Context, arg ClaimSignInParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, claimSignIn,
+		arg.Holder,
+		arg.Lease,
+		arg.ID,
+		arg.ConnectorID,
+		arg.Generation,
+	)
+	var sealed []byte
+	err := row.Scan(&sealed)
+	return sealed, err
+}
+
 const connectors = `-- name: Connectors :many
-SELECT c.id, c.project_id, c.slug, c.name, c.kind, c.base_url, c.auth, c.ca_pem, c.allow_networks, c.timeout_ms, c.max_request, c.max_response, c.secret_id, s.sealed
-FROM tools.connectors c LEFT JOIN tools.secrets s ON s.id = c.secret_id
+SELECT c.id, c.project_id, c.slug, c.name, c.kind, c.base_url, c.auth, c.ca_pem, c.allow_networks, c.timeout_ms, c.max_request, c.max_response, c.secret_id, s.sealed,
+  i.id AS sign_in_id, coalesce(i.state = 'ended', false)::boolean AS sign_in_ended,
+  coalesce(i.state = 'ended' OR i.ends_at <= clock_timestamp(), false)::boolean AS sign_in_over
+FROM tools.connectors c LEFT JOIN tools.secrets s ON s.id = c.secret_id LEFT JOIN tools.sign_ins i ON i.connector_id = c.id
 WHERE c.status = 'active' AND EXISTS (SELECT FROM tools.operations o WHERE o.connector_id = c.id AND o.enabled)
 ORDER BY c.slug
 `
@@ -35,9 +64,12 @@ type ConnectorsRow struct {
 	MaxResponse   int32
 	SecretID      *uuid.UUID
 	Sealed        []byte
+	SignInID      *uuid.UUID
+	SignInEnded   bool
+	SignInOver    bool
 }
 
-// Those that have a tool.
+// Those that have a tool. Of a sign-in with a browser only which one it is and whether it still counts: the tokens are read when they are needed.
 func (q *Queries) Connectors(ctx context.Context) ([]ConnectorsRow, error) {
 	rows, err := q.db.Query(ctx, connectors)
 	if err != nil {
@@ -62,6 +94,9 @@ func (q *Queries) Connectors(ctx context.Context) ([]ConnectorsRow, error) {
 			&i.MaxResponse,
 			&i.SecretID,
 			&i.Sealed,
+			&i.SignInID,
+			&i.SignInEnded,
+			&i.SignInOver,
 		); err != nil {
 			return nil, err
 		}
@@ -71,6 +106,60 @@ func (q *Queries) Connectors(ctx context.Context) ([]ConnectorsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const currentSignIn = `-- name: CurrentSignIn :one
+SELECT id, sealed, (state = 'ended')::boolean AS ended FROM tools.sign_ins WHERE connector_id = $1
+`
+
+type CurrentSignInRow struct {
+	ID     uuid.UUID
+	Sealed []byte
+	Ended  bool
+}
+
+func (q *Queries) CurrentSignIn(ctx context.Context, connectorID uuid.UUID) (CurrentSignInRow, error) {
+	row := q.db.QueryRow(ctx, currentSignIn, connectorID)
+	var i CurrentSignInRow
+	err := row.Scan(&i.ID, &i.Sealed, &i.Ended)
+	return i, err
+}
+
+const endSignIn = `-- name: EndSignIn :execrows
+UPDATE tools.sign_ins SET state = 'ended', ended_reason = $1::text, ended_at = clock_timestamp(), leased_by = NULL, leased_until = NULL
+WHERE id = $2 AND connector_id = $3 AND generation = $4 AND leased_by = $5::uuid AND state = 'active'
+`
+
+type EndSignInParams struct {
+	Reason      string
+	ID          uuid.UUID
+	ConnectorID uuid.UUID
+	Generation  int64
+	Holder      uuid.UUID
+}
+
+func (q *Queries) EndSignIn(ctx context.Context, arg EndSignInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endSignIn,
+		arg.Reason,
+		arg.ID,
+		arg.ConnectorID,
+		arg.Generation,
+		arg.Holder,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockConnector = `-- name: LockConnector :exec
+SELECT id FROM tools.connectors WHERE id = $1 FOR UPDATE
+`
+
+// Whoever changes a connector has this lock first, and so does whoever ends its sign-in.
+func (q *Queries) LockConnector(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockConnector, id)
+	return err
 }
 
 const operations = `-- name: Operations :many
@@ -133,4 +222,106 @@ func (q *Queries) Operations(ctx context.Context) ([]OperationsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const putBackSignIn = `-- name: PutBackSignIn :exec
+UPDATE tools.sign_ins SET leased_by = NULL, leased_until = clock_timestamp() + make_interval(secs => $1::float8)
+WHERE id = $2 AND leased_by = $3::uuid
+`
+
+type PutBackSignInParams struct {
+	Wait   float64
+	ID     uuid.UUID
+	Holder uuid.UUID
+}
+
+func (q *Queries) PutBackSignIn(ctx context.Context, arg PutBackSignInParams) error {
+	_, err := q.db.Exec(ctx, putBackSignIn, arg.Wait, arg.ID, arg.Holder)
+	return err
+}
+
+const signIn = `-- name: SignIn :one
+
+SELECT sealed, generation, (state = 'ended')::boolean AS ended, (expires_at IS NOT NULL)::boolean AS finite,
+  coalesce(extract(epoch FROM expires_at - clock_timestamp()), 0)::float8 AS seconds_left,
+  extract(epoch FROM clock_timestamp() - refreshed_at)::float8 AS age,
+  coalesce(leased_by IS NOT NULL AND leased_until > clock_timestamp(), false)::boolean AS running,
+  greatest(coalesce(CASE WHEN leased_by IS NULL THEN extract(epoch FROM leased_until - clock_timestamp()) END, 0), 0)::float8 AS rest
+FROM tools.sign_ins WHERE id = $1 AND connector_id = $2
+`
+
+type SignInParams struct {
+	ID          uuid.UUID
+	ConnectorID uuid.UUID
+}
+
+type SignInRow struct {
+	Sealed      []byte
+	Generation  int64
+	Ended       bool
+	Finite      bool
+	SecondsLeft float64
+	Age         float64
+	Running     bool
+	Rest        float64
+}
+
+// The rest is for the sign-in of a person. Each statement is a transaction of its own, says which sign-in it means and not only which connector, and goes by
+// the clock of the database, which is the same one for all gateways.
+func (q *Queries) SignIn(ctx context.Context, arg SignInParams) (SignInRow, error) {
+	row := q.db.QueryRow(ctx, signIn, arg.ID, arg.ConnectorID)
+	var i SignInRow
+	err := row.Scan(
+		&i.Sealed,
+		&i.Generation,
+		&i.Ended,
+		&i.Finite,
+		&i.SecondsLeft,
+		&i.Age,
+		&i.Running,
+		&i.Rest,
+	)
+	return i, err
+}
+
+const storeSignIn = `-- name: StoreSignIn :one
+UPDATE tools.sign_ins SET sealed = $1, scopes = coalesce($2::text[], scopes),
+  expires_at = clock_timestamp() + make_interval(secs => $3::float8), generation = generation + 1, refreshed_at = clock_timestamp(),
+  leased_by = NULL, leased_until = NULL
+WHERE id = $4 AND connector_id = $5 AND generation = $6 AND state = 'active'
+RETURNING generation
+`
+
+type StoreSignInParams struct {
+	Sealed      []byte
+	Scopes      []string
+	Life        *float64
+	ID          uuid.UUID
+	ConnectorID uuid.UUID
+	Generation  int64
+}
+
+// Not bound to the lease: the first result for a generation counts. life is in seconds, and NULL when the server did not say how long the token lives.
+func (q *Queries) StoreSignIn(ctx context.Context, arg StoreSignInParams) (int64, error) {
+	row := q.db.QueryRow(ctx, storeSignIn,
+		arg.Sealed,
+		arg.Scopes,
+		arg.Life,
+		arg.ID,
+		arg.ConnectorID,
+		arg.Generation,
+	)
+	var generation int64
+	err := row.Scan(&generation)
+	return generation, err
+}
+
+const touchConnector = `-- name: TouchConnector :exec
+UPDATE tools.connectors SET updated_at = updated_at WHERE id = $1
+`
+
+// Nothing about the connector is different, but all gateways look at it again.
+func (q *Queries) TouchConnector(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchConnector, id)
+	return err
 }

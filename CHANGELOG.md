@@ -21,6 +21,7 @@ For installations that were built from the repository before this section was wr
 - A script whose API token has only the scope `admin` can no longer make tokens with other scopes. It needs each scope that it gives, and a life at least as long as that of the tokens it makes.
 - Calls that wait for a decision, or have one that was not used yet, may have to be made again.
 - After a restore of the database, gateways do not start until `gatehouse restore finish` has run. See [runbooks.md](docs/runbooks.md#restore).
+- Set up the first connector with *Sign in with a browser* when all gateways have the new version. Older ones do not know it: see [kubernetes.md](docs/kubernetes.md#upgrades).
 - The dashboard of the Compose stack has moved from `deploy/compose/telemetry` to `deploy/monitoring/dashboards`, and there are three of them.
 - In the Compose stack, the metrics of a gateway answer only in the network `telemetry`, as `gateways:9090`, `gateway-admin:9090` and `gateway-2-admin:9090`. A program in another network
   that reads `gateway:9090` finds nothing there any more.
@@ -35,6 +36,9 @@ For installations that were built from the repository before this section was wr
 - Workspaces with files, repositories, connectors for internal APIs, and stored code with review, signatures and a sandbox.
 - Connectors to MCP servers over Streamable HTTP: Gatehouse reads the tools of a server, and an administrator decides which ones agents get. Gatehouse compares the list when an
   administrator reads it again. A tool that is taken with other arguments, another answer or a worse effect is off until somebody switches it on.
+- *Sign in with a browser*, for connectors to MCP servers that want a person to sign in and give out no token. One person signs in once, and all calls then use the account of that person at the server. Gatehouse shows which
+  hosts take part before anybody goes there, and renews the access by itself. A credential that the connector had goes on working until somebody has signed in. When the server ends it, the dashboard and the alert `GatehouseConnectorSignedOut` say that somebody has to sign in again. `gatehouse restore finish` ends these sign-ins,
+  because the tokens in a backup were used since.
 - `gatehouse-bridge`, a small program with an image of its own. It puts an MCP server that is only a command on the network, behind a token. A page writes the Compose file and the values of
   the chart for it, and the chart has the new values `bridges` and `bridgeImage`. See [mcp-servers.md](docs/mcp-servers.md).
 - In the Compose stack, a sample MCP server behind the bridge, with the profile `tools`.

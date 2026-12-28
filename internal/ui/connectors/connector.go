@@ -65,11 +65,16 @@ func (x shown) empty() bool { return x.Operations+x.Drafts == 0 }
 // signsIn says how, for the page and for the tabs of the form.
 var signsIn = map[admin.ConnectorAuthKind]string{
 	admin.ConnectorPublic: "No sign-in", admin.ConnectorHeader: "Token in a header", admin.ConnectorBasic: "User name and password",
-	admin.ConnectorOAuth: "OAuth", admin.ConnectorCertificate: "Certificate",
+	admin.ConnectorOAuth: "OAuth", admin.ConnectorCertificate: "Certificate", admin.ConnectorBrowser: "Sign in with a browser",
 }
 
-var signInKinds = []admin.ConnectorAuthKind{
-	admin.ConnectorHeader, admin.ConnectorBasic, admin.ConnectorOAuth, admin.ConnectorCertificate, admin.ConnectorPublic,
+// signInKinds are the ways to sign in. An API does not say where people sign in, and an operation of one could do anything with the account of a person.
+func signInKinds(t terms) []admin.ConnectorAuthKind {
+	out := []admin.ConnectorAuthKind{admin.ConnectorHeader, admin.ConnectorBasic, admin.ConnectorOAuth, admin.ConnectorCertificate, admin.ConnectorPublic}
+	if t.mcp() {
+		out = slices.Insert(out, 1, admin.ConnectorBrowser)
+	}
+	return out
 }
 
 // health says how the API or the server answers.
@@ -175,9 +180,10 @@ func (s *Screens) newConnector(w http.ResponseWriter, r *http.Request, p *core.P
 // what does not show itself as it is counts for nothing.
 func (f *connectorForm) link(r *http.Request) {
 	var in struct {
-		Name    string `form:"name"`
-		Slug    string `form:"slug"`
-		BaseURL string `form:"base_url"`
+		Name    string        `form:"name"`
+		Slug    string        `form:"slug"`
+		BaseURL string        `form:"base_url"`
+		Timeout time.Duration `form:"timeout"`
 	}
 	if ui.DecodeQuery(r, &in) != nil {
 		return
@@ -190,6 +196,9 @@ func (f *connectorForm) link(r *http.Request) {
 		if x.from != "" && len(x.from) <= x.most && ui.Visible(x.from) == x.from {
 			*x.to, f.linked = x.from, true
 		}
+	}
+	if in.Timeout >= time.Second && in.Timeout <= 2*time.Minute {
+		f.Timeout, f.linked = in.Timeout, true
 	}
 }
 
@@ -272,12 +281,16 @@ func (s *Screens) update(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if err == nil {
 		e.Credential, err = credential(f.Credential, c.Auth.Kind)
 	}
+	var now *admin.Connector
 	if err == nil {
 		f.onto(&e)
-		_, err = s.Connectors.UpdateConnector(r.Context(), p, c.Slug, e)
+		now, err = s.Connectors.UpdateConnector(r.Context(), p, c.Slug, e)
 	}
 	if err != nil {
 		return s.ui.Retry(w, r, explained(err), editView(f))
+	}
+	if c.SignIn != nil && now.SignIn == nil {
+		return s.ui.Tell(w, r, ui.ConnectorPath(c.Slug), ui.Warn, "The connector "+c.Name+" was changed. That has ended the sign-in at the server, so somebody has to sign in again.")
 	}
 	return s.ui.Done(w, r, ui.ConnectorPath(c.Slug), "The connector "+c.Name+" was changed.")
 }
@@ -355,7 +368,10 @@ func (s *Screens) signIn(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return err
 	}
 	f := signInForm{signInFields{Kind: admin.ConnectorAuthKind(r.URL.Query().Get("kind")), Revision: c.Revision, Header: "Authorization", Prefix: "Bearer"}, termsOf(c.Kind), c}
-	if !slices.Contains(signInKinds, f.Kind) {
+	if strings.HasSuffix(r.URL.Path, "/browser") {
+		f.Kind = admin.ConnectorBrowser
+	}
+	if !slices.Contains(signInKinds(f.terms), f.Kind) {
 		f.Kind = c.Auth.Kind
 		if f.Kind == admin.ConnectorPublic && !c.HasCredential {
 			f.Kind = admin.ConnectorHeader // the one that most of them want
@@ -371,10 +387,11 @@ func (s *Screens) signIn(w http.ResponseWriter, r *http.Request, p *core.Princip
 }
 
 func signInView(f signInForm) ui.View {
-	return ui.View{
-		Title: "Sign-in at " + ui.Visible(f.now.Name), Lead: "Gatehouse adds the credential to each call. No model and no app gets to see it.", Crumbs: above(f.now),
-		Body: signInPage(f),
+	lead := "Gatehouse adds the credential to each call. No model and no app gets to see it."
+	if f.Kind == admin.ConnectorBrowser {
+		lead = "A person signs in at the server, and Gatehouse uses their account for each call. No model and no app gets to see the access."
 	}
+	return ui.View{Title: "Sign-in at " + ui.Visible(f.now.Name), Lead: lead, Crumbs: above(f.now), Body: signInPage(f)}
 }
 
 func (s *Screens) updateSignIn(w http.ResponseWriter, r *http.Request, p *core.Principal) error {
@@ -385,8 +402,11 @@ func (s *Screens) updateSignIn(w http.ResponseWriter, r *http.Request, p *core.P
 	f := signInForm{}
 	err = ui.Decode(r, &f.signInFields)
 	f.now, f.terms = c, termsOf(c.Kind)
-	if !slices.Contains(signInKinds, f.Kind) {
+	if !slices.Contains(signInKinds(f.terms), f.Kind) {
 		return core.Errorf(core.Invalid, "the form does not say how to sign in")
+	}
+	if f.Kind == admin.ConnectorBrowser {
+		return s.askServer(w, r, p, f, err)
 	}
 	e := editOf(c)
 	e.Revision, e.Auth = f.Revision, f.auth()
@@ -467,6 +487,9 @@ func switching(c *admin.Connector, on bool) ui.Confirmation {
 	}
 	q.Action, q.Title, q.Button = ui.ConnectorPath(c.Slug)+"/disable", "Switch off "+ui.Visible(c.Name)+"?", "Switch off"
 	q.Effects = []string{"Its " + count(c.Operations, "tool is", "tools are") + " gone at once, for everybody.", "Its settings, " + kept(c) + " and the roles stay as they are."}
+	if c.SignIn != nil {
+		q.Effects = append(q.Effects, "The sign-in at the server stays as well. To end it, sign out.")
+	}
 	return q
 }
 
@@ -479,11 +502,15 @@ func kept(c *admin.Connector) string {
 }
 
 func deletion(c *admin.Connector) ui.Confirmation {
+	lost := "the stored credential"
+	if byBrowser(c) {
+		lost = "the sign-in at the server"
+	}
 	return ui.Confirmation{
 		Action: ui.ConnectorPath(c.Slug) + "/delete", Title: "Delete " + ui.Visible(c.Name) + "?", Button: "Delete connector", Type: c.Slug, Cancel: ui.ConnectorPath(c.Slug),
 		Effects: []string{
 			"Its " + count(c.Operations, "tool is", "tools are") + " gone at once, for everybody.",
-			upper(kept(c)) + " and the stored credential are deleted. Nothing brings them back.",
+			upper(kept(c)) + " and " + lost + " are deleted. Nothing brings them back.",
 			"Roles that name its tools stay as they are. They count again for a new connector with the same short name.",
 		},
 	}

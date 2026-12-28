@@ -22,6 +22,8 @@ const (
 	EventConnectorDisable = "tools.connector.disable"
 	EventConnectorDelete  = "tools.connector.delete"
 	EventConnectorTest    = "tools.connector.test"
+	EventConnectorSignIn  = "tools.connector.sign_in"
+	EventConnectorSignOut = "tools.connector.sign_out"
 	EventOperationCreate  = "tools.operation.create"
 	EventOperationUpdate  = "tools.operation.update"
 	EventOperationEnable  = "tools.operation.enable"
@@ -30,6 +32,8 @@ const (
 	EventImportCreate     = "tools.import.create"
 	EventImportChoose     = "tools.import.choose"
 	EventImportDelete     = "tools.import.delete"
+
+	EventConnectorSignInEnded = "tools.connector.sign_in_ended" // nobody did that: a gateway found out. See connector.EventSignInEnded
 )
 
 // ConnectorKind says what is at the address of a connector. It never changes.
@@ -49,6 +53,7 @@ const (
 	ConnectorBasic       ConnectorAuthKind = "basic"       // Username and the credential
 	ConnectorOAuth       ConnectorAuthKind = "oauth"       // client credentials: TokenURL, ClientID, Scopes; the credential is the client secret
 	ConnectorCertificate ConnectorAuthKind = "certificate" // the credential is a certificate chain and its key, PEM
+	ConnectorBrowser     ConnectorAuthKind = "browser"     // a person signs in at the MCP server: ConnectorSignIns. There is no credential to enter
 )
 
 // ConnectorAuth has everything but the credential. Members that the kind does not use must be empty. It is stored in tools.connectors.auth.
@@ -87,6 +92,8 @@ type Connector struct {
 	// Health is how the API answers the calls of the replica that is asked. It is missing before the first call, and for somebody who may only use
 	// the tools.
 	Health *ConnectorHealth `json:"health,omitzero"`
+	// SignIn is for ConnectorBrowser. It is missing when nobody has signed in, and for somebody who may only use the tools.
+	SignIn *ConnectorSignIn `json:"sign_in,omitzero"`
 }
 
 // States of ConnectorHealth.
@@ -108,7 +115,8 @@ type ConnectorHealth struct {
 // ConnectorAPI for a new one when it is empty. In a change it is empty or what the connector has, and another one is Invalid (field "kind").
 //
 // Credential nil leaves the stored one. A change of BaseURL, Auth, CA or Networks without a Credential is Invalid (field "credential") when one
-// is stored, for the reason that RepositoryEdit gives. Only a change to no sign-in at all needs none: it forgets the stored one.
+// is stored, for the reason that RepositoryEdit gives. Only a change to ConnectorPublic or ConnectorBrowser needs none: it forgets the stored one.
+// A sign-in of a person (SignIn) ends with each of these changes.
 type ConnectorEdit struct {
 	Slug        string         `json:"slug"`
 	Name        string         `json:"name"`
@@ -275,6 +283,8 @@ type Probe struct {
 	// Of an MCP server that answered as one: its name and version, and the revision of the protocol that Gatehouse speaks with it.
 	Server   string `json:"server,omitzero"`
 	Protocol string `json:"protocol,omitzero"`
+	// SignIn: a sign-in with a browser is the way on, or could be one. It is for the pages, which lead there; Problem has what a program can show.
+	SignIn bool `json:"-"`
 }
 
 // Connectors manages connectors. Every change demands a fresh sign-in, except those that only take something away: switching off a connector or

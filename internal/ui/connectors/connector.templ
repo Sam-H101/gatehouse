@@ -55,10 +55,12 @@ templ connectorList(q admin.Listing, page admin.Page[admin.Connector], pages ui.
 	}
 }
 
-// state is one badge: that somebody has switched it off, or how the system answers.
+// state is one badge: that somebody has switched it off or has to sign in, or how the system answers.
 templ state(c *admin.Connector) {
 	if !c.Active {
 		@ui.Badge(ui.Off, "Switched off")
+	} else if tone, text, ok := signInState(ctx, c); ok {
+		@ui.Badge(tone, text)
 	} else if c.Health != nil && c.Health.State != admin.HealthWorking {
 		{{ tone, text := health(c.Health) }}
 		@ui.Badge(tone, text)
@@ -89,6 +91,9 @@ templ connectorPage(x shown) {
 				<p>None of its operations is a tool at the moment.</p>
 			}
 		}
+	}
+	if x.whole() {
+		@signInNotices(x.Connector)
 	}
 	if h := x.Health; h != nil && x.Active && h.State != admin.HealthWorking {
 		{{ tone, text := health(h) }}
@@ -158,6 +163,9 @@ templ connectorPage(x shown) {
 			}
 		}
 	}
+	if x.whole() && x.SignIn != nil {
+		@account(x.Connector)
+	}
 	@operations(x)
 	if x.whole() && ui.May(ctx, core.AdminTools, core.AdminRead) {
 		@imports(x)
@@ -174,6 +182,8 @@ templ howItSignsIn(c shown) {
 			OAuth, as <code>{ ui.Visible(c.Auth.ClientID) }</code> at <code>{ ui.Visible(c.Auth.TokenURL) }</code>
 		case admin.ConnectorCertificate:
 			A certificate of its own
+		case admin.ConnectorBrowser:
+			The account of a person, who signs in there with a browser
 		default:
 			Nothing: { c.far } lets everybody in
 	}
@@ -182,6 +192,8 @@ templ howItSignsIn(c shown) {
 			<a href={ signInPath(c.Slug) }>
 				if c.HasCredential {
 					Change the sign-in or replace the credential
+				} else if byBrowser(c.Connector) {
+					Change the sign-in
 				} else {
 					Set up the sign-in
 				}
@@ -401,6 +413,11 @@ templ settingsForm(f connectorForm, action, submit, cancel string) {
 				@credentialField(f.now.Auth.Kind, false)
 			}
 		}
+		if f.now != nil && f.now.SignIn != nil {
+			@ui.Notice(ui.Wait, "When it goes somewhere else, the sign-in ends") {
+				<p>After a change of the address, the networks or the certificates, somebody has to sign in at the server again. So nobody can have the access to the account of another person sent to another place.</p>
+			}
+		}
 		@ui.Fold("Certificates of "+f.far, f.CA != "") {
 			@ui.TextArea(ui.Field{
 				Name: "ca", Label: "Certificates to trust", Value: f.CA, Rows: 6, Code: true,
@@ -438,22 +455,50 @@ func (f *connectorForm) limited() bool {
 }
 
 func signInTabs(f signInForm) []ui.Tab {
-	out := make([]ui.Tab, len(signInKinds))
-	for i, k := range signInKinds {
-		out[i] = ui.Tab{Text: signsIn[k], Path: ui.With(signInPath(f.now.Slug), url.Values{"kind": {string(k)}}), Current: k == f.Kind}
+	var out []ui.Tab
+	for _, k := range signInKinds(f.terms) {
+		out = append(out, ui.Tab{Text: signsIn[k], Path: ui.With(signInPath(f.now.Slug), url.Values{"kind": {string(k)}}), Current: k == f.Kind})
 	}
 	return out
 }
 
 templ signInPage(f signInForm) {
 	@ui.Tabs("Ways to sign in", signInTabs(f))
+	if f.now.SignIn != nil && f.Kind != admin.ConnectorBrowser {
+		@ui.Notice(ui.Warn, "With another way to sign in, the one of a person ends") {
+			<p>Its tools do not use the account of that person any more. To use it again, somebody has to sign in at the server again.</p>
+		}
+	}
+	if f.Kind == admin.ConnectorBrowser {
+		@browserPage(f)
+	} else {
+		@credentialForm(f)
+	}
+}
+
+// current is the way to sign in that is set, within a sentence.
+func current(c *admin.Connector) string {
+	name := signsIn[c.Auth.Kind]
+	return strings.ToLower(name[:1]) + name[1:]
+}
+
+// credentialForm is for the ways that need something to be entered, or nothing at all.
+templ credentialForm(f signInForm) {
 	if f.now.HasCredential {
 		<p>
-			At the moment: { strings.ToLower(signsIn[f.now.Auth.Kind][:1]) + signsIn[f.now.Auth.Kind][1:] }. A credential is stored. Whatever you change here, enter it again.
+			At the moment: { current(f.now) }. A credential is stored. Whatever you change here, enter it again.
 		</p>
 	}
 	if f.mcp() {
-		<p class="note">All calls use this one account. A server that wants each person to sign in with a browser cannot be attached.</p>
+		<p class="note">
+			All calls use this one account.
+			if f.Kind == admin.ConnectorOAuth {
+				This way is for a server whose owners gave you a client ID and a client secret. If its documentation says OAuth and you have neither, take
+			} else {
+				If the documentation of the server only says that you sign in with a browser, take
+			}
+			<a href={ browserPath(f.now.Slug) }>{ signsIn[admin.ConnectorBrowser] }</a>.
+		</p>
 	}
 	@ui.Form(f.action(), "Save", ui.ConnectorPath(f.now.Slug)) {
 		@ui.HiddenField("revision", strconv.Itoa(f.Revision))
@@ -515,6 +560,14 @@ templ testPage(c *admin.Connector, t terms, result *admin.Probe) {
 					if result.Status != 0 {
 						<p class="note">The answer had the status { strconv.Itoa(result.Status) }.</p>
 					}
+					if result.SignIn {
+						@signInFromTest(c)
+					}
+				}
+			} else if result.SignIn {
+				@ui.Notice(ui.Warn, "Gatehouse has to be signed in at the server") {
+					<p>{ sentence(ui.Visible(result.Problem)) }</p>
+					@signInFromTest(c)
 				}
 			} else {
 				@ui.Notice(ui.Bad, upper(t.far)+" was not reached") {
@@ -532,6 +585,8 @@ templ testPage(c *admin.Connector, t terms, result *admin.Probe) {
 		<code>{ ui.Visible(c.BaseURL) }</code>
 		if c.HasCredential {
 			with the stored credential
+		} else if signedIn(c) {
+			with the account of the person who signed in
 		}
 		if t.mcp() {
 			and says what came of it. It uses none of the tools.
@@ -546,6 +601,18 @@ templ testPage(c *admin.Connector, t terms, result *admin.Probe) {
 		<li><a href={ signInPath(c.Slug) }>Change the sign-in</a></li>
 		<li><a href={ ui.ConnectorPath(c.Slug) + "/edit" }>Change the address or the networks</a></li>
 	</ul>
+}
+
+// signInFromTest leads from a test to the page where a person signs in.
+templ signInFromTest(c *admin.Connector) {
+	if c.HasCredential {
+		<p>People can also sign in at this server with a browser.</p>
+	}
+	if c.SignIn != nil {
+		@signInButton(c, "Sign in again")
+	} else {
+		@signInButton(c, signsIn[admin.ConnectorBrowser])
+	}
 }
 
 func testButton(result *admin.Probe) string {

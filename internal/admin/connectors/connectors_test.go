@@ -65,6 +65,11 @@ func TestWhoMayDoWhat(t *testing.T) {
 			return err
 		},
 		"ReadTools": func(p *core.Principal, slug string) error { _, err := w.ReadTools(ctx, p, slug); return err },
+		"Look":      func(p *core.Principal, slug string) error { _, err := w.Look(ctx, p, slug); return err },
+		"Begin": func(p *core.Principal, slug string) error {
+			_, err := w.Begin(ctx, p, slug, admin.SignInChoice{})
+			return err
+		},
 		"ChooseOperations": func(p *core.Principal, slug string) error {
 			_, err := w.ChooseOperations(ctx, p, slug, m.ID, nil)
 			return err
@@ -77,6 +82,8 @@ func TestWhoMayDoWhat(t *testing.T) {
 		},
 		"DropImport":    func(p *core.Principal, slug string) error { return w.DropImport(ctx, p, slug, id(99)) },
 		"TestConnector": func(p *core.Principal, slug string) error { _, err := w.TestConnector(ctx, p, slug); return err },
+		"SignOut":       func(p *core.Principal, slug string) error { _, err := w.SignOut(ctx, p, slug); return err },
+		"Offer":         func(p *core.Principal, slug string) error { _, err := w.Offer(ctx, p, slug, "x"); return err },
 	}
 	// What a method was not told in the tables above fails here.
 	var known []string
@@ -85,9 +92,12 @@ func TestWhoMayDoWhat(t *testing.T) {
 			known = append(known, strings.NewReplacer("Enable", "Switch", "Disable", "Switch").Replace(name))
 		}
 	}
-	for i := range reflect.TypeFor[admin.Connectors]().NumMethod() {
-		if name := reflect.TypeFor[admin.Connectors]().Method(i).Name; !slices.Contains(append(known, "Connectors", "CreateConnector"), name) {
-			t.Errorf("%s is not tested here", name)
+	known = append(known, "Connectors", "CreateConnector", "Finish") // TestSignInNeedsAPerson has the last one
+	for _, contract := range []reflect.Type{reflect.TypeFor[admin.Connectors](), reflect.TypeFor[admin.ConnectorSignIns]()} {
+		for i := range contract.NumMethod() {
+			if name := contract.Method(i).Name; !slices.Contains(known, name) {
+				t.Errorf("%s is not tested here", name)
+			}
 		}
 	}
 	refused := func(err error) bool {

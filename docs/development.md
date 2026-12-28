@@ -57,6 +57,8 @@ make ci          # everything that CI runs
 - `test/guides` follows `docs/files.md`, `docs/repositories.md`, `docs/connectors.md`, `docs/mcp-servers.md`, `docs/code.md` and the part about a tool of
   your own in `docs/getting-started.md` in a browser: it reads the names of fields, buttons, roles and tools from the guide. So when a page changes, the guide has
   to change with it.
+- `internal/testutil/authserver` is an MCP server where a person has to sign in, together with its authorization server, for tests in the same process. It is strict: a refresh token that comes twice ends the sign-in. A test makes it odd or hostile with its hooks. No
+  test talks to a real service.
 - `test/fixtures/mockmcp` is the sample MCP server: a program that speaks over its standard input and output and knows nothing of the bridge. With `--http` it serves Streamable HTTP itself. The tests of the client in
   `internal/tools/connector` use servers made with the official SDK, and handlers that break the protocol on purpose.
 - `test/browser` opens the pages in Chromium: a gallery with every component, and the real program from an empty installation to a call by an app.

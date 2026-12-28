@@ -139,6 +139,10 @@ func (g *greeter) greet(ctx context.Context) (*greeting, *answer, error) {
 // discover returns nothing when the server does not know the question. Many old ones do not say so: they refuse it with any status, answer with a page,
 // or never.
 func (g *greeter) discover(ctx context.Context) (*greeting, *answer, error) {
+	// The credential first: whoever gives out a new one can need longer than an MCP server may for this question.
+	if _, err := g.h.signer.sign(ctx, &http.Request{Header: http.Header{}}); err != nil {
+		return nil, nil, err
+	}
 	wait := discoverWait
 	if end, ok := ctx.Deadline(); ok {
 		wait = min(wait, time.Until(end)/2)

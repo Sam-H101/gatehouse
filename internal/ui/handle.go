@@ -101,6 +101,20 @@ func (u *UI) Stop(w http.ResponseWriter, r *http.Request, to string, err error) 
 	return u.leave(w, r, to, Bad, f[0].Text)
 }
 
+// Tell is Done for something that came out in another way than hoped for. tone says how to take the message.
+func (u *UI) Tell(w http.ResponseWriter, r *http.Request, to string, tone Tone, message string) error {
+	return u.leave(w, r, to, tone, message)
+}
+
+// Explain is what a person may read about an error, for a page that goes on after it. The log hears of the errors that are our own.
+func Explain(r *http.Request, err error) string {
+	e := core.Public(err)
+	if httpx.Status(e.Kind) >= http.StatusInternalServerError {
+		logFailure(r, e, err)
+	}
+	return sentence(e.Message)
+}
+
 func (u *UI) leave(w http.ResponseWriter, r *http.Request, to string, tone Tone, message string) error {
 	if local := authn.LocalPath(to); local != to {
 		return errors.New("ui: a redirect that does not stay here")

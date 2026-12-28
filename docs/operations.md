@@ -46,7 +46,7 @@ These are hard to change later, or a mistake in them goes unnoticed for long.
 | **How long the audit log stays**, `audit.retention` | It names people and what they did, so a rule of your company or a law may set both a least and a most. The default is 90 days |
 | **How fast a revocation has to work when the database is slow**, `database.max_stale` | Five seconds without the database stop every call. Longer survives a longer failover, and for as long a revoked right can go on working |
 | **How much may be lost** when the database fails | A standby that is written to at the same time loses nothing and makes each change a little slower. Take two of them: with a single one, nothing can be written while it is away. An ordinary one loses what it has not received yet |
-| **What Gatehouse may reach**, `egress.private_networks` | Connectors reach public addresses only, until you name a network. Name the few that are needed, and never the one of the database |
+| **What Gatehouse may reach**, `egress.private_networks` | Connectors reach public addresses only, until you name a network. Name the few that are needed, and never the one of the database. Behind a proxy of your own (`egress.proxy`), the proxy must refuse internal addresses, because it looks up the names. Strangers choose some of these: where people sign in at an MCP server, that server says which hosts they go to |
 
 The other settings are good for a start. You will probably look at `limits.*` and `database.max_conns` when more people come, and the tables in
 [configuration.md](configuration.md) say what each one does. `gatehouse config check --config FILE` lists every mistake in a file and starts nothing.
@@ -129,6 +129,8 @@ The proxy ends TLS and passes everything to the port 8080 of the gateways. It mu
 - **not collect answers.** Streams send a line every 25 seconds and stay open for hours. Switch off buffering for `/mcp`, and let the time limit for silence be longer than a minute.
 - **wait long enough.** A call takes up to `mcp.confirm_wait` + `mcp.call_timeout`, which is 85 seconds with the values as they come. End a request later than that.
 - **not repeat requests** that change something, when a gateway does not answer.
+- **leave the part after the `?` out of its log** for all addresses below `/auth/`. People come back there from a sign-in, at your provider or at the server of a connector, with a code in the address. Such a code counts once and for minutes, and is worth nothing
+  without what Gatehouse keeps to it. But it has no business in a log. Gatehouse writes it into none of its own, and sends the browser on to an address without it.
 - **let large files pass.** An upload into a workspace can have 64 MiB.
 - take gateways out when `/readyz` on port 9090 says no. No other sort of stickiness is needed: any gateway can answer any request.
 
@@ -169,7 +171,7 @@ Everything for it is in `deploy/monitoring`:
 
 | | |
 |---|---|
-| `rules.yaml` | 43 alerts and the figures that they need. Each alert names its section in [runbooks.md](runbooks.md) |
+| `rules.yaml` | 44 alerts and the figures that they need. Each alert names its section in [runbooks.md](runbooks.md) |
 | `rules_test.yaml` | Makes every alert fire once, and compares that nothing else does. `promtool test rules` runs it, so you can change a limit and see whether the alert still works |
 | `dashboards/` | Three for Grafana: *Gatehouse* for the state of the service, *Gatehouse: security* for refusals, alarms and the audit log, and *Gatehouse: parts* for the database, the executors and the datanode |
 
@@ -248,7 +250,7 @@ work, and not that yours do. So do this every three months with your own backup,
 1. Bring the database and the volume back, with the master keys from the place where you keep them.
 2. `gatehouse restore check --copy COPY --data VOLUME`, and `gatehouse restore finish --copy COPY`.
 3. `gatehouse audit verify --from` the oldest day.
-4. Start a gateway, sign in, open a file of a workspace, and call a connector that only reads. This one proves that the master keys fit.
+4. Start a gateway, sign in, open a file of a workspace, and call a connector that only reads. This one proves that the master keys fit, so take one with a credential that was entered. Where a person has signed in with a browser, the copy has forgotten that.
 5. Write down how long it took, and delete the copy.
 
 ## Keys, passwords and certificates
@@ -266,6 +268,7 @@ work, and not that yours do. So do this every three months with your own backup,
 | Password of Valkey | You | Valkey can have two for one user: add, restart the gateways, take the old one away. Without Valkey the limits go on for each gateway alone |
 | Client secret of the provider | You, before it ends | If the provider allows two, nothing is interrupted: make the second, restart, delete the first |
 | Credentials of connectors and repositories | Whoever manages them, on their page | The next call uses the new one |
+| Sign-ins of people at the servers of connectors | Gatehouse, as often as the server wants it | Nothing. When the server ends one, somebody has to sign in there again: [GatehouseConnectorSignedOut](runbooks.md#gatehouseconnectorsignedout) |
 | Certificates between the parts | `gatehouse certs`, the chart, or cert-manager | Nothing. They are read again within half a minute |
 | Certificate of the public address | Your ingress | If the gateways hold it themselves: replace the two files, which are read again within half a minute |
 

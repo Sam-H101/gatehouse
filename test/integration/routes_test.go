@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
@@ -17,6 +18,11 @@ import (
 )
 
 var empty = regexp.MustCompile(`"(tools|resources|resourceTemplates|prompts)":\[\]`)
+
+// unnumbered is an answer without the number of its request, which a page with an error has.
+func unnumbered(a answer) string {
+	return strings.ReplaceAll(a.body, cmp.Or(a.header.Get("X-Request-Id"), "none"), "")
+}
 
 // Every address and every MCP method names who may use it. The list is approved by hand, so a new one cannot slip in, and each entry is
 // tried without the thing that it asks for.
@@ -44,7 +50,7 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 		}
 		path = strings.NewReplacer(
 			"{$}", "", "{file}", "app.css", "{id}", newID(), "{user}", newID(), "{slug}", "nothing", "{name}", "nothing", "{purpose}", "session", "{operation}", "nothing",
-			"{collection}", "nothing", "{item}", "nothing", "{number}", "1", "{step}", "submit",
+			"{collection}", "nothing", "{item}", "nothing", "{number}", "1", "{step}", "submit", "{key}", strings.Repeat("0", 32),
 		).Replace(path)
 		if strings.Contains(path, "{") {
 			t.Fatalf("teach this test an example for %s", x.Pattern)
@@ -55,7 +61,7 @@ func TestEveryAddressNamesWhoMayUseIt(t *testing.T) {
 		guessed := do(t, r.client, method, base+path, cookie, "")
 		switch x.Access {
 		case app.Public:
-			if bare.status != guessed.status || bare.body != guessed.body && path != "/" {
+			if bare.status != guessed.status || unnumbered(bare) != unnumbered(guessed) && path != "/" {
 				t.Errorf("%s says that it is the same for everybody: %d and %d", x.Pattern, bare.status, guessed.status)
 			}
 		case app.Visitor:

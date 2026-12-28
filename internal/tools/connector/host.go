@@ -71,6 +71,9 @@ type host struct {
 
 // newHost needs settings that passed Check.
 func (r *Runtime) newHost(s *Settings) (*host, error) {
+	if s.Auth.Kind == Browser && r.o.SignIns == nil {
+		return nil, errors.New("this process has no place for the sign-in of a person")
+	}
 	base, err := url.Parse(s.BaseURL)
 	if err != nil {
 		return nil, err
@@ -99,7 +102,7 @@ func (r *Runtime) newHost(s *Settings) (*host, error) {
 	if h.client, err = httpx.NewClient(o); err != nil {
 		return nil, err
 	}
-	h.signer = signerOf(s, h.do, r.o.Now)
+	h.signer = r.signerOf(s, h.do)
 	h.breaker = &breaker{now: r.o.Now, change: func(paused bool) {
 		v := 0.0
 		if paused {
@@ -112,35 +115,39 @@ func (r *Runtime) newHost(s *Settings) (*host, error) {
 
 var errPlainAddress = fmt.Errorf("%w: without TLS only the named networks can be reached", httpx.ErrAddress)
 
-// do sends r. Without TLS it connects only to networks that the connector names, while the guard allows every public address as well. So the name is
-// resolved here, and the connection goes to the very address that was looked at. The Host header keeps the name.
 func (h *host) do(r *http.Request) (*http.Response, error) {
+	return sendGuarded(h.client, h.s.Networks, h.r.o.Proxy, r)
+}
+
+// sendGuarded sends r. Without TLS it connects only to the named networks, while the guard allows every public address as well. So the name is resolved here,
+// and the connection goes to the very address that was looked at. The Host header keeps the name.
+func sendGuarded(client *http.Client, networks []netip.Prefix, proxy string, r *http.Request) (*http.Response, error) {
 	if r.URL.Scheme != "http" {
-		return h.client.Do(r) //nolint:gosec // G704: the guarded client, with an address that an administrator wrote
+		return client.Do(r) //nolint:gosec // G704: the guarded client
 	}
 	name := r.URL.Hostname()
 	if a, err := netip.ParseAddr(name); err == nil {
-		if !within(h.s.Networks, a) {
+		if !within(networks, a) {
 			return nil, errPlainAddress
 		}
-		return h.client.Do(r) //nolint:gosec // G704: as above
+		return client.Do(r) //nolint:gosec // G704: as above
 	}
 	all, err := net.DefaultResolver.LookupNetIP(r.Context(), "ip", name)
-	if err != nil && h.r.o.Proxy == "" {
+	if err != nil && proxy == "" {
 		return nil, err
 	}
 	for _, a := range all {
-		if !within(h.s.Networks, a) {
+		if !within(networks, a) {
 			return nil, errPlainAddress
 		}
 	}
-	if h.r.o.Proxy == "" { // a proxy resolves the name itself, and may know it only by name
+	if proxy == "" { // a proxy resolves the name itself, and may know it only by name
 		r.Host = r.URL.Host
 		at := *r.URL
 		at.Host = net.JoinHostPort(all[0].WithZone("").Unmap().String(), cmp.Or(r.URL.Port(), "80"))
 		r.URL = &at
 	}
-	return h.client.Do(r) //nolint:gosec // G704: as above
+	return client.Do(r) //nolint:gosec // G704: as above
 }
 
 // request is one call, ready to be sent as often as needed.
@@ -163,6 +170,7 @@ type answer struct {
 	body     []byte
 	location string
 	after    time.Duration // Retry-After
+	said     challenge     // with a status that refuses the credential
 	cut      bool          // body is only the beginning
 	held     int64         // memory that is set aside for body
 	mask     *masker
@@ -221,12 +229,13 @@ func limited(wait time.Duration, format string, args ...any) error {
 func health(caller, within context.Context, a *answer, sent bool, err error) outcome {
 	var sign *errSignIn
 	var server *errServer
+	var moment *errMoment
 	switch {
 	case err == nil && gatewayStatus(a.status):
 		return failed
 	case err == nil:
 		return worked
-	case caller.Err() != nil, sent && within.Err() != nil:
+	case caller.Err() != nil, sent && within.Err() != nil, errors.As(err, &moment):
 		return unclear
 	case errors.Is(err, httpx.ErrAddress), errors.Is(err, errRefusedSignIn), errors.As(err, &sign) && errors.Is(err, httpx.ErrRedirect):
 		return unclear // for people to repair; asking less often would not help
@@ -264,9 +273,10 @@ func passing(ctx context.Context, a *answer, err error) bool {
 	}
 	var sign *errSignIn
 	var server *errServer
+	var moment *errMoment
 	return ctx.Err() == nil && !errors.Is(err, httpx.ErrRedirect) && !errors.Is(err, httpx.ErrResponseTooLarge) && !errors.Is(err, httpx.ErrAddress) &&
 		!errors.Is(err, errCrowded) &&
-		!errors.As(err, &sign) && (!errors.As(err, &server) || server == errSilent)
+		!errors.As(err, &sign) && !errors.As(err, &moment) && (!errors.As(err, &server) || server == errSilent)
 }
 
 // once sends the request one time, or the message to an MCP server.
@@ -280,8 +290,21 @@ func (h *host) once(ctx context.Context, q *request) (*answer, bool, error) {
 // signed sends the request. When the API does not take the token, it did nothing, so a new token is worth another request.
 func (h *host) signed(ctx context.Context, q *request) (*answer, bool, error) {
 	a, sent, err := h.send(ctx, q)
-	if err == nil && a.status == http.StatusUnauthorized && h.signer.refused(ctx, a.signed) {
-		return h.send(ctx, q)
+	if err != nil || a.status != http.StatusUnauthorized {
+		return a, sent, err
+	}
+	again, err := h.signer.refused(ctx, a.signed, &a.said)
+	if err != nil {
+		h.release(a)
+		return nil, false, err
+	}
+	if !again {
+		return a, sent, nil
+	}
+	h.release(a)
+	a, sent, err = h.send(ctx, q)
+	if p, ok := h.signer.(*person); ok && err == nil && a.status == http.StatusUnauthorized {
+		p.refusedAgain(a.signed)
 	}
 	return a, sent, err
 }
@@ -392,6 +415,9 @@ func (h *host) read(resp *http.Response, op *operation) (*answer, error) {
 func (h *host) head(resp *http.Response) *answer {
 	a := &answer{status: resp.StatusCode, location: resp.Header.Get("Location"), after: retryAfter(resp.Header.Get("Retry-After"), h.r.o.Now())}
 	a.kind, a.charset = mediaType(resp.Header.Get("Content-Type"))
+	if a.status == http.StatusUnauthorized || a.status == http.StatusForbidden {
+		a.said = parseChallenge(resp.Header)
+	}
 	return a
 }
 
@@ -462,9 +488,15 @@ func (h *host) explain(caller, within context.Context, q *request, sent bool, er
 	perhaps := q.op.perhaps(sent)
 	var sign *errSignIn
 	var server *errServer
+	var moment *errMoment
 	switch {
+	case errors.As(err, &moment):
+		return limited(moment.wait, "the sign-in at %s %s. Nothing was sent; try again in a moment", h.s.Name, moment.text)
 	case within.Err() != nil:
 		return core.Errorf(core.Timeout, "%s did not answer within %v%s", h.s.Name, h.s.Timeout, perhaps).Because(err)
+	case errors.As(err, &sign) && h.s.Auth.Kind == Browser:
+		return core.Errorf(core.Upstream, "Gatehouse is not signed in at %s: %s. Repeating the call does not help until an administrator has opened the connector %s and "+
+			"signed in there", h.s.Name, sign.text, h.s.Slug).Because(err)
 	case errors.As(err, &sign):
 		return core.Errorf(core.Upstream, "Gatehouse could not sign in at %s: %s. Repeating the call does not help until an administrator has looked at the "+
 			"connector %s", h.s.Name, sign.text, h.s.Slug).Because(err)

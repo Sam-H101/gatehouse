@@ -90,6 +90,9 @@ type serving struct {
 	fresh func(http.Handler) http.Handler
 	// handle adds a page. It needs a session, like every page.
 	handle func(pattern string, h http.Handler)
+	// public adds a page that is the same for everybody, and arrival an address where people come back to from another site: see table.arrival.
+	public  func(pattern string, h http.Handler)
+	arrival func(pattern, clean string, h http.Handler)
 
 	// code is the service of the code store, and places the one of workspaces and repositories. codeFamily and filesFamily set them for codePagesFamily.
 	code   admin.Code

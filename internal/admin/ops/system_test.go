@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -735,5 +736,93 @@ func TestNoticesFromTheirSources(t *testing.T) {
 	raw, _ := json.Marshal(d.Notices)
 	if strings.Contains(string(raw), "%") {
 		t.Errorf("%s", raw)
+	}
+}
+
+// The dashboard says at which servers somebody has to sign in, and names a connector only to those who may read it. All callers share what one of them made.
+func TestNoticesAboutSignIns(t *testing.T) {
+	w := setup(t)
+	for i, c := range []struct {
+		name, status  string
+		project       uuid.UUID
+		state         string
+		signedIn, end any // from now; nil: no end is known
+	}{
+		{"Songs", "active", one, "ended", "-1 hour", nil},
+		{"Videos", "active", two, "active", "-1 hour", "-1 second"},
+		{"Maps", "active", one, "active", "-50 minutes", "10 minutes"},
+		{"Mail", "active", two, "active", "-50 minutes", "10 minutes"},
+		{"Half of its time is left", "active", one, "active", "-30 minutes", "30 minutes"},
+		{"Days are left", "active", one, "active", "-80 days", "2 days"},
+		{"Can be renewed", "active", one, "active", "-80 days", nil},
+		{"Switched off", "disabled", one, "ended", "-1 hour", nil},
+		{"Nobody has signed in yet", "active", one, "", nil, nil},
+	} {
+		at := id(byte(200 + i))
+		w.exec(`INSERT INTO tools.connectors (id, project_id, kind, slug, name, base_url, auth, status) VALUES ($1, $2, 'mcp', $3, $4, 'https://songs.example.com/mcp', '{"kind":"browser"}', $5)`,
+			at, c.project, fmt.Sprint("c", i), c.name, c.status)
+		if c.state != "" {
+			w.exec(`INSERT INTO tools.sign_ins (connector_id, id, sealed, issuer, scopes, asked, state, ended_reason, signed_in_at, ends_at)
+				VALUES ($1, gen_random_uuid(), 'x', 'https://songs.example.com', '{}', '{}', $2, CASE WHEN $2 = 'ended' THEN 'refused' END, now() + $3::text::interval, now() + $4::text::interval)`, at, c.state, c.signedIn, c.end)
+		}
+	}
+	const reads = `{"action":"admin:read","resource":"maintenance"}`
+	w.snaps.mu.Lock()
+	snap := *w.snaps.snap
+	var err error
+	snap.Policy, err = authz.Compile(&authz.Source{
+		Version: 9, Users: []authz.Subject{{ID: alice, Name: "Alice"}, {ID: bob, Name: "Bob"}, {ID: carol, Name: "Carol"}, {ID: dave, Name: "Dave"}},
+		Roles: []authz.Role{
+			{ID: id(100), Name: "all", Grants: []byte(`[{"action":"admin:read","resource":"**"}]`)},
+			{ID: id(101), Name: "installation", Grants: []byte(`[` + reads + `]`)},
+			{ID: id(102), Name: "tools", Grants: []byte(`[{"action":"admin:tools","resource":"connector/*"}]`)},
+			{ID: id(103), Name: "calls", Grants: []byte(`[{"action":"tool:call","resource":"tool/**"}]`)},
+		},
+		Bindings: []authz.Binding{
+			{ID: id(110), Role: id(100), Kind: authz.UserSubject, Subject: alice},
+			{ID: id(111), Role: id(101), Kind: authz.UserSubject, Subject: bob},
+			{ID: id(112), Role: id(102), Kind: authz.UserSubject, Subject: bob, Project: one},
+			{ID: id(113), Role: id(101), Kind: authz.UserSubject, Subject: carol},
+			{ID: id(114), Role: id(103), Kind: authz.UserSubject, Subject: carol},
+		},
+	})
+	w.snaps.snap = &snap
+	w.snaps.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	about := func(s *Service, who uuid.UUID) (over, soon string) {
+		t.Helper()
+		d, err := s.Dashboard(t.Context(), session(who))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range d.Notices {
+			switch n.Code {
+			case "connector_signed_out":
+				over += n.Level + " " + n.Text
+			case "connector_sign_in_ends":
+				soon += n.Level + " " + n.Text
+			}
+		}
+		return over, soon
+	}
+	shared := w.replica()
+	for name, c := range map[string]struct {
+		who        uuid.UUID
+		over, soon string // patterns
+	}{
+		"all of them":             {alice, `do not work: Songs, Videos\. Open`, `cannot renew it: Mail \(on [0-9: -]{16} UTC\), Maps \(on [0-9: -]{16} UTC\)\. Open`},
+		"one project":             {bob, `do not work: Songs, and 1 that you may not see\. Open`, `cannot renew it: Maps \(on [0-9: -]{16} UTC\), and 1 that you may not see\. Open`},
+		"only calls of the tools": {carol, `do not work: 2 that you may not see\. Open`, `cannot renew it: 2 that you may not see\. Open`},
+	} {
+		over, soon := about(shared, c.who)
+		if !regexp.MustCompile(`^warning .*`+c.over).MatchString(over) || !regexp.MustCompile(`^warning .*`+c.soon).MatchString(soon) {
+			t.Errorf("%s:\n%s\n%s", name, over, soon)
+		}
+	}
+	w.exec(`DELETE FROM tools.sign_ins`)
+	if over, soon := about(w.replica(), alice); over+soon != "" {
+		t.Errorf("nothing is wrong, and it says: %s %s", over, soon)
 	}
 }

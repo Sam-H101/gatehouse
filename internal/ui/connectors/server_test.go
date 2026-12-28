@@ -196,6 +196,7 @@ func TestServerQuestions(t *testing.T) {
 func TestServerAddresses(t *testing.T) {
 	a := newApp(t)
 	attach(a)
+	join(a)
 	m := a.document("inventory", inventory())
 	v := a.visitor(t)
 	n := 0
@@ -205,7 +206,7 @@ func TestServerAddresses(t *testing.T) {
 			return
 		}
 		n++
-		path = strings.NewReplacer("{slug}", "inventory", "{operation}", "get_item", "{id}", m.ID.String()).Replace(path)
+		path = strings.NewReplacer("{slug}", slugFor(path, "inventory"), "{operation}", "get_item", "{id}", m.ID.String()).Replace(path)
 		if got := v.get(path).hasNot(t, ">Operations<", " operation", "the document ", "Path", "Method"); got.status != http.StatusOK {
 			t.Errorf("%s: %d", path, got.status)
 		}

@@ -100,6 +100,12 @@ func TestThingsTakenAwayOnAPage(t *testing.T) {
 			slug := working()
 			return taken{"api_" + slug + "_look", `{"id":"1"}`, "/connectors/{slug}/delete", asked{vars: []string{slug}, form: fields("typed", slug)}}
 		}},
+		{"the account of a connector", "Gatehouse is not signed in at", 200, func() taken {
+			slug := x.account()
+			in.exec(`UPDATE tools.operations SET enabled = true WHERE connector_id = (SELECT id FROM tools.connectors WHERE slug = $1)`, slug)
+			two[0].signInAt(boss, slug)
+			return taken{"api_" + slug + "_who", `{}`, "/connectors/{slug}/sign-out", asked{vars: []string{slug}}}
+		}},
 		{"an operation that is switched off", "unknown tool", 400, func() taken {
 			slug := working()
 			return taken{"api_" + slug + "_look", `{"id":"1"}`, "/connectors/{slug}/operations/{operation}/disable", asked{vars: []string{slug, "look"}}}
@@ -200,6 +206,7 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 	document := x.add(`INSERT INTO tools.imports (connector_id, title, servers, sha256, operations, skipped, expires_at)
 		SELECT $1, title, servers, sha256, operations, skipped, expires_at FROM tools.imports WHERE id = $2`, x.connector(slug), in.parts.read)
 	in.exec(`UPDATE tools.operations SET enabled = true WHERE connector_id = (SELECT id FROM tools.connectors WHERE slug = $1)`, slug)
+	x.join(slug)
 	in.parts.project = here
 	theirs := *in.parts.code
 	theirs.Project = uuid.MustParse(other)
@@ -221,6 +228,8 @@ func TestNothingReachesIntoAnotherProject(t *testing.T) {
 			(SELECT json_agg(c ORDER BY id) FROM tools.connectors c WHERE project_id = $1),
 			(SELECT json_agg(o ORDER BY o.id) FROM tools.operations o JOIN tools.connectors c ON c.id = o.connector_id WHERE c.project_id = $1),
 			(SELECT json_agg(i ORDER BY i.id) FROM tools.imports i JOIN tools.connectors c ON c.id = i.connector_id WHERE c.project_id = $1),
+			(SELECT json_agg(s) FROM tools.sign_ins s JOIN tools.connectors c ON c.id = s.connector_id WHERE c.project_id = $1),
+			(SELECT count(*) FROM tools.sign_in_attempts a JOIN tools.connectors c ON c.id = a.connector_id WHERE c.project_id = $1),
 			(SELECT json_agg(c ORDER BY id) FROM code.collections c WHERE project_id = $1),
 			(SELECT json_agg(i ORDER BY i.id) FROM code.items i JOIN code.collections c ON c.id = i.collection_id WHERE c.project_id = $1),
 			(SELECT json_agg(v ORDER BY v.id) FROM code.versions v JOIN code.collections c ON c.id = v.collection_id WHERE c.project_id = $1),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -97,6 +98,23 @@ func (r runtime) ReadTools(ctx context.Context, s *connector.Settings) (*connect
 	return r.offer(ctx)
 }
 
+// Nobody signs in with this one. sign_ins_test.go has the real one for that.
+func (runtime) FindSignIn(context.Context, *connector.Settings) (*connector.Way, error) {
+	return nil, errors.New("not here")
+}
+
+func (runtime) Register(context.Context, *connector.Settings, *connector.Way, string, []string) (*connector.Client, error) {
+	return nil, errors.New("not here")
+}
+
+func (runtime) Exchange(context.Context, *connector.Settings, *connector.Begun, string) (*connector.Received, error) {
+	return nil, errors.New("not here")
+}
+
+func (runtime) RevokeSoon(context.Context, *connector.Settings, *connector.Grant) <-chan error {
+	return nil
+}
+
 func (w *world) Probe(ctx context.Context, s *connector.Settings) *connector.Reached {
 	w.probed = append(w.probed, s)
 	if w.probe != nil {
@@ -173,7 +191,9 @@ func (w *world) text(t *testing.T, q string, args ...any) (out string) {
 
 // session is somebody at a browser who signed in a minute ago.
 func (w *world) session(user uuid.UUID) *core.Principal {
-	return &core.Principal{UserID: user, Credential: core.Session, SignedInAt: w.now.Add(-time.Minute)}
+	of := user
+	of[0] = 5
+	return &core.Principal{UserID: user, Credential: core.Session, CredentialID: of, SignedInAt: w.now.Add(-time.Minute)}
 }
 
 func (w *world) stale(user uuid.UUID) *core.Principal {
