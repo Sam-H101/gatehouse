@@ -36,7 +36,7 @@ services:
   # Runs once and makes the passwords and keys in ./secrets, a folder that git ignores. Later runs keep what is there.
   setup:
     <<: *hardened
-    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint: [bash, /setup.sh]
     user: "0:0"
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER] # the folder belongs to whoever cloned the repository
@@ -65,7 +65,7 @@ services:
 
   postgres:
     <<: *hardened
-    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    image: postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     user: "70:70"
     environment: {POSTGRES_USER: admin, POSTGRES_PASSWORD_FILE: /run/secrets/admin-password, POSTGRES_DB: gatehouse}
     shm_size: 128mb
