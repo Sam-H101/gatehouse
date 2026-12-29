@@ -439,6 +439,14 @@ func (s *services) Decide(c ctx, p who, id uuid.UUID, d approvals.Decision) (*ad
 	return answer[*admin.Waiting](s, c, p, "Decisions.Decide", id, d)
 }
 
+func (s *services) Standing(c ctx, p who) ([]admin.Standing, error) {
+	return answer[[]admin.Standing](s, c, p, "Decisions.Standing")
+}
+
+func (s *services) EndStanding(c ctx, p who, id uuid.UUID) error {
+	return s.did(c, p, "Decisions.EndStanding", id)
+}
+
 func (s *services) Dashboard(c ctx, p who) (*admin.Dashboard, error) {
 	return answer[*admin.Dashboard](s, c, p, "System.Dashboard")
 }

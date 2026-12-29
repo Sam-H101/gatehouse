@@ -72,6 +72,18 @@ func (q *Queries) Clean(ctx context.Context, before time.Time) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const cleanStanding = `-- name: CleanStanding :execrows
+DELETE FROM tools.standing WHERE id IN (SELECT s.id FROM tools.standing s WHERE least(s.ended_at, s.expires_at) < $1::timestamptz LIMIT 1000)
+`
+
+func (q *Queries) CleanStanding(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, cleanStanding, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countPending = `-- name: CountPending :one
 SELECT count(*) FROM tools.approvals
 WHERE status = 'pending' AND expires_at > $1::timestamptz
@@ -87,6 +99,22 @@ type CountPendingParams struct {
 
 func (q *Queries) CountPending(ctx context.Context, arg CountPendingParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countPending, arg.Now, arg.UserID, arg.AgentID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countStanding = `-- name: CountStanding :one
+SELECT count(*) FROM tools.standing WHERE user_id = $1::uuid AND ended_at IS NULL AND expires_at > $2::timestamptz
+`
+
+type CountStandingParams struct {
+	UserID uuid.UUID
+	Now    time.Time
+}
+
+func (q *Queries) CountStanding(ctx context.Context, arg CountStandingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countStanding, arg.UserID, arg.Now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -130,6 +158,25 @@ func (q *Queries) CountToApprove(ctx context.Context, arg CountToApproveParams) 
 	return count, err
 }
 
+const cover = `-- name: Cover :execrows
+UPDATE tools.approvals SET status = 'covered', decided_at = $1::timestamptz, decided_by = $2::uuid
+WHERE id = ANY($3::uuid[]) AND status = 'pending'
+`
+
+type CoverParams struct {
+	Now time.Time
+	By  uuid.UUID
+	Ids []uuid.UUID
+}
+
+func (q *Queries) Cover(ctx context.Context, arg CoverParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cover, arg.Now, arg.By, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const decide = `-- name: Decide :execrows
 UPDATE tools.approvals
 SET status = $1, decided_at = $2::timestamptz, decided_by = $3::uuid, comment = $4, expires_at = $5
@@ -160,6 +207,63 @@ func (q *Queries) Decide(ctx context.Context, arg DecideParams) (int64, error) {
 		arg.ID,
 		arg.HeldAgents,
 		arg.HeldClients,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endStanding = `-- name: EndStanding :execrows
+UPDATE tools.standing SET ended_at = $1::timestamptz, ended_by = $2::uuid
+WHERE id = $3 AND user_id = $2::uuid AND ($4::uuid IS NULL OR agent_id = $4::uuid) AND ended_at IS NULL
+`
+
+type EndStandingParams struct {
+	Now     time.Time
+	UserID  uuid.UUID
+	ID      uuid.UUID
+	AgentID *uuid.UUID
+}
+
+func (q *Queries) EndStanding(ctx context.Context, arg EndStandingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endStanding,
+		arg.Now,
+		arg.UserID,
+		arg.ID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endStandingOf = `-- name: EndStandingOf :execrows
+UPDATE tools.standing SET ended_at = clock_timestamp(), ended_by = $1::uuid
+WHERE id IN (
+  SELECT s.id FROM tools.standing s
+  WHERE s.ended_at IS NULL AND ($2::uuid IS NULL OR s.user_id = $2::uuid)
+    AND ($3::uuid IS NULL OR s.agent_id = $3::uuid)
+    AND ($4::text IS NULL OR EXISTS (
+      SELECT 1 FROM oauth.consents c WHERE c.client_id = $4::text AND c.user_id = s.user_id AND c.agent_id = s.agent_id))
+  ORDER BY s.id FOR UPDATE)
+`
+
+type EndStandingOfParams struct {
+	By       *uuid.UUID
+	UserID   *uuid.UUID
+	AgentID  *uuid.UUID
+	ClientID *string
+}
+
+// With a client: those for the agents that people have allowed it to be. Always in the same order, so that nobody waits for each other.
+func (q *Queries) EndStandingOf(ctx context.Context, arg EndStandingOfParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endStandingOf,
+		arg.By,
+		arg.UserID,
+		arg.AgentID,
+		arg.ClientID,
 	)
 	if err != nil {
 		return 0, err
@@ -372,6 +476,58 @@ func (q *Queries) Insert(ctx context.Context, arg InsertParams) (uuid.UUID, erro
 	return id, err
 }
 
+const insertStanding = `-- name: InsertStanding :one
+INSERT INTO tools.standing (id, user_id, agent_id, project_id, tool, object, bound_sha, created_at, expires_at, approval_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9, $10)
+RETURNING id, user_id, agent_id, project_id, tool, object, bound_sha, created_at, expires_at, approval_id, uses, last_used_at, ended_at, ended_by
+`
+
+type InsertStandingParams struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	AgentID    uuid.UUID
+	ProjectID  *uuid.UUID
+	Tool       string
+	Object     *string
+	Bound      []byte
+	Now        time.Time
+	ExpiresAt  time.Time
+	ApprovalID uuid.UUID
+}
+
+func (q *Queries) InsertStanding(ctx context.Context, arg InsertStandingParams) (ToolsStanding, error) {
+	row := q.db.QueryRow(ctx, insertStanding,
+		arg.ID,
+		arg.UserID,
+		arg.AgentID,
+		arg.ProjectID,
+		arg.Tool,
+		arg.Object,
+		arg.Bound,
+		arg.Now,
+		arg.ExpiresAt,
+		arg.ApprovalID,
+	)
+	var i ToolsStanding
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.AgentID,
+		&i.ProjectID,
+		&i.Tool,
+		&i.Object,
+		&i.BoundSha,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.ApprovalID,
+		&i.Uses,
+		&i.LastUsedAt,
+		&i.EndedAt,
+		&i.EndedBy,
+	)
+	return i, err
+}
+
 const list = `-- name: List :many
 SELECT id, kind, status, project_id, user_id, agent_id, client_id, tool, created_at, expires_at, decided_at, decided_by, comment, used_at
 FROM tools.approvals
@@ -455,6 +611,17 @@ func (q *Queries) List(ctx context.Context, arg ListParams) ([]ListRow, error) {
 	return items, nil
 }
 
+const lockAgent = `-- name: LockAgent :one
+SELECT a.status = 'active' AS active FROM iam.agents a WHERE a.id = $1 FOR SHARE
+`
+
+func (q *Queries) LockAgent(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockAgent, id)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
 const lockCaller = `-- name: LockCaller :exec
 SELECT pg_advisory_xact_lock(hashtextextended('gatehouse.approvals.' || $1::text, 0))
 `
@@ -462,6 +629,18 @@ SELECT pg_advisory_xact_lock(hashtextextended('gatehouse.approvals.' || $1::text
 func (q *Queries) LockCaller(ctx context.Context, caller string) error {
 	_, err := q.db.Exec(ctx, lockCaller, caller)
 	return err
+}
+
+const lockPerson = `-- name: LockPerson :one
+SELECT u.status = 'active' AS active FROM iam.users u WHERE u.id = $1 FOR NO KEY UPDATE
+`
+
+// Two at once would count the same ones, and somebody who is being disabled must not get one after the others have ended.
+func (q *Queries) LockPerson(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockPerson, id)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
 }
 
 const look = `-- name: Look :one
@@ -606,6 +785,94 @@ func (q *Queries) Queue(ctx context.Context, arg QueueParams) ([]QueueRow, error
 	return items, nil
 }
 
+const replaceStanding = `-- name: ReplaceStanding :exec
+UPDATE tools.standing SET ended_at = $1::timestamptz, ended_by = user_id
+WHERE user_id = $2::uuid AND agent_id = $3::uuid AND tool = $4::text AND bound_sha = $5::bytea
+  AND project_id IS NOT DISTINCT FROM $6::uuid AND ended_at IS NULL
+`
+
+type ReplaceStandingParams struct {
+	Now       time.Time
+	UserID    uuid.UUID
+	AgentID   uuid.UUID
+	Tool      string
+	Bound     []byte
+	ProjectID *uuid.UUID
+}
+
+func (q *Queries) ReplaceStanding(ctx context.Context, arg ReplaceStandingParams) error {
+	_, err := q.db.Exec(ctx, replaceStanding,
+		arg.Now,
+		arg.UserID,
+		arg.AgentID,
+		arg.Tool,
+		arg.Bound,
+		arg.ProjectID,
+	)
+	return err
+}
+
+const standing = `-- name: Standing :many
+SELECT id, user_id, agent_id, project_id, tool, object, bound_sha, created_at, expires_at, approval_id, uses, last_used_at, ended_at, ended_by FROM tools.standing s
+WHERE s.user_id = $1::uuid AND ($2::uuid IS NULL OR s.agent_id = $2::uuid)
+  AND ($3::uuid IS NULL OR s.id = $3::uuid)
+  AND ($4::uuid IS NULL OR s.approval_id = $4::uuid)
+  AND ($5::bool OR s.ended_at IS NULL AND s.expires_at > $6::timestamptz)
+ORDER BY s.created_at DESC, s.id DESC LIMIT 500
+`
+
+type StandingParams struct {
+	UserID     uuid.UUID
+	AgentID    *uuid.UUID
+	ID         *uuid.UUID
+	ApprovalID *uuid.UUID
+	Over       bool
+	Now        time.Time
+}
+
+// Of one person. Nobody has more than a few hundred that count, see mostStanding.
+func (q *Queries) Standing(ctx context.Context, arg StandingParams) ([]ToolsStanding, error) {
+	rows, err := q.db.Query(ctx, standing,
+		arg.UserID,
+		arg.AgentID,
+		arg.ID,
+		arg.ApprovalID,
+		arg.Over,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ToolsStanding{}
+	for rows.Next() {
+		var i ToolsStanding
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.AgentID,
+			&i.ProjectID,
+			&i.Tool,
+			&i.Object,
+			&i.BoundSha,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ApprovalID,
+			&i.Uses,
+			&i.LastUsedAt,
+			&i.EndedAt,
+			&i.EndedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const take = `-- name: Take :one
 UPDATE tools.approvals SET status = 'used', used_at = $1::timestamptz
 WHERE id = (
@@ -650,6 +917,106 @@ func (q *Queries) Take(ctx context.Context, arg TakeParams) (uuid.UUID, error) {
 	return id, err
 }
 
+const useStanding = `-- name: UseStanding :one
+WITH asked AS (
+  SELECT a.id, a.status FROM tools.approvals a
+  WHERE (a.status = 'pending' OR a.status = 'denied') AND a.expires_at > $1::timestamptz AND a.kind = 'confirm' AND a.tool = $2::text
+    AND a.arguments_sha = $3::bytea AND a.user_id = $4::uuid AND a.agent_id = $5::uuid
+    AND a.project_id IS NOT DISTINCT FROM $6::uuid
+  FOR UPDATE
+), used AS (
+  UPDATE tools.standing s SET uses = s.uses + 1, last_used_at = $1::timestamptz
+  WHERE s.user_id = $4::uuid AND s.agent_id = $5::uuid AND s.tool = $2::text AND s.bound_sha = $7::bytea
+    AND s.project_id IS NOT DISTINCT FROM $6::uuid
+    AND s.ended_at IS NULL AND s.expires_at > $1::timestamptz AND s.created_at > $8::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM asked WHERE asked.status = 'denied')
+  RETURNING s.id
+), answered AS (
+  UPDATE tools.approvals a SET status = 'covered', decided_at = $1::timestamptz, decided_by = $4::uuid
+  WHERE a.id IN (SELECT asked.id FROM asked) AND a.status = 'pending' AND EXISTS (SELECT 1 FROM used)
+)
+SELECT used.id FROM used
+`
+
+type UseStandingParams struct {
+	Now       time.Time
+	Tool      string
+	Digest    []byte
+	UserID    uuid.UUID
+	AgentID   uuid.UUID
+	ProjectID *uuid.UUID
+	Bound     []byte
+	Since     time.Time
+}
+
+// One statement with every condition, so one that is taken back at the same moment either counts for this call or does not, and none comes in between.
+// The roles of now say since when it must have been made. What the person has denied stays denied for as long as the caller was told.
+//
+// A question about this very call ends with it: nobody can prevent the call any more by denying it. The question is locked before anything is looked at, so
+// a denial at the same moment either stops the call or comes too late, and the person hears that. The first condition is written as the two indexes want it.
+func (q *Queries) UseStanding(ctx context.Context, arg UseStandingParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, useStanding,
+		arg.Now,
+		arg.Tool,
+		arg.Digest,
+		arg.UserID,
+		arg.AgentID,
+		arg.ProjectID,
+		arg.Bound,
+		arg.Since,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const waitingLike = `-- name: WaitingLike :many
+SELECT a.id, a.arguments, a.arguments_sha FROM tools.approvals a
+WHERE a.status = 'pending' AND a.expires_at > $1::timestamptz AND a.kind = 'confirm' AND a.tool = $2::text
+  AND a.user_id = $3::uuid AND a.agent_id = $4::uuid AND a.project_id IS NOT DISTINCT FROM $5::uuid
+`
+
+type WaitingLikeParams struct {
+	Now       time.Time
+	Tool      string
+	UserID    uuid.UUID
+	AgentID   uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type WaitingLikeRow struct {
+	ID           uuid.UUID
+	Arguments    []byte
+	ArgumentsSha []byte
+}
+
+// The other calls of a tool that wait for the same person. Nobody has more than a few, see Options.MaxPending.
+func (q *Queries) WaitingLike(ctx context.Context, arg WaitingLikeParams) ([]WaitingLikeRow, error) {
+	rows, err := q.db.Query(ctx, waitingLike,
+		arg.Now,
+		arg.Tool,
+		arg.UserID,
+		arg.AgentID,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WaitingLikeRow{}
+	for rows.Next() {
+		var i WaitingLikeRow
+		if err := rows.Scan(&i.ID, &i.Arguments, &i.ArgumentsSha); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const withdraw = `-- name: Withdraw :execrows
 UPDATE tools.approvals SET status = 'withdrawn', decided_at = $1::timestamptz
 WHERE id = $2 AND status IN ('pending', 'approved')
@@ -668,6 +1035,34 @@ func (q *Queries) Withdraw(ctx context.Context, arg WithdrawParams) (int64, erro
 		arg.Now,
 		arg.ID,
 		arg.UserID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const withdrawAllowed = `-- name: WithdrawAllowed :execrows
+UPDATE tools.approvals SET status = 'withdrawn', decided_at = $1::timestamptz
+WHERE status = 'approved' AND expires_at > $1::timestamptz AND id = (
+  SELECT s.approval_id FROM tools.standing s
+  WHERE s.user_id = $2::uuid AND s.id = $3 AND ($4::uuid IS NULL OR s.agent_id = $4::uuid) AND s.ended_at IS NULL)
+`
+
+type WithdrawAllowedParams struct {
+	Now     time.Time
+	UserID  uuid.UUID
+	ID      uuid.UUID
+	AgentID *uuid.UUID
+}
+
+// The call on whose page a standing permission was made, if it was not made since. Whoever takes the permission back wants to be asked about that one too.
+func (q *Queries) WithdrawAllowed(ctx context.Context, arg WithdrawAllowedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, withdrawAllowed,
+		arg.Now,
+		arg.UserID,
+		arg.ID,
 		arg.AgentID,
 	)
 	if err != nil {

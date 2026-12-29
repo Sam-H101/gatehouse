@@ -104,6 +104,10 @@ func TestToolsFitEveryClient(t *testing.T) {
 		if x.Hidden != slices.Contains([]string{Trash, Restore, Purge}, x.Name) {
 			t.Errorf("%s: hidden %v", x.Name, x.Hidden)
 		}
+		// These answer with lines of files. The person hears of it before they let an app use one without asking.
+		if quotes := slices.Contains([]string{Search, Patch}, x.Name); quotes != (x.Quotes == Read) || !quotes && x.Quotes != "" {
+			t.Errorf("%s quotes %q", x.Name, x.Quotes)
+		}
 		for name, p := range s.Properties {
 			var v struct{ Description, Type string }
 			if err := json.Unmarshal(p, &v); err != nil || v.Description == "" && v.Type != "boolean" && v.Type != "integer" {
@@ -530,6 +534,21 @@ func TestConfirmationIsNotSkipped(t *testing.T) {
 	if _, err := w.Do(t, p, Move, `{"workspace":"drafts","path":"open/a.txt","to":"guarded/a.txt"}`); !core.Is(err, core.NotFound) {
 		t.Errorf("a move to where only an approval leads: %v", err)
 	}
+}
+
+// Whoever has let an agent search without asking has not let it read what they want to be asked about each time, or more often.
+func TestSearchKeepsTheQuestion(t *testing.T) {
+	w := newWorld(t, calls.Role{Who: "alice", Project: docs, Grants: `[
+	  {"action":"tool:call","resource":"tool/files_search","confirm":"user","remember_days":30},
+	  {"action":"tool:call","resource":"tool/files_read","where":{"path":"open/**"},"confirm":"user","remember_days":30},
+	  {"action":"tool:call","resource":"tool/files_read","where":{"path":"longer/**"},"confirm":"user","remember_days":90},
+	  {"action":"tool:call","resource":"tool/files_read","where":{"path":"week/**"},"confirm":"user","remember_days":7},
+	  {"action":"tool:call","resource":"tool/files_read","where":{"path":"each/**"},"confirm":"user"}
+	]`})
+	w.node.Put(drafts, map[string]string{"open/a.txt": "needle", "longer/b.txt": "needle", "week/c.txt": "needle marker-1", "each/d.txt": "needle marker-2"})
+	w.Approve(true)
+	r, err := w.Do(t, w.As(t, "alice"), Search, `{"workspace":"drafts","query":"needle"}`)
+	same(t, "search", paths(structured[Matches](t, r, err).Matches, matchPath), "[longer/b.txt open/a.txt]")
 }
 
 // A person and their agent can both have rules. What is shown fits both.

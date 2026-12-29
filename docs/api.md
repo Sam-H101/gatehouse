@@ -1,7 +1,7 @@
 # REST API
 
 The REST API under `/api/v1` does everything that the administration pages do, except for one thing: it does not decide on calls that wait for
-a person. It is for scripts and tools that automate the administration. Apps do not use it, they use `/mcp`.
+a person, and so it cannot switch off that somebody is asked either. It is for scripts and tools that automate the administration. Apps do not use it, they use `/mcp`.
 
 This page explains how to sign in, what holds for every request, and shows five complete examples. The exact description of every operation is
 the OpenAPI 3.1 document. An installation serves its own at `/api/v1/openapi.json` to every caller that it knows, and the repository has it
@@ -54,6 +54,10 @@ For a script that runs without a person, make a headless agent of its own with a
 
 Nobody can sign in with a browser at the MCP server of a connector over this API. A program can prepare such a connector, see in `sign_in` whether somebody is signed in, and sign out
 with `DELETE /connectors/{slug}/sign-in`: see [mcp-servers.md](mcp-servers.md#over-the-rest-api).
+
+A [standing permission](administration.md#not-to-be-asked-each-time) lets an agent use a tool without asking the person each time. `GET /approvals/standing` lists those of the person for whom the token acts, and
+`DELETE /approvals/standing/{id}` ends one, so that the next call asks again. No right is needed for that. The token of an agent sees and ends only what this person has allowed this agent. There is no operation that makes one or changes how long it lasts: that takes the person, in the
+browser, on the page of a call. How long a role lets them do so is `remember_days` in its grants.
 
 "For a person" means that the token acts for one. An agent on its own changes no code, whatever its roles say: see [code.md](code.md).
 

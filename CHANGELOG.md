@@ -22,6 +22,8 @@ For installations that were built from the repository before this section was wr
 - Calls that wait for a decision, or have one that was not used yet, may have to be made again.
 - After a restore of the database, gateways do not start until `gatehouse restore finish` has run. See [runbooks.md](docs/runbooks.md#restore).
 - Set up the first connector with *Sign in with a browser* when all gateways have the new version. Older ones do not know it: see [kubernetes.md](docs/kubernetes.md#upgrades).
+- Use `remember_days` in a role only when all gateways have the new version, and take it out of all roles before you go back to an older one. A gateway that does not know the field refuses everything to everybody
+  who has such a role: see [kubernetes.md](docs/kubernetes.md#upgrades).
 - The dashboard of the Compose stack has moved from `deploy/compose/telemetry` to `deploy/monitoring/dashboards`, and there are three of them.
 - In the Compose stack, the metrics of a gateway answer only in the network `telemetry`, as `gateways:9090`, `gateway-admin:9090` and `gateway-2-admin:9090`. A program in another network
   that reads `gateway:9090` finds nothing there any more.
@@ -33,6 +35,9 @@ For installations that were built from the repository before this section was wr
 - A licence, [PolyForm Strict 1.0.0](LICENSE.md): use that is not commercial, without changes and without passing it on. Everything else needs the permission of the owner.
 - An endpoint for MCP apps, with sign-in through OAuth in the browser or with an API token.
 - Roles for people, groups and agents, confirmation and approval of calls, and limits.
+- *Stop asking for this tool*: where a role has `remember_days` beside `"confirm": "user"`, the person can say on the page of a call that an agent need not ask about this tool any more, for a time that they choose
+  and that the role limits. *Approvals* has the new tab *Without asking*, where they take it back, and the REST API lists and ends such standing permissions with `/approvals/standing`. Only a person at a browser can
+  make one. Existing roles ask about each call as before. See [administration.md](docs/administration.md#not-to-be-asked-each-time).
 - Workspaces with files, repositories, connectors for internal APIs, and stored code with review, signatures and a sandbox.
 - Connectors to MCP servers over Streamable HTTP: Gatehouse reads the tools of a server, and an administrator decides which ones agents get. Gatehouse compares the list when an
   administrator reads it again. A tool that is taken with other arguments, another answer or a worse effect is off until somebody switches it on.

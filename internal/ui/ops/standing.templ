@@ -1,0 +1,141 @@
+package ops
+
+import (
+	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/ui"
+)
+
+templ standingList(list []admin.Standing) {
+	@ui.Tabs("Approvals", queueTabs(ui.StandingPath))
+	@ui.List("standing", "Tools without asking") {
+		if len(list) > 0 {
+			@ui.Table("Tools without asking", ui.Columns("Tool", "Agent", "Since", "Until", "Used", "-Actions")) {
+				for _, x := range list {
+					@standingRow(&x)
+				}
+			}
+			<p class="note">It counts for every app that acts as the agent, whatever the app sends. Your roles decide about each call as before, and can still ask you about some of them.</p>
+		} else {
+			@ui.Empty("You have not switched off any question", "A role can let you switch the question off for a while. The page of a call that waits for you then offers it, under “Stop asking for this tool”. "+
+				"What you have allowed is listed here, and you can take it back. Tools for which your roles demand no confirmation run without asking and are not listed.")
+		}
+	}
+}
+
+templ standingRow(x *admin.Standing) {
+	<tr>
+		@ui.MainCell() {
+			if x.State == admin.StandingActive {
+				<a href={ ui.ToolPath(x.Tool) }>
+					@ui.Identifier(x.Tool)
+				</a>
+			} else {
+				@ui.Identifier(x.Tool)
+			}
+			if x.Object != "" {
+				<span class="note">Only <bdi>{ about(x.Object) }</bdi></span>
+			}
+			if x.Project != nil {
+				<span class="note">Project <bdi>{ named(x.Project.Name, "that is gone") }</bdi></span>
+			}
+		}
+		@ui.Cell("Agent") {
+			<bdi>{ named(x.Agent.Name, "An agent that is gone") }</bdi>
+		}
+		@ui.Cell("Since") {
+			@ui.Ago(x.CreatedAt, "")
+		}
+		@ui.Cell("Until") {
+			if x.State == admin.StandingActive {
+				@ui.At(x.Until, "")
+				if x.Until.Before(x.ExpiresAt) {
+					<span class="note">Sooner than you chose: the roles have changed.</span>
+				}
+			} else {
+				@ui.Badge(ui.Off, "Does not count")
+				<span class="note">{ noCount(x.State) }</span>
+			}
+		}
+		@ui.Cell("Used") {
+			if x.Uses == 0 {
+				<span class="none">Never</span>
+			} else {
+				{ count(x.Uses, "time", "times") }
+				<span class="note">
+					{ "Last " }
+					@ui.Ago(x.LastUsedAt, "")
+				</span>
+			}
+		}
+		@ui.ActionCell() {
+			@ui.RowButton("Ask me again", "about "+ui.Visible(x.Tool), ui.StandingPath+"/"+x.ID.String()+"/end")
+		}
+	</tr>
+}
+
+// whatStops is the id of the part that says what the person agrees to. The choice of a time points to it: whoever goes from field to field with a screen
+// reader would not hear it otherwise.
+const whatStops = "what-stops"
+
+// allowance is the part of the page of a call where the person can let the agent go on without asking. It is inside the form of the decision, so a
+// comment counts for its button too.
+templ allowance(c *call) {
+	@ui.Section("Stop asking for this tool", "") {
+		<div class="stack" id={ whatStops }>
+			<p>
+				Every app that acts as <bdi>{ c.Actor }</bdi> can then use <code>{ ui.Visible(c.Name) }</code>
+				if c.Offer.Object != "" {
+					{ "in " }<bdi>{ about(c.Offer.Object) }</bdi>
+				}
+				{ "for you without asking, " }<strong>whatever it sends</strong>{ mostADay(c.Offer.PerDay) }
+				That includes calls that wait for you already. You can take it back at any time.
+			</p>
+			<p>Your roles still decide about each call, and can ask you about some of them.</p>
+			if c.Offer.Quotes != "" {
+				<p>The results can hold text from files, also from those where you are asked before <code>{ ui.Visible(c.Offer.Quotes) }</code> shows them.</p>
+			}
+			if c.Offer.Destructive {
+				@ui.Notice(ui.Warn, "This tool can delete or overwrite something") {
+					<p>It will do so without showing you first. A text that the app reads can bring the app to it as well.</p>
+				}
+			}
+		</div>
+		{{ value, options := times(c.Offer, c.In.For) }}
+		@ui.Together() {
+			@ui.RadioField(ui.Field{Name: "for", Label: "For how long", Value: value, Required: true, About: whatStops}, options)
+		}
+		<div class="buttons">
+			@ui.DecidingButton("Allow, and stop asking", "quiet", "decision", stopAsks)
+		</div>
+	}
+}
+
+// mostADay ends the sentence with the limit that the roles set.
+func mostADay(n int) string {
+	if n == 0 {
+		return "."
+	}
+	return ", but no more than " + count(int64(n), "call", "calls") + " a day."
+}
+
+// allowed says what became of a standing permission that was made on the page of a call.
+templ allowed(x *admin.Standing) {
+	if x.State == admin.StandingActive {
+		@ui.Notice(ui.Good, "You are not asked about this tool any more") {
+			<p>
+				{ "Until " }
+				@ui.At(x.Until, "")
+				{ " every app that acts as " }<bdi>{ named(x.Agent.Name, "an agent that is gone") }</bdi> can use <code>{ ui.Visible(x.Tool) }</code>
+				if x.Object != "" {
+					{ "in " }<bdi>{ about(x.Object) }</bdi>
+				}
+				{ "for you without asking. Your roles still decide about each call, and can ask you about some of them." }
+			</p>
+			<p><a href={ ui.StandingPath }>See the list, or take it back</a></p>
+		}
+	} else {
+		@ui.Notice(ui.Off, "What you allowed here for later calls does not count now") {
+			<p>{ noCount(x.State) } <a href={ ui.StandingPath }>See what you have allowed</a></p>
+		}
+	}
+}

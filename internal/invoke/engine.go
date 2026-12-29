@@ -50,6 +50,7 @@ type Snapshots interface {
 // Decisions are the calls that wait for a person. approvals.Store fits.
 type Decisions interface {
 	Take(ctx context.Context, p *core.Principal, r approvals.Request) (id uuid.UUID, ok bool, err error)
+	UseStanding(ctx context.Context, p *core.Principal, r approvals.Request, days int) (id uuid.UUID, ok bool, err error)
 	Open(ctx context.Context, p *core.Principal, r approvals.Request) (id uuid.UUID, err error)
 }
 
@@ -169,6 +170,7 @@ type call struct {
 	slots   []string
 	claim   *Claim
 	taken   uuid.UUID // the decision that was used
+	stands  uuid.UUID // the standing permission that was used instead of one
 
 	reason    reason
 	invalid   string        // what the schema of the tool says about the arguments
@@ -549,7 +551,8 @@ func (c *call) forget(ctx context.Context) {
 	}
 }
 
-// confirm uses up the decision of a person, if the grant demands one, or asks for it.
+// confirm uses up the decision of a person, if the grant demands one, or asks for it. A decision about this very call comes before a standing permission:
+// it was made for that, and would otherwise be left for another time.
 func (c *call) confirm(ctx context.Context) error {
 	mode := c.policy.Confirm
 	if mode == core.ConfirmNone {
@@ -571,6 +574,16 @@ func (c *call) confirm(ctx context.Context) error {
 	if ok {
 		c.taken, c.reason = id, ""
 		return nil
+	}
+	if mode == core.ConfirmUser && c.policy.RememberDays > 0 {
+		if id, ok, err = c.e.o.Decisions.UseStanding(ctx, c.p, r, c.policy.RememberDays); err != nil {
+			c.reason = noDecision
+			return err
+		}
+		if ok {
+			c.stands, c.reason = id, ""
+			return nil
+		}
 	}
 	if id, err = c.e.o.Decisions.Open(ctx, c.p, r); err != nil {
 		if c.reason = noDecision; errors.Is(err, approvals.ErrDenied) {

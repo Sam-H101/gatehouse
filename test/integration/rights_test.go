@@ -54,7 +54,7 @@ func TestTheGuideNamesTheRightsThatCount(t *testing.T) {
 		"Own account, below `/me`":                                         {`GET /me(/.*)?`, `(POST|DELETE) /me/.*`},
 	}
 	everybody := []string{
-		"GET /approvals", "GET /code-search", "GET /collections", "GET /connectors", "GET /items", "GET /openapi.json", "GET /repositories", "GET /reviews", "GET /tools", "GET /tools/{name}", "GET /workspaces",
+		"DELETE /approvals/standing/{id}", "GET /approvals", "GET /approvals/standing", "GET /code-search", "GET /collections", "GET /connectors", "GET /items", "GET /openapi.json", "GET /repositories", "GET /reviews", "GET /tools", "GET /tools/{name}", "GET /workspaces",
 	}
 	// Each step has a right of its own, and administration.txt has only one of them. codestore.Rules has all, and docs/architecture.md shows them.
 	const steps = "POST /collections/{slug}/items/{item}/versions/{number}/steps"

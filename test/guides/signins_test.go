@@ -8,8 +8,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"example.com/gatehouse/internal/testutil/authserver"
+	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/test/browser"
 )
 
@@ -308,5 +312,54 @@ func TestExampleWithASignIn(t *testing.T) {
 	g.confirmed(app, "api_suno_audio_create", map[string]any{"title": "Waiting room"}, "Waiting room")
 	g.answer(app, "api_suno_audio_wait", map[string]any{}, "used audio-wait")
 	g.part("Example: Suno")
+	g.unasked(app, "api_suno_audio_create", func(title string) map[string]any { return map[string]any{"title": title} }, "used audio-create")
 	g.names()
+}
+
+// unasked follows somebody who does not want to be asked about each call of a tool any more: one role allows it, one person at a browser says so, the next calls run
+// with whatever the app sends, and when that person takes it back, the next call asks again. Nothing here stands in for the gateway, the browser or the app.
+func (g *guide) unasked(app *mcp.ClientSession, tool string, args func(title string) map[string]any, says string) {
+	g.t.Helper()
+	bob := g.in.Tab()
+	bob.SignIn("bob")
+	bob.Open(ui.StandingPath)
+	bob.See("You have not switched off any question")
+	bob.Miss("Ask me again")
+
+	bob.Open(g.asks(app, tool, args("The first of many")))
+	bob.See("Every app that acts as My assistant can then use "+tool+" for you without asking, whatever it sends, but no more than 10 calls a day.", "1 hour", "1 day", "7 days", "30 days")
+	bob.Miss("90 days", "1 year")
+	bob.Check("a call with an offer")
+	g.seen.WriteString(bob.Text())
+	bob.Click("7 days")
+	bob.Decide("Allow, and stop asking")
+	bob.See("This call was allowed. The app can make it now.", "You are not asked about this tool any more", "every app that acts as My assistant can use "+tool+" for you without asking.")
+	for _, title := range []string{"The first of many", "Another one", "One more"} { // the first one is the call that was on the page
+		g.answer(app, tool, args(title), says)
+	}
+
+	bob.Open(ui.ApprovalsPath)
+	bob.Follow("Without asking")
+	bob.At(ui.StandingPath)
+	bob.See(tool, "My assistant", "2 times")
+	bob.Check("what bob allowed")
+	bob.Walk()
+	g.seen.WriteString(bob.Text())
+	// The log says of such a call that nobody was asked, and why.
+	var event string
+	for end := time.Now().Add(10 * time.Second); event == "" && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if err := g.in.DB.Pool.QueryRow(g.t.Context(), `SELECT coalesce(max(event_id::text), '') FROM audit.events WHERE tool = $1 AND status = 'ok' AND detail::jsonb ? 'standing'`, tool).Scan(&event); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+	g.alice.Open(ui.AuditPath + "/" + event)
+	g.alice.See("Without asking", "The person was not asked about this call, because they had allowed the tool for a while.")
+	g.alice.Check("a call that nobody was asked about")
+
+	bob.Follow("Ask me again")
+	bob.See("you are asked again from the next one on.", "You have not switched off any question")
+	bob.Open(g.asks(app, tool, args("Not without me")))
+	bob.See("This call waits for your decision.", "Not without me", "Stop asking for this tool")
+	bob.Decide("Deny")
+	bob.See("This call was denied.")
 }

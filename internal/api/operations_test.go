@@ -32,7 +32,7 @@ const (
 	auditWant = "{From:2026-12-01T00:00:00Z To:2026-12-24T11:00:00Z Project:#1 User:#2 Agent:#1 Request:#2 Tool:whoami Action:tool:call " +
 		"Decision:deny Status:refused}"
 	aGrant = "{Effect:a Effect Action:a Action Resource:a Resource Where:map[path:[a Where a Where]] Networks:[192.0.2.0/24 192.0.2.0/24] " +
-		"Hours:&{From:a From To:a To Days:[a Days a Days] Zone:a Zone} Confirm:user Limits:&{PerMinute:3 PerDay:3 Concurrent:3}}"
+		"Hours:&{From:a From To:a To Days:[a Days a Days] Zone:a Zone} Confirm:user RememberDays:3 Limits:&{PerMinute:3 PerDay:3 Concurrent:3}}"
 	token2 = "{Name:Nightly report Agent:#2 Scopes:[mcp repo:read] Networks:[192.0.2.0/24] Life:720h0m0s}"
 )
 
@@ -157,7 +157,9 @@ var calls = merged(resourceCalls, connectorCalls, codeCalls, map[string][]call{
 		{path: "/approvals", want: []string{"Decisions.Queue({Limit:50})"}},
 		{path: "/approvals?mode=approval&waiting=true&own=true&cursor=" + id1 + "&limit=2", want: []string{"Decisions.Queue({Which:2 Mode:approval Waiting:true Before:#1 Limit:2})"}},
 	},
-	"approval": {{path: "/approvals/" + id1, want: []string{"Decisions.Waiting(#1)"}}},
+	"approval":    {{path: "/approvals/" + id1, want: []string{"Decisions.Waiting(#1)"}}},
+	"standing":    {{path: "/approvals/standing", want: []string{"Decisions.Standing()"}}},
+	"endStanding": {{path: "/approvals/standing/" + id1, want: []string{"Decisions.EndStanding(#1)"}}},
 
 	"dashboard": {{want: []string{"System.Dashboard()"}}},
 	"settings":  {{want: []string{"System.Settings()"}}},
@@ -311,7 +313,7 @@ func TestEveryMethodHasAnOperation(t *testing.T) {
 	}
 }
 
-// An agent that has a token must never answer for a person, so no operation leads to a decision.
+// An agent that has a token must never answer for a person, so no operation leads to a decision, and none makes or prolongs a standing permission.
 func TestNobodyDecidesHere(t *testing.T) {
 	w := newWorld(t)
 	w.role = intact
@@ -321,7 +323,7 @@ func TestNobodyDecidesHere(t *testing.T) {
 			path, body := c.of(op)
 			w.send(op.method, path, body, c.header...)
 		}
-		if strings.HasPrefix(op.path, "/approvals") && op.changes() {
+		if strings.HasPrefix(op.path, "/approvals") && op.changes() && op.at != "DELETE /approvals/standing/{id}" { // with one less, an agent can do less
 			t.Errorf("%s changes an approval", op.at)
 		}
 	}
@@ -432,7 +434,7 @@ func TestNamesOfTheContract(t *testing.T) {
 // Whatever a type of the service layer holds is in the answer: a field that somebody adds there must not be forgotten here.
 func TestNothingIsLost(t *testing.T) {
 	lost(t, func(e admin.AuditEvent) any { return eventOf(&e) }, "Concludes")
-	lost(t, func(w admin.Waiting) any { return approvalOf(&w) })
+	lost(t, func(w admin.Waiting) any { return approvalOf(&w) }, "Offer") // only the page of the call can take it up
 	lost(t, func(d admin.Dashboard) any { return dashboardOf(&d) }, "Concludes")
 }
 

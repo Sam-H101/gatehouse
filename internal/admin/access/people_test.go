@@ -29,6 +29,78 @@ func (w *world) signIns(user uuid.UUID) string {
 	return w.text(`SELECT (SELECT count(*) FROM iam.sessions WHERE user_id = $1) || ' sessions ' || (SELECT count(*) FROM oauth.grants WHERE user_id = $1 AND revoked_at IS NULL) || ' grants'`, user)
 }
 
+// allows lets an agent call a tool without asking the person, as the page of a call does.
+func (w *world) allows(user, agent uuid.UUID, tool string) {
+	w.t.Helper()
+	w.exec(`INSERT INTO tools.standing (user_id, agent_id, tool, bound_sha, created_at, expires_at, approval_id)
+		VALUES ($1, $2, $3, sha256('x'), now(), now() + interval '7 days', uuidv7())`, user, agent, tool)
+}
+
+// allowed says who does not have to be asked, as "person of an agent: tool".
+func (w *world) allowed() string {
+	w.t.Helper()
+	return w.text(`SELECT coalesce(string_agg(u.display_name || ' ' || s.tool, ', ' ORDER BY u.display_name, s.tool), '') FROM tools.standing s JOIN iam.users u ON u.id = s.user_id
+		WHERE s.ended_at IS NULL`)
+}
+
+// Whoever comes back is asked again, and so is everybody for an agent that comes back.
+func TestStandingPermissionsEnd(t *testing.T) {
+	t.Parallel()
+	w := setup(t)
+	ctx, p := t.Context(), w.as(alice)
+	w.allows(bob, helper, "one")
+	w.allows(bob, robot, "two")
+	w.allows(erin, helper, "one")
+	w.allows(erin, robot, "two")
+	w.done("disable", w.SetUserActive(ctx, p, bob, false))
+	if got := w.allowed(); got != "Erin one, Erin two" {
+		t.Errorf("left after a person was disabled: %s", got)
+	}
+	if e := w.log.last(); !strings.Contains(string(e.Detail), `"ended_standing_permissions":2`) {
+		t.Errorf("the audit log says %s", e.Detail)
+	}
+	if by := w.text(`SELECT count(*) FROM tools.standing WHERE ended_by = $1`, alice); by != "2" {
+		t.Errorf("Alice has ended %s", by)
+	}
+	w.allows(bob, helper, "late") // the page of a call that was open at that moment
+	w.done("enable", w.SetUserActive(ctx, p, bob, true))
+	if got := w.allowed(); got != "Erin one, Erin two" {
+		t.Errorf("left after the person was enabled: %s", got)
+	}
+
+	a, err := w.Agent(ctx, p, "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := admin.AgentEdit{Slug: a.Slug, Name: "Another name", Description: a.Description, Active: true, Discovery: a.Discovery}
+	w.done("rename", w.editAgent(ctx, p, e))
+	if got := w.allowed(); got != "Erin one, Erin two" {
+		t.Errorf("a new name has ended something: %s", got)
+	}
+	e.Active = false
+	w.done("disable an agent", w.editAgent(ctx, p, e))
+	if got := w.allowed(); got != "Erin two" {
+		t.Errorf("left after an agent was disabled: %s", got)
+	}
+	if e := w.log.last(); !strings.Contains(string(e.Detail), `"ended_standing_permissions":1`) {
+		t.Errorf("the audit log says %s", e.Detail)
+	}
+	w.allows(bob, helper, "late")
+	e.Active = true
+	w.done("enable the agent", w.editAgent(ctx, p, e))
+	if got := w.allowed(); got != "Erin two" {
+		t.Errorf("left after the agent was enabled: %s", got)
+	}
+	w.allows(bob, helper, "one")
+	w.done("delete the agent", w.DeleteAgent(ctx, p, "helper"))
+	if got := w.allowed(); got != "Erin two" {
+		t.Errorf("left after the agent was deleted: %s", got)
+	}
+	if e := w.log.last(); !strings.Contains(string(e.Detail), `"ended_standing_permissions":1`) {
+		t.Errorf("the audit log says %s", e.Detail)
+	}
+}
+
 func TestDisable(t *testing.T) {
 	t.Parallel()
 	w := setup(t)
@@ -75,7 +147,8 @@ func TestDisableIsWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close(context.Background())
-	for _, table := range []string{"oauth.grants", "iam.sessions"} {
+	w.allows(bob, helper, "one")
+	for _, table := range []string{"oauth.grants", "iam.sessions", "tools.standing"} {
 		if _, err := conn.Exec(t.Context(), `CREATE OR REPLACE FUNCTION public.fail() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''no''; END';
 			CREATE TRIGGER fail BEFORE UPDATE OR DELETE ON `+table+` FOR EACH STATEMENT EXECUTE FUNCTION public.fail()`); err != nil {
 			t.Fatal(err)

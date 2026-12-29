@@ -439,6 +439,15 @@ there is no way to take one back other than a backup.
 - After going back, these tools are missing until you upgrade again. Nobody renews the access in the meantime, so the server may have ended it by then, and somebody has to sign in there again.
 - Use `gatehouse restore finish` and `gatehouse secrets rewrap` of the new version only. The older ones do not see these sign-ins: the first would let old ones go on, and the second would say that nothing is left to do.
 
+**The field `remember_days` in a role** is unknown to versions from before it was added. Such a gateway refuses everything to everybody who has the role, because a part that it does not understand could be a prohibition:
+
+- Write it into the first role when all gateways have the new version. While both run, some calls of these people and agents would be refused.
+- **Take it out of all roles before you go back.** Otherwise nobody who has one of them can do anything until it is out. The question before each call then comes again for everybody.
+- Use `gatehouse restore finish` of the new version only. The older ones do not see standing permissions, and one that was taken back after the backup would count again after the next upgrade.
+- An older gateway ends no standing permission. If somebody uses one to disable a person or an agent, to delete an app, to give it another agent, or to withdraw what a person allowed it, the standing permissions
+  that this would have ended are still there after the next upgrade, and count when a role has `remember_days` again. So do these things with the new version while both run. After you have gone back and upgraded once
+  more, disable every person and agent for whom this was done, and enable those again who may go on. Everybody else can look under *Approvals*, *Without asking*.
+
 ## Rotation of every secret
 
 Pods read Secrets at their start, except the certificates between the parts. After you have changed a Secret, restart who uses it:

@@ -88,7 +88,7 @@ func opensLinks(req *mcp.CallToolRequest) bool {
 }
 
 // resume continues a call that asked for a confirmation. It returns the id of the approved record, which the caller must
-// remove from s.claims, or an answer, or an error.
+// remove from s.claims, or an answer, or an error. With none of them the call goes on without a decision about it.
 //
 // The client's "accept" only says that it showed the link. The decision comes from the record, which the page wrote.
 func (s *Server) resume(ctx context.Context, p *core.Principal, req *mcp.CallToolRequest, args json.RawMessage) (uuid.UUID, *mcp.CallToolResult, error) {
@@ -144,6 +144,8 @@ func (s *Server) resume(ctx context.Context, p *core.Principal, req *mcp.CallToo
 		return none, failure("A person denied this call."), nil
 	case approvals.Used:
 		return none, failure(usedDecision), nil
+	case approvals.Covered: // the person has allowed the tool for a while in the meantime. The invoker decides, as if the call came for the first time
+		return none, nil, nil
 	case approvals.Withdrawn, approvals.Expired:
 	}
 	return none, failure("The question to the person was withdrawn or is too old. Call the tool again to ask once more."), nil

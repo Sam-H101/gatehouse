@@ -30,12 +30,35 @@ roles that may call it. Executor and datanode need Linux. The datanode refuses t
 5. **Admit**: rate, concurrency and daily limits, all together. Over a limit is an error with a retry time, never a queue.
 6. **Confirm**: if the grant demands it and no approved record exists, a pending record is made and the call ends. After a "no", the same call is
    refused without a new question until the time of the old one is over. The record is about these arguments and what the tool does with them (`Binding` in `catalog.Tool`), so a
-   changed connector or tool needs a new decision, and it counts only while its approver may still approve.
+   changed connector or tool needs a new decision, and it counts only while its approver may still approve. Where the grants have `remember_days`, a
+   [standing permission](#standing-permissions) of the person takes the place of the record.
 7. **Audit**: a changing call writes a `started` event and waits until it is committed. If that fails, the call does not run.
 8. **Run** with a deadline.
 9. **Filter**: size limit, secret scan, output schema.
 10. **Audit** the result, then metrics and trace. A result that cannot be recorded is replaced by an error. If something may have changed,
     that error does not say "unavailable", because clients repeat such calls by themselves.
+
+### Standing permissions
+
+With `remember_days` in a grant, a person can say on the page of a call that an agent need not ask about this tool any more, for as many days at most. That is a row in `tools.standing`, and the only way to one is
+`Decisions.Decide` with a time, by the person of the call, in a browser. The service decides the call once more at that moment and accepts no time above what the grants allow then. Row and decision are one transaction.
+Its id is chosen before and stands in the `started` event. So the log can name it, also when the answer of the database to the commit was lost and nobody knows whether it is there.
+
+Other questions of the same kind that wait then are answered in that transaction as well: they become `covered`, unless the grants still demand a question for their arguments. An app that goes on with such a call sends it
+through all steps again, as if it came for the first time. So it is the standing permission of that moment that counts, with its conditions and the use that it records, and not what was true when the question was answered.
+
+The order in the step *Confirm* is: an approved record of exactly this call (`approvals.Take`), then a standing permission (`approvals.UseStanding`), then a new question. One statement finds it and counts the use, with every condition in
+it:
+
+- The same person, agent, project and tool, and the same `Binding`, whatever the arguments are. So a changed tool, another account at an MCP server, or a call that is about another workspace asks again.
+- Not ended, not over, and **not older than the days that the grants allow now**. That is why a change of a role needs to touch no row.
+- No denial of exactly this call that still counts. A question about it that waits becomes `covered`. Both happen under the lock of that record, so that a person who denies a call at this moment is either first, and it does not
+  run, or hears that nobody has to decide about it any more.
+
+Taking one back (`approvals.EndStanding`) also withdraws the call on whose page it was made, if that was not made yet.
+
+`remember_days` of the decision is the smallest of all grants that demand the confirmation: that of the person, that of the agent, and that for `tool_invoke` when the call came through it. One of them without the field gives none.
+If the database does not answer, the call fails. The record in the audit log has the id as `standing`, apart from `approval`. What ends consents ends standing permissions too, in the same transaction (`approvals.EndStandingOf`). Consents for a client of another issuer are not known here, so all standing permissions for its agent end with it.
 
 ## Rules that hold everywhere
 
@@ -198,7 +221,7 @@ Imports go downwards only.
 | `audit` | The log, its checkpoints, seals, verification, retention and the event stream | `store`, `keys` |
 | `recovery` | Notices that the database has lost commits, compares it with a copy of the audit log, and puts an installation in order after a restore | `audit`, `keys`, `secrets`, `store` |
 | `snapshot` | The immutable view and the credential feed | `authz`, `catalog`, `store` |
-| `approvals` | Calls that wait for a person | `store` |
+| `approvals` | Calls that wait for a person, and standing permissions | `store` |
 | `invoke` | The path of a call | all of the above |
 | `authn` | OIDC sign-in, sessions, bearer tokens | `snapshot`, `audit`, `keys`, `ratelimit`, `httpx`, `store` |
 | `oauthas` | The built-in authorization server; the only importer of `authelia.com/...`. It draws no page: `oauthas.Pages` is an interface, and `ui/clients` implements it | `authn`, `snapshot`, `keys`, `audit`, `ratelimit`, `httpx` |
@@ -443,7 +466,7 @@ names. So the policy decides on it for this person and this agent, the limits co
 before the policy is asked, with the name of the tool and with the workspace or repository in the arguments. A tool also declares what the modules use that
 it loads: a module has no rights of its own.
 
-A call that a person has to confirm or approve is refused there with `forbidden`, and the text says to call that tool itself. A run cannot wait for a
+A call that a person has to confirm or approve is refused there with `forbidden`, also with a standing permission, and the text says to call that tool itself. A run cannot wait for a
 person, and a second run after the decision would repeat what the first one had done before the question. A grant can demand the confirmation for the
 stored tool instead.
 
@@ -602,7 +625,7 @@ takes over. Each turn has a deadline and removes a limited number of rows:
 
 | Job | Does |
 |---|---|
-| Clean-up | Removes expired sessions, sign-ins, approvals, stored results, feed entries, OAuth codes and tokens, and replicas that are gone. Every 5 to 60 minutes, depending on the kind |
+| Clean-up | Removes expired sessions, sign-ins, approvals, standing permissions, stored results, feed entries, OAuth codes and tokens, and replicas that are gone. Every 5 to 60 minutes, depending on the kind |
 | Authorization server | Once an hour, removes grants that ended long enough ago for every replica to have forgotten them, with all that was issued for them, and requests for clients that nobody has made for 90 days |
 | Figures | Counts new audit events for the dashboard, so that showing it never reads the log |
 | Audit | Makes partitions, signs checkpoints, and seals the days that the retention command below has closed |
@@ -658,7 +681,7 @@ routes and MCP methods with a list that somebody approved, and calls each withou
 | `/auth/{login,callback,logout,backchannel}` | Browser, provider | OIDC sign-in |
 | `/auth/connector/{key}` | Browser | Where a person comes back to from the server of a connector. Every answer is a redirect to an address without the code. `/auth/connector` is the page for somebody whom nobody knows here |
 | `/api/v1/...` | Session or API token with the scope `admin` | Described in [api.md](api.md) and `api/openapi.json` |
-| `/confirm/{id}` | Session | The page where a person confirms or approves a call |
+| `/confirm/{id}` | Session | The page where a person confirms or approves a call, and the only place that makes a standing permission |
 | `/` | Anyone | The choice of a provider, or the start page of the person who is signed in |
 | `/...` | Session | The other pages, listed in `internal/ui/paths.go`; `/static/` is open |
 | Everything else | Anyone | Answers 404 |

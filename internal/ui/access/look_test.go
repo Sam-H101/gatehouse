@@ -74,6 +74,11 @@ func TestStates(t *testing.T) {
 			tab.Follow("Edit grant 1")
 			tab.See("In plain words", "At most 10 calls a minute")
 		}},
+		{"editor-days", edit("draft-writer"), func(tab *browser.Tab, _ *world) {
+			tab.Follow("Edit grant 1")
+			tab.Fill("The person can switch that off for up to so many days", "400")
+			tab.See("“400” is not a number of days from 1 to 365.")
+		}},
 		{"editor-new-grant", edit("file-reader"), func(tab *browser.Tab, _ *world) {
 			tab.Follow("Add a grant")
 			tab.Fill("With what", "files_*")

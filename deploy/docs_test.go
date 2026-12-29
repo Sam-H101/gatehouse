@@ -200,16 +200,16 @@ func TestExamplesOfRoles(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?ms)^```json\n(.*?)^```$").FindAllStringSubmatch(read(t, "../docs/administration.md"), -1) {
 		roles = append(roles, authz.Role{ID: uuid.New(), Name: "example", Grants: []byte(m[1])})
 	}
-	if len(roles) != 3 {
-		t.Fatalf("the guide has %d roles, and this test knows 3", len(roles))
+	if len(roles) != 4 {
+		t.Fatalf("the guide has %d roles, and this test knows 4", len(roles))
 	}
-	careful, forbids, asks := roles[0], roles[1], roles[2]
+	careful, forbids, asks, remembers := roles[0], roles[1], roles[2], roles[3]
 	all := authz.Role{ID: uuid.New(), Name: "all", Grants: []byte(`[{"action": "tool:call", "resource": "tool/**"}]`)}
 	connect := authz.Role{ID: uuid.New(), Name: "connect", Grants: []byte(`[{"action": "tool:call", "resource": "tool/whoami"}]`)}
 	var tools []authz.Tool
 	for name, scope := range map[string]string{
 		"whoami": core.ScopeMCP, "repo_search": core.ScopeRepoRead, "files_read": core.ScopeFilesRead, "files_write": core.ScopeFilesWrite,
-		"api_ticketing_get_ticket": core.ScopeAPICall, "api_ticketing_delete_ticket": core.ScopeAPICall,
+		"api_ticketing_get_ticket": core.ScopeAPICall, "api_ticketing_delete_ticket": core.ScopeAPICall, "api_ticketing_add_comment": core.ScopeAPICall,
 	} {
 		tools = append(tools, authz.Tool{Name: name, Scopes: []string{scope}})
 	}
@@ -223,18 +223,20 @@ func TestExamplesOfRoles(t *testing.T) {
 		scopes        []string // nil: all
 		want          authz.Reason
 		confirm       core.ConfirmMode
+		days          int // for how long the person can switch off that they are asked
 	}{
-		{"1: a repository that both may read", []authz.Role{all}, []authz.Role{careful}, "repo_search", args("repo", "handbook"), nil, authz.Allowed, core.ConfirmNone},
-		{"1: another one", []authz.Role{all}, []authz.Role{careful}, "repo_search", args("repo", "payroll"), nil, authz.AgentCondition, core.ConfirmNone},
-		{"1: no repository named", []authz.Role{all}, []authz.Role{careful}, "repo_search", nil, nil, authz.AgentCondition, core.ConfirmNone},
-		{"1: writing a file", []authz.Role{all}, []authz.Role{careful}, "files_write", draft, nil, authz.NoAgentGrant, core.ConfirmNone},
-		{"2: who one is", []authz.Role{connect}, []authz.Role{all}, "whoami", nil, nil, authz.Allowed, core.ConfirmNone},
-		{"2: anything else", []authz.Role{connect}, []authz.Role{all}, "files_read", draft, nil, authz.NoUserGrant, core.ConfirmNone},
-		{"3: only the connection was allowed", []authz.Role{all}, []authz.Role{all}, "repo_search", args("repo", "handbook"), []string{core.ScopeMCP}, authz.ScopeMissing, core.ConfirmNone},
-		{"4: a ticket", []authz.Role{forbids}, []authz.Role{all}, "api_ticketing_get_ticket", nil, nil, authz.Allowed, core.ConfirmNone},
-		{"4: deleting one", []authz.Role{forbids}, []authz.Role{all}, "api_ticketing_delete_ticket", nil, nil, authz.DeniedToUser, core.ConfirmNone},
-		{"4: with a role that allows everything", []authz.Role{forbids, all}, []authz.Role{all}, "api_ticketing_delete_ticket", nil, nil, authz.DeniedToUser, core.ConfirmNone},
-		{"5: the milder rule counts", []authz.Role{all}, []authz.Role{asks}, "files_write", draft, nil, authz.Allowed, core.ConfirmNone},
+		{"1: a repository that both may read", []authz.Role{all}, []authz.Role{careful}, "repo_search", args("repo", "handbook"), nil, authz.Allowed, core.ConfirmNone, 0},
+		{"1: another one", []authz.Role{all}, []authz.Role{careful}, "repo_search", args("repo", "payroll"), nil, authz.AgentCondition, core.ConfirmNone, 0},
+		{"1: no repository named", []authz.Role{all}, []authz.Role{careful}, "repo_search", nil, nil, authz.AgentCondition, core.ConfirmNone, 0},
+		{"1: writing a file", []authz.Role{all}, []authz.Role{careful}, "files_write", draft, nil, authz.NoAgentGrant, core.ConfirmNone, 0},
+		{"2: who one is", []authz.Role{connect}, []authz.Role{all}, "whoami", nil, nil, authz.Allowed, core.ConfirmNone, 0},
+		{"2: anything else", []authz.Role{connect}, []authz.Role{all}, "files_read", draft, nil, authz.NoUserGrant, core.ConfirmNone, 0},
+		{"3: only the connection was allowed", []authz.Role{all}, []authz.Role{all}, "repo_search", args("repo", "handbook"), []string{core.ScopeMCP}, authz.ScopeMissing, core.ConfirmNone, 0},
+		{"4: a ticket", []authz.Role{forbids}, []authz.Role{all}, "api_ticketing_get_ticket", nil, nil, authz.Allowed, core.ConfirmNone, 0},
+		{"4: deleting one", []authz.Role{forbids}, []authz.Role{all}, "api_ticketing_delete_ticket", nil, nil, authz.DeniedToUser, core.ConfirmNone, 0},
+		{"4: with a role that allows everything", []authz.Role{forbids, all}, []authz.Role{all}, "api_ticketing_delete_ticket", nil, nil, authz.DeniedToUser, core.ConfirmNone, 0},
+		{"5: the milder rule counts", []authz.Role{all}, []authz.Role{asks}, "files_write", draft, nil, authz.Allowed, core.ConfirmNone, 0},
+		{"a question that can be switched off", []authz.Role{all}, []authz.Role{remembers}, "api_ticketing_add_comment", nil, nil, authz.Allowed, core.ConfirmUser, 30},
 	} {
 		src := &authz.Source{Version: 1, Roles: append(roles, all, connect), Tools: tools}
 		p := &core.Principal{UserID: uuid.New(), AgentID: uuid.New(), Credential: core.APIToken, Scopes: x.scopes}
@@ -259,7 +261,7 @@ func TestExamplesOfRoles(t *testing.T) {
 			}
 		}
 		d := policy.Decide(p, &authz.Query{Action: core.ToolCall, Resource: "tool/" + x.tool, Args: x.args, Scopes: needed, Now: time.Now()})
-		if d.Reason != x.want || d.Allowed != (x.want == authz.Allowed) || d.Confirm != x.confirm {
+		if d.Reason != x.want || d.Allowed != (x.want == authz.Allowed) || d.Confirm != x.confirm || d.RememberDays != x.days {
 			t.Errorf("example %s: the policy says %+v", x.name, d)
 		}
 	}

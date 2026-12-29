@@ -7,6 +7,7 @@ import (
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/oauthas/grants"
 )
@@ -154,9 +155,18 @@ func (s *Service) UpdateAgent(ctx context.Context, p *core.Principal, e admin.Ag
 			return nil, fmt.Errorf("read an agent: %w", err)
 		}
 		out = agentOf(&rows[0])
-		return map[string]admin.AgentEdit{"before": {
+		became := struct {
+			Before   admin.AgentEdit `json:"before"`
+			Standing int64           `json:"ended_standing_permissions,omitempty"`
+		}{Before: admin.AgentEdit{
 			Slug: e.Slug, Name: now.Name, Description: now.Description, Active: now.Active, Headless: now.Headless, Discovery: now.Discovery, Revision: e.Revision,
-		}}, nil
+		}}
+		if e.Active != now.Active { // an agent that comes back asks people again
+			if became.Standing, err = approvals.EndStandingOf(ctx, x.tx, approvals.Whose{Agent: now.ID}, x.p.UserID); err != nil {
+				return nil, err
+			}
+		}
+		return became, nil
 	})
 	if err != nil {
 		return nil, err
@@ -206,7 +216,14 @@ func (s *Service) DeleteAgent(ctx context.Context, p *core.Principal, agent stri
 		if err := x.q.ForgetDocuments(ctx, clients); err != nil {
 			return nil, fmt.Errorf("forget the documents of clients: %w", err)
 		}
+		standing, err := approvals.EndStandingOf(ctx, x.tx, approvals.Whose{Agent: now.ID}, x.p.UserID) // they go with the agent; this is for the log
+		if err != nil {
+			return nil, err
+		}
 		out := removed{"id": now.ID, "name": now.Name, "revoked_grants": revoked, "withdrawn_consents": forgot}
+		if standing > 0 {
+			out["ended_standing_permissions"] = standing
+		}
 		keep(out, "clients", clients, int64(len(clients)), roomLost)
 		if err := x.bindings(out, db.BindingsLostParams{AgentID: &now.ID}, roomLost); err != nil {
 			return nil, err

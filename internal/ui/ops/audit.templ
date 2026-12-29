@@ -246,6 +246,18 @@ templ eventPage(x *record) {
 					}
 				}
 			}
+			if told.unasked != "" {
+				@ui.Fact("Without asking") {
+					if told.later.IsZero() {
+						The person was not asked about this call, because they had allowed the tool for a while.
+					} else {
+						{ "The person allowed later calls of the tool without asking, until " }
+						@ui.Exact(told.later, "")
+						{ " or until something ended that sooner" }
+					}
+					<span class="note">Standing permission <code>{ ui.Visible(told.unasked) }</code></span>
+				}
+			}
 			if !told.Until.IsZero() {
 				@ui.Fact("Until") {
 					@ui.Exact(told.Until, "")

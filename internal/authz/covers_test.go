@@ -83,6 +83,13 @@ func TestCovers(t *testing.T) {
 		{"without the confirmation", `[{` + tool + `"tool/x", "confirm": "user"}]`, `[{` + tool + `"tool/x"}]`, false},
 		{"with a weaker confirmation", `[{` + tool + `"tool/x", "confirm": "approval"}]`, `[{` + tool + `"tool/x", "confirm": "user"}]`, false},
 		{"with a stronger confirmation", `[{` + tool + `"tool/x", "confirm": "user"}]`, `[{` + tool + `"tool/x", "confirm": "approval"}]`, true},
+		{"with a question that can be switched off", `[{` + tool + `"tool/x", "confirm": "user"}]`, `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 1}]`, false},
+		{"with a question that can be switched off for longer", `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 7}]`, `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 8}]`, false},
+		{"with a question that can be switched off for as long", `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 7}]`, `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 7}]`, true},
+		{"with a question about each call", `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 7}]`, `[{` + tool + `"tool/x", "confirm": "user"}]`, true},
+		{"with an approval instead of the days", `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 7}]`, `[{` + tool + `"tool/x", "confirm": "approval"}]`, true},
+		{"by somebody who is not asked", `[{` + tool + `"tool/x"}]`, `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 365}]`, true},
+		{"by somebody who needs an approval", `[{` + tool + `"tool/x", "confirm": "approval"}]`, `[{` + tool + `"tool/x", "confirm": "user", "remember_days": 1}]`, false},
 		{"without the limits", `[{` + tool + `"tool/x", "limits": {"per_day": 5}}]`, `[{` + tool + `"tool/x"}]`, false},
 		{"with other limits", `[{` + tool + `"tool/x", "limits": {"per_day": 5}}]`, `[{` + tool + `"tool/x", "limits": {"per_minute": 5}}]`, false},
 		{"with higher limits", `[{` + tool + `"tool/x", "limits": {"per_day": 5}}]`, `[{` + tool + `"tool/x", "limits": {"per_day": 6}}]`, false},
@@ -223,7 +230,8 @@ func nudge(r *rand.Rand, g Grant) Grant {
 		g.Action = "tool:call"
 	case 4:
 		if g.Effect != "deny" && g.Action == "tool:call" {
-			g.Confirm = pick(r, []core.ConfirmMode{core.ConfirmUser, core.ConfirmApproval, ""})
+			g.Confirm = pick(r, []core.ConfirmMode{core.ConfirmUser, core.ConfirmUser, core.ConfirmApproval, ""})
+			g.RememberDays = randomDays(r, g.Confirm)
 		}
 	case 5:
 		if g.Effect != "deny" && g.Action == "tool:call" {
@@ -306,7 +314,7 @@ func TestCoversIsSound(t *testing.T) {
 				}
 				allowed++
 				own := p.Decide(who, ask)
-				if !own.Allowed || strictness(own.Confirm) > strictness(taken.Confirm) {
+				if !own.Allowed || strictness(own.Confirm) > strictness(taken.Confirm) || own.Confirm == taken.Confirm && own.RememberDays < taken.RememberDays {
 					t.Fatalf("seed %d: given away more than there is\ngiven %s in %s at %v (always: %v)\ncaller %+v\nquery %+v\nown decision %+v\nthat of the other %+v\n%s",
 						seed, b, project, now, always, who, ask, own, taken, dump(p.Explain(who, ask)))
 				}
@@ -358,7 +366,7 @@ func TestLifted(t *testing.T) {
 			for range n {
 				g := randomGrant(r)
 				if r.IntN(2) == 0 {
-					g.Effect, g.Confirm, g.Limits = "deny", "", nil
+					g.Effect, g.Confirm, g.RememberDays, g.Limits = "deny", "", 0, nil
 				}
 				out = append(out, g)
 			}
@@ -427,7 +435,7 @@ func TestLifted(t *testing.T) {
 func TestReach(t *testing.T) {
 	seed := rand.Uint64()
 	r := rand.New(rand.NewPCG(seed, 5))
-	seen := map[Reach]int{}
+	seen, remembered := map[Reach]int{}, 0
 	for range 400 {
 		src := smallWorld(r)
 		for i := range src.Agents {
@@ -459,8 +467,11 @@ func TestReach(t *testing.T) {
 		}
 		for _, s := range all {
 			tool := pick(r, src.Tools)
-			got := p.Reach(s.kind, s.id, tool.Name, worldNow)
+			got, remembers := p.Reach(s.kind, s.id, tool.Name, worldNow), p.Remembers(s.kind, s.id, tool.Name, worldNow)
 			seen[got]++
+			if remembers {
+				remembered++
+			}
 			for range 40 {
 				q := randomQuery(r, src)
 				q.Action, q.Resource, q.Scopes, q.Now = core.ToolCall, "tool/"+tool.Name, nil, worldNow
@@ -469,6 +480,9 @@ func TestReach(t *testing.T) {
 				}
 				s.who.SourceIP = pick(r, worldAddrs)
 				d := p.Decide(s.who, q)
+				if d.RememberDays > 0 && !remembers || got == ReachNo && remembers {
+					t.Fatalf("seed %d: Remembers says %v for %s %s and %s, Reach %q and Decide %+v", seed, remembers, s.kind, s.id, tool.Name, got, d)
+				}
 				if got == ReachNo && d.Allowed || got == ReachYes && (!d.Allowed || d.Confirm != "") || got == ReachConfirm && d.Allowed && d.Confirm == "" {
 					t.Fatalf("seed %d: %s %s for %s is %q, but %+v decides %+v", seed, s.kind, s.id, tool.Name, got, q, d)
 				}
@@ -482,6 +496,9 @@ func TestReach(t *testing.T) {
 				}
 			}
 		}
+	}
+	if remembered < 20 {
+		t.Errorf("a question that can be switched off came up %d times", remembered)
 	}
 	for _, x := range []Reach{ReachNo, ReachYes, ReachConditional, ReachConfirm} {
 		if seen[x] < 20 {
@@ -569,6 +586,45 @@ func TestCoversIsFast(t *testing.T) {
 			t.Errorf("%s: it took %v", effect, took)
 		} else {
 			t.Log(effect, took)
+		}
+	}
+}
+
+// Remembers looks where a call could be made: a role that is given in one project says nothing about a tool of another.
+func TestRemembers(t *testing.T) {
+	here, there := uuid.New(), uuid.New()
+	w := newWorld("open", "mine", "whole").agents("bot").
+		role("week", `[{"action": "tool:call", "resource": "tool/**", "confirm": "user", "remember_days": 7}]`).
+		role("ask", `[{"action": "tool:call", "resource": "tool/**", "confirm": "user"}]`).
+		role("never", `[{"effect": "deny", "action": "tool:call", "resource": "tool/**"}]`)
+	w.Tools[1].Project, w.Tools[2].Global = here, true
+	type b struct {
+		role    string
+		project uuid.UUID
+	}
+	for i, c := range []struct {
+		bound             []b
+		open, mine, whole bool
+	}{
+		{nil, false, false, false},
+		{[]b{{"ask", core.NoProject}}, false, false, false},
+		{[]b{{"week", core.NoProject}}, true, true, true},
+		{[]b{{"week", here}}, true, true, false},
+		{[]b{{"week", there}}, true, false, false},
+		{[]b{{"ask", core.NoProject}, {"week", here}}, true, true, false},
+		{[]b{{"week", core.NoProject}, {"never", core.NoProject}}, false, false, false},
+		{[]b{{"week", core.NoProject}, {"never", here}}, true, false, true},
+		{[]b{{"week", here}, {"never", here}}, false, false, false},
+	} {
+		w.Bindings = nil
+		for _, x := range c.bound {
+			w.bind(x.role, AgentSubject, "bot", x.project)
+		}
+		p := w.compile(t)
+		for tool, want := range map[string]bool{"open": c.open, "mine": c.mine, "whole": c.whole, "unknown": false} {
+			if got := p.Remembers(AgentSubject, id("bot"), tool, noon); got != want {
+				t.Errorf("%d: %s: %v, want %v", i, tool, got, want)
+			}
 		}
 	}
 }

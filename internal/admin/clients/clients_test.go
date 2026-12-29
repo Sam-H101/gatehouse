@@ -188,6 +188,19 @@ func (w *world) grant(t *testing.T, name, client string, user *uuid.UUID, began,
 	w.exec(t, `INSERT INTO oauth.`+table+` (signature, grant_id, request, expires_at) VALUES ($1, $1, '{}', $2)`, name, w.now.Add(time.Hour))
 }
 
+// allow lets the agent helper call a tool without asking the person.
+func (w *world) allow(t *testing.T, user uuid.UUID) {
+	t.Helper()
+	w.exec(t, `INSERT INTO tools.standing (user_id, agent_id, tool, bound_sha, created_at, expires_at, approval_id)
+		VALUES ($1, $2, 'mail_send', sha256('x'), now(), now() + interval '7 days', uuidv7())`, user, helper)
+}
+
+// allowed says for whom helper still does not have to ask.
+func (w *world) allowed(t *testing.T) string {
+	t.Helper()
+	return w.text(t, `SELECT string_agg(u.display_name, ' ' ORDER BY u.display_name) FROM tools.standing s JOIN iam.users u ON u.id = s.user_id WHERE s.ended_at IS NULL`)
+}
+
 func (w *world) alive(t *testing.T) string {
 	t.Helper()
 	return w.text(t, `SELECT string_agg(id, ' ' ORDER BY id) FROM oauth.grants WHERE revoked_at IS NULL`)
@@ -847,6 +860,9 @@ func TestTakingAwayEndsGrants(t *testing.T) {
 			w.exec(t, `UPDATE oauth.grants SET revoked_at = $1, revoke_reason = 'before' WHERE id = 'old'`, start)
 			w.grant(t, "somebody-elses", "another", &bob, 0, 0, true)
 			w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash) VALUES ($1, $2, 'r', '{mcp}', ''), ($1, 'another', 'r', '{mcp}', '')`, bob, c.ClientID)
+			w.exec(t, `UPDATE oauth.consents SET agent_id = $1`, helper)
+			w.allow(t, bob)
+			w.allow(t, carol) // who has never allowed this client anything
 			e := edit(&c.Client)
 			tc.edit(&e)
 			if _, err := w.update(t.Context(), w.session(alice), c.ID, e); err != nil {
@@ -861,6 +877,9 @@ func TestTakingAwayEndsGrants(t *testing.T) {
 			}
 			if got := w.text(t, `SELECT count(*) FROM oauth.consents`); (got == "1") != tc.consents {
 				t.Errorf("%s consents are left", got)
+			}
+			if got := w.allowed(t); (got == "Carol") != tc.consents || !tc.consents && got != "Bob Carol" { // it goes with the consent
+				t.Errorf("helper does not have to ask %s", got)
 			}
 			if e := w.log.last(t); e.Action != "oauth.client.update" || e.Status != audit.OK || !strings.Contains(string(e.Detail), `"revoked_grants":`) {
 				t.Errorf("the audit log says %+v %s", e, e.Detail)
@@ -913,6 +932,40 @@ func TestGrantsOfAnotherServer(t *testing.T) {
 	}
 	if w.alive(t) != "ours" || w.text(t, `SELECT count(*) FROM oauth.consents`) != "1" || w.text(t, `SELECT count(*) FROM oauth.documents`) != "1" {
 		t.Error("a change of a client of another server reached ours")
+	}
+}
+
+// Whom another server has asked is not known here, so all people of the agent are asked again.
+func TestStandingWithAnotherServer(t *testing.T) {
+	for what, change := range map[string]func(w *world, c *admin.Client) error{
+		"deleted": func(w *world, c *admin.Client) error { return w.DeleteClient(t.Context(), w.session(alice), c.ID) },
+		"another agent": func(w *world, c *admin.Client) error {
+			_, err := w.update(t.Context(), w.session(alice), c.ID, linked(edit(c), other))
+			return err
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := setup(t)
+			c := w.create(t, linked(valid(""), helper))
+			w.create(t, linked(valid(kindRegistered), other))
+			w.allow(t, bob)
+			w.allow(t, carol)
+			w.exec(t, `UPDATE tools.standing SET agent_id = $1 WHERE user_id = $2`, other, carol)
+			renamed := edit(&c.Client)
+			renamed.Name = "Another name"
+			if _, err := w.update(t.Context(), w.session(alice), c.ID, renamed); err != nil || w.allowed(t) != "Bob Carol" {
+				t.Fatalf("after another name nobody asks %q, %v", w.allowed(t), err)
+			}
+			if err := change(w, &c.Client); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.allowed(t); got != "Carol" { // whose agent it was not
+				t.Errorf("nobody asks %q", got)
+			}
+			if d := string(w.log.last(t).Detail); !strings.Contains(d, `"ended_standing_permissions":1`) {
+				t.Errorf("the audit log does not say so: %s", d)
+			}
+		})
 	}
 }
 
@@ -971,17 +1024,20 @@ func TestDelete(t *testing.T) {
 	w.grant(t, "other", "another", &bob, 0, 0, true)
 	w.exec(t, `INSERT INTO oauth.consents (user_id, client_id, resource, scopes, redirects_hash) VALUES ($1, $2, 'r', '{mcp}', '')`, bob, c.ClientID)
 	w.exec(t, `INSERT INTO oauth.documents (client_id, domain, metadata, fetched_at, expires_at) VALUES ($1, 'd', '{}', now(), now())`, c.ClientID)
+	w.exec(t, `UPDATE oauth.consents SET agent_id = $1`, helper)
+	w.allow(t, bob)
+	w.allow(t, carol)
 	if err := w.DeleteClient(t.Context(), w.session(alice), c.ID); err != nil {
 		t.Fatal(err)
 	}
 	if w.alive(t) != "other" || w.text(t, `SELECT count(*) FROM oauth.consents`) != "0" || w.text(t, `SELECT count(*) FROM oauth.documents`) != "0" ||
-		w.text(t, `SELECT count(*) FROM oauth.clients`) != "0" {
+		w.text(t, `SELECT count(*) FROM oauth.clients`) != "0" || w.allowed(t) != "Carol" {
 		t.Error("something of the client is left")
 	}
 	d := string(w.log.last(t).Detail)
 	for _, want := range []string{
 		`"client_id":"` + c.ClientID + `"`, `"name":"Example client"`, `"agent":"` + helper.String() + `"`, `"approved":true`, `"scopes":["mcp"]`,
-		`"revoked_grants":1`, `"withdrawn_consents":1`,
+		`"revoked_grants":1`, `"withdrawn_consents":1`, `"ended_standing_permissions":1`,
 	} {
 		if !strings.Contains(d, want) {
 			t.Errorf("the audit log does not say what the client was: no %s in %s", want, d)
@@ -1299,6 +1355,8 @@ func TestConsents(t *testing.T) {
 	w.grant(t, "bob-idle", c.ClientID, &bob, 9*day, 8*day, true)
 	w.grant(t, "bob-other", "client-7", &bob, 9*day, 8*day, true)
 	w.grant(t, "alice", c.ClientID, &alice, 0, 0, true)
+	w.allow(t, alice)
+	w.allow(t, bob)
 
 	mine, err := w.MyConsents(t.Context(), w.session(bob))
 	if err != nil || len(mine) != 2 {
@@ -1325,11 +1383,16 @@ func TestConsents(t *testing.T) {
 	if w.alive(t) != "alice bob-1 bob-2 bob-idle bob-other" {
 		t.Errorf("a consent that is not there ended something: %s", w.alive(t))
 	}
+	if err := w.WithdrawMyConsent(t.Context(), w.session(bob), "client-7", resource); err != nil || w.allowed(t) != "Alice Bob" {
+		t.Errorf("a client of no agent ended something: %s, %v", w.allowed(t), err)
+	}
+	w.exec(t, `UPDATE oauth.grants SET revoked_at = NULL, revoke_reason = NULL WHERE id = 'bob-other'`)
+	consent(bob, "client-7", resource, 2*time.Hour)
 	if err := w.WithdrawMyConsent(t.Context(), w.stale(bob), c.ClientID, resource); err != nil {
 		t.Fatal(err)
 	}
-	if left := w.alive(t); left != "alice bob-other" {
-		t.Errorf("left %s", left)
+	if left := w.alive(t); left != "alice bob-other" || w.allowed(t) != "Alice" {
+		t.Errorf("left %s, and helper does not have to ask %s", left, w.allowed(t))
 	}
 	if n := w.text(t, `SELECT count(*) FROM oauth.consents`); n != "2" {
 		t.Errorf("%s consents are left", n)

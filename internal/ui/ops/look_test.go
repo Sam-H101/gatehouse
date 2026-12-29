@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/ui/ops"
 	"example.com/gatehouse/test/browser"
@@ -48,8 +49,18 @@ func TestScreens(t *testing.T) {
 		{"approvals-all", "/approvals?show=all", nil},
 		{"approvals-empty", "/approvals", asNewcomer},
 		{"approvals-hostile", "/approvals?show=all", asHostile},
+		{"standing", "/approvals/standing", nil},
+		{"standing-empty", "/approvals/standing", asNewcomer},
+		{"standing-hostile", "/approvals/standing", asHostile},
 		{"approve", "/confirm/" + id(108).String(), nil},
 		{"confirm", "/confirm/" + id(109).String(), nil},
+		{"confirm-offer", "/confirm/" + id(109).String(), asOfferedForLong},
+		{"confirm-offer-deletes", "/confirm/" + id(109).String(), asOffered},
+		{"confirm-offer-quotes", "/confirm/" + id(109).String(), asQuoting},
+		{"confirm-covered", "/confirm/" + id(109).String(), asCovered},
+		{"confirm-standing", "/confirm/" + id(105).String(), madeOf(admin.StandingActive)},
+		{"confirm-standing-over", "/confirm/" + id(105).String(), madeOf(admin.StandingRoles)},
+		{"confirm-standing-hostile", "/confirm/" + id(105).String(), asHostile},
 		{"confirm-made", "/confirm/" + id(105).String(), nil},
 		{"confirm-by-hand", "/confirm/" + id(109).String(), byHand(approvals.Approved)},
 		{"approvals-by-hand", "/approvals", byHand(approvals.Pending)},
@@ -72,6 +83,7 @@ func TestScreens(t *testing.T) {
 		{"event", "/audit/" + id(10_119).String(), nil},
 		{"event-ended", "/audit/" + id(11_001).String(), asStarts},
 		{"event-open", "/audit/" + id(11_002).String(), asStarts},
+		{"event-unasked", "/audit/" + id(11_001).String(), asUnasked},
 		{"event-hostile", "/audit/" + id(10_119).String(), asHostile},
 		{"audit-left-out", "/audit", asLeftOut},
 		{"export", "/audit/export?outcome=denied&action=tool%3Acall", nil},

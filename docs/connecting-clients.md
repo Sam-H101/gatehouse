@@ -67,6 +67,11 @@ will be used. Read them, and allow the call once or deny it. You have 15 minutes
 
 The app cannot press the button for you, and that is the point. If it asks you to allow something that you did not want, deny it.
 
+**If you do not want to be asked each time:** where your administrator allows it, the page has a second part, *Stop asking for this tool*. Choose for how long, and press
+*Allow, and stop asking*. Until then every app that acts as the same agent can use this one tool for you, whatever it sends, and you see nothing of the single calls. Take that only for tools whose worst
+call you could live with. Your roles can still ask you about some calls. The list is under *Approvals*, *Without asking*, and *Ask me again* takes one back at once. If the page does not have this part, your role wants you to look at each call, and an
+administrator can change that.
+
 Calls that somebody else has to approve work the same way. You see them under *Approvals*, and you cannot approve them yourself.
 
 ## Known apps
@@ -104,7 +109,8 @@ The address of the description is also the client ID that an administrator appro
   continue*. The call then runs without being asked for again.
 - **When a tool needs one more scope**, it offers to sign in again. After that, the call runs.
 - **Without a person at the terminal** (`claude -p`), nobody can answer. A call that needs a decision counts as not confirmed, and one that needs another
-  scope was still waiting after 100 seconds. Use an API token with all the scopes that are needed, for an agent whose tools need no decision.
+  scope was still waiting after 100 seconds. Use an API token with all the scopes that are needed, for an agent whose tools need no decision, or about whose tools
+  you have said that you need not be asked.
 - **The extension for Visual Studio Code** was not tried by itself. It brings the same program and reads the same configuration, and its code
   has a dialog for links.
 

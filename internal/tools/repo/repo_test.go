@@ -111,6 +111,10 @@ func TestToolsFitEveryClient(t *testing.T) {
 		if n := len(x.Description); n < 40 || n > 500 || x.Mutates || !slices.Contains(x.Scopes, core.ScopeRepoRead) {
 			t.Errorf("%s: %d characters of description, changes %v, scopes %v", x.Name, n, x.Mutates, x.Scopes)
 		}
+		// These answer with lines of files. The person hears of it before they let an app use one without asking.
+		if quotes := slices.Contains([]string{Search, Diff, Blame}, x.Name); quotes != (x.Quotes == Read) || !quotes && x.Quotes != "" {
+			t.Errorf("%s quotes %q", x.Name, x.Quotes)
+		}
 	}
 }
 

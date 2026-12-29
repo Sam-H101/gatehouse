@@ -153,6 +153,20 @@ func (q *Queries) EndSignIns(ctx context.Context) error {
 	return err
 }
 
+const endStandingPermissions = `-- name: EndStandingPermissions :execrows
+UPDATE tools.standing SET ended_at = clock_timestamp()
+WHERE id IN (SELECT s.id FROM tools.standing s WHERE s.ended_at IS NULL ORDER BY s.id FOR UPDATE)
+`
+
+// One that was taken back after the restored moment would let an agent go on without asking. Nobody knows which, so all of them end.
+func (q *Queries) EndStandingPermissions(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, endStandingPermissions)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const holdState = `-- name: HoldState :exec
 SELECT ops.hold_state()
 `
@@ -278,6 +292,18 @@ SELECT count(*) FROM iam.sessions WHERE expires_at > clock_timestamp()
 
 func (q *Queries) LiveSessions(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, liveSessions)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const liveStandingPermissions = `-- name: LiveStandingPermissions :one
+SELECT count(*) FROM tools.standing WHERE ended_at IS NULL AND expires_at > clock_timestamp()
+`
+
+// Because of which people are not asked about the calls of an agent.
+func (q *Queries) LiveStandingPermissions(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, liveStandingPermissions)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

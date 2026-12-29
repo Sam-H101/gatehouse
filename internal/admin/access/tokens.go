@@ -389,6 +389,7 @@ func whoever(p *core.Principal) (user uuid.UUID) {
 // policyViewer is what authz.Policy can say about one side of a call.
 type policyViewer interface {
 	Reach(kind authz.SubjectKind, id uuid.UUID, tool string, now time.Time) authz.Reach
+	Remembers(kind authz.SubjectKind, id uuid.UUID, tool string, now time.Time) bool
 	Actions(kind authz.SubjectKind, id uuid.UUID, now time.Time) []core.Action
 }
 

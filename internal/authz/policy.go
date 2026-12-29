@@ -439,10 +439,14 @@ func (c *grant) names(x *question) bool {
 	return c.res.MatchValid(x.q.Resource)
 }
 
-// milder reports whether c demands less of the caller than o: first the confirmation counts, then the limits.
+func (c *grant) demand() Demand {
+	return Demand{Confirm: c.src.Confirm, RememberDays: c.src.RememberDays}
+}
+
+// milder reports whether c demands less of the caller than o: first the confirmation counts and how long it can be switched off, then the limits.
 func (c *grant) milder(o *grant) bool {
-	if a, b := strictness(c.src.Confirm), strictness(o.src.Confirm); a != b {
-		return a < b
+	if n := c.demand().Compare(o.demand()); n != 0 {
+		return n < 0
 	}
 	a, b := c.src.Limits, o.src.Limits
 	if a == nil || b == nil {
@@ -506,7 +510,7 @@ func (d *Decision) closer(o *Decision) bool {
 		}
 		return 0
 	}
-	return rank(d) > rank(o)
+	return rank(d) > rank(o) || rank(d) == rank(o) && d.RememberDays > o.RememberDays
 }
 
 func (p *Policy) decide(pr *core.Principal, x *question) Decision {
@@ -558,9 +562,8 @@ func (p *Policy) decide(pr *core.Principal, x *question) Decision {
 		if g == nil {
 			continue
 		}
-		if strictness(g.src.Confirm) > strictness(d.Confirm) {
-			d.Confirm = g.src.Confirm
-		}
+		both := d.Demand().And(g.demand())
+		d.Confirm, d.RememberDays = both.Confirm, both.RememberDays
 		// Person and agent can hold the same role. Its limit must then count a call once, not twice.
 		if g.key != "" && (len(d.Limits) == 0 || !strings.HasPrefix(d.Limits[0].Key, g.key)) {
 			d.Limits = append(d.Limits, AppliedLimit{Key: g.key + "/" + pr.Key(), Limits: *g.src.Limits})
@@ -570,7 +573,7 @@ func (p *Policy) decide(pr *core.Principal, x *question) Decision {
 }
 
 // Values implements Authorizer.
-func (p *Policy) Values(pr *core.Principal, q *Query, arg string, most core.ConfirmMode) pathspec.Rules {
+func (p *Policy) Values(pr *core.Principal, q *Query, arg string, most Demand) pathspec.Rules {
 	x := p.question(pr, q)
 	x.open = arg
 	user, agent, why := p.sides(pr, x.now)
@@ -582,7 +585,7 @@ func (p *Policy) Values(pr *core.Principal, q *Query, arg string, most core.Conf
 		if s == nil {
 			continue
 		}
-		r, ok := p.rule(s, &x, strictness(most))
+		r, ok := p.rule(s, &x, most)
 		if !ok {
 			return pathspec.Nothing()
 		}
@@ -594,14 +597,14 @@ func (p *Policy) Values(pr *core.Principal, q *Query, arg string, most core.Conf
 }
 
 // rule is ask for every value of the open argument at once. ok is false when a deny holds whatever the value is.
-func (p *Policy) rule(s *subject, x *question, most int) (out pathspec.Rule, ok bool) {
+func (p *Policy) rule(s *subject, x *question, most Demand) (out pathspec.Rule, ok bool) {
 	for i := range s.bounds {
 		b := &s.bounds[i]
 		if b.project != everywhere && b.project != x.project || x.now >= b.expires {
 			continue
 		}
 		for _, g := range p.roles[b.role].grants {
-			if !g.names(x) || !g.deny && strictness(g.src.Confirm) > most {
+			if !g.names(x) || !g.deny && g.demand().Compare(most) > 0 {
 				continue
 			}
 			if f, _ := g.check(x); f != holds {

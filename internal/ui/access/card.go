@@ -26,6 +26,7 @@ type card struct {
 	Days       []string `form:"days"`
 	Zone       string   `form:"zone"`
 	Confirm    string   `form:"confirm"`
+	Remember   string   `form:"remember_days"`
 	PerMinute  string   `form:"per_minute"`
 	PerDay     string   `form:"per_day"`
 	Concurrent string   `form:"concurrent"`
@@ -36,12 +37,15 @@ const (
 	forbids = "deny"
 )
 
+// mostDays is the longest time for which a role can let somebody switch the question off.
+const mostDays = 365
+
 var newCard = card{Effect: allows, Action: string(core.ToolCall)}
 
 // blank reports whether nobody has entered anything yet.
 func (c *card) blank() bool {
 	return c.Effect != forbids && (c.Action == "" || c.Action == newCard.Action) && c.Zone == "" && c.Confirm == "" &&
-		strings.TrimSpace(c.Resource+strings.Join(c.Args, "")+strings.Join(c.Patterns, "")+strings.Join(c.Networks, "")+c.From+c.To+c.PerMinute+c.PerDay+c.Concurrent) == "" &&
+		strings.TrimSpace(c.Resource+strings.Join(c.Args, "")+strings.Join(c.Patterns, "")+strings.Join(c.Networks, "")+c.From+c.To+c.Remember+c.PerMinute+c.PerDay+c.Concurrent) == "" &&
 		len(c.Days) == 0
 }
 
@@ -49,7 +53,7 @@ func (c *card) blank() bool {
 func aboutTools(action string) bool { return action == string(core.ToolCall) || action == "tool:*" }
 
 func cardOf(g *authz.Grant) card {
-	c := card{Effect: allows, Action: g.Action, Resource: g.Resource, Confirm: string(g.Confirm)}
+	c := card{Effect: allows, Action: g.Action, Resource: g.Resource, Confirm: string(g.Confirm), Remember: figure(g.RememberDays)}
 	if g.Effect == forbids {
 		c.Effect = forbids
 	}
@@ -152,9 +156,20 @@ func (c *card) grant() (authz.Grant, error) {
 			}
 		}
 	}
-	// The form hides these two where they mean nothing, so what was in them before is gone for the person as well.
+	// The form hides these where they mean nothing, so what was in them before is gone for the person as well.
 	if aboutTools(c.Action) && g.Effect == "" {
 		g.Confirm = core.ConfirmMode(c.Confirm)
+		if c.Remember != "" {
+			n, err := strconv.Atoi(c.Remember)
+			switch {
+			case err != nil || n < 1 || n > mostDays:
+				fault("remember_days", "“"+c.Remember+"” is not a number of days from 1 to "+strconv.Itoa(mostDays)+". Leave it empty, and the person is asked about each call.")
+			case g.Confirm != core.ConfirmUser:
+				fault("remember_days", "This is only for the person whom the app works for. Choose that they are asked, or leave it empty.")
+			default:
+				g.RememberDays = n
+			}
+		}
 		var l authz.Limits
 		for _, x := range []struct {
 			field, value string

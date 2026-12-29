@@ -127,6 +127,9 @@ func (s *Screens) Routes(handle func(pattern string, h http.Handler)) {
 	add("GET "+ui.ConnectPath, s.connect)
 
 	add("GET "+ui.ApprovalsPath, s.queue)
+	add("GET "+ui.StandingPath, s.standing)
+	add("POST "+ui.StandingPath+"/{id}/end", s.endStanding)
+	add("GET "+ui.StandingPath+"/{id}/end", leadTo(ui.StandingPath))
 	add("GET /confirm/{id}", s.confirm)
 	add("POST /confirm/{id}", s.decide)
 

@@ -186,6 +186,13 @@ func (x *things) approval() string {
 		VALUES ('approval', $1, $2, 'ledger_add', '{"item":"x"}', sha256('\x00'::bytea || '{"item":"x"}'::bytea), now() + interval '1 hour')`, x.user(), agent)
 }
 
+// standing is a permission of somebody for an agent to go on without asking. The tool it was made for is not there any more, which nobody minds who takes it back.
+func (x *things) standing(person string) string {
+	agent, _ := x.agent(false)
+	return x.add(`INSERT INTO tools.standing (user_id, agent_id, tool, bound_sha, created_at, expires_at, approval_id)
+		VALUES ($1, $2, 'ledger_add', sha256('x'), now(), now() + interval '1 day', uuidv7())`, person, agent)
+}
+
 // member is a group with somebody in it.
 func (x *things) member() (group, person string) {
 	group, person = x.group(), x.user()

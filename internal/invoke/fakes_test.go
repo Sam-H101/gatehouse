@@ -28,13 +28,14 @@ import (
 )
 
 var (
-	alice   = uuid.MustParse("00000000-0000-7000-8000-000000000001")
-	bob     = uuid.MustParse("00000000-0000-7000-8000-000000000002")
-	helper  = uuid.MustParse("00000000-0000-7000-8000-00000000000a")
-	project = uuid.MustParse("00000000-0000-7000-8000-0000000000f1")
-	foreign = uuid.MustParse("00000000-0000-7000-8000-0000000000f2")
-	record  = uuid.MustParse("00000000-0000-7000-8000-0000000000aa")
-	noon    = time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	alice      = uuid.MustParse("00000000-0000-7000-8000-000000000001")
+	bob        = uuid.MustParse("00000000-0000-7000-8000-000000000002")
+	helper     = uuid.MustParse("00000000-0000-7000-8000-00000000000a")
+	project    = uuid.MustParse("00000000-0000-7000-8000-0000000000f1")
+	foreign    = uuid.MustParse("00000000-0000-7000-8000-0000000000f2")
+	record     = uuid.MustParse("00000000-0000-7000-8000-0000000000aa")
+	permission = uuid.MustParse("00000000-0000-7000-8000-0000000000ab")
+	noon       = time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 )
 
 // steps is what the parts of an engine write down, in the order in which they were asked.
@@ -117,12 +118,22 @@ type fakeDecisions struct {
 	takeErr  error
 	openErr  error
 	asked    []approvals.Request
+
+	standing    bool
+	standingErr error
+	days        []int // of each question for a standing permission
 }
 
 func (f *fakeDecisions) Take(_ context.Context, _ *core.Principal, r approvals.Request) (uuid.UUID, bool, error) {
 	f.add("take")
 	f.asked = append(f.asked, r)
 	return record, f.approved, f.takeErr
+}
+
+func (f *fakeDecisions) UseStanding(_ context.Context, _ *core.Principal, r approvals.Request, days int) (uuid.UUID, bool, error) {
+	f.add("standing")
+	f.asked, f.days = append(f.asked, r), append(f.days, days)
+	return permission, f.standing, f.standingErr
 }
 
 func (f *fakeDecisions) Open(context.Context, *core.Principal, approvals.Request) (uuid.UUID, error) {
@@ -228,6 +239,12 @@ const anyObject = `{"type":"object"}`
 // newBench gives alice the grants, in project, and lets her agent do everything.
 func newBench(t *testing.T, grants string, tools ...*catalog.Tool) *bench {
 	t.Helper()
+	return newBenchOf(t, grants, allTools, tools...)
+}
+
+// newBenchOf also says what her agent may do.
+func newBenchOf(t *testing.T, grants, agent string, tools ...*catalog.Tool) *bench {
+	t.Helper()
 	s := &steps{}
 	b := &bench{
 		steps: s, t: t, limiter: &fakeLimiter{steps: s}, decisions: &fakeDecisions{steps: s}, keys: &fakeKeys{steps: s},
@@ -241,7 +258,7 @@ func newBench(t *testing.T, grants string, tools ...*catalog.Tool) *bench {
 		Version: 7,
 		Users:   []authz.Subject{{ID: alice, Name: "alice"}, {ID: bob, Name: "bob"}},
 		Agents:  []authz.Subject{{ID: helper, Name: "helper"}},
-		Roles:   []authz.Role{{ID: uuid.NewV7(), Name: "person", Grants: []byte(grants)}, {ID: uuid.NewV7(), Name: "agent", Grants: []byte(`[{"action":"tool:call","resource":"tool/*"}]`)}},
+		Roles:   []authz.Role{{ID: uuid.NewV7(), Name: "person", Grants: []byte(grants)}, {ID: uuid.NewV7(), Name: "agent", Grants: []byte(agent)}},
 	}
 	src.Bindings = []authz.Binding{
 		{ID: uuid.NewV7(), Role: src.Roles[0].ID, Kind: authz.UserSubject, Subject: alice, Project: project},

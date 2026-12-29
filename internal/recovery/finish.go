@@ -40,6 +40,7 @@ type Found struct {
 	Sessions    int64
 	Approvals   int64 // that wait for a decision, or for the call that they allow
 	SignIns     int64 // of people at the servers of connectors
+	Standing    int64 // standing permissions: an agent does not ask because of them
 }
 
 // Look reads what an operator wants to know before they decide. It changes nothing.
@@ -62,6 +63,7 @@ func Look(ctx context.Context, pool *pgxpool.Pool) (*Found, error) {
 		{&out.Sessions, q.LiveSessions},
 		{&out.Approvals, q.WaitingApprovals},
 		{&out.SignIns, q.LiveConnectorSignIns},
+		{&out.Standing, q.LiveStandingPermissions},
 	} {
 		if *x.to, err = x.read(ctx); err != nil {
 			return nil, err
@@ -88,6 +90,7 @@ type Finished struct {
 	Sessions  int64          `json:"ended_sessions"`
 	Approvals int64          `json:"withdrawn_approvals"`
 	SignIns   int64          `json:"ended_connector_sign_ins"` // somebody has to sign in at these servers again
+	Standing  int64          `json:"ended_standing_permissions"`
 	Keys      []keys.Purpose `json:"new_keys"`
 	Again     int            `json:"repeated_changes"` // of those that the copy shows
 	Without   int            `json:"without_effect"`   // the thing does not exist here any more, or it was so already
@@ -108,8 +111,8 @@ type Kept struct {
 var ErrGatewaysRun = errors.New("a gateway has used this database within the last seconds: stop all of them first, and wait for 15 seconds")
 
 // Finish puts the installation in order after the database went back in time, and tells the gateways that they may start with it. It ends every
-// session, every authorization of an app, every approval and every sign-in at the server of a connector, because nobody can say which of them had ended already, or
-// was used. It asks no policy: it is for whoever can reach the database with the rights of the gateway. The audit log has the request before anything changes. No
+// session, every authorization of an app, every approval, every standing permission and every sign-in at the server of a connector, because nobody can say which of them
+// had ended already, or was used. It asks no policy: it is for whoever can reach the database with the rights of the gateway. The audit log has the request before anything changes. No
 // server hears of the sign-ins that end: a token of an old moment is not sent anywhere, not even to be revoked. Running it again does no harm.
 func Finish(ctx context.Context, o FinishOptions) (_ *Finished, err error) {
 	switch o.Choice {
@@ -264,7 +267,13 @@ func end(ctx context.Context, q *db.Queries, choice Choice, out *Finished) (err 
 	for _, x := range []struct {
 		to  *int64
 		run func(context.Context) (int64, error)
-	}{{&out.Grants, q.RevokeAllGrants}, {&out.Sessions, q.EndSessions}, {&out.Approvals, q.WithdrawApprovals}, {&out.SignIns, q.EndConnectorSignIns}} {
+	}{
+		{&out.Grants, q.RevokeAllGrants},
+		{&out.Sessions, q.EndSessions},
+		{&out.Approvals, q.WithdrawApprovals},
+		{&out.Standing, q.EndStandingPermissions},
+		{&out.SignIns, q.EndConnectorSignIns},
+	} {
 		if *x.to, err = x.run(ctx); err != nil {
 			return err
 		}

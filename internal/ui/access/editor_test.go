@@ -65,9 +65,9 @@ func TestEditorMakesARole(t *testing.T) {
 	e.step("add", ok, "name", "docs-writer", "description", "Writes documents.").has("New grant", "Fill in the fields", `id="grant-resources"`, `value="tool/files_*"`)
 	e.step("close", ok,
 		"resource", "files_write", "arg", "path", "pattern", "docs/**", "arg", "path", "pattern", "notes/**", "arg", "", "pattern", "", "networks", "192.0.2.7",
-		"from", "8", "to", "6 pm", "zone", "Europe/Berlin", "days", "mon", "days", "tue", "confirm", "user", "per_day", "1 000",
+		"from", "8", "to", "6 pm", "zone", "Europe/Berlin", "days", "mon", "days", "tue", "confirm", "user", "remember_days", "30", "per_day", "1 000",
 	).has("Can use the tool files_write", "Only when path fits docs/** or notes/**", "Only from 192.0.2.7/32", "Only on Monday and Tuesday from 08:00 to 18:00 (Europe/Berlin)",
-		"The person has to confirm each call", "At most 1\u202f000 calls a day", `value="docs-writer"`, "Writes documents.")
+		"The person has to confirm each call, but can switch that off for up to 30 days", "At most 1\u202f000 calls a day", `value="docs-writer"`, "Writes documents.")
 	e.step("add", ok)
 	e.step("close", ok, "effect", "deny", "action", "workspace:read", "resource", "secret/**").has("Can never see the workspace secret")
 	if c := w.changes(); len(c) > 0 {
@@ -75,7 +75,7 @@ func TestEditorMakesARole(t *testing.T) {
 	}
 	e.step("save", left).done(ui.RolePath(w.named("docs-writer").ID), "The role docs-writer was created. Give it to somebody next.")
 	want := `[{"action":"tool:call","resource":"tool/files_write","where":{"path":["docs/**","notes/**"]},"networks":["192.0.2.7/32"],` +
-		`"hours":{"from":"08:00","to":"18:00","days":["mon","tue"],"zone":"Europe/Berlin"},"confirm":"user","limits":{"per_day":1000}},{"effect":"deny","action":"workspace:read","resource":"workspace/secret/**"}]`
+		`"hours":{"from":"08:00","to":"18:00","days":["mon","tue"],"zone":"Europe/Berlin"},"confirm":"user","remember_days":30,"limits":{"per_day":1000}},{"effect":"deny","action":"workspace:read","resource":"workspace/secret/**"}]`
 	parsed, err := authz.ParseGrants([]byte(want))
 	if err != nil {
 		t.Fatal(err)

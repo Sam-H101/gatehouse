@@ -262,10 +262,11 @@ func (everything) Explain(*core.Principal, *authz.Query) authz.Explanation {
 	return authz.Explanation{}
 }
 
-func (everything) Values(*core.Principal, *authz.Query, string, core.ConfirmMode) pathspec.Rules {
+func (everything) Values(*core.Principal, *authz.Query, string, authz.Demand) pathspec.Rules {
 	return nil
 }
-func (everything) Version() int64 { return 1 }
+func (everything) Standing(*core.Principal, *authz.Query) authz.Standing { return authz.Standing{} }
+func (everything) Version() int64                                        { return 1 }
 func (everything) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {
 	return nil
 }
@@ -273,6 +274,10 @@ func (everything) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) e
 // No fixture needs a person's decision through the approvals store.
 
 func (f *fixtures) Take(context.Context, *core.Principal, approvals.Request) (uuid.UUID, bool, error) {
+	return uuid.UUID{}, false, nil
+}
+
+func (f *fixtures) UseStanding(context.Context, *core.Principal, approvals.Request, int) (uuid.UUID, bool, error) {
 	return uuid.UUID{}, false, nil
 }
 

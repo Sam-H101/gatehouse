@@ -25,7 +25,8 @@ func TestValuesAgreeWithDecide(t *testing.T) {
 			if q.Action != core.ToolCall {
 				continue
 			}
-			most := pick(r, []core.ConfirmMode{core.ConfirmNone, core.ConfirmUser, core.ConfirmApproval})
+			most := Demand{Confirm: pick(r, []core.ConfirmMode{core.ConfirmNone, core.ConfirmUser, core.ConfirmApproval})}
+			most.RememberDays = randomDays(r, most.Confirm)
 			rules := p.Values(who, q, "path", most)
 			if len(rules) > 0 {
 				limited++
@@ -41,9 +42,9 @@ func TestValuesAgreeWithDecide(t *testing.T) {
 				}
 				one.Args["path"] = text
 				d := p.Decide(who, &one)
-				want := d.Allowed && strictness(d.Confirm) <= strictness(most)
+				want := d.Allowed && (strictness(d.Confirm) < strictness(most.Confirm) || d.Confirm == most.Confirm && d.RememberDays >= most.RememberDays)
 				if got := rules.Covers(text); got != want {
-					t.Fatalf("seed %d: %q is covered: %v, and the decision is %+v (at most %q)\ncaller %+v\nquery %+v\nrules %+v", seed, text, got, d, most, who, one, rules)
+					t.Fatalf("seed %d: %q is covered: %v, and the decision is %+v (at most %+v)\ncaller %+v\nquery %+v\nrules %+v", seed, text, got, d, most, who, one, rules)
 				}
 				if want {
 					covered++
@@ -78,18 +79,24 @@ func TestAnywhereIsTheBestProject(t *testing.T) {
 			any := *q
 			any.Project, any.Anywhere = uuid.New(), true // which is not looked at
 			got := p.Decide(who, &any)
-			allowed, visible, confirm := false, false, 3
+			allowed, visible, confirm, days := false, false, 3, 0
 			for project := range projects {
 				one := *q
 				one.Project = project
 				d := p.Decide(who, &one)
 				visible = visible || d.Visible
 				if d.Allowed {
-					allowed, confirm = true, min(confirm, strictness(d.Confirm))
+					switch s := strictness(d.Confirm); {
+					case s < confirm:
+						confirm, days = s, d.RememberDays
+					case s == confirm:
+						days = max(days, d.RememberDays)
+					}
+					allowed = true
 				}
 			}
-			if got.Allowed != allowed || allowed && strictness(got.Confirm) != confirm || !allowed && got.Visible != visible {
-				t.Fatalf("seed %d\ncaller %+v\nquery %+v\n got %+v\nwant allowed %v, visible %v, confirm %d", seed, who, q, got, allowed, visible, confirm)
+			if got.Allowed != allowed || allowed && (strictness(got.Confirm) != confirm || got.RememberDays != days) || !allowed && got.Visible != visible {
+				t.Fatalf("seed %d\ncaller %+v\nquery %+v\n got %+v\nwant allowed %v, visible %v, confirm %d, days %d", seed, who, q, got, allowed, visible, confirm, days)
 			}
 			if e := p.Explain(who, &any); e.Decision.Allowed != got.Allowed {
 				t.Fatalf("seed %d: Explain says %+v", seed, e.Decision)

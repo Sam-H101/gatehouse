@@ -44,6 +44,7 @@ func TestCanon(t *testing.T) {
 		`{"action":"tool:call","resource":"tool/x"}`, `{"effect":"deny","action":"tool:call","resource":"tool/x"}`, `{"action":"tool:call","resource":"tool/y"}`,
 		`{"action":"tool:call","resource":"tool/x","where":{"p":"a"}}`, `{"action":"tool:call","resource":"tool/x","where":{"q":"a"}}`,
 		`{"action":"tool:call","resource":"tool/x","networks":["192.0.2.0/24"]}`, `{"action":"tool:call","resource":"tool/x","confirm":"user"}`,
+		`{"action":"tool:call","resource":"tool/x","confirm":"user","remember_days":7}`, `{"action":"tool:call","resource":"tool/x","confirm":"user","remember_days":30}`,
 		`{"action":"tool:call","resource":"tool/x","hours":{"from":"08:00","to":"18:00"}}`, `{"action":"tool:call","resource":"tool/x","hours":{"from":"08:00","to":"18:00","days":["mon"]}}`,
 		`{"action":"tool:call","resource":"tool/x","hours":{"from":"08:00","to":"18:00","zone":"Europe/Berlin"}}`, `{"action":"tool:call","resource":"tool/x","limits":{"per_day":1}}`,
 	} {

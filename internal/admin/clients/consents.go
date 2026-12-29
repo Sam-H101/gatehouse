@@ -9,6 +9,7 @@ import (
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/clients/db"
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/oauthas/grants"
@@ -98,6 +99,12 @@ func (s *Service) withdraw(ctx context.Context, p *core.Principal, c admin.Chang
 		if err != nil {
 			return nil, err
 		}
+		// What the person allowed the agent to do without asking ends as well, also when they use another app that acts as the same agent: it asks
+		// once more, which does no harm.
+		standing, err := approvals.EndStandingOf(ctx, tx, approvals.Whose{User: user, ClientID: clientID}, p.UserID)
+		if err != nil {
+			return nil, err
+		}
 		n, err := q.DeleteConsent(ctx, db.DeleteConsentParams{UserID: user, ClientID: clientID, Resource: of})
 		if err != nil {
 			return nil, fmt.Errorf("withdraw a consent: %w", err)
@@ -105,6 +112,6 @@ func (s *Service) withdraw(ctx context.Context, p *core.Principal, c admin.Chang
 		if n == 0 {
 			return nil, core.Missing("consent")
 		}
-		return outcome{Revoked: revoked, Forgot: n}, nil
+		return outcome{Revoked: revoked, Forgot: n, Standing: standing}, nil
 	})
 }

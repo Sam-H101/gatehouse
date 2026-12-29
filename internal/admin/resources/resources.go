@@ -184,7 +184,7 @@ func (v *viewer) rules(tool string, q authz.Query) pathspec.Rules {
 		q.Scopes = t.Scopes
 	}
 	q.Action, q.Resource, q.Partial = core.ToolCall, "tool/"+tool, true
-	return v.snap.Policy.Values(v.p, &q, toolkit.PathArg, core.ConfirmApproval)
+	return v.snap.Policy.Values(v.p, &q, toolkit.PathArg, authz.Demand{Confirm: core.ConfirmApproval})
 }
 
 // paths are where somebody begins who cannot list the top.

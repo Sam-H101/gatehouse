@@ -25,6 +25,7 @@ type Field struct {
 	Code     bool   // a monospaced font, no corrections by the browser
 	Type     string // of an InputField: "text" (default), "url", "email", "number"
 	ID       string // only needed when a page has two fields with the same name
+	About    string // id of an element elsewhere on the page that somebody has to know before they fill this in
 	List     string // id of the Suggestions for an InputField; other values are possible, too
 }
 
@@ -67,6 +68,9 @@ func (f Field) fault(ctx context.Context) string {
 // about is the aria-describedby of a field.
 func (f Field) about(ctx context.Context) string {
 	var ids []string
+	if f.About != "" {
+		ids = append(ids, f.About)
+	}
 	if f.Hint != "" {
 		ids = append(ids, f.id()+"-hint")
 	}

@@ -187,10 +187,13 @@ func (s *Service) answer(snap *snapshot.Snapshot, q *admin.Question, x *authz.Qu
 	e := snap.Policy.Explain(p, x)
 	out := &admin.Answer{
 		Allowed: e.Decision.Allowed, Reason: e.Decision.Reason, Text: reasons[e.Decision.Reason], MissingScopes: e.Decision.MissingScopes,
-		Confirm: e.Decision.Confirm, PolicyVersion: e.Decision.PolicyVersion, Steps: make([]admin.Step, 0, min(len(e.Steps), mostSteps)),
+		Confirm: e.Decision.Confirm, RememberDays: e.Decision.RememberDays, PolicyVersion: e.Decision.PolicyVersion,
+		Steps: make([]admin.Step, 0, min(len(e.Steps), mostSteps)),
 	}
 	switch {
 	case !out.Allowed:
+	case out.RememberDays > 0:
+		out.Text = "It is allowed once the person has confirmed the call. They can switch that question off for up to " + days(time.Duration(out.RememberDays)*24*time.Hour) + "."
 	case out.Confirm == core.ConfirmUser:
 		out.Text = "It is allowed once the person has confirmed the call."
 	case out.Confirm == core.ConfirmApproval:
@@ -384,7 +387,8 @@ func (s *Service) Warnings(ctx context.Context, p *core.Principal, agent uuid.UU
 	return s.warnings(ctx, agent, a.Headless)
 }
 
-// warnings looks at what the agent's own side allows without asking a person. For an agent that acts for people that is the most that can happen.
+// warnings looks at what the agent's own side allows without asking a person. For an agent that acts for people that is the most that can happen. A
+// question that the person can switch off is none here: they will have done it when an instruction comes that they would have said no to.
 //
 // The first profile is the one that makes a hidden instruction in a document dangerous: something private to take, somewhere to read the instruction,
 // and a way out. A server cannot tell such an instruction from a request, so the three should not come together.
@@ -398,13 +402,15 @@ func (s *Service) warnings(ctx context.Context, agent uuid.UUID, headless bool) 
 		return nil, err
 	}
 	now := s.now()
-	var private, foreign, out, changes []string
+	var private, foreign, out, changes, switched []string
 	for _, t := range snap.Catalog.All() {
 		// These find a tool and call it. The policy is asked about that one, which this list has as well when the agent may use it.
 		if t.Name == catalog.SearchTool || t.Name == catalog.DescribeTool || t.Name == catalog.InvokeTool {
 			continue
 		}
-		if reach := view.Reach(authz.AgentSubject, agent, t.Name, now); reach != authz.ReachYes && reach != authz.ReachConditional {
+		reach := view.Reach(authz.AgentSubject, agent, t.Name, now)
+		free := reach == authz.ReachYes || reach == authz.ReachConditional
+		if !free && !view.Remembers(authz.AgentSubject, agent, t.Name, now) {
 			continue
 		}
 		code := t.Family == catalog.Stored // it may do several things in one call
@@ -419,8 +425,12 @@ func (s *Service) warnings(ctx context.Context, agent uuid.UUID, headless bool) 
 		if t.OpenWorld && (t.Mutates || code) {
 			out = append(out, t.Name)
 		}
-		if t.Mutates {
+		// Without a person behind the agent there is nobody who could have switched the question off, and the call is refused.
+		if t.Mutates && free {
 			changes = append(changes, t.Name)
+		}
+		if !free && (data && !t.Mutates || code || t.OpenWorld) {
+			switched = append(switched, t.Name)
 		}
 	}
 	list := []admin.Warning{}
@@ -428,9 +438,13 @@ func (s *Service) warnings(ctx context.Context, agent uuid.UUID, headless bool) 
 		list = append(list, admin.Warning{Code: code, Text: fmt.Sprintf(format, args...)})
 	}
 	if len(private) > 0 && len(foreign) > 0 && len(out) > 0 {
+		advice := "demand a confirmation for the last"
+		if len(switched) > 0 {
+			advice += " without remember_days: a person can switch off that they are asked about " + some(switched)
+		}
 		add("exfiltration", "This agent can read private data (%s), reads text that others wrote (%s) and can send data out (%s), without asking a person. "+
-			"An instruction hidden in such a text could make it send private data away. Take one of the three away, or demand a confirmation for the last.",
-			some(private), some(foreign), some(out))
+			"An instruction hidden in such a text could make it send private data away. Take one of the three away, or %s.",
+			some(private), some(foreign), some(out), advice)
 	}
 	if headless && len(changes) > 0 {
 		add("unattended_changes", "This agent acts without a person and can change things without a confirmation: %s.", some(changes))

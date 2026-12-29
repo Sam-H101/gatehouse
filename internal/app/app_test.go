@@ -327,6 +327,10 @@ func TestJobs(t *testing.T) {
 	}
 	exec(`INSERT INTO tools.approvals (kind, user_id, tool, arguments, arguments_sha, expires_at) SELECT 'confirm', $1, 'x', '{}', sha256('x'), now() - a
 		FROM unnest(ARRAY[interval '31 days', '1 day']) a`, user)
+	agent := uuid.New()
+	exec(`INSERT INTO iam.agents (id, slug, name) VALUES ($1, 'helper', 'Helper')`, agent)
+	exec(`INSERT INTO tools.standing (user_id, agent_id, tool, bound_sha, created_at, expires_at, approval_id)
+		SELECT $1, $2, a::text, sha256('x'), now() - a - interval '1 day', now() - a, uuidv7() FROM unnest(ARRAY[interval '31 days', '1 day']) a`, user, agent)
 	exec(`INSERT INTO tools.idempotency (principal, tool, key, arguments_sha, expires_at) SELECT 'p', 'x', a::text, sha256('x'), now() - a FROM unnest(ARRAY[interval '1 minute', '-1 hour']) a`)
 
 	box, err := secrets.NewKeyring(secrets.Key{ID: "k", Key: bytes.Repeat([]byte{7}, 32)})
@@ -337,7 +341,10 @@ func TestJobs(t *testing.T) {
 	j := newJobs(d.Pool, quiet, m, approvals.New(d.Pool, approvals.Options{}), invoke.NewKeys(d.Pool, box, time.Hour, nil))
 	left := func() (out []int) {
 		t.Helper()
-		for _, table := range []string{"oauth.transactions", "oauth.codes", "oauth.refresh_tokens", "oauth.access_tokens", "oauth.used_values", "oauth.documents", "ops.replicas", "tools.approvals", "tools.idempotency"} {
+		for _, table := range []string{
+			"oauth.transactions", "oauth.codes", "oauth.refresh_tokens", "oauth.access_tokens", "oauth.used_values", "oauth.documents", "ops.replicas", "tools.approvals", "tools.standing",
+			"tools.idempotency",
+		} {
 			var n int
 			if err := d.Pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
 				t.Fatal(err)
@@ -364,7 +371,7 @@ func TestJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := left(); !slices.Equal(got, []int{3, 3, 3, 3, 3, 3, 3, 2, 2}) {
+	if got := left(); !slices.Equal(got, []int{3, 3, 3, 3, 3, 3, 3, 2, 2, 2}) {
 		t.Errorf("rows are gone although nobody may have removed them: %v", got)
 	}
 	for _, one := range j.list {
@@ -373,7 +380,7 @@ func TestJobs(t *testing.T) {
 			t.Errorf("%s did not succeed", one.name)
 		}
 	}
-	if got := left(); !slices.Equal(got, []int{2, 2, 2, 2, 2, 2, 2, 1, 1}) {
+	if got := left(); !slices.Equal(got, []int{2, 2, 2, 2, 2, 2, 2, 1, 1, 1}) {
 		t.Errorf("rows afterwards: %v", got)
 	}
 

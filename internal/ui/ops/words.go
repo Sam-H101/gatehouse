@@ -95,6 +95,7 @@ var deeds = map[string]string{ //nolint:gosec // G101: names of actions and no c
 	"approval.approve":              "Call allowed by a person",
 	"approval.deny":                 "Call denied by a person",
 	"approval.withdraw":             "Question withdrawn",
+	"approval.standing.end":         "Tool no longer allowed without asking",
 	"audit.read":                    "Audit log read",
 	"audit.export":                  "Audit log exported",
 	"audit.verify":                  "Audit log checked",

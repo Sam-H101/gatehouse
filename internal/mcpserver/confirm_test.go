@@ -220,6 +220,28 @@ func TestConfirmTakenElsewhere(t *testing.T) {
 	}
 }
 
+// TestConfirmCovered: while the question waits, the person allows the tool for a while on the page of another call.
+func TestConfirmCovered(t *testing.T) {
+	g := start(t, nil)
+	allow := func(standing uuid.UUID) {
+		g.mu.Lock()
+		g.standing = standing
+		g.mu.Unlock()
+	}
+	state, record := g.question("tok-alice")
+	go func() { time.Sleep(50 * time.Millisecond); allow(id(77)); g.decide(record, approvals.Covered) }()
+	if r := g.send(again(deleteArgs, state, "accept")); r.text() != "files_delete ran for alice" {
+		t.Fatalf("the call that waited: %s", r.raw)
+	}
+
+	// The record says nothing about now. When the person has taken it back, the app is asked anew, with another record.
+	allow(uuid.UUID{})
+	r := g.send(again(deleteArgs, state, "accept"))
+	if p := g.pending(); r.Result.ResultType != "input_required" || r.Result.InputRequests["confirm"].Params.URL == "" || len(p) != 1 || p[0] == record || g.ran("files_delete") != 1 {
+		t.Errorf("after it was taken back: %s", r.raw)
+	}
+}
+
 type thief struct{ w *world }
 
 func (s thief) Call(ctx context.Context, r invoke.Request) (*catalog.Result, error) {

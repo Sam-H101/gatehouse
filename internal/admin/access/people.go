@@ -7,6 +7,7 @@ import (
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/access/db"
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/authn"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
@@ -26,6 +27,7 @@ type about struct {
 type ended struct {
 	Sessions int64 `json:"ended_sessions"`
 	Grants   int64 `json:"revoked_grants"`
+	Standing int64 `json:"ended_standing_permissions,omitempty"`
 }
 
 func userOf(r *db.UsersRow) admin.User {
@@ -143,6 +145,9 @@ func (s *Service) SetUserActive(ctx context.Context, p *core.Principal, id uuid.
 			return nil, err
 		}
 		if out.Grants, err = grants.Revoke(ctx, x.tx, grants.Which{User: id}, reason); err != nil {
+			return nil, err
+		}
+		if out.Standing, err = approvals.EndStandingOf(ctx, x.tx, approvals.Whose{User: id}, x.p.UserID); err != nil {
 			return nil, err
 		}
 		return out, nil

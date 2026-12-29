@@ -186,9 +186,9 @@ type Patched struct {
 	Diff string `json:"diff,omitzero"`
 }
 
-var patch = toolkit.Define(destructive(changing(Patch, "Change a part of a file",
+var patch = toolkit.Define(quoting(destructive(changing(Patch, "Change a part of a file",
 	"Replaces pieces of a text file of a workspace that you can read, and leaves the rest as it is. Each old_text has to be in the file exactly as often as count says, or nothing is "+
-		"changed. Read the file first with files_read and copy old_text from it, with enough lines around it to be unique.")), `{
+		"changed. Read the file first with files_read and copy old_text from it, with enough lines around it to be unique."))), `{
   "type": "object",
   "additionalProperties": false,
   "required": ["workspace", "path", "replacements"],

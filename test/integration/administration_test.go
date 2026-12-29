@@ -67,6 +67,7 @@ func roleID(x *things) string      { id, _ := x.role(); return id }
 func aKey(x *things) string        { return x.key(nil) }
 func myKey(x *things) string       { return x.key(x.me) }
 func mySession(x *things) string   { return x.session(x.me) }
+func myStanding(x *things) string  { return x.standing(x.me) }
 func anEvent(x *things) string {
 	return one[string](x.in, `SELECT event_id::text FROM audit.events WHERE tool = 'ledger_add' AND decision = 'deny' LIMIT 1`)
 }
@@ -137,6 +138,7 @@ var examples = map[string]example{
 	"PATCH /api/v1/agents/{slug}":               about(agentSlug).saying(`{"name":"Changed"}`),
 	"GET /api/v1/agents/{slug}/warnings":        func(*things) asked { return asked{vars: []string{"script"}} }, // the policy has to know it
 	"GET /api/v1/approvals/{id}":                about((*things).approval),
+	"DELETE /api/v1/approvals/standing/{id}":    about(myStanding),
 	"GET /api/v1/audit/events/{id}":             about(anEvent),
 	"GET /api/v1/audit/events/{id}/explanation": about(anEvent),
 	"POST /api/v1/audit/verifications":          example(nil).saying(`{"day":%q}`, func(*things) string { return today }),
@@ -254,6 +256,7 @@ var examples = map[string]example{
 	"/account/assistants/withdraw": consentOf(true),
 	"/account/sessions/{id}/end":   about(mySession),
 	"/account/tokens/{id}/revoke":  about(myKey),
+	"/approvals/standing/{id}/end": about(myStanding),
 	"/agents/{slug}":               about(agentSlug),
 	"/agents/{slug}/delete":        about(agentSlug).filled(typed),
 	"/agents/{slug}/disable":       about(agentSlug),

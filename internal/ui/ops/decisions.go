@@ -3,6 +3,7 @@ package ops
 import (
 	"net/http"
 	"net/url"
+	"time"
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
@@ -15,6 +16,19 @@ const (
 	queuePage = 50 // calls on a page of the queue
 	askedPage = 20 // of the person that wait for others
 )
+
+// What the buttons on the page of a call send.
+const (
+	approve  = "approve"
+	deny     = "deny"
+	stopAsks = "standing" // approve, and let the agent make others like it for the time that is chosen
+)
+
+// entered is what somebody has entered at a call, for the page that shows it again.
+type entered struct {
+	Comment string
+	For     time.Duration
+}
 
 // callQueue is the page with the calls.
 type callQueue struct {
@@ -67,10 +81,11 @@ type call struct {
 	CanDecide bool
 	ByMe      bool
 	Address   string // of its page, for an approver; empty when nobody else has to decide
+	In        entered
 }
 
-func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting, comment string) (ui.View, error) {
-	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, Actor: actor(p, x), ByMe: x.DecidedBy == p.UserID}
+func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting, in entered) (ui.View, error) {
+	c := call{Waiting: x, Name: x.Tool, Own: x.User == p.UserID, Actor: actor(p, x), ByMe: x.DecidedBy == p.UserID, In: in}
 	c.CanDecide = x.Status == approvals.Pending && c.Own == (x.Mode == core.ConfirmUser) && !x.ByViewer && !x.AppGone && !x.Changed
 	if (forOthers(p, x) || x.Status == approvals.Pending && x.ByViewer) && !x.AppGone && !x.Changed { // else nobody can approve it
 		c.Address = s.address(ui.ConfirmPath(x.ID))
@@ -86,7 +101,7 @@ func (s *Screens) callView(r *http.Request, p *core.Principal, x *admin.Waiting,
 	if x.Mode == core.ConfirmApproval {
 		title = "Approve a call"
 	}
-	return ui.View{Title: title, Crumbs: []ui.Link{{Text: "Approvals", Path: ui.ApprovalsPath}}, In: ui.ApprovalsPath, Body: callPage(&c, comment)}, nil
+	return ui.View{Title: title, Crumbs: []ui.Link{{Text: "Approvals", Path: ui.ApprovalsPath}}, In: ui.ApprovalsPath, Body: callPage(&c)}, nil
 }
 
 // forOthers says that a call of the person waits for somebody else.
@@ -113,7 +128,7 @@ func (s *Screens) confirm(w http.ResponseWriter, r *http.Request, p *core.Princi
 	if err != nil {
 		return err
 	}
-	v, err := s.callView(r, p, x, "")
+	v, err := s.callView(r, p, x, entered{})
 	if err != nil {
 		return err
 	}
@@ -127,8 +142,9 @@ func (s *Screens) decide(w http.ResponseWriter, r *http.Request, p *core.Princip
 		return core.Missing("call")
 	}
 	var in struct {
-		Decision string `form:"decision"`
-		Comment  string `form:"comment"`
+		Decision string        `form:"decision"`
+		Comment  string        `form:"comment"`
+		For      time.Duration `form:"for"`
 	}
 	d := approvals.Decision{}
 	if err = ui.Decode(r, &in); err == nil && ui.Again(r) {
@@ -136,7 +152,7 @@ func (s *Screens) decide(w http.ResponseWriter, r *http.Request, p *core.Princip
 		if err != nil {
 			return err
 		}
-		v, err := s.callView(r, p, x, in.Comment)
+		v, err := s.callView(r, p, x, entered{in.Comment, in.For})
 		if err != nil {
 			return err
 		}
@@ -145,9 +161,14 @@ func (s *Screens) decide(w http.ResponseWriter, r *http.Request, p *core.Princip
 	if err == nil {
 		d.Comment = in.Comment
 		switch in.Decision {
-		case "approve":
+		case approve: // the time that is chosen below its button is not meant
 			d.Approve = true
-		case "deny":
+		case deny:
+		case stopAsks:
+			d.Approve, d.For = true, in.For
+			if d.For == 0 { // else the call would be allowed once, and the person would believe that it was more
+				err = &core.Error{Kind: core.Invalid, Field: "for", Message: "choose for how long"}
+			}
 		default:
 			err = core.Errorf(core.Invalid, "choose whether the call may run")
 		}
@@ -160,7 +181,7 @@ func (s *Screens) decide(w http.ResponseWriter, r *http.Request, p *core.Princip
 		if gone != nil {
 			return err // the first error says more
 		}
-		v, bad := s.callView(r, p, x, in.Comment)
+		v, bad := s.callView(r, p, x, entered{in.Comment, in.For})
 		if bad != nil {
 			return err
 		}
@@ -182,6 +203,8 @@ func stateOf(s approvals.Status) (ui.Tone, string) {
 		return ui.Good, "Allowed"
 	case approvals.Used:
 		return ui.Good, "Allowed and made"
+	case approvals.Covered:
+		return ui.Good, "Allowed with the tool"
 	case approvals.Denied:
 		return ui.Bad, "Denied"
 	case approvals.Withdrawn:
@@ -213,6 +236,9 @@ func (c *call) state() string {
 		if byHand(c.Waiting) {
 			return "This call was allowed. Whoever began it on a page of Gatehouse can do it there again now, and it runs once."
 		}
+		if c.Made != nil && c.Made.State == admin.StandingActive {
+			return "This call was allowed. The app can make it now."
+		}
 		return "This call was allowed. The app can make it now, once."
 	case approvals.Denied:
 		if byHand(c.Waiting) {
@@ -224,7 +250,12 @@ func (c *call) state() string {
 			return "This call was allowed, and it has run."
 		}
 		return "This call was allowed, and the app has made it."
+	case approvals.Covered:
+		return "You have allowed this tool for a while, so nobody has to decide about this call. The app can make it for as long as that counts."
 	case approvals.Withdrawn:
+		if c.DecidedBy != (uuid.UUID{}) {
+			return "This call was allowed, and withdrawn before it ran. " + c.anew()
+		}
 		return "This call is no longer wanted."
 	}
 	return "It is too late for a decision about this call. " + c.anew()

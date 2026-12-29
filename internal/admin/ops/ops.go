@@ -24,6 +24,7 @@ import (
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/keys"
 	"example.com/gatehouse/internal/snapshot"
+	"example.com/gatehouse/internal/store"
 	"example.com/gatehouse/internal/telemetry"
 )
 
@@ -221,7 +222,7 @@ func (s *Service) logged(ctx context.Context, p *core.Principal, a about, do fun
 		e.Detail = inJSON(a.detail, outcome)
 	}
 	if err != nil {
-		if e.Reason = reason(ctx, err); a.refused {
+		if e.Reason = reason(ctx, err); a.refused && e.Reason != unknownOutcome {
 			e.Status, e.Decision = audit.Refused, audit.Deny
 		}
 		return err
@@ -230,9 +231,14 @@ func (s *Service) logged(ctx context.Context, p *core.Principal, a about, do fun
 	return nil
 }
 
+// unknownOutcome is the reason when nobody can say whether it was done, as for the changes of admin.Guard.
+const unknownOutcome = "outcome_unknown"
+
 // reason is the word for the audit log when something did not end well.
 func reason(ctx context.Context, err error) string {
 	switch {
+	case errors.Is(err, store.ErrUnknown):
+		return unknownOutcome
 	case errors.Is(err, errReceiver):
 		return "receiver_gone"
 	case errors.Is(err, context.Canceled) && ctx.Err() != nil:

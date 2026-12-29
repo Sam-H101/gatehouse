@@ -29,7 +29,7 @@ func asMember(w *world) {
 func asNewcomer(w *world) {
 	asMember(w)
 	w.me.Groups, w.me.Bindings, w.me.Tools = nil, nil, nil
-	w.tools, w.tokens, w.agents, w.waiting = nil, nil, nil, nil
+	w.tools, w.tokens, w.agents, w.waiting, w.standing = nil, nil, nil, nil, nil
 	w.sessions = w.sessions[1:]
 }
 
@@ -47,7 +47,7 @@ func asLeftOut(w *world) {
 
 // asEmpty is an installation in which nothing has happened yet.
 func asEmpty(w *world) {
-	w.tokens, w.waiting, w.events, w.tools, w.me.Tools = nil, nil, nil, nil, nil
+	w.tokens, w.waiting, w.standing, w.events, w.tools, w.me.Tools = nil, nil, nil, nil, nil, nil
 	w.dashboard.Hours, w.dashboard.Tools, w.dashboard.Denials, w.dashboard.Notices = nil, nil, nil, nil
 	w.dashboard.Replicas = w.dashboard.Replicas[:1]
 	w.checking = admin.Checking{}
@@ -81,6 +81,13 @@ func asStarts(w *world) {
 	w.events = append(w.events, start, end, open)
 }
 
+// asUnasked has a call that ran without a question, because the person had allowed the tool for a while.
+func asUnasked(w *world) {
+	asStarts(w)
+	e := &w.events[len(w.events)-2]
+	e.Detail = json.RawMessage(`{"via":"mcp","args":{"workspace":"handbook","path":"notes.md"},"standing":"` + made.String() + `"}`)
+}
+
 func asHostile(w *world) {
 	long := strings.Repeat("Donaudampfschifffahrtsgesellschaftskapitän", 3)
 	w.me.User.Name, w.me.User.Email = evil, strings.Repeat("a", 60)+"@"+strings.Repeat("long-", 20)+"example.com"
@@ -104,6 +111,15 @@ func asHostile(w *world) {
 			x.Project, x.ProjectName = docs, evil
 		}
 	}
+	asOffered(w)
+	w.waiting[0].Offer.Object = "workspace/" + evil
+	for i := range w.standing {
+		x := &w.standing[i]
+		x.Agent.Name, x.Tool, x.Uses = evil, "stored_"+strings.Repeat("very_long_name_", 7)+"x", x.Uses*1_000_000_007
+		x.Object, x.Project = "workspace/"+strings.Repeat("long-", 20), &admin.Ref{ID: docs, Name: evil + long}
+	}
+	made := w.standing[0]
+	w.waiting[4].Made = &made
 	w.tools[0].Title, w.tools[0].Description = evil, long+" "+evil+"\n\n"+strings.Repeat("Many words that go on and on. ", 40)
 	w.tools[0].Input = json.RawMessage(`{"type":"object","properties":{"` + evil + `":{"type":"` + evil + `","description":"` + evil + `","enum":["` + evil + `",""]},"` + strings.Repeat("n", 128) + `":{"type":"string","pattern":"` + strings.Repeat("[a-z]", 100) + `","description":"` + long + `"}},"oneOf":[{}]}`)
 	w.tools[1].Name = "api_" + strings.Repeat("very_long_name_", 7) + "x"
@@ -127,7 +143,7 @@ func asHostile(w *world) {
 
 // asSpoiled has evil at the end of every text that there is, whatever it is for.
 func asSpoiled(w *world) {
-	for _, x := range []any{&w.me, &w.tokens, &w.sessions, &w.agents, &w.waiting, &w.tools, &w.events, &w.keys, &w.settings, &w.dashboard, &w.checking} {
+	for _, x := range []any{&w.me, &w.tokens, &w.sessions, &w.agents, &w.waiting, &w.standing, &w.tools, &w.events, &w.keys, &w.settings, &w.dashboard, &w.checking} {
 		spoil(reflect.ValueOf(x))
 	}
 	for i := range w.events {
@@ -139,6 +155,44 @@ func asSpoiled(w *world) {
 	}
 	w.dashboard.Denials = w.events[len(w.events)-3:]
 	w.tools[2].Title = "" // then the description takes its place
+}
+
+// asOffered has a call of the person who may let the agent delete files for a while without asking about each.
+func asOffered(w *world) {
+	w.waiting[0].Offer = &admin.StandingOffer{Choices: []time.Duration{time.Hour, approvals.Days(1), approvals.Days(7), approvals.Days(30)}, PerDay: 20, Object: "workspace/handbook", Destructive: true}
+}
+
+// asOfferedForLong is the same for a tool that takes nothing away, for up to a year, and without a limit.
+func asOfferedForLong(w *world) {
+	x := &w.waiting[0]
+	x.Tool, x.Args = "api_tickets_create", json.RawMessage(`{"title":"Printer in room 4"}`)
+	x.Offer = &admin.StandingOffer{Choices: []time.Duration{time.Hour, approvals.Days(1), approvals.Days(7), approvals.Days(30), approvals.Days(90), approvals.Days(365)}}
+}
+
+// asQuoting is the same for a search.
+func asQuoting(w *world) {
+	x := &w.waiting[0]
+	x.Tool, x.Args = "files_search", json.RawMessage(`{"workspace":"handbook","query":"salary"}`)
+	x.Offer = &admin.StandingOffer{Choices: []time.Duration{time.Hour, approvals.Days(1)}, Object: "workspace/handbook", Quotes: "files_read"}
+}
+
+// asCovered has a call that nobody had to decide about, because the person allowed the tool on the page of another one.
+func asCovered(w *world) {
+	x := &w.waiting[0]
+	x.Status, x.DecidedAt, x.DecidedBy, x.DeciderName = approvals.Covered, x.CreatedAt.Add(time.Minute), x.User, x.UserName
+}
+
+// madeOf has a call that was allowed together with later ones, with what became of that.
+func madeOf(state admin.StandingState) func(*world) {
+	return func(w *world) {
+		x := &w.waiting[4]
+		x.Status = approvals.Approved
+		made := w.standing[0]
+		if made.State = state; state != admin.StandingActive {
+			made.Until = time.Time{}
+		}
+		x.Made = &made
+	}
 }
 
 func spoil(v reflect.Value) {

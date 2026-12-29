@@ -187,6 +187,9 @@ func TestWrongMethodAndAddress(t *testing.T) {
 		"OPTIONS /groups":                   "GET, POST",
 		"POST /approvals/" + id1:            "GET",
 		"PATCH /approvals/" + id1:           "GET",
+		"POST /approvals/standing":          "GET", // nobody makes one here, and nobody makes one last longer
+		"PUT /approvals/standing/" + id1:    "DELETE",
+		"PATCH /approvals/standing/" + id1:  "DELETE",
 		"PUT /openapi.json":                 "GET",
 		"HEAD /audit/export":                "GET",
 		"DELETE /groups/x/members":          "",

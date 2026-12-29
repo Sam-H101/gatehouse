@@ -166,7 +166,11 @@ func explain(g *authz.Grant) meaning {
 	switch g.Confirm {
 	case core.ConfirmNone:
 	case core.ConfirmUser:
-		m.Terms = append(m.Terms, say("the person has to confirm each call"))
+		if g.RememberDays > 0 {
+			m.Terms = append(m.Terms, say("the person has to confirm each call, but can switch that off for up to "+count(g.RememberDays, "day")))
+		} else {
+			m.Terms = append(m.Terms, say("the person has to confirm each call"))
+		}
 	case core.ConfirmApproval:
 		m.Terms = append(m.Terms, say("somebody else has to approve each call"))
 	default:

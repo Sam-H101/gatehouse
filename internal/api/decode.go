@@ -54,7 +54,9 @@ var words = merged(resourceWords, connectorWords, codeWords, map[reflect.Type][]
 	reflect.TypeFor[audit.Status]():      texts(audit.Started, audit.OK, audit.Failed, audit.Refused),
 	reflect.TypeFor[clientKind]():        texts[clientKind]("metadata", "registered"),
 	reflect.TypeFor[approvals.Status](): texts(
-		approvals.Pending, approvals.Approved, approvals.Denied, approvals.Used, approvals.Withdrawn, approvals.Expired),
+		approvals.Pending, approvals.Approved, approvals.Denied, approvals.Used, approvals.Covered, approvals.Withdrawn, approvals.Expired),
+	reflect.TypeFor[admin.StandingState](): texts(
+		admin.StandingActive, admin.StandingRoles, admin.StandingUnasked, admin.StandingTool, admin.StandingEnded, admin.StandingExpired),
 	reflect.TypeFor[core.Kind](): texts(
 		core.Invalid, core.Unauthenticated, core.Forbidden, core.NeedsSignIn, core.MissingScope, core.NotFound, core.Conflict,
 		core.NeedsDecision, core.Limited, core.TooLarge, core.Timeout, core.Unavailable, core.Upstream, core.Internal),

@@ -437,6 +437,16 @@ func (w *world) rest(method, path, body string) answer {
 	return w.as(w.boss, method, "/api/v1"+path, kind, body)
 }
 
+// with sends a request with a token, as a script or an agent does it.
+func (w *world) with(token, method, path, kind, body string) answer {
+	w.t.Helper()
+	h := http.Header{"Accept": {"application/json"}, "Authorization": {"Bearer " + token}}
+	if kind != "" {
+		h.Set("Content-Type", kind)
+	}
+	return w.do(method, base+path, h, body)
+}
+
 // make creates something over the REST API and returns the answer, which has to be good.
 func (w *world) make(path string, body map[string]any) string {
 	w.t.Helper()
@@ -464,6 +474,12 @@ func (w *world) form(path string, values url.Values) answer {
 // mcp sends one message without any library. params are members without braces.
 func (w *world) mcp(token, method, params string) answer {
 	w.t.Helper()
+	return w.mcpWith(token, "{}", method, params)
+}
+
+// mcpWith is mcp for an app that says what it can do.
+func (w *world) mcpWith(token, capabilities, method, params string) answer {
+	w.t.Helper()
 	h := http.Header{
 		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}, "Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {method},
 		"Authorization": {"Bearer " + token},
@@ -478,7 +494,7 @@ func (w *world) mcp(token, method, params string) answer {
 	}
 	return w.do(http.MethodPost, endpoint, h, `{"jsonrpc":"2.0","id":7,"method":"`+method+`","params":{`+params+
 		`"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"raw","version":"1"},`+
-		`"io.modelcontextprotocol/clientCapabilities":{}}}}`)
+		`"io.modelcontextprotocol/clientCapabilities":`+capabilities+`}}}`)
 }
 
 // result is what an app gets from a tool.

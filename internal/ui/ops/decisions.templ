@@ -18,7 +18,11 @@ const (
 )
 
 templ queueList(p *core.Principal, v *callQueue) {
-	@ui.Tabs("Approvals", []ui.Tab{{Text: "Waiting", Path: ui.ApprovalsPath, Current: !v.All}, {Text: "All", Path: allCalls, Current: v.All}})
+	if v.All {
+		@ui.Tabs("Approvals", queueTabs(allCalls))
+	} else {
+		@ui.Tabs("Approvals", queueTabs(ui.ApprovalsPath))
+	}
 	@ui.List("calls", "Calls") {
 		if len(v.Items) > 0 {
 			{{ columns, list := ui.Columns("Tool", "State", "App", "Works for", "Asked", "Decide until"), toDecide }}
@@ -110,9 +114,12 @@ templ callRow(p *core.Principal, x *admin.Waiting, list int) {
 	</tr>
 }
 
-templ callPage(c *call, comment string) {
+templ callPage(c *call) {
 	<div role="status">
 		@ui.Notice(c.tone(), c.state())
+		if c.Made != nil {
+			@allowed(c.Made)
+		}
 	</div>
 	@ui.Facts() {
 		if c.ClientName != "" {
@@ -217,19 +224,22 @@ templ callPage(c *call, comment string) {
 	if c.CanDecide {
 		@ui.Deciding(nil) {
 			@ui.PlainForm(ui.ConfirmPath(c.ID), false) {
-				@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: commentHint(c.Waiting), Value: comment, Rows: 2, Max: 2000})
+				@ui.TextArea(ui.Field{Name: "comment", Label: "Comment", Hint: commentHint(c.Waiting), Value: c.In.Comment, Rows: 2, Max: 2000})
 				<div class="buttons">
 					if c.Mode == core.ConfirmUser {
-						@ui.DecidingButton("Allow this call once", "", "decision", "approve")
+						@ui.DecidingButton("Allow this call once", "", "decision", approve)
 					} else {
-						@ui.DecidingButton("Approve this call once", "", "decision", "approve")
+						@ui.DecidingButton("Approve this call once", "", "decision", approve)
 					}
-					@ui.DecidingButton("Deny", "quiet", "decision", "deny")
+					@ui.DecidingButton("Deny", "quiet", "decision", deny)
 				</div>
 				<p class="note">
 					{ "After a denial the same call gets the same answer, and nobody is asked about it again until " }
 					@ui.Exact(c.ExpiresAt, "")
 				</p>
+				if c.Offer != nil {
+					@allowance(c)
+				}
 			}
 		}
 	}

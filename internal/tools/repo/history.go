@@ -178,9 +178,9 @@ const (
 	mostFiles = 1000 // in the list of a result
 )
 
-var diff = toolkit.Define(reading(Diff, "Compare two commits",
+var diff = toolkit.Define(quoting(reading(Diff, "Compare two commits",
 	"Shows what has changed between two branches, tags or commits, as a list of files and a unified diff. Without from, it shows what the commit itself has "+
-		"changed. Name a path when the difference is long."), `{
+		"changed. Name a path when the difference is long.")), `{
   "type": "object",
   "additionalProperties": false,
   "required": ["repo", "to"],
@@ -322,8 +322,8 @@ type Origin struct {
 
 const mostLines = 1000
 
-var blame = toolkit.Define(reading(Blame, "Who wrote a line",
-	"Says for each line of a file which commit it came with, who wrote it, when, and why. Ask for the lines that you need: 200 without to_line, 1000 at most."), `{
+var blame = toolkit.Define(quoting(reading(Blame, "Who wrote a line",
+	"Says for each line of a file which commit it came with, who wrote it, when, and why. Ask for the lines that you need: 200 without to_line, 1000 at most.")), `{
   "type": "object",
   "additionalProperties": false,
   "required": ["repo", "path"],

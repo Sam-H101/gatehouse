@@ -35,6 +35,7 @@ type answer struct {
 	reason  Reason
 	visible bool
 	confirm core.ConfirmMode
+	days    int
 	limits  []Limits
 }
 
@@ -117,8 +118,11 @@ func (r *evaluator) join(out answer, s sideAnswer, denied, condition, none Reaso
 		out.reason = denied
 	case len(s.fits) > 0:
 		best := slices.MinFunc(s.fits, func(a, b Grant) int { return slices.Compare(refDemand(a), refDemand(b)) })
-		if slices.Index(refModes, best.Confirm) > slices.Index(refModes, out.confirm) {
-			out.confirm = best.Confirm
+		switch asked := slices.Index(refModes, best.Confirm) - slices.Index(refModes, out.confirm); {
+		case asked > 0:
+			out.confirm, out.days = best.Confirm, best.RememberDays
+		case asked == 0 && best.RememberDays < out.days:
+			out.days = best.RememberDays
 		}
 		if best.Limits != nil {
 			out.limits = append(out.limits, *best.Limits)
@@ -135,12 +139,12 @@ var refModes = []core.ConfirmMode{core.ConfirmNone, core.ConfirmUser, core.Confi
 
 // refDemand orders grants: what demands less comes first.
 func refDemand(g Grant) []int {
-	d := []int{slices.Index(refModes, g.Confirm), 0, 0, 0, 0}
+	d := []int{slices.Index(refModes, g.Confirm), -g.RememberDays, 0, 0, 0, 0}
 	if g.Limits != nil {
-		d[1] = 1
+		d[2] = 1
 		for i, n := range []int{g.Limits.PerMinute, g.Limits.PerDay, g.Limits.Concurrent} {
-			if d[2+i] = -n; n == 0 {
-				d[2+i] = -1 << 60
+			if d[3+i] = -n; n == 0 {
+				d[3+i] = -1 << 60
 			}
 		}
 	}
@@ -404,11 +408,19 @@ func randomGrant(r *rand.Rand) Grant {
 	if g.Action != "tool:call" {
 		return g
 	}
-	g.Confirm = pick(r, []core.ConfirmMode{"", "", core.ConfirmUser, core.ConfirmApproval})
+	g.Confirm = pick(r, []core.ConfirmMode{"", "", core.ConfirmUser, core.ConfirmUser, core.ConfirmApproval})
+	g.RememberDays = randomDays(r, g.Confirm)
 	if r.IntN(3) == 0 {
 		g.Limits = &Limits{PerMinute: 1 + r.IntN(3), PerDay: r.IntN(2) * 100, Concurrent: r.IntN(3)}
 	}
 	return g
+}
+
+func randomDays(r *rand.Rand, c core.ConfirmMode) int {
+	if c != core.ConfirmUser {
+		return 0
+	}
+	return pick(r, []int{0, 0, 1, 7, 30, 365})
 }
 
 func randomCaller(r *rand.Rand, s *Source) *core.Principal {
@@ -478,7 +490,7 @@ func TestAgainstReference(t *testing.T) {
 	}
 	seed := rand.Uint64()
 	r := rand.New(rand.NewPCG(seed, 1))
-	seen, shown := map[Reason]int{}, 0
+	seen, shown, standing := map[Reason]int{}, 0, 0
 	for range worlds {
 		src := smallWorld(r)
 		p, err := Compile(src)
@@ -496,7 +508,10 @@ func TestAgainstReference(t *testing.T) {
 			if len(want.limits) == 2 && len(limits) == 1 && want.limits[0] == want.limits[1] {
 				want.limits = want.limits[:1] // person and agent hold the same role
 			}
-			have := answer{reason: got.Reason, visible: got.Visible, confirm: got.Confirm, limits: limits}
+			have := answer{reason: got.Reason, visible: got.Visible, confirm: got.Confirm, days: got.RememberDays, limits: limits}
+			if got.RememberDays > 0 {
+				standing++
+			}
 			if fmt.Sprint(have) != fmt.Sprint(want) || got.Allowed != (want.reason == Allowed) || got.PolicyVersion != src.Version {
 				t.Fatalf("seed %d\ncaller %+v\nquery %+v\n got %+v\nwant %+v\n%s", seed, who, q, got, want, dump(p.Explain(who, q)))
 			}
@@ -522,10 +537,10 @@ func TestAgainstReference(t *testing.T) {
 			t.Errorf("the random queries met %q only %d times", reason, seen[reason])
 		}
 	}
-	if shown == 0 {
-		t.Error("no tool was ever visible")
+	if shown == 0 || standing < worlds/10 {
+		t.Errorf("%d tools were visible, and %d calls could do with a standing permission", shown, standing)
 	}
-	t.Logf("%v, %d tools shown", seen, shown)
+	t.Logf("%v, %d tools shown, %d calls with days", seen, shown, standing)
 }
 
 func dump(e Explanation) string {

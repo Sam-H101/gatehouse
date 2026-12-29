@@ -6,6 +6,8 @@
 package authz
 
 import (
+	"cmp"
+	"math"
 	"net/netip"
 	"time"
 	"uuid"
@@ -30,7 +32,10 @@ type Grant struct {
 	Hours *Hours `json:"hours,omitempty"`
 
 	Confirm core.ConfirmMode `json:"confirm,omitempty"`
-	Limits  *Limits          `json:"limits,omitempty"`
+	// RememberDays lets the person switch the question of confirm "user" off, for one tool and one agent and for at most so many days. That takes two
+	// decisions: this one, and the one of the person in a browser. 0: they are asked about each call.
+	RememberDays int     `json:"remember_days,omitzero"`
+	Limits       *Limits `json:"limits,omitempty"`
 }
 
 // OneOrMany is a list of patterns that may be written as a single string in JSON.
@@ -123,12 +128,52 @@ type Decision struct {
 	Reason        Reason
 	MissingScopes []string         // set when only the token's scopes are in the way: the caller may step up
 	Confirm       core.ConfirmMode // the strictest demand of the two sides
+	// RememberDays, with ConfirmUser only: how old a standing permission may be that answers for the person. It is the smallest number of the sides
+	// that ask, and 0 when one of them wants to be asked about each call.
+	RememberDays  int
 	Limits        []AppliedLimit
 	PolicyVersion int64
 	// Visible: the caller has some grant for this action and resource, so saying "not allowed with these arguments" tells
 	// them nothing new. If it is false the answer must be the same as for a thing that does not exist.
 	Visible bool
 }
+
+// Demand is what a call wants of a person before it runs.
+type Demand struct {
+	Confirm      core.ConfirmMode
+	RememberDays int // only with ConfirmUser, see Grant
+}
+
+// Demand is what d wants of a person.
+func (d *Decision) Demand() Demand { return Demand{Confirm: d.Confirm, RememberDays: d.RememberDays} }
+
+// Compare orders demands from the mildest to the strictest. Of two questions to the person, the one that they can switch off for longer is milder.
+func (d Demand) Compare(o Demand) int {
+	return cmp.Or(cmp.Compare(strictness(d.Confirm), strictness(o.Confirm)), cmp.Compare(o.RememberDays, d.RememberDays))
+}
+
+// And is the demand that meets both.
+func (d Demand) And(o Demand) Demand {
+	if d.Compare(o) < 0 {
+		return o
+	}
+	return d
+}
+
+// Standing says for how many days a person may let an agent go on without being asked, as far as that can be said before the calls are made: from
+// which networks and at what times they will come is not known yet. Decide has the last word about each of them.
+type Standing struct {
+	// Allowed: some call gets through, at the latest when the person has said yes to it. False also when somebody else has to approve every one.
+	Allowed bool
+	// Least is what the roles allow however a call comes that asks the person, and Most is what they allow in the best case. Both are 0 when nothing can
+	// be switched off, and Unasked when nobody is asked anyway.
+	Least, Most int
+	// PerDay: the roles let no more calls of the tool through in a day, whatever the arguments are. 0: they set no such limit.
+	PerDay int
+}
+
+// Unasked is more days than a grant can have. It is no number to calculate with.
+const Unasked = math.MaxInt
 
 // AppliedLimit is a limit of the grant that allowed the call. Key names the counter: grant and caller.
 type AppliedLimit struct {
@@ -162,7 +207,10 @@ type Authorizer interface {
 	Decide(p *core.Principal, q *Query) Decision
 	// Values answers q for every value of the argument arg at once: Decide would allow q with this value, and demand no more of a person than most, exactly
 	// for the texts that the rules cover. For finding out what a caller may see before a search begins. Anywhere and Partial have no meaning here.
-	Values(p *core.Principal, q *Query, arg string, most core.ConfirmMode) pathspec.Rules
+	Values(p *core.Principal, q *Query, arg string, most Demand) pathspec.Rules
+	// Standing answers q for the calls of an agent for a person that are yet to come. Of p only the two count. For what a page offers and for what
+	// the service accepts; a call is never let through because of it.
+	Standing(p *core.Principal, q *Query) Standing
 	// VisibleTools returns the names of the tools the caller may list, sorted. Scopes hide a tool only when the caller cannot
 	// step up; otherwise nobody would ever ask for the missing scope.
 	VisibleTools(p *core.Principal, now time.Time) []string

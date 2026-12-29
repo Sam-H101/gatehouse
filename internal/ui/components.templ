@@ -48,6 +48,17 @@ templ hidden(fields []Hidden) {
 	}
 }
 
+// RowButton is a PostButton in a list. about names the thing of its row, so that a screen reader does not say "Enable" thirty times.
+//
+//	@ui.RowButton("Enable", "the agent "+a.Name, ui.AgentPath(a.Slug)+"/enable")
+templ RowButton(text, about, action string, fields ...Hidden) {
+	<form method="post" action={ action } class="inline">
+		@formToken(sceneOf(ctx).token)
+		@hidden(fields)
+		<button type="submit" class="quiet" aria-label={ text + " " + about }>{ text }</button>
+	</form>
+}
+
 // ConfirmButton opens a dialog that says what will happen and asks. The text of the button is Confirmation.Button.
 //
 //	@ui.ConfirmButton(ui.Confirmation{Action: path + "/delete", Title: "Delete the agent Helper?", Button: "Delete agent", Type: "helper"})

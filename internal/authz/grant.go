@@ -34,6 +34,7 @@ const (
 	maxWhere    = 16        // arguments in one grant
 	maxPatterns = 200       // for one argument
 	maxNetworks = 100
+	maxRemember = 365 // days
 	maxRate     = 1_000_000
 	maxDaily    = 1_000_000_000
 	maxAtOnce   = 100_000
@@ -150,7 +151,7 @@ func explainJSON(at, who string, err error) *core.Error {
 	pointer := semantic.JSONPointer
 	at += string(pointer)
 	if errors.Is(err, json.ErrUnknownName) {
-		known := "effect, action, resource, where, networks, hours, confirm, limits"
+		known := "effect, action, resource, where, networks, hours, confirm, remember_days, limits"
 		switch pointer.Parent() {
 		case "/hours":
 			known = "from, to, days, zone"
@@ -169,6 +170,8 @@ func explainJSON(at, who string, err error) *core.Error {
 		"networks": `"networks" is a list of address ranges, such as ["192.0.2.0/24"]`,
 		"hours":    `"hours" looks like {"from": "08:00", "to": "18:00", "days": ["mon"], "zone": "Europe/Berlin"}`,
 		"limits":   `"limits" holds whole numbers, such as {"per_minute": 60}`,
+
+		"remember_days": `"remember_days" is a whole number of days, such as 30`,
 	}[top]
 	if want == "" {
 		want = fmt.Sprintf("%q must be a text", cmp.Or(top, "grant"))
@@ -416,6 +419,17 @@ func (c *grant) compileDemands(g *Grant) error {
 			return invalid("limits", "only tool:call can have limits, not %s", g.Action)
 		}
 	}
+	switch {
+	case g.RememberDays == 0:
+	case c.deny:
+		return invalid("remember_days", "a deny cannot have remember_days: it always refuses")
+	case g.Confirm == core.ConfirmApproval:
+		return invalid("remember_days", `remember_days does not go with "confirm": "approval": what somebody else has to approve is approved call by call`)
+	case g.Confirm != core.ConfirmUser:
+		return invalid("remember_days", `remember_days needs "confirm": "user": it says for how many days the person may switch that question off`)
+	case g.RememberDays < 0 || g.RememberDays > maxRemember:
+		return invalid("remember_days", "remember_days must be between 1 and %d; leave it out to ask about each call", maxRemember)
+	}
 	if g.Limits == nil {
 		return nil
 	}
@@ -434,11 +448,11 @@ func (c *grant) compileDemands(g *Grant) error {
 	return nil
 }
 
-// counterKey names the counters of a grant. It does not depend on the position of the grant or on the size of its limits, so
+// counterKey names the counters of a grant. It does not depend on the position of the grant, on the size of its limits or on its remember_days, so
 // editing a role does not hand out a fresh daily quota.
 func (c *grant) counterKey(role []byte) (string, error) {
 	g := *c.src
-	g.Limits = nil
+	g.Limits, g.RememberDays = nil, 0
 	b, err := json.Marshal(g, json.Deterministic(true))
 	if err != nil {
 		return "", err

@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,6 +72,11 @@ func TestFaultsOfAGrant(t *testing.T) {
 		{"an action", func(c *card) { c.Action = "teleport:now" }, []string{"action"}, ""},
 		{"an effect", func(c *card) { c.Effect = "maybe" }, []string{"effect"}, ""},
 		{"a confirmation", func(c *card) { c.Confirm = "maybe" }, []string{"confirm"}, ""},
+		{"days that are no number", func(c *card) { c.Confirm, c.Remember = "user", "a month" }, []string{"remember_days"}, "“a month” is not a number of days from 1 to 365"},
+		{"no days", func(c *card) { c.Confirm, c.Remember = "user", "0" }, []string{"remember_days"}, "“0” is not a number of days"},
+		{"too many days", func(c *card) { c.Confirm, c.Remember = "user", "366" }, []string{"remember_days"}, "“366” is not a number of days"},
+		{"days without a question", func(c *card) { c.Remember = "30" }, []string{"remember_days"}, "Choose that they are asked"},
+		{"days for somebody else", func(c *card) { c.Confirm, c.Remember = "approval", "30" }, []string{"remember_days"}, "Choose that they are asked"},
 	} {
 		c := good
 		x.change(&c)
@@ -94,19 +100,27 @@ func TestFaultsOfAGrant(t *testing.T) {
 	if g, err := good.grant(); err != nil || g.Resource != "tool/files_read" {
 		t.Errorf("%+v %v", g, err)
 	}
+	good.Confirm, good.Remember = "user", strconv.Itoa(mostDays)
+	g, err := good.grant()
+	if err != nil || g.RememberDays != mostDays {
+		t.Errorf("%+v %v", g, err)
+	}
+	if g.RememberDays++; g.Validate() == nil {
+		t.Errorf("the policy takes more than %d days", mostDays)
+	}
 }
 
 // The form hides fields that mean nothing for the kind of the grant. What is in them must not end up in it.
 func TestHiddenFieldsAreNotStored(t *testing.T) {
-	full := card{Effect: allows, Action: "tool:call", Resource: "x", Confirm: "user", PerDay: "5"}
-	if g, err := full.grant(); err != nil || g.Confirm != core.ConfirmUser || g.Limits.PerDay != 5 {
+	full := card{Effect: allows, Action: "tool:call", Resource: "x", Confirm: "user", Remember: "30", PerDay: "5"}
+	if g, err := full.grant(); err != nil || g.Confirm != core.ConfirmUser || g.RememberDays != 30 || g.Limits.PerDay != 5 {
 		t.Fatalf("%+v %v", g, err)
 	}
 	deny, other := full, full
 	deny.Effect = forbids
 	other.Action, other.Resource = "workspace:read", "docs/**"
 	for _, c := range []card{deny, other} {
-		if g, err := c.grant(); err != nil || g.Confirm != "" || g.Limits != nil {
+		if g, err := c.grant(); err != nil || g.Confirm != "" || g.RememberDays != 0 || g.Limits != nil {
 			t.Errorf("%+v: %+v %v", c, g, err)
 		}
 	}
@@ -147,6 +161,7 @@ func FuzzGrantsInTheEditor(f *testing.F) {
 		`[{"action":"tool:call","resource":"**","networks":["192.0.2.0/24"],"hours":{"from":"08:00","to":"18:00","days":["mon"],"zone":"Europe/Berlin"},"confirm":"approval","limits":{"per_day":3}}]`,
 		`[{"action":"workspace:read","resource":"workspace/docs","where":{" a ":" b "}}]`,
 		`[{"action":"admin:*","resource":"**","confirm":"user"}]`,
+		`[{"action":"tool:call","resource":"tool/x","confirm":"user","remember_days":30}]`,
 		"[{\"action\":\"tool:call\",\"resource\":\"tool/x\",\"where\":{\"\x7f\":\"0\",\"a\\nb\":\"c\"}}]",
 		`[{"effect":"allow","action":"*","resource":"a/b"},{"action":"tool:call","resource":"files_read"}]`,
 	} {
@@ -196,7 +211,7 @@ func FuzzCard(f *testing.F) {
 	f.Fuzz(func(t *testing.T, effect, action, resource, arg, pattern, network, from, to, day, zone, confirm, limit string) {
 		c := card{
 			Effect: effect, Action: action, Resource: resource, Args: []string{arg}, Patterns: []string{pattern}, Networks: []string{network}, From: from, To: to,
-			Days: []string{day}, Zone: zone, Confirm: confirm, PerMinute: limit, PerDay: limit, Concurrent: limit,
+			Days: []string{day}, Zone: zone, Confirm: confirm, Remember: limit, PerMinute: limit, PerDay: limit, Concurrent: limit,
 		}
 		g, err := c.grant()
 		_ = explain(&g).String()

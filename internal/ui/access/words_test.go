@@ -46,6 +46,14 @@ func TestExplain(t *testing.T) {
 				"the person has to confirm each call; at most 1 call a minute, 1\u202f200 calls a day and 2 calls at the same time",
 		},
 		{
+			`{"action":"tool:call","resource":"tool/songs_make","confirm":"user","remember_days":30,"limits":{"per_day":20}}`,
+			"Can use the tool “songs_make”; the person has to confirm each call, but can switch that off for up to 30 days; at most 20 calls a day",
+		},
+		{
+			`{"action":"tool:call","resource":"tool/x","confirm":"user","remember_days":1}`,
+			"Can use the tool “x”; the person has to confirm each call, but can switch that off for up to 1 day",
+		},
+		{
 			`{"action":"tool:call","resource":"tool/x","hours":{"from":"22:00","to":"06:00","zone":"Europe/Berlin"},"confirm":"approval"}`,
 			"Can use the tool “x”; only every day from 22:00 to 06:00 on the next day (Europe/Berlin); somebody else has to approve each call",
 		},

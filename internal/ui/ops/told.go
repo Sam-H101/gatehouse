@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"strings"
+	"time"
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
@@ -18,6 +19,10 @@ type told struct {
 	client   string // the name or the id, where Names has no client: the authorization server writes events of its own
 	switched *bool  // whether an agent or a client works from then on, if that is what was changed
 	command  bool   // it was a command of the program, and nobody had to sign in for it
+	// unasked is the standing permission because of which a call ran and nobody was asked. For the decision that made it, it is that one, and later is
+	// until when it counts.
+	unasked string
+	later   time.Time
 }
 
 func tell(e *audit.Entry) (t told) {
@@ -28,6 +33,7 @@ func tell(e *audit.Entry) (t told) {
 		ClientName json.RawMessage `json:"client_name"`
 		ClientID   json.RawMessage `json:"client_id"`
 		By         json.RawMessage `json:"by"`
+		Standing   json.RawMessage `json:"standing"`
 	}
 	if json.Unmarshal(e.Detail, &all) != nil {
 		return t // a text or a list
@@ -55,6 +61,18 @@ func tell(e *audit.Entry) (t told) {
 		} `json:"before"`
 	}
 	_ = json.Unmarshal(all.Outcome, &outcome)
+	switch e.Action {
+	case "tool:call":
+		_ = json.Unmarshal(all.Standing, &t.unasked)
+	case "approval.approve":
+		var made struct {
+			Standing string    `json:"standing"`
+			Until    time.Time `json:"standing_until"`
+		}
+		if json.Unmarshal(all.Outcome, &made) == nil {
+			t.unasked, t.later = made.Standing, made.Until
+		}
+	}
 	now, before := asked.Active, outcome.Before.Active
 	if e.Action == "oauth.client.update" {
 		now, before = asked.Approved, outcome.Before.Approved
@@ -74,6 +92,9 @@ func (t *told) happened(e *audit.Entry) string {
 			}
 			return way[0]
 		}
+	}
+	if e.Action == "approval.approve" && t.unasked != "" {
+		return "Call allowed by a person, and later ones without asking"
 	}
 	return deed(e.Action)
 }

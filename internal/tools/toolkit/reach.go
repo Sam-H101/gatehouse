@@ -65,7 +65,7 @@ type Reach struct {
 	ask   func(tool string, args map[string]any) authz.Decision
 	args  map[string]any
 	tools []string // all of them have to allow a path
-	asked core.ConfirmMode
+	asked authz.Demand
 	whole bool
 	rules []*datanodev1.PathRule
 }
@@ -73,7 +73,8 @@ type Reach struct {
 // Reach looks at the policy for a call. reading is the tool that shows the content of one file: whoever may not read a file with it does not see its
 // lines in a search either. It is empty for a result that has names only.
 //
-// A path counts as allowed when the same call with this path would be allowed, and would demand no more of a person than the call that runs.
+// A path counts as allowed when the same call with this path would be allowed, and would demand no more of a person than the call that runs. A question
+// that they cannot switch off, or not for as long, is more: this call may be one about which nobody was asked.
 func (k *Kit) Reach(call *catalog.Call, reading string) (*Reach, error) {
 	snap, err := k.Snapshots()
 	if err != nil {
@@ -95,7 +96,8 @@ func (k *Kit) Reach(call *catalog.Call, reading string) (*Reach, error) {
 	if reading != "" && reading != call.Tool.Name {
 		r.tools = append(r.tools, reading)
 	}
-	r.asked = r.ask(call.Tool.Name, call.Args).Confirm
+	d := r.ask(call.Tool.Name, call.Args)
+	r.asked = d.Demand()
 	delete(r.args, PathArg)
 	// A condition on an argument that is missing fails an allow and fulfils a deny. So what is allowed without a path is allowed for every path,
 	// and nearly every caller is spared the questions about each.
@@ -122,21 +124,11 @@ func texts(patterns []*pathspec.Pattern) (out []string) {
 
 func (r *Reach) allows() bool {
 	for _, tool := range r.tools {
-		if d := r.ask(tool, r.args); !d.Allowed || strictness(d.Confirm) > strictness(r.asked) {
+		if d := r.ask(tool, r.args); !d.Allowed || d.Demand().Compare(r.asked) > 0 {
 			return false
 		}
 	}
 	return true
-}
-
-func strictness(m core.ConfirmMode) int {
-	switch m {
-	case core.ConfirmNone:
-		return 0
-	case core.ConfirmUser:
-		return 1
-	}
-	return 2
 }
 
 // Whole reports whether the rights of the caller do not depend on paths.

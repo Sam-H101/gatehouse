@@ -19,7 +19,8 @@ func TestParseGrants(t *testing.T) {
 		{"action": "tool:call", "resource": "tool/repo_*", "where": {"repo": ["handbook", "docs"], "path": "guide/**"}},
 		{"effect": "deny", "action": "code:*", "resource": "code/payments/**", "networks": ["203.0.113.0/24", "2001:db8::/32"],
 		 "hours": {"from": "22:00", "to": "06:00", "days": ["fri"], "zone": "Europe/Berlin"}},
-		{"action": "tool:*", "resource": "**", "confirm": "approval", "limits": {"per_minute": 60, "per_day": 1000, "concurrent": 2}}]`))
+		{"action": "tool:*", "resource": "**", "confirm": "approval", "limits": {"per_minute": 60, "per_day": 1000, "concurrent": 2}},
+		{"action": "tool:call", "resource": "tool/x", "confirm": "user", "remember_days": 365}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +32,7 @@ func TestParseGrants(t *testing.T) {
 			Hours:    &Hours{From: "22:00", To: "06:00", Days: []string{"fri"}, Zone: "Europe/Berlin"},
 		},
 		{Action: "tool:*", Resource: "**", Confirm: core.ConfirmApproval, Limits: &Limits{PerMinute: 60, PerDay: 1000, Concurrent: 2}},
+		{Action: "tool:call", Resource: "tool/x", Confirm: core.ConfirmUser, RememberDays: 365},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)
@@ -42,6 +44,10 @@ func TestParseGrants(t *testing.T) {
 	again, err := ParseGrants(b)
 	if err != nil || !reflect.DeepEqual(again, want) {
 		t.Fatalf("round trip of %s: %+v, %v", b, again, err)
+	}
+	// A gateway of the version before does not know the field, and refuses a role that has it. So only the grants that use it get it.
+	if n := strings.Count(string(b), "remember_days"); n != 1 {
+		t.Errorf("%d grants have remember_days: %s", n, b)
 	}
 	// Other packages may use the older encoder.
 	if old, err := stdjson.Marshal(got); err != nil {
@@ -93,6 +99,15 @@ func TestParseGrantsRefuses(t *testing.T) {
 		{`[{` + ok + `, "hours": {"from": "08:00", "to": "18:00", "zone": "Mars/Base"}}]`, `unknown time zone "Mars/Base"`, "grants/0/hours/zone"},
 		{`[{` + ok + `, "hours": {"from": "08:00", "to": "18:00", "zone": "Local"}}]`, "unknown time zone", "grants/0/hours/zone"},
 		{`[{` + ok + `, "confirm": "yes"}]`, "unknown kind of confirmation", "grants/0/confirm"},
+		{`[{` + ok + `, "confirm": "user", "remember_days": -1}]`, "between 1 and 365", "grants/0/remember_days"},
+		{`[{` + ok + `, "confirm": "user", "remember_days": 366}]`, "between 1 and 365", "grants/0/remember_days"},
+		{`[{` + ok + `, "confirm": "user", "remember_days": 1.5}]`, "whole number of days", "grants/0/remember_days"},
+		{`[{` + ok + `, "confirm": "user", "remember_days": "30"}]`, "whole number of days", "grants/0/remember_days"},
+		{`[{` + ok + `, "confirm": "user", "remember_day": 30}]`, `unknown field "remember_day"; the fields are effect, action, resource, where, networks, hours, confirm, remember_days, limits`, "grants/0/remember_day"},
+		{`[{` + ok + `, "remember_days": 30}]`, `remember_days needs "confirm": "user"`, "grants/0/remember_days"},
+		{`[{` + ok + `, "confirm": "approval", "remember_days": 30}]`, `does not go with "confirm": "approval"`, "grants/0/remember_days"},
+		{`[{` + ok + `, "effect": "deny", "remember_days": 30}]`, "a deny cannot have remember_days", "grants/0/remember_days"},
+		{`[{"action": "workspace:read", "resource": "workspace/**", "remember_days": 30}]`, `remember_days needs "confirm": "user"`, "grants/0/remember_days"},
 		{`[{` + ok + `, "effect": "Deny"}]`, `unknown effect "Deny"`, "grants/0/effect"},
 		{`[{` + ok + `, "effect": "deny", "confirm": "user"}]`, "a deny cannot", "grants/0/effect"},
 		{`[{` + ok + `, "effect": "deny", "limits": {"per_day": 1}}]`, "a deny cannot", "grants/0/effect"},

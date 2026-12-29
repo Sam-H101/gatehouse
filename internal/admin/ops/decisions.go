@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"time"
 	"uuid"
 
 	"example.com/gatehouse/internal/admin"
@@ -111,7 +113,29 @@ func (s *Service) Waiting(ctx context.Context, p *core.Principal, id uuid.UUID) 
 	if !own && approvals.MayDecide(p) != nil {
 		w.Args, w.Request = nil, ""
 	}
+	if own && r.Mode == core.ConfirmUser {
+		if err := s.addStanding(ctx, p, snap, &w); err != nil {
+			return nil, err
+		}
+	}
 	return &w, nil
+}
+
+// addStanding adds what the person whom a call is for can do, or has done, so that they are not asked about the next one.
+func (s *Service) addStanding(ctx context.Context, p *core.Principal, snap *snapshot.Snapshot, w *admin.Waiting) error {
+	if w.Status == approvals.Pending {
+		w.Offer, _, _ = s.offer(p, snap, &w.Record) // why there is none is for somebody who asks for it all the same
+		return nil
+	}
+	made, ok, err := s.o.Approvals.StandingFrom(ctx, p, w.ID)
+	if err != nil {
+		return unavailable(err)
+	}
+	if ok {
+		x := s.describeStanding(snap, &made)
+		w.Made = &x
+	}
+	return nil
 }
 
 // describeOne adds to a call with its arguments what its tool would do now.
@@ -134,7 +158,7 @@ func describeOne(snap *snapshot.Snapshot, r *approvals.Record) admin.Waiting {
 }
 
 // Decide approves or denies a call that waits and returns it as it is then. The audit log has the decision before it counts, and afterwards
-// what became of it.
+// what became of it. With For it makes a standing permission as well, if the roles of this moment allow that, or decides nothing.
 func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d approvals.Decision) (*admin.Waiting, error) {
 	snap, err := s.guard.Snapshots.Get()
 	if err != nil {
@@ -152,13 +176,19 @@ func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d
 	if d.Approve {
 		event = "approval.approve"
 	}
+	var standing uuid.UUID
+	if d.For != 0 { // it has its name before it is there. So the log has the name whatever happens, and later calls can be traced to this decision
+		standing = uuid.NewV7()
+	}
 	what := about{
 		event: event, resource: "approvals/" + id.String(), project: r.Project, tool: r.Tool, refused: true,
 		detail: struct {
-			Mode  core.ConfirmMode `json:"mode"`
-			User  uuid.UUID        `json:"user"`
-			Agent uuid.UUID        `json:"agent"`
-		}{r.Mode, r.User, r.Agent},
+			Mode     core.ConfirmMode `json:"mode"`
+			User     uuid.UUID        `json:"user"`
+			Agent    uuid.UUID        `json:"agent"`
+			For      int64            `json:"standing_seconds,omitzero"` // for how long the person does not want to be asked again
+			Standing uuid.UUID        `json:"standing,omitzero"`         // what the calls that nobody was asked about name in the log
+		}{r.Mode, r.User, r.Agent, int64(d.For / time.Second), standing},
 	}
 	// An assistant that tries to answer for its person is worth a line in the log, but not one that looks like a decision.
 	if err := approvals.MayDecide(p); err != nil {
@@ -166,18 +196,57 @@ func (s *Service) Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d
 	}
 	if err := s.logged(ctx, p, what, func(ctx context.Context) (any, error) {
 		if d.Approve && describeOne(snap, &r).Changed {
-			return nil, core.Errorf(core.Conflict, "the tool has changed since this call was made, so the call has to be made again")
-		}
-		if r, err = s.o.Approvals.Decide(ctx, p, id, d, may); err != nil {
-			return nil, unavailable(err)
+			return nil, toolChanged()
 		}
 		// The call is deleted after some weeks. Whoever looks into a decision later has only this event.
-		return struct {
-			Comment string `json:"comment,omitempty"`
-		}{r.Comment}, nil
+		var out struct {
+			Comment  string    `json:"comment,omitempty"`
+			Standing uuid.UUID `json:"standing,omitzero"`
+			Until    time.Time `json:"standing_until,omitzero"`
+			Covered  int64     `json:"covered_calls,omitzero"` // others that waited, and need no decision any more
+		}
+		if d.For == 0 {
+			if r, err = s.o.Approvals.Decide(ctx, p, id, d, may); err != nil {
+				return nil, unavailable(err)
+			}
+		} else {
+			var x approvals.Standing
+			if r, x, err = s.allow(ctx, p, snap, &r, d, standing); err != nil {
+				return nil, unavailable(err)
+			}
+			out.Standing, out.Until, out.Covered = x.ID, x.ExpiresAt, x.Covered
+		}
+		out.Comment = r.Comment
+		return out, nil
 	}); err != nil {
 		return nil, err
 	}
 	w := describeOne(snap, &r)
+	if r.Mode == core.ConfirmUser {
+		if err := s.addStanding(ctx, p, snap, &w); err != nil {
+			s.log().WarnContext(ctx, "a call was decided, but what came of it cannot be read", "call", id, "error", err)
+		}
+	}
 	return &w, nil
+}
+
+func (s *Service) allow(
+	ctx context.Context, p *core.Principal, snap *snapshot.Snapshot, r *approvals.Record, d approvals.Decision, id uuid.UUID,
+) (approvals.Record, approvals.Standing, error) {
+	if !d.Approve {
+		return *r, approvals.Standing{}, badTime("a call that is denied allows nothing for later")
+	}
+	_, term, err := s.offer(p, snap, r)
+	if err != nil {
+		return *r, approvals.Standing{}, err
+	}
+	if d.For > term.Most {
+		days := "one day"
+		if n := int(term.Most / approvals.Days(1)); n > 1 {
+			days = fmt.Sprintf("%d days", n)
+		}
+		return *r, approvals.Standing{}, badTime("the time is longer than the roles allow, which is " + days + " at most")
+	}
+	term.ID = id
+	return s.o.Approvals.Allow(ctx, p, r.ID, d, term)
 }

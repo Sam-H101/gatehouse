@@ -435,6 +435,13 @@ func TestConfirmationAndLimits(t *testing.T) {
 	if after := key(w.compile(t), alice); after == before {
 		t.Error("another grant has the same counter")
 	}
+	// Neither must allowing the person to switch the question off.
+	w.Roles[0].Grants = []byte(`[{"action": "tool:call", "resource": "tool/b", "confirm": "user", "limits": {"per_minute": 5}}]`)
+	before = key(w.compile(t), alice)
+	w.Roles[0].Grants = []byte(`[{"action": "tool:call", "resource": "tool/b", "confirm": "user", "remember_days": 30, "limits": {"per_minute": 5}}]`)
+	if after := key(w.compile(t), alice); after != before {
+		t.Errorf("with remember_days the counter changed from %s to %s", before, after)
+	}
 }
 
 // Person and agent with the same role: the limit counts each call once.

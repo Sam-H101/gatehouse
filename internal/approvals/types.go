@@ -33,6 +33,7 @@ const (
 	Denied    Status = "denied"
 	Used      Status = "used"
 	Withdrawn Status = "withdrawn"
+	Covered   Status = "covered" // a standing permission has answered: nobody has to decide about the call any more
 	Expired   Status = "expired" // not stored: pending or approved, but too old
 )
 
@@ -45,6 +46,10 @@ type Store interface {
 	// Take uses up an approved record for exactly this caller, tool and arguments. ok is false when there is none, or when whoever approved it is
 	// disabled or may not approve such calls any more.
 	Take(ctx context.Context, p *core.Principal, r Request) (id uuid.UUID, ok bool, err error)
+	// UseStanding counts a call under the standing permission that covers it: of exactly this caller, for this tool as it is now, in this project, and
+	// made within the last days. The arguments do not matter, unless the person has denied this very call a moment ago. ok is false when there is none,
+	// and always when a call does not wait for the person whom it is for. A record of the call that is pending is Covered then.
+	UseStanding(ctx context.Context, p *core.Principal, r Request, days int) (id uuid.UUID, ok bool, err error)
 	// Open returns the pending record for this caller, tool and arguments, or makes one. When a person has denied the same call, the answer
 	// is that refusal, with ErrDenied as its cause, until the time for the decision would have been over. So the caller hears of it, and
 	// nobody is asked the same thing again and again.

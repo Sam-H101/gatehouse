@@ -19,6 +19,7 @@ import (
 
 	"example.com/gatehouse/internal/approvals/db"
 	"example.com/gatehouse/internal/core"
+	"example.com/gatehouse/internal/store"
 )
 
 // Options of a DB. The zero value gives the defaults.
@@ -259,6 +260,9 @@ func missing() error { return core.Missing("call") }
 
 // unavailable passes on what was meant for the caller and hides everything else.
 func unavailable(err error) error {
+	if errors.Is(err, store.ErrUnknown) { // not Unavailable, which would say that nothing has happened
+		return core.Errorf(core.Internal, "the database stopped answering, so it is not known whether this was stored; look before you repeat it").Because(err)
+	}
 	var e *core.Error
 	if errors.As(err, &e) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -405,6 +409,9 @@ func value[T any](p *T) (v T) {
 type Decision struct {
 	Approve bool
 	Comment string // at most 2,000 characters
+	// For, with Approve: the agent may also make other calls of the tool for so long without asking. 0: only this call. Decide of a DB does not know what
+	// the roles allow, so it takes none, see Allow.
+	For time.Duration
 }
 
 // MayDecide refuses callers who cannot decide about anything, whatever the policy gives them.
@@ -422,64 +429,87 @@ func MayDecide(who *core.Principal) error {
 //
 // The caller of Decide writes the audit event.
 func (s *DB) Decide(ctx context.Context, who *core.Principal, id uuid.UUID, d Decision, may Approver) (Record, error) {
-	if err := MayDecide(who); err != nil {
+	if d.For != 0 {
+		return Record{}, errors.New("approvals: a decision for a while needs its terms")
+	}
+	r, p, err := s.decision(ctx, who, id, d, may)
+	if err != nil {
 		return Record{}, err
+	}
+	n, err := s.q.Decide(ctx, p)
+	if err != nil {
+		return Record{}, unavailable(err)
+	}
+	if n == 0 {
+		return Record{}, s.undecided(ctx, id)
+	}
+	return r.after(&p), nil
+}
+
+// after is the record as the decision has left it. Nothing is read again: the decision counts already, and an error now would say that it does not.
+func (r Record) after(p *db.DecideParams) Record {
+	r.Status, r.ExpiresAt, r.DecidedAt, r.DecidedBy, r.Comment = Status(p.Status), p.ExpiresAt, p.Now, p.By, value(p.Comment)
+	return r
+}
+
+// decision checks who decides and prepares what is stored.
+func (s *DB) decision(ctx context.Context, who *core.Principal, id uuid.UUID, d Decision, may Approver) (r Record, p db.DecideParams, err error) {
+	if err := MayDecide(who); err != nil {
+		return r, p, err
 	}
 	d.Comment = strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(d.Comment, "?"), "\x00", ""))
 	if utf8.RuneCountInString(d.Comment) > 2000 {
 		e := core.Errorf(core.Invalid, "the comment is longer than 2,000 characters")
 		e.Field = "comment"
-		return Record{}, e
+		return r, p, e
 	}
-	r, err := s.get(ctx, id)
-	if err != nil {
-		return Record{}, err
+	if r, err = s.get(ctx, id); err != nil {
+		return r, p, err
 	}
 	switch {
 	case r.Mode == core.ConfirmUser && r.User != who.UserID:
-		return Record{}, missing()
+		return r, p, missing()
 	case r.Mode == core.ConfirmApproval && r.User == who.UserID:
-		return Record{}, core.Errorf(core.Forbidden, "somebody else has to approve this call")
+		return r, p, core.Errorf(core.Forbidden, "somebody else has to approve this call")
 	case r.Mode == core.ConfirmApproval && !may.allows(r.Project):
-		return Record{}, missing()
+		return r, p, missing()
 	case r.AppGone:
-		return Record{}, core.Errorf(core.Conflict, "the app that made this call is not registered any more, so nobody can decide about the call")
+		return r, p, core.Errorf(core.Conflict, "the app that made this call is not registered any more, so nobody can decide about the call")
 	}
 	h := &held{agents: []uuid.UUID{}, clients: []string{}}
 	if r.alone() {
 		if h, err = s.held(ctx, who.UserID); err != nil {
-			return Record{}, err
+			return r, p, err
 		}
 		if h.has(&r) {
-			return Record{}, core.Errorf(core.Forbidden, "you have made a token or an app for this agent, so somebody else has to approve its calls")
+			return r, p, core.Errorf(core.Forbidden, "you have made a token or an app for this agent, so somebody else has to approve its calls")
 		}
 	}
-	now := s.o.Now()
+	now := s.o.Now().Truncate(time.Microsecond) // as the database keeps it
 	kind, err := kindOf(r.Mode)
 	if err != nil {
-		return Record{}, err
+		return r, p, err
 	}
-	p := db.DecideParams{ID: id, Status: string(Denied), Now: now, By: who.UserID, ExpiresAt: r.ExpiresAt, HeldAgents: h.agents, HeldClients: h.clients}
+	p = db.DecideParams{ID: id, Status: string(Denied), Now: now, By: who.UserID, ExpiresAt: r.ExpiresAt, HeldAgents: h.agents, HeldClients: h.clients}
 	if d.Approve {
 		p.Status, p.ExpiresAt = string(Approved), now.Add(s.lifetime(kind))
 	}
 	if d.Comment != "" {
 		p.Comment = &d.Comment
 	}
-	n, err := s.q.Decide(ctx, p)
+	return r, p, nil
+}
+
+// undecided says why a call could not be decided.
+func (s *DB) undecided(ctx context.Context, id uuid.UUID) error {
+	r, err := s.get(ctx, id)
 	if err != nil {
-		return Record{}, unavailable(err)
+		return err
 	}
-	if r, err = s.get(ctx, id); err != nil {
-		return Record{}, err
+	if r.Status == Expired {
+		return core.Errorf(core.Conflict, "this call has waited too long, it has to be made again")
 	}
-	if n == 0 {
-		if r.Status == Expired {
-			return Record{}, core.Errorf(core.Conflict, "this call has waited too long, it has to be made again")
-		}
-		return Record{}, core.Errorf(core.Conflict, "this call is no longer waiting for a decision")
-	}
-	return r, nil
+	return core.Errorf(core.Conflict, "this call is no longer waiting for a decision")
 }
 
 // Filter chooses records for a list. The caller of List has checked what the viewer may see: Owner is the viewer, or Projects
@@ -603,15 +633,21 @@ func rows(limit int) int32 {
 	return int32(min(limit, 200)) //nolint:gosec // G115: bounded
 }
 
-// Clean deletes records that expired longer than keep ago, in small steps, and returns how many. One replica runs it now and
-// then; several at once do no harm.
+// Clean deletes records that expired longer than keep ago, and standing permissions that have been over for as long, in small steps, and returns how
+// many. One replica runs it now and then; several at once do no harm.
 func (s *DB) Clean(ctx context.Context, keep time.Duration) (int64, error) {
 	before, total := s.o.Now().Add(-keep), int64(0)
-	for {
-		n, err := s.q.Clean(ctx, before)
-		total += n
-		if err != nil || n == 0 {
-			return total, err
+	for _, step := range []func(context.Context, time.Time) (int64, error){s.q.Clean, s.q.CleanStanding} {
+		for {
+			n, err := step(ctx, before)
+			total += n
+			if err != nil {
+				return total, err
+			}
+			if n == 0 {
+				break
+			}
 		}
 	}
+	return total, nil
 }

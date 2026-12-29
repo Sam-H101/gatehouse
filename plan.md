@@ -371,6 +371,7 @@ grants:
   once. The person approves it on a Gatehouse page while signed in, so a client cannot answer for them. The repeated call
   waits up to 25 seconds for the decision. A client that cannot open the page gets a tool error with the link, and the
   same call works after the approval. After a "no" it gets that answer, and nobody is asked again until the question would have ended.
+  Where the grant has `remember_days`, the person can say on that page that they do not want to be asked about this tool for some time.
 - **Approval by someone else** uses the same record and a queue in the UI. Whoever called cannot approve, and the REST API
   cannot decide: only a person in a browser can.
 - Policy changes are audited. The UI has a simulator ("what can this agent do when it acts for this person?") and
@@ -514,7 +515,7 @@ identity of the caller who started the tool.
 | Access | Users, groups, agents, roles, bindings, the permission matrix, the simulator |
 | Clients and consents | OAuth clients, their link to agents, consents given |
 | Tokens | API tokens: create (shown once), expiry, last use, revoke |
-| Approvals | Calls waiting for a decision |
+| Approvals | Calls waiting for a decision, and the tools that a person need not be asked about for some time |
 | Audit | Filter, inspect, export, follow live |
 | System | State of the replicas, settings (read only: they come from the configuration), signing keys, a check of the audit log |
 | My account | My tokens, sessions and consents, and how to connect a client |
@@ -533,7 +534,7 @@ PostgreSQL holds, in groups:
 - **Identity:** users, identities, groups, memberships, agents, sessions, API tokens.
 - **OAuth:** clients, their documents, consents, authorization codes, grants and refresh tokens.
 - **Policy:** projects, roles with their grants, bindings.
-- **Tools:** connectors, operations, secrets, repositories, workspaces, approvals, idempotency keys, daily quotas.
+- **Tools:** connectors, operations, secrets, repositories, workspaces, approvals, standing permissions, idempotency keys, daily quotas.
 - **Code:** collections, items, versions, reviews, search columns.
 - **Operations:** audit events (partitioned by day), checkpoints and seals, settings, signing keys, change counters.
 

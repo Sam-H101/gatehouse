@@ -347,9 +347,9 @@ type Match struct {
 	Cut     bool   `json:"text_cut,omitzero"`
 }
 
-var search = toolkit.Define(reading(Search, "Search in a repository",
+var search = toolkit.Define(quoting(reading(Search, "Search in a repository",
 	"Finds lines with a text or a regular expression in the files of a repository at a branch, tag or commit, and returns path, line number and line. Narrow it with "+
-		"path and name_pattern. To find files by their names use repo_tree with name_pattern."), `{
+		"path and name_pattern. To find files by their names use repo_tree with name_pattern.")), `{
   "type": "object",
   "additionalProperties": false,
   "required": ["repo", "query"],

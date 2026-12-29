@@ -28,6 +28,8 @@ func reading(name, title, description string) catalog.Tool {
 	return catalog.Tool{Name: name, Title: title, Description: description, Family: catalog.Files, Scopes: []string{core.ScopeFilesRead}, Idempotent: true, Lost: lost}
 }
 
+func quoting(t catalog.Tool) catalog.Tool { t.Quotes = Read; return t }
+
 // ---- files_list ----
 
 type listArgs struct {
@@ -241,9 +243,9 @@ type Match struct {
 	Cut  bool   `json:"text_cut,omitzero"`
 }
 
-var search = toolkit.Define(reading(Search, "Search in files",
+var search = toolkit.Define(quoting(reading(Search, "Search in files",
 	"Finds lines with a text or a regular expression in the files of a workspace, and returns path, line number and line. Narrow it with path and name_pattern. "+
-		"To find files by their names use files_list with name_pattern."), `{
+		"To find files by their names use files_list with name_pattern.")), `{
   "type": "object",
   "additionalProperties": false,
   "required": ["workspace", "query"],

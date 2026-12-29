@@ -59,7 +59,8 @@ func TestSimulate(t *testing.T) {
 	w.bind(authz.UserSubject, bob, roleFiles, &p1, time.Time{})
 	w.bind(authz.AgentSubject, helper, roleEvery, nil, time.Time{})
 	w.role(id(0x60), "careful", nil, `[{"action":"tool:call","resource":"tool/tickets_*","confirm":"approval"},
-		{"action":"tool:call","resource":"tool/files_write","where":{"path":["docs/**"]},"networks":["192.0.2.0/24"],"confirm":"user"}]`)
+		{"action":"tool:call","resource":"tool/files_write","where":{"path":["docs/**"]},"networks":["192.0.2.0/24"],"confirm":"user"},
+		{"action":"tool:call","resource":"tool/files_read","confirm":"user","remember_days":30}]`)
 	w.bind(authz.UserSubject, carol, id(0x60), nil, time.Time{})
 	w.exec(`DELETE FROM policy.bindings WHERE role_id = $1`, roleLead)
 	w.bind(authz.UserSubject, frank, roleBroken, nil, time.Time{})
@@ -114,6 +115,9 @@ func TestSimulate(t *testing.T) {
 	}
 	if a := ask(admin.Question{User: bob, Agent: helper, Resource: "tool/files_read", Args: one}); len(a.Steps) < 2 || a.PolicyVersion == 0 {
 		t.Errorf("%+v", a)
+	}
+	if a := ask(admin.Question{User: carol, Agent: helper, Resource: "tool/files_read", Args: one}); a.Confirm != core.ConfirmUser || a.RememberDays != 30 || !strings.Contains(a.Text, "for up to 30 days") {
+		t.Errorf("a question that can be switched off: %+v", a)
 	}
 
 	for field, q := range map[string]admin.Question{
@@ -419,6 +423,10 @@ func TestWarnings(t *testing.T) {
 		"sends under a condition":       {helper, []string{reads, grant("tickets_create", `,"networks":["192.0.2.0/24"]`)}, "exfiltration"},
 		"sends after a confirmation":    {helper, []string{reads, grant("tickets_create", ask)}, ""},
 		"reads after a confirmation":    {helper, []string{grant("files_read", ask), sends}, ""},
+		"sends, and may be let":         {helper, []string{reads, grant("tickets_create", ask+`,"remember_days":7`)}, "exfiltration"},
+		"reads, and may be let":         {helper, []string{grant("files_read", ask+`,"remember_days":7`), sends}, "exfiltration"},
+		"may be let, but for a deny":    {helper, []string{reads, grant("tickets_create", ask+`,"remember_days":7`), grant("tickets_*", deny)}, ""},
+		"changes, and may be let":       {robot, []string{grant("files_write", ask+`,"remember_days":7`)}, ""}, // nobody is behind it who could let it
 		"nothing to read":               {helper, []string{sends}, ""},
 		"no way out":                    {helper, []string{reads, writes}, ""},
 		"no way out because of a deny":  {helper, []string{reads, sends, grant("tickets_*", deny)}, ""},

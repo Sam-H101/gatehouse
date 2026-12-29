@@ -257,6 +257,7 @@ type Answer struct {
 	Text          string           `json:"text"` // the reason as a sentence for a person
 	MissingScopes []string         `json:"missing_scopes,omitzero"`
 	Confirm       core.ConfirmMode `json:"confirm,omitzero"`
+	RememberDays  int              `json:"remember_days,omitzero"` // with confirm "user": for how long the person can switch that question off
 	PolicyVersion int64            `json:"policy_version"`
 	Steps         []Step           `json:"steps"`
 	AgentHidden   bool             `json:"agent_hidden,omitzero"` // Steps say nothing of the agent, because the caller may not know its roles
@@ -464,7 +465,49 @@ type Waiting struct {
 	// Changed: the tool is not what it was when the call was made, so a decision would count for nothing.
 	Request string
 	Changed bool
+
+	// Also of one call only. Offer is there while the call waits for the viewer's own confirmation, at a browser, and the roles allow them to let the agent
+	// go on without asking. Made is what they have made of it: the standing permission that comes from the page of this call, also when it is over by now.
+	Offer *StandingOffer
+	Made  *Standing
 }
+
+// StandingOffer says how somebody may let an agent call a tool without asking, whatever it sends. approvals.Decision.For is what they choose.
+type StandingOffer struct {
+	Choices     []time.Duration // the shortest first, and the longest is the most that the roles allow
+	PerDay      int             // the roles let no more calls of the tool through in a day. 0: they set no such limit
+	Object      string          // it counts for this alone, such as "workspace/drafts". Empty: the tool is about no such thing
+	Destructive bool            // the tool can delete or overwrite something
+	Quotes      string          // the results can hold text from files about which this other tool goes on asking. Empty: they do not
+}
+
+// Standing is a standing permission of the caller: an agent may call a tool for them without asking about each call.
+type Standing struct {
+	ID         uuid.UUID `json:"id"`
+	Agent      Ref       `json:"agent"`
+	Project    *Ref      `json:"project,omitzero"`
+	Tool       string    `json:"tool"`
+	Object     string    `json:"object,omitzero"` // what it is about besides the tool, such as "workspace/drafts" or "repo/website"
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"` // as the person has chosen
+	Uses       int64     `json:"uses"`
+	LastUsedAt time.Time `json:"last_used_at,omitzero"`
+	// State says whether it counts for the next call. One of another state than "active" stays in the list, because it can count again.
+	State StandingState `json:"state"`
+	// Until is when it stops counting: sooner than ExpiresAt when the roles have become stricter since. Only with the state "active".
+	Until time.Time `json:"until,omitzero"`
+}
+
+type StandingState string
+
+const (
+	StandingActive  StandingState = "active"
+	StandingRoles   StandingState = "roles"   // the roles of the person or the agent do not allow it any more, or not for as long
+	StandingUnasked StandingState = "unasked" // it makes no difference: the roles do not ask about the tool any more
+	StandingTool    StandingState = "tool"    // the tool, or what it is about, is not what it was, or does not exist any more
+	StandingEnded   StandingState = "ended"   // taken back, replaced, or ended with something else. Never in a list
+	StandingExpired StandingState = "expired" // never in a list
+)
 
 // Decisions is the queue of calls that wait for an approval, with admin:approvals, and the caller's own confirmations.
 type Decisions interface {
@@ -472,7 +515,14 @@ type Decisions interface {
 	// Which of the filter adds the caller's own calls that somebody else has to approve, or asks for nothing else.
 	Queue(ctx context.Context, p *core.Principal, f approvals.Filter) (Page[Waiting], error)
 	Waiting(ctx context.Context, p *core.Principal, id uuid.UUID) (*Waiting, error)
+	// Decide with For of the decision also makes a standing permission. It is the only way to one, and only somebody at a browser has it. When the time
+	// is what is wrong, the error is Invalid with the field "for".
 	Decide(ctx context.Context, p *core.Principal, id uuid.UUID, d approvals.Decision) (*Waiting, error)
+	// Standing lists the caller's own standing permissions that have not ended, the newest first, a few hundred at most. An agent gets those that this
+	// person gave to it.
+	Standing(ctx context.Context, p *core.Principal) ([]Standing, error)
+	// EndStanding takes one of those back: the next call asks again. It does nothing when it is over already.
+	EndStanding(ctx context.Context, p *core.Principal, id uuid.UUID) error
 }
 
 // Dashboard is the start page of administrators, for the last 24 hours.

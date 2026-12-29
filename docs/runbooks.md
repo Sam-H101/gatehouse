@@ -697,7 +697,7 @@ What you need: a base backup and the archived write-ahead log, the master keys, 
 
    Only tokens can be ended all at once. A person, a role or a membership that was taken away in a part that nobody has is back, so without a complete copy, go through *People*, *Groups* and *Roles* before you start the gateways for everybody.
 
-   Except in the last case it ends all sessions, all connections of apps, all open approvals and all sign-ins of people at the servers of connectors, and makes new signing keys, because access tokens and sessions from the lost time could otherwise be valid.
+   Except in the last case it ends all sessions, all connections of apps, all open approvals, all [standing permissions](administration.md#not-to-be-asked-each-time) and all sign-ins of people at the servers of connectors, and makes new signing keys, because access tokens and sessions from the lost time could otherwise be valid.
    The sign-ins at servers end because their tokens are those of the backup. Most servers take such a token once, and end the whole access when an old one comes again. Gatehouse sends them nowhere, and tells no server that they have ended. It gives nothing back that somebody had taken away.
    That is also why refusals stay: when a role was taken away that allows some things and refuses others, its refusals remain in a role of their own, with "refuses" in its name. The command prints them, and you delete them when they are no longer wanted. Running it twice does no harm.
 8. **Start the gateways.** Sign in, which everybody has to do again. If the last administrator was made in the lost time: [Locked out](administration.md#locked-out). Then open each connector that the dashboard names, and sign in at its server again. Until then its
@@ -723,6 +723,7 @@ What you need: a base backup and the archived write-ahead log, the master keys, 
 |---|---|
 | API tokens | Those made since are gone. Those revoked since are revoked again with a copy, or all of them without one |
 | Sessions, connections of apps, open approvals | All ended |
+| Standing permissions, because of which people are not asked about a tool | All ended, because one that somebody took back since would count again. Whoever wants one says so once more on the page of the next call |
 | Sign-ins of people at the servers of connectors | All ended. Somebody has to sign in at each of these servers again. In the account at the server, the old access can stay in the list until somebody removes it there |
 | People, roles, assignments, apps, published versions | As at the moment of the backup. What was taken away since is taken away again with a copy, except refusals. What was added is gone |
 | Signing keys for access tokens and sessions | New ones. The key for the audit log and the one for published code stay, unless they were replaced since |
@@ -830,13 +831,18 @@ The provider is down, or its secret or address has changed: the message on the p
 
 [administration.md](administration.md#when-a-credential-has-leaked) has the steps for a token, a secret of an app, a session and a key of Gatehouse.
 
+If somebody else was in the account of a person, disable the person first. That ends their sessions, the connections of their apps and their standing permissions, and their tokens stop. Then look in the audit log for
+what the account did, above all for `approval.approve`: it says which calls were allowed, `standing_seconds` for how long an agent did not have to ask about a tool, and `covered_calls` how many calls that waited were allowed with it. The page of each call that ran
+because of that has *Without asking*. After the person is enabled again, their agents ask about every call as at the beginning.
+
 ### An app cannot connect
 
 [connecting-clients.md](connecting-clients.md#when-it-does-not-work) for one app. If no app can, although people can sign in: compare `public_url` with the address that the apps use, and look at `http.allowed_hosts` and at the certificate.
 
 ### One agent uses up everything
 
-*Dashboard*, *Most used tools*, and the audit log by agent. Disable the agent: that stops it within a second. Then put a limit into its role before you enable it again.
+*Dashboard*, *Most used tools*, and the audit log by agent. Disable the agent: that stops it within a second. Then put a limit into its role before you enable it again. If people had said that it need not ask about a tool, that ends with it. Without
+disabling it, taking `remember_days` out of its role makes it ask again.
 
 ### The disk of the database fills up
 

@@ -74,6 +74,8 @@ func addresses(a *app) map[string][]string {
 			path = "/audit/" + id(10_119).String()
 		case strings.HasPrefix(path, ui.MyTokensPath+"/{"):
 			path = ui.MyTokensPath + "/" + id(51).String() + "/revoke"
+		case strings.HasPrefix(path, ui.StandingPath+"/{"):
+			path = ui.StandingPath + "/" + id(804).String() + "/end"
 		case strings.HasPrefix(path, ui.MySessionsPath+"/{"):
 			path = ui.MySessionsPath + "/" + id(32).String() + "/end"
 		}
@@ -86,7 +88,7 @@ func addresses(a *app) map[string][]string {
 func TestRoutes(t *testing.T) {
 	a, v := start(t)
 	all := addresses(a)
-	if len(all) != 21 {
+	if len(all) != 23 {
 		t.Errorf("%d addresses", len(all))
 	}
 	stranger := &visitor{t, a, map[string]string{}}
@@ -126,6 +128,7 @@ func TestErrorsAreShown(t *testing.T) {
 		{"AgentsForMe", "/account/connect"},
 		{"MySessions", "/account/sessions"},
 		{"Queue", "/approvals"},
+		{"Standing", "/approvals/standing"},
 		{"Waiting", "/confirm/" + id(109).String()},
 		{"Tool", "/confirm/" + id(109).String()},
 		{"Tools", "/tools"},
@@ -567,6 +570,13 @@ func TestCallPage(t *testing.T) {
 		_, v := start(t, func(w *world) { w.waiting[0].Status = status })
 		v.get(path(109)).is(200, says).hasNot(`name="decision"`)
 	}
+	_, v = start(t, asCovered)
+	v.get(path(109)).is(200, "You have allowed this tool for a while, so nobody has to decide about this call. The app can make it for as long as that counts.", "Decided by You").
+		hasNot(`name="decision"`)
+	v.get("/approvals?show=all").is(200, "files_delete Allowed with the tool")
+	_, v = start(t, asCovered, func(w *world) { w.waiting[0].Status = approvals.Withdrawn })
+	v.get(path(109)).is(200, "This call was allowed, and withdrawn before it ran. The app can ask again.").not("no longer wanted")
+	_, v = start(t)
 
 	// What the tool sends is a fact of its own. Without a request there is none.
 	v.get(path(109)).not("Sends")
@@ -630,7 +640,7 @@ func TestNothingHides(t *testing.T) {
 			paths = append(paths, path)
 		}
 		someone := "person=" + bob.String() + "&agent=" + helper.String() + "&person_text=" + url.QueryEscape(evil) + "&person_for=" + url.QueryEscape(evil) + "&agent_text=" + url.QueryEscape(evil) + "&agent_for=" + url.QueryEscape(evil)
-		paths = append(paths, "/", "/system/settings?changed=on", "/system/keys/oauth_hmac/rotate", "/approvals?show=all", "/account/tokens?ended=true", "/audit?"+someone, "/audit/live?"+someone+"&tool="+url.QueryEscape(evil), "/audit/export?"+someone)
+		paths = append(paths, "/", ui.StandingPath, "/system/settings?changed=on", "/system/keys/oauth_hmac/rotate", "/approvals?show=all", "/account/tokens?ended=true", "/audit?"+someone, "/audit/live?"+someone+"&tool="+url.QueryEscape(evil), "/audit/export?"+someone)
 		for n := 103; n <= 109; n++ {
 			paths = append(paths, ui.ConfirmPath(id(n)))
 		}
@@ -710,6 +720,115 @@ func TestDecide(t *testing.T) {
 	v.post(path, "decision", "approve", "comment", "Keep me").is(503, "Nothing was decided").has("Keep me", `name="decision"`)
 	_, v = start(t, failing("Decide", errors.New("connection to 192.0.2.1 lost")))
 	v.post(path, "decision", "approve").is(500).hasNot("192.0.2.1")
+}
+
+// Whoever is asked can also say that they do not want to be asked about the tool for a while, when their roles allow that.
+func TestStopAsking(t *testing.T) {
+	path := "/confirm/" + id(109).String()
+	const stop, button = "Stop asking for this tool", "Allow, and stop asking"
+	_, v := start(t)
+	v.get(path).is(200, "Allow this call once").not(stop, button)
+	v.post(path, "decision", "standing", "for", "1h").is(400, "The time is longer than the roles allow").has(`name="decision" value="approve"`)
+
+	a, v := start(t, asOffered)
+	page := v.get(path).is(200, stop+" Every app that acts as Helper can then use files_delete in the workspace handbook for you without asking, whatever it sends, but no more than 20 calls a day. That includes calls that wait for you already. You can take it back at any time. Your roles still decide about each call, and can ask you about some of them.",
+		"This tool can delete or overwrite something", "For how long", "1 hour", "1 day", "7 days", "30 days", button).not("90 days", "1 year", "hold text from files")
+	page.has(`value="1h0m0s" checked`, `name="decision" value="standing"`)
+	if !regexp.MustCompile(`(?s)<div class="stack" id="what-stops">.*whatever it sends.*delete or overwrite.*</div>.*<fieldset[^>]*\sid="f-for"[^>]*\saria-describedby="what-stops"`).MatchString(page.body) {
+		t.Error("the choice of a time does not point to what the person agrees to")
+	}
+	if strings.Index(page.body, button) < strings.Index(page.body, "Deny") {
+		t.Error("the button for more comes before the ordinary ones")
+	}
+	// The ordinary buttons send the time along, and it means nothing for them.
+	v.post(path, "decision", "approve", "for", "1h0m0s").is(200, "This call was allowed. The app can make it now, once.").not("Without asking until", stop)
+	v.post("/confirm/"+id(108).String(), "decision", "deny", "for", "720h0m0s").is(200, "This call was denied.")
+	if got := a.changed(); !slices.Equal(got, []string{`decide ` + id(109).String() + ` true ""`, `decide ` + id(108).String() + ` false ""`}) {
+		t.Errorf("%q", got)
+	}
+
+	a, v = start(t, asOffered)
+	v.post(path, "decision", "standing", "for", "168h0m0s", "comment", "for the clean-up").is(200, "This call was allowed. The app can make it now.", "You are not asked about this tool any more",
+		"Until 11 May 2026, 12:00 UTC every app that acts as Helper can use files_delete in the workspace handbook for you without asking. Your roles still decide about each call, and can ask you about some of them.", "for the clean-up").has(`href="/approvals/standing"`).not("once", stop)
+	if got := a.changed(); !slices.Equal(got, []string{`decide ` + id(109).String() + ` true "for the clean-up" and then for 168h0m0s`}) {
+		t.Errorf("%q", got)
+	}
+	v.get(ui.StandingPath).is(200, "files_delete Only the workspace handbook Helper")
+
+	// Whatever is wrong decides nothing, and nothing that was entered is lost.
+	for name, form := range map[string][]string{
+		"no time": {"decision", "standing"}, "zero": {"decision", "standing", "for", "0s"}, "too long": {"decision", "standing", "for", "8760h"}, "no time at all": {"decision", "standing", "for", "always"},
+		"less than nothing": {"decision", "standing", "for", "-1h"},
+	} {
+		a, v = start(t, asOffered)
+		v.post(path, append(form, "comment", "Keep me")...).is(400, "Check what you entered", stop).has("Keep me", `value="1h0m0s" checked`, `href="#f-for"`)
+		v.post(path+"?decision=standing&for=1h", "comment", "Keep me").is(400) // a link cannot decide
+		if got := a.changed(); len(got) > 0 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+
+	// Without our script the first press of the button leads to the question once more, with the time that was chosen.
+	a, v = start(t, asOffered)
+	v.post(path, httpx.AgainField, "1", "for", "24h0m0s", "comment", "Keep me").is(200, "Press the button once more").has("Keep me", `value="24h0m0s" checked`, `value="standing"`).hasNot("<noscript>")
+	if got := a.changed(); len(got) > 0 {
+		t.Errorf("the first press did %q", got)
+	}
+
+	_, v = start(t, asOfferedForLong)
+	v.get(path).is(200, "can then use api_tickets_create for you without asking, whatever it sends. That includes", "90 days", "1 year").not("a day.", "delete or overwrite")
+	_, v = start(t, asQuoting)
+	v.get(path).is(200, "The results can hold text from files, also from those where you are asked before files_read shows them.")
+	_, v = start(t, asOffered, func(w *world) {
+		w.waiting[0].Offer.Choices = []time.Duration{time.Hour, 24 * time.Hour, 45 * 24 * time.Hour}
+	})
+	v.get(path).is(200, "1 hour", "1 day", "45 days")
+	_, v = start(t, asOffered, func(w *world) { w.waiting[0].Offer.PerDay = 1 })
+	v.get(path).is(200, "but no more than 1 call a day.")
+
+	// What came of it later.
+	for state, says := range map[admin.StandingState]string{
+		admin.StandingActive: "You are not asked about this tool any more", admin.StandingRoles: "The roles have changed, and they do not allow it any more.", admin.StandingTool: "The tool is not what it was",
+		admin.StandingEnded:   "It was taken back, or something newer has taken its place. It also ends when your account or the agent is disabled, when an app that acts as the agent is removed or disconnected, and when a backup is restored.",
+		admin.StandingExpired: "Its time is over.", admin.StandingUnasked: "It is not needed: your roles do not ask you about this tool any more.",
+	} {
+		_, v = start(t, madeOf(state))
+		page := v.get("/confirm/"+id(105).String()).is(200, says).has(`href="/approvals/standing"`)
+		if state != admin.StandingActive {
+			page.is(200, "What you allowed here for later calls does not count now", "The app can make it now, once.").not("You are not asked")
+		}
+	}
+}
+
+func TestStanding(t *testing.T) {
+	a, v := start(t)
+	page := v.get("/approvals/standing").is(200, "Waiting All Without asking",
+		"files_write Only the workspace handbook Helper 24 hours ago 10 May 2026, 12:00 UTC 1 204 times Last 4 minutes ago Ask me again",
+		"api_tickets_create Helper 9 days ago 25 May 2026, 12:00 UTC Sooner than you chose: the roles have changed. 1 time Last 8 days ago",
+		"run_report Project Handbook Helper", "Does not count The roles have changed, and they do not allow it any more. Never Ask me again",
+		"repo_gone Only the repository website An agent that is gone", "The tool is not what it was when you allowed this.",
+		"Your roles decide about each call as before, and can still ask you about some of them.")
+	page.has(`aria-label="Ask me again about files_write"`, `<a href="/tools/files_write">`).hasNot(`<a href="/tools/repo_gone">`, `<a href="/tools/run_report">`)
+	for _, path := range []string{"/approvals", "/approvals?show=all"} {
+		v.get(path).is(200).has(`href="/approvals/standing"`)
+	}
+	end := func(n int) string { return ui.StandingPath + "/" + id(n).String() + "/end" }
+	v.post(end(804)).is(200, "This does not count any more. Where your roles want you to confirm a call, you are asked again from the next one on.").not("files_write")
+	v.post(end(802)).is(200).not("run_report") // one that does not count can count again, so it can be taken back too
+	if got := a.changed(); !slices.Equal(got, []string{"ask again " + id(804).String(), "ask again " + id(802).String()}) {
+		t.Errorf("%q", got)
+	}
+	v.post(end(804)).is(404)
+	v.post(ui.StandingPath + "/x/end").is(404)
+	v.post(end(803), "id", id(801).String()).is(400) // the address says which one, and nothing else
+
+	_, v = start(t, failing("EndStanding", core.Errorf(core.Unavailable, "nothing was changed, because the audit log cannot be written at the moment")))
+	v.post(end(804)).is(200, "Nothing was changed", "files_write")
+	_, v = start(t, asNewcomer)
+	v.get("/approvals/standing").is(200, "You have not switched off any question", "A role can let you switch the question off for a while.",
+		"Tools for which your roles demand no confirmation run without asking and are not listed.").not("Ask me again", "You are asked each time")
+	_, v = start(t, func(w *world) { w.standing[0].State, w.standing[0].Until = admin.StandingUnasked, time.Time{} })
+	v.get("/approvals/standing").is(200, "Does not count It is not needed: your roles do not ask you about this tool any more. 1 204 times")
 }
 
 func TestTools(t *testing.T) {

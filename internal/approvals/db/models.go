@@ -3,3 +3,26 @@
 //   sqlc v1.32.0
 
 package db
+
+import (
+	"time"
+
+	"uuid"
+)
+
+type ToolsStanding struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	AgentID    uuid.UUID
+	ProjectID  *uuid.UUID
+	Tool       string
+	Object     *string
+	BoundSha   []byte
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	ApprovalID uuid.UUID
+	Uses       int64
+	LastUsedAt *time.Time
+	EndedAt    *time.Time
+	EndedBy    *uuid.UUID
+}

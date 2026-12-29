@@ -52,6 +52,7 @@ type world struct {
 	run       map[string]func(context.Context, invoke.Request) (*catalog.Result, error)
 	calls     []invoke.Request
 	rows      map[uuid.UUID]*row
+	standing  uuid.UUID // because of which files_delete asks nobody
 	secrets   []keys.Secret
 	events    []audit.Event
 	auditErr  error
@@ -221,12 +222,15 @@ func who(p *core.Principal) string {
 	return p.AgentName
 }
 
-func (policy) Decide(*core.Principal, *authz.Query) authz.Decision     { return authz.Decision{} }
+func (policy) Decide(*core.Principal, *authz.Query) authz.Decision { return authz.Decision{} }
+
 func (policy) Explain(*core.Principal, *authz.Query) authz.Explanation { return authz.Explanation{} }
-func (policy) Version() int64                                          { return 1 }
-func (policy) Values(*core.Principal, *authz.Query, string, core.ConfirmMode) pathspec.Rules {
-	return nil
-}
+
+func (policy) Version() int64 { return 1 }
+
+func (policy) Values(*core.Principal, *authz.Query, string, authz.Demand) pathspec.Rules { return nil }
+
+func (policy) Standing(*core.Principal, *authz.Query) authz.Standing { return authz.Standing{} }
 
 func (policy) Covers(*core.Principal, []authz.Grant, uuid.UUID, time.Time) error {
 	return nil
@@ -264,7 +268,11 @@ func (w *world) Call(ctx context.Context, r invoke.Request) (*catalog.Result, er
 	}
 	if r.Tool == "files_delete" {
 		q := approvals.Request{Mode: core.ConfirmUser, Tool: r.Tool, Args: r.Args}
-		if _, ok, _ := w.Take(ctx, r.Principal, q); !ok {
+		_, ok, _ := w.Take(ctx, r.Principal, q)
+		if !ok {
+			_, ok, _ = w.UseStanding(ctx, r.Principal, q, 30)
+		}
+		if !ok {
 			row, _ := w.Open(ctx, r.Principal, q)
 			e := core.Errorf(core.NeedsDecision, "a person has to confirm this")
 			e.Decision = &core.Pending{ID: row.String(), Mode: core.ConfirmUser, URL: "https://gatehouse.example.com/confirm/" + row.String()}
@@ -309,6 +317,12 @@ func (w *world) Take(_ context.Context, p *core.Principal, r approvals.Request) 
 		}
 	}
 	return uuid.UUID{}, false, nil
+}
+
+func (w *world) UseStanding(context.Context, *core.Principal, approvals.Request, int) (uuid.UUID, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.standing, w.standing != uuid.UUID{}, nil
 }
 
 func (w *world) Open(_ context.Context, p *core.Principal, r approvals.Request) (uuid.UUID, error) {

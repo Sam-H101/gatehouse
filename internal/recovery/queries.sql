@@ -43,6 +43,10 @@ SELECT count(*) FROM iam.sessions WHERE expires_at > clock_timestamp();
 -- name: WaitingApprovals :one
 SELECT count(*) FROM tools.approvals WHERE status IN ('pending', 'approved') AND expires_at > clock_timestamp();
 
+-- name: LiveStandingPermissions :one
+-- Because of which people are not asked about the calls of an agent.
+SELECT count(*) FROM tools.standing WHERE ended_at IS NULL AND expires_at > clock_timestamp();
+
 -- name: LiveConnectorSignIns :one
 -- Of people at the servers of connectors.
 SELECT count(*) FROM tools.sign_ins WHERE state = 'active' AND (ends_at IS NULL OR ends_at > clock_timestamp());
@@ -59,6 +63,11 @@ DELETE FROM oauth.transactions;
 -- name: WithdrawApprovals :execrows
 -- An approval that was used after the restored moment would let the same call run once more.
 UPDATE tools.approvals SET status = 'withdrawn', decided_at = clock_timestamp() WHERE status IN ('pending', 'approved');
+
+-- name: EndStandingPermissions :execrows
+-- One that was taken back after the restored moment would let an agent go on without asking. Nobody knows which, so all of them end.
+UPDATE tools.standing SET ended_at = clock_timestamp()
+WHERE id IN (SELECT s.id FROM tools.standing s WHERE s.ended_at IS NULL ORDER BY s.id FOR UPDATE);
 
 -- name: LockConnectorsWithSignIn :exec
 -- As whoever ends a sign-in does. After a failover the gateways are running.

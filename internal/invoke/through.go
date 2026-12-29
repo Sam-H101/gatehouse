@@ -65,7 +65,8 @@ func (c *call) unwrap(ctx context.Context) error {
 	return nil
 }
 
-// tighten adds what the grant for tool_invoke demands. A grant that allows both tools counts once.
+// tighten adds what the grant for tool_invoke demands. A grant that allows both tools counts once. A question that one of the two grants wants to be
+// asked each time is asked each time.
 func (t *through) tighten(d *authz.Decision) {
 	if t == nil {
 		return
@@ -76,9 +77,8 @@ func (t *through) tighten(d *authz.Decision) {
 			d.Limits = append(d.Limits, l)
 		}
 	}
-	if d.Confirm == core.ConfirmNone || t.policy.Confirm == core.ConfirmApproval {
-		d.Confirm = t.policy.Confirm
-	}
+	both := d.Demand().And(t.policy.Demand())
+	d.Confirm, d.RememberDays = both.Confirm, both.RememberDays
 }
 
 // advise says how an app that has no list of the tools gets on. tool is nil when there was none.

@@ -59,7 +59,10 @@ type Tool struct {
 	// Content names arguments, at any depth, that are what somebody has written and not what the call is about. Redacted, the audit log has their size only.
 	Content []string
 	// Lost is the advice for an app that hears "not found": which tool lists what there is, and what is open to it.
-	Lost    string
+	Lost string
+	// Quotes is the tool that shows whole files, when the result of this one can have lines from them: files_read for files_search. A person who lets an
+	// agent use this tool without asking should know that.
+	Quotes  string
 	Timeout time.Duration // 0: the configured default
 	// Hidden tools are for pages and the REST API: no app gets to see one, neither in the list nor with tool_search.
 	Hidden bool

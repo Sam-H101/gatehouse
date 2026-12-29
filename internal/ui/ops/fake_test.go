@@ -33,6 +33,7 @@ func id(n int) uuid.UUID { return uuid.MustParse(fmt.Sprintf("01890000-0000-7000
 
 var (
 	alice, bob    = id(1), id(2)
+	made          = id(850) // the standing permission that a decision makes
 	helper, night = id(11), id(12)
 	docs          = id(21)
 )
@@ -57,6 +58,7 @@ type world struct {
 	agents    []admin.MyAgent
 	leftOut   []admin.Ref // projects that are missing in the log
 	waiting   []admin.Waiting
+	standing  []admin.Standing
 	tools     []admin.Tool
 	events    []admin.AuditEvent
 	keys      []admin.Key
@@ -283,6 +285,31 @@ func (w *world) Waiting(_ context.Context, p *core.Principal, id uuid.UUID) (*ad
 	return &c, nil
 }
 
+func (w *world) Standing(context.Context, *core.Principal) ([]admin.Standing, error) {
+	done, err := w.enter("Standing")
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return slices.Clone(w.standing), nil
+}
+
+func (w *world) EndStanding(_ context.Context, _ *core.Principal, id uuid.UUID) error {
+	done, err := w.enter("EndStanding")
+	if err != nil {
+		return err
+	}
+	defer done()
+	for i, x := range w.standing {
+		if x.ID == id {
+			w.standing = slices.Delete(w.standing, i, i+1)
+			w.note("ask again %s", id)
+			return nil
+		}
+	}
+	return core.Missing("standing permission")
+}
+
 func (w *world) Decide(_ context.Context, p *core.Principal, id uuid.UUID, d approvals.Decision) (*admin.Waiting, error) {
 	done, err := w.enter("Decide")
 	if err != nil {
@@ -299,11 +326,24 @@ func (w *world) Decide(_ context.Context, p *core.Principal, id uuid.UUID, d app
 	if len(d.Comment) > 2000 {
 		return nil, &core.Error{Kind: core.Invalid, Field: "comment", Message: "a comment can have 2,000 characters at most"}
 	}
+	note := ""
+	if d.For != 0 {
+		if x.Offer == nil || !d.Approve || !slices.Contains(x.Offer.Choices, d.For) {
+			return nil, &core.Error{Kind: core.Invalid, Field: "for", Message: "the time is longer than the roles allow, which is 30 days at most"}
+		}
+		until := w.now().Add(d.For)
+		x.Made = &admin.Standing{
+			ID: made, Agent: admin.Ref{ID: x.Agent, Slug: "helper", Name: x.AgentName}, Tool: x.Tool, Object: x.Offer.Object, CreatedAt: w.now(), ExpiresAt: until, State: admin.StandingActive, Until: until,
+		}
+		w.standing = append([]admin.Standing{*x.Made}, w.standing...)
+		note = fmt.Sprintf(" and then for %s", d.For)
+	}
+	x.Offer = nil
 	x.Status, x.DecidedAt, x.DecidedBy, x.Comment = approvals.Denied, w.now(), p.UserID, d.Comment
 	if d.Approve {
 		x.Status = approvals.Approved
 	}
-	w.note("decide %s %v %q", id, d.Approve, d.Comment)
+	w.note("decide %s %v %q%s", id, d.Approve, d.Comment, note)
 	c := *x
 	return &c, nil
 }
@@ -706,6 +746,14 @@ func newWorld(now time.Time) *world {
 	call(5, core.ConfirmUser, approvals.Used, alice, "Alice Example", "files_write", `{"path":"notes/plan.md","text":"New"}`, 3*time.Hour)
 	call(4, core.ConfirmApproval, approvals.Denied, bob, "Bob Example", "files_delete", `{"path":"handbook.md"}`, 26*time.Hour)
 	call(3, core.ConfirmUser, approvals.Expired, alice, "Alice Example", "files_write", `{"path":"b.md"}`, 50*time.Hour)
+
+	helpful := w.agents[0].Ref
+	w.standing = []admin.Standing{
+		{ID: id(804), Agent: helpful, Tool: "files_write", Object: "workspace/handbook", CreatedAt: now.Add(-day), ExpiresAt: now.Add(6 * day), Uses: 1204, LastUsedAt: now.Add(-4 * time.Minute), State: admin.StandingActive, Until: now.Add(6 * day)},
+		{ID: id(803), Agent: helpful, Tool: "api_tickets_create", CreatedAt: now.Add(-9 * day), ExpiresAt: now.Add(81 * day), Uses: 1, LastUsedAt: now.Add(-8 * day), State: admin.StandingActive, Until: now.Add(21 * day)},
+		{ID: id(802), Agent: helpful, Project: handbook, Tool: "run_report", CreatedAt: now.Add(-40 * day), ExpiresAt: now.Add(50 * day), State: admin.StandingRoles},
+		{ID: id(801), Agent: admin.Ref{ID: id(19)}, Tool: "repo_gone", Object: "repo/website", CreatedAt: now.Add(-60 * day), ExpiresAt: now.Add(300 * day), Uses: 12, LastUsedAt: now.Add(-50 * day), State: admin.StandingTool},
+	}
 
 	w.events = someEvents(now, 130)
 	w.dashboard = admin.Dashboard{Waiting: 2, Requests: 1, AsOf: now}

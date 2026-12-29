@@ -31,6 +31,9 @@ DELETE /api/v1/agents/{slug}
 PATCH /api/v1/agents/{slug}
     iam.agent.update started agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1}}
     iam.agent.update ok agents/name-1 {"asked":{"slug":"name-1","name":"Changed","description":"","active":true,"headless":false,"discovery":false,"revision":1},"names":{"agent":{"id":"id-1","slug":"name-1","name":"name-1"}},"outcome":{"before":{"slug":"name-1","name":"name-1","description":"","active":true,"headless":false,"discovery":false,"revision":1}}}
+DELETE /api/v1/approvals/standing/{id}
+    approval.standing.end started approvals/standing/id-1 {"asked":{"user":"id-2","agent":"id-3"}}
+    approval.standing.end ok approvals/standing/id-1 {"asked":{"user":"id-2","agent":"id-3"},"outcome":{"uses":0}}
 GET /api/v1/audit/export
     audit.export started audit {"asked":{"to":"time"}}
     audit.export ok audit {"asked":{"to":"time"},"outcome":{"type":"end","events":"some","complete":true}}
@@ -249,6 +252,9 @@ DELETE /api/v1/workspaces/{slug}/trash/{id}
 POST /api/v1/workspaces/{slug}/trash/{id}
     tool:call started tool/files_restore in a project {"via":"web","args":{"id":"trash-1","path":"notes/name-1.md","workspace":"files"},"credential":"session"}
     tool:call ok tool/files_restore in a project {"via":"web","credential":"session"}
+POST /approvals/standing/{id}/end
+    approval.standing.end started approvals/standing/id-1 {"asked":{"user":"id-2","agent":"id-3"}}
+    approval.standing.end ok approvals/standing/id-1 {"asked":{"user":"id-2","agent":"id-3"},"outcome":{"uses":0}}
 POST /audit/export
     audit.export started audit {"asked":{"to":"time"}}
     audit.export ok audit {"asked":{"to":"time"},"outcome":{"type":"end","events":"some","complete":true}}

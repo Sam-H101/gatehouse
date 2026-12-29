@@ -106,6 +106,7 @@ A role is a list of rules. Each rule allows or forbids something:
 | Networks | From which addresses | `192.0.2.0/24` |
 | Hours | On which days and at which time, in a time zone | Monday to Friday, 08:00 to 18:00 |
 | Confirmation | Whether a person has to agree to each call | see [below](#confirmation-and-approval) |
+| Switching it off | For up to how many days the person may say that they do not want to be asked (`remember_days`). Without it, never | see [below](#not-to-be-asked-each-time) |
 | Limits | How many calls: in a minute, in a day, at the same time. They count for each pair of person and agent | 60 in a minute |
 
 Confirmations and limits are for tools only. A role can have 200 rules.
@@ -127,10 +128,10 @@ Confirmations and limits are for tools only. A role can have 200 rules.
 1. **No rule, no right.** What no rule allows is refused.
 2. **A deny always wins**, whatever else allows it, and wherever the role comes from.
 3. **Person and agent are looked at separately.** Both sides need a rule that allows the call.
-4. **If several rules of one side allow a call**, the mildest one counts: the one that asks for less confirmation, and then the one with the higher
-   limit. So a second role never makes somebody weaker, unless it denies something.
-5. **Between person and agent, the stricter one counts.** If the agent needs a confirmation and the person does not, there is a confirmation. The
-   limits of both apply.
+4. **If several rules of one side allow a call**, the mildest one counts: the one that asks for less confirmation, then the one whose question can be
+   switched off for longer, and then the one with the higher limit. So a second role never makes somebody weaker, unless it denies something.
+5. **Between person and agent, the stricter one counts.** If the agent needs a confirmation and the person does not, there is a confirmation. If both
+   need one, it can be switched off for the shorter of both times, and not at all when one side does not allow that. The limits of both apply.
 
 A missing argument is treated with care: a rule that allows a call only for certain arguments does not allow a call without them, and a rule that
 denies them refuses such a call.
@@ -273,6 +274,51 @@ An approval no longer counts when the tool has changed since, or when the approv
 Use confirmations sparingly. People who are asked twenty times a day stop reading. A good candidate changes something, cannot be undone and is rare.
 Everything else is better solved with fewer rights.
 
+### Not to be asked each time
+
+Somebody who gives an app one task after the other may not want to open a page for each call. A role can leave that to them, with `remember_days` beside
+the confirmation. In the editor, the field is *The person can switch that off for up to so many days*:
+
+```json
+[
+  {
+    "action": "tool:call", "resource": "tool/api_ticketing_add_comment",
+    "confirm": "user", "remember_days": 30, "limits": { "per_day": 50 }
+  }
+]
+```
+
+The first call asks as before. Its page now has a second part, *Stop asking for this tool*. There the person chooses for how long, 30 days at most in this
+example, and presses *Allow, and stop asking*. This makes a **standing permission**, and later calls of the tool run at once.
+Other calls of the tool that wait for the person at that moment need no decision of their own any more.
+
+- **It takes two decisions.** You allow it in the role, and the person says it on the page, signed in. Nothing but that page can make one or make it last
+  longer: no app, no token and no request to the REST API. A role without `remember_days` knows none, and that is what every role is until you change it.
+- **It counts for one tool, one agent and one person, whatever the app sends.** For a tool that works in a workspace or a repository, it counts only there.
+- **Everything else in the roles goes on counting**: refusals, limits, networks, hours, and the scopes of the token. A rule for certain arguments that demands the
+  question without `remember_days`, or an approval, still gets it.
+- **The results of some tools can quote files.** With `files_search`, `files_patch`, `repo_search`, `repo_diff` and `repo_blame`, an app sees lines of files that the person would be
+  asked about before `files_read` or `repo_read` shows them, and the page of the call says so. Files for which the roles are stricter than for that tool are left out: those that nobody
+  may read without an approval, and those where the question cannot be switched off, or not for as many days.
+- **It always ends**, after 365 days at the latest. Before that, it ends when the person takes it back: they find it under *Approvals*, *Without asking*, and
+  press *Ask me again*. If the app has not made the call yet on whose page they allowed it, it has to ask about that one again too. It also ends when the person or the agent is disabled, and
+  when an app that the person uses with this agent is deleted, gets another agent, or loses what the person allowed it. Then the next call asks. Signing out does not end it, and
+  neither does revoking a token.
+- **With an app of another authorization server**, Gatehouse does not know who uses it. When you delete such an app or give it another agent, the standing permissions of all people for the
+  agent that it had end.
+- **It does not count while the tool is not what it was**, and the calls ask. When the tool becomes exactly what it was, for example because somebody undoes a change of a connector, it counts
+  again until its time is over. Until then it stays in the list of the person, who can take it back there.
+- **You can stop all of them at once**: take `remember_days` out of the role, or lower it. That works within about a second, also for those that
+  people have already made. If you put it back, those whose time is not over count again.
+- **An approval by somebody else cannot be switched off.** `remember_days` goes with `"confirm": "user"` only.
+
+The audit log has both: the decision says for how long, and the page of each later call says that the person was not asked, and because of which standing
+permission.
+
+**The price is that nobody looks at the single call any more.** Whatever talks the app into something can use the tool for it, see the next section. So leave
+`remember_days` out for tools that delete something or send something private away, and set a limit for a day in the same rule. It is the only thing that
+still holds such calls back.
+
 ## Dangerous combinations, said plainly
 
 **An app can be talked into something by what it reads.** A language model does not reliably tell the text that it works on from an instruction.
@@ -287,13 +333,13 @@ It becomes dangerous when three things come together in one agent:
 3. It can **send something out** or write where others can read it.
 
 **Take one of the three away.** For example, make two agents: one that reads tickets and nothing private, and one that works with private data and
-reads nothing from outside. If you need all three, demand a confirmation for the third.
+reads nothing from outside. If you need all three, demand a confirmation for the third, without `remember_days`.
 
 Gatehouse looks for such agents and shows a warning on their page:
 
 | Warning | What to do |
 |---|---|
-| This agent could send private data out | The combination above, without a confirmation. Split the agent, or demand a confirmation for the tools that send |
+| This agent could send private data out | The combination above, without a confirmation or with one that the person can switch off. Split the agent, or demand a confirmation without `remember_days` for the tools that send |
 | This agent changes things without a person | It is headless and has tools that change something. Check whether it needs each of them, and set limits |
 | This agent has rights of administrators | Whoever has a token of it with the scope for administration can use them. Hardly any agent needs this. An auditing script needs `auditor`, not `administrator` |
 | Some of its API tokens work from everywhere for a long time | Replace them by tokens that are limited to a network or end within 90 days |
@@ -484,7 +530,10 @@ of an app, and *Replace at once* for a key. If you cannot sign in at that moment
 1. Open the person under *People*, and use *Sign out everywhere*. They can do that themselves under *My account* as well.
 2. If apps on the computer were connected, withdraw what the person allowed them, and revoke the tokens that were stored there. If you are not
    sure, disable the person: that stops all of it.
-3. If the password of the person may be known, change it at the sign-in provider **first**, or the thief signs in again.
+3. Whoever had the session could decide about calls, and say that an app need not ask any more. Signing out does not take that back. The person looks under
+   *Approvals*, *Without asking*, and presses *Ask me again* for everything that they do not know. Disabling the person ends all of it as well, and it
+   does not come back when you enable them again.
+4. If the password of the person may be known, change it at the sign-in provider **first**, or the thief signs in again.
 
 ### A key of Gatehouse
 

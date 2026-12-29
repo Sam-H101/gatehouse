@@ -147,6 +147,8 @@ func reading(name, title, description string) catalog.Tool {
 	return catalog.Tool{Name: name, Title: title, Description: description, Family: catalog.Repo, Scopes: []string{core.ScopeRepoRead}, Idempotent: true, Lost: List + " says which repositories and paths are open to you"}
 }
 
+func quoting(t catalog.Tool) catalog.Tool { t.Quotes = Read; return t }
+
 // The arguments that several tools have, as JSON Schema.
 const (
 	repoProperty   = `"repo": {"type": "string", "minLength": 1, "maxLength": 63, "description": "Name of the repository, as repo_list lists it."}`

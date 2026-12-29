@@ -18,7 +18,7 @@ import (
 	"example.com/gatehouse/internal/store"
 )
 
-// keepApprovals is how long a decided or expired call stays readable. The audit log keeps the decision itself.
+// keepApprovals is how long a decided or expired call stays readable, and a standing permission that is over. The audit log keeps the decision itself.
 const keepApprovals = 30 * 24 * time.Hour
 
 // job is work that one replica does for all of them.

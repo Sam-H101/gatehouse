@@ -337,11 +337,15 @@ templ grantFields(e *editor, title string) {
 				}
 				@ui.Opened() {
 					@ui.Closed() {
-						@ui.Fold("Ask a person before each call", c.Confirm != "") {
+						@ui.Fold("Ask a person before each call", c.Confirm+c.Remember != "") {
 							@ui.RadioField(ui.Field{Name: "confirm", Label: "Before each call", Value: c.Confirm}, []ui.Option{
 								{Value: string(core.ConfirmNone), Text: "Ask nobody"},
 								{Value: string(core.ConfirmUser), Text: "Ask the person whom the app works for", Hint: "They see the call with its arguments and confirm it. An agent on its own has no such person, so it is refused."},
 								{Value: string(core.ConfirmApproval), Text: "Ask somebody else", Hint: "Whoever may decide about approvals, but never the person whom the app works for."},
+							})
+							@ui.InputField(ui.Field{
+								Name: "remember_days", Label: "The person can switch that off for up to so many days", Value: c.Remember, Max: 12,
+								Hint: "From 1 to 365. They choose it on the page of a call, for one tool and one agent, and it then counts whatever the app sends. Empty: they are asked about each call.",
 							})
 						}
 						@ui.Fold("Limit how often", c.PerMinute+c.PerDay+c.Concurrent != "") {

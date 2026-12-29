@@ -248,6 +248,10 @@ func (e *Engine) Take(context.Context, *core.Principal, approvals.Request) (uuid
 	return ID(0xaa), e.yes, nil
 }
 
+func (e *Engine) UseStanding(context.Context, *core.Principal, approvals.Request, int) (uuid.UUID, bool, error) {
+	return uuid.UUID{}, false, nil
+}
+
 func (e *Engine) Open(context.Context, *core.Principal, approvals.Request) (uuid.UUID, error) {
 	return ID(0xaa), nil
 }

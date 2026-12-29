@@ -2,6 +2,7 @@ public     /
 caller     /api/v1/
 proof      /mcp
 caller     DELETE /api/v1/agents/{slug}
+caller     DELETE /api/v1/approvals/standing/{id}
 caller     DELETE /api/v1/bindings/{id}
 caller     DELETE /api/v1/client-requests
 caller     DELETE /api/v1/clients/{id}
@@ -48,6 +49,7 @@ caller     GET /api/v1/agents
 caller     GET /api/v1/agents/{slug}
 caller     GET /api/v1/agents/{slug}/warnings
 caller     GET /api/v1/approvals
+caller     GET /api/v1/approvals/standing
 caller     GET /api/v1/approvals/{id}
 caller     GET /api/v1/audit/events
 caller     GET /api/v1/audit/events/{id}
@@ -110,6 +112,8 @@ caller     GET /api/v1/workspaces/{slug}/files
 caller     GET /api/v1/workspaces/{slug}/text
 caller     GET /api/v1/workspaces/{slug}/trash
 person     GET /approvals
+person     GET /approvals/standing
+person     GET /approvals/standing/{id}/end
 person     GET /audit
 person     GET /audit/export
 person     GET /audit/live
@@ -324,6 +328,7 @@ caller     POST /api/v1/workspaces
 caller     POST /api/v1/workspaces/{slug}/folders
 caller     POST /api/v1/workspaces/{slug}/moves
 caller     POST /api/v1/workspaces/{slug}/trash/{id}
+person     POST /approvals/standing/{id}/end
 person     POST /audit/export
 proof      POST /auth/backchannel
 visitor    POST /auth/logout

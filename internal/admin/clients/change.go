@@ -15,6 +15,7 @@ import (
 
 	"example.com/gatehouse/internal/admin"
 	"example.com/gatehouse/internal/admin/clients/db"
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/authz"
 	"example.com/gatehouse/internal/core"
 	"example.com/gatehouse/internal/oauthas/grants"
@@ -52,6 +53,26 @@ type outcome struct {
 	Before  map[string]any `json:"before,omitempty"` // what the changed values were
 	Revoked int64          `json:"revoked_grants"`
 	Forgot  int64          `json:"withdrawn_consents,omitempty"`
+	// Standing are the standing permissions that people gave to the agent as which they let the client act.
+	Standing int64 `json:"ended_standing_permissions,omitempty"`
+}
+
+// forget deletes what people allowed a client, and ends their standing permissions for it. After the grants, see withdraw.
+//
+// The people of a client of another issuer gave their consent there, and nobody here knows who they are. So everybody is asked again who lets the agent go on
+// without asking. A consent for the same id is about a client of ours, and stays.
+func (o *outcome) forget(ctx context.Context, tx pgx.Tx, p *core.Principal, c *admin.ClientEdit) (err error) {
+	if c.Issuer != "" {
+		o.Standing, err = approvals.EndStandingOf(ctx, tx, approvals.Whose{Agent: c.Agent}, p.UserID)
+		return err
+	}
+	if o.Standing, err = approvals.EndStandingOf(ctx, tx, approvals.Whose{ClientID: c.ClientID}, p.UserID); err != nil {
+		return err
+	}
+	if o.Forgot, err = db.New(tx).DeleteConsentsOfClient(ctx, c.ClientID); err != nil {
+		return fmt.Errorf("forget consents: %w", err)
+	}
+	return nil
 }
 
 // may asks the policy before anything is looked up or checked. A refusal goes through Change, which writes it into the log.
@@ -202,10 +223,10 @@ func (s *Service) UpdateClient(ctx context.Context, p *core.Principal, id uuid.U
 				return nil, err
 			}
 		}
-		if e.Issuer == "" && now.Agent != e.Agent {
+		if now.Agent != e.Agent {
 			// People allowed the client what it could do as the other agent. This one may be able to do more in their name.
-			if out.Forgot, err = q.DeleteConsentsOfClient(ctx, now.ClientID); err != nil {
-				return nil, fmt.Errorf("forget consents: %w", err)
+			if err := out.forget(ctx, tx, p, now); err != nil {
+				return nil, err
 			}
 		}
 		after, err = s.one(ctx, q, id)
@@ -280,14 +301,16 @@ func (s *Service) DeleteClient(ctx context.Context, p *core.Principal, id uuid.U
 		if out.about, err = describe(id, now); err != nil {
 			return nil, err
 		}
-		if now.Issuer != "" {
-			return out, nil
+		if now.Issuer == "" {
+			if out.Revoked, err = revoke(ctx, tx, now, "client deleted"); err != nil {
+				return nil, err
+			}
 		}
-		if out.Revoked, err = revoke(ctx, tx, now, "client deleted"); err != nil {
+		if err := out.forget(ctx, tx, p, now); err != nil {
 			return nil, err
 		}
-		if out.Forgot, err = q.DeleteConsentsOfClient(ctx, now.ClientID); err != nil {
-			return nil, fmt.Errorf("forget consents: %w", err)
+		if now.Issuer != "" {
+			return out, nil
 		}
 		if err := q.DeleteDocument(ctx, now.ClientID); err != nil {
 			return nil, fmt.Errorf("forget a client document: %w", err)

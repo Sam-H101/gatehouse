@@ -13,6 +13,8 @@ const (
 	AccountPath   = "/account"
 	ApprovalsPath = "/approvals"
 	ToolsPath     = "/tools"
+	// StandingPath is the list of the tools that agents may use for somebody without asking each time.
+	StandingPath = "/approvals/standing"
 
 	PeoplePath   = "/people"
 	GroupsPath   = "/groups"

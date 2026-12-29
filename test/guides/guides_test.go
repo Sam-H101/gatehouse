@@ -458,17 +458,24 @@ func (g *guide) answer(cs *mcp.ClientSession, tool string, args map[string]any, 
 	return text
 }
 
-// confirmed is a call that needs a word of bob. The page has to show what is asked.
-func (g *guide) confirmed(cs *mcp.ClientSession, tool string, args map[string]any, shows ...string) string {
+// asks is a call that needs a word of bob. It returns the page on which he can say it.
+func (g *guide) asks(cs *mcp.ClientSession, tool string, args map[string]any) string {
 	g.t.Helper()
 	text, _ := g.call(cs, tool, args)
 	m := regexp.MustCompile(regexp.QuoteMeta(browser.Origin) + `(/confirm/[0-9a-f-]{36})`).FindStringSubmatch(text)
 	if m == nil {
 		g.t.Fatalf("%s does not ask: %s", tool, text)
 	}
+	return m[1]
+}
+
+// confirmed is a call that bob allows. The page has to show what is asked.
+func (g *guide) confirmed(cs *mcp.ClientSession, tool string, args map[string]any, shows ...string) string {
+	g.t.Helper()
+	page := g.asks(cs, tool, args)
 	bob := g.in.Tab()
 	bob.SignIn("bob")
-	bob.Open(m[1])
+	bob.Open(page)
 	bob.See(append(shows, tool, "My assistant")...)
 	bob.Decide("Allow this call once")
 	bob.See("This call was allowed.")

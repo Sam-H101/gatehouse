@@ -283,7 +283,7 @@ type auditValues struct {
 type approval struct {
 	ID        uuid.UUID        `json:"id"`
 	Mode      core.ConfirmMode `json:"mode" doc:"user: the person for whom the call is made confirms it. approval: somebody else approves it."`
-	Status    approvals.Status `json:"status"`
+	Status    approvals.Status `json:"status" doc:"covered: the person has allowed the tool for a while, so nobody has to decide about this call any more."`
 	Project   *admin.Ref       `json:"project,omitzero" doc:"Without it, the call belongs to no project."`
 	User      *admin.Ref       `json:"user,omitzero" doc:"The person for whom the call is made. Without it, the agent acts on its own."`
 	Agent     *admin.Ref       `json:"agent,omitzero"`
@@ -303,6 +303,9 @@ type approval struct {
 	Changed bool   `json:"tool_changed,omitzero" doc:"The tool has changed since the call was made, so nobody can approve it and an approval no longer counts. The call has to be made again. Lists leave it out."`
 	Yours   bool   `json:"may_be_yours,omitzero" doc:"The agent acts on its own, and you have made a token or registered a client for it, so somebody else has to approve the call. Lists leave it out."`
 	Gone    bool   `json:"client_gone,omitzero" doc:"The client that made the call is not registered any more, so nobody can approve it. Lists leave it out."`
+
+	// What a page offers to the person is not here: nothing but that page can take it up.
+	Standing *admin.Standing `json:"standing,omitzero" doc:"The standing permission that you made together with your decision, as it is now. Lists leave it out."`
 }
 
 func approvalOf(w *admin.Waiting) approval {
@@ -316,7 +319,7 @@ func approvalOf(w *admin.Waiting) approval {
 		ID: w.ID, Mode: w.Mode, Status: w.Status, Project: ref(w.Project, w.ProjectName), User: ref(w.User, w.UserName),
 		Agent: ref(w.Agent, w.AgentName), Client: w.Client, Program: w.ClientName, Tool: w.Tool, Arguments: w.Args, CreatedAt: w.CreatedAt, ExpiresAt: w.ExpiresAt,
 		DecidedAt: w.DecidedAt, DecidedBy: w.DecidedBy, Decider: w.DeciderName, Comment: w.Comment, UsedAt: w.UsedAt,
-		Request: w.Request, Changed: w.Changed, Yours: w.ByViewer, Gone: w.AppGone,
+		Request: w.Request, Changed: w.Changed, Yours: w.ByViewer, Gone: w.AppGone, Standing: w.Made,
 	}
 }
 

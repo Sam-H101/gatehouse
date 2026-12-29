@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"example.com/gatehouse/internal/admin"
+	"example.com/gatehouse/internal/approvals"
 	"example.com/gatehouse/internal/audit"
 	"example.com/gatehouse/internal/ui"
 	"example.com/gatehouse/internal/ui/ops"
@@ -286,6 +287,58 @@ func TestScreensTakeNoClickThatWasMeantForAnotherPage(t *testing.T) {
 	b.See("This call was allowed.")
 }
 
+// Not to be asked for a while, and to be asked again, both with the keyboard alone.
+func TestScreensStopAskingByKeyboard(t *testing.T) {
+	t.Parallel()
+	w := newWorld(time.Now())
+	asOffered(w)
+	a, b := visit(t, w)
+	b.Open(ui.ConfirmPath(id(109)))
+	b.Eval(`document.querySelector("textarea").focus()`)
+	b.Type("the clean-up")
+	b.Press(browser.TabKey)
+	b.Focused("Allow this call once")
+	b.Press(browser.TabKey)
+	b.Focused("Deny")
+	b.Press(browser.TabKey)
+	if got := b.Value("1 hour"); got != "true" { // the shortest time, until somebody chooses more
+		t.Errorf("1 hour is chosen: %s", got)
+	}
+	b.Press(browser.Down)
+	if got := b.Value("1 day"); got != "true" {
+		t.Errorf("1 day is chosen: %s", got)
+	}
+	b.Press(browser.TabKey)
+	b.Focused("Allow, and stop asking")
+	b.Press(browser.Enter)
+	b.See("This call was allowed. The app can make it now.", "You are not asked about this tool any more", "the clean-up")
+	b.Follow("See the list, or take it back")
+	b.At(ui.StandingPath)
+	b.See("files_delete", "Never")
+	b.Eval(`document.querySelector("tbody tr button").focus()`)
+	b.Focused("Ask me again")
+	b.Press(browser.Enter)
+	b.See("you are asked again from the next one on.")
+	b.Miss("files_delete")
+	if got, want := a.changed(), []string{fmt.Sprintf("decide %s true %q and then for 24h0m0s", id(109), "the clean-up"), "ask again " + made.String()}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+// The button that allows more is guarded against clicks for another page like the others.
+func TestScreensStopAskingTakesNoClickForAnotherPage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(time.Now())
+	asOffered(w)
+	a, b := visit(t, w)
+	b.Lure(ui.ConfirmPath(id(109)), "Allow, and stop asking")
+	b.See("This call waits for your decision.", "Another website has sent you here")
+	b.Miss("Allow, and stop asking", "Stop asking for this tool")
+	if got := a.changed(); len(got) > 0 {
+		t.Fatalf("a click that was meant for another page has decided: %q", got)
+	}
+}
+
 func TestScreensReplaceAKey(t *testing.T) {
 	t.Parallel()
 	a, b := visit(t, newWorld(time.Now()))
@@ -367,6 +420,20 @@ func TestScreensWithoutScripts(t *testing.T) {
 	if got := a.changed(); len(got) != 1 {
 		t.Errorf("%q", got)
 	}
+	a.set(func() { asOffered(a.world); a.waiting[0].Status = approvals.Pending })
+	b.Open(ui.ConfirmPath(id(109)))
+	b.Click("7 days")
+	b.Follow("Allow, and stop asking")
+	b.See("Press the button once more")
+	b.Screens("ops-confirm-offer-plain")
+	b.Follow("Allow, and stop asking")
+	b.See("You are not asked about this tool any more")
+	if got := a.changed(); len(got) != 2 || !strings.HasSuffix(got[1], " and then for 168h0m0s") {
+		t.Errorf("%q", got)
+	}
+	b.Open(ui.StandingPath)
+	b.In("tbody tr").Follow("Ask me again")
+	b.See("you are asked again from the next one on.")
 
 	answers, _ := slow(a.world)
 	b.Open("/system/audit")

@@ -64,8 +64,8 @@ func (c *cli) restoreCheck(ctx context.Context, args []string) error {
 	say("newest event                %s", stamp(found.NewestEvent))
 	say("newest checkpoint           %d, stored %s", newest.No, stamp(at))
 	say("alive gateways              %d", found.Gateways)
-	say("what works at this moment   %d API tokens, %d authorizations of apps, %d sessions, %d open approvals, %d sign-ins at servers of connectors",
-		found.Tokens, found.Grants, found.Sessions, found.Approvals, found.SignIns)
+	say("what works at this moment   %d API tokens, %d authorizations of apps, %d sessions, %d open approvals, %d standing permissions, %d sign-ins at servers of connectors",
+		found.Tokens, found.Grants, found.Sessions, found.Approvals, found.Standing, found.SignIns)
 	var problems []string
 	if !found.Same() {
 		problems = append(problems, "the gateways do not start with this database until \"restore finish\" has run")
@@ -227,7 +227,8 @@ func (c *cli) compareData(ctx context.Context, pool *pgxpool.Pool, dir string) e
 
 func (c *cli) restoreFinish(ctx context.Context, args []string) error {
 	f := c.flags("restore finish", "Puts the installation in order after its database went back in time, and lets the gateways start with it. It ends every session, every "+
-		"authorization of an app, every open approval and every sign-in at the server of a connector, and makes new keys for tokens. Stop all gateways first, unless they went on after a failover. One of --copy, "+
+		"authorization of an app, every open approval, every standing permission and every sign-in at the server of a connector, and makes new keys for tokens. "+
+		"Stop all gateways first, unless they went on after a failover. One of --copy, "+
 		"--revoke-tokens, --keep-tokens and --nothing-lost says what you know about the time that is missing. The first goes together with the second or the third. "+
 		"Running it again does no harm.", true)
 	var copies paths
@@ -291,9 +292,12 @@ func (c *cli) restoreFinish(ctx context.Context, args []string) error {
 		return err
 	}
 	if o.Choice != recovery.NothingLost {
-		c.say("Ended: %d sessions, %d authorizations of apps, %d approvals, %d API tokens, %d sign-ins at servers of connectors.",
-			done.Sessions, done.Grants, done.Approvals, done.Tokens, done.SignIns)
+		c.say("Ended: %d sessions, %d authorizations of apps, %d approvals, %d standing permissions, %d API tokens, %d sign-ins at servers of connectors.",
+			done.Sessions, done.Grants, done.Approvals, done.Standing, done.Tokens, done.SignIns)
 		c.say("New keys: %d. Everybody signs in again, and apps with OAuth ask for access again.", len(done.Keys))
+		if done.Standing > 0 {
+			c.say("Agents ask about each call again. Whoever does not want that allows it once more, on the page of the next call.")
+		}
 		if done.SignIns > 0 {
 			c.say("The tools of connectors with the sign-in \"Sign in with a browser\" fail until somebody opens each of them on the page Connectors and signs in at the server again.")
 		}

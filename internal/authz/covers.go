@@ -191,7 +191,7 @@ func (c *grant) argument(name string) *cond {
 
 // demands reports whether c asks at least as much of its holder as o does.
 func (c *grant) demands(o *grant) bool {
-	if strictness(c.src.Confirm) < strictness(o.src.Confirm) {
+	if c.demand().Compare(o.demand()) < 0 {
 		return false
 	}
 	most := o.src.Limits
@@ -325,6 +325,32 @@ func (p *Policy) reachIn(bounds []bound, tool, project int, now int64) Reach {
 		return ReachConfirm
 	}
 	return ReachNo
+}
+
+// Remembers reports whether the grants of one side let a person switch off that they are asked about a tool, at least with some arguments or in some
+// projects. Reach says ReachConfirm all the same, because nobody may have done that. It is for whoever looks for what can happen without a person.
+func (p *Policy) Remembers(kind SubjectKind, id uuid.UUID, tool string, now time.Time) bool {
+	i, ok := p.toolIdx["tool/"+tool]
+	if !ok {
+		return false
+	}
+	t, at := &p.tools[i], now.UnixMicro()
+	bounds := p.boundsOf(kind, id, at)
+	for _, b := range bounds {
+		place := b.project
+		if t.Project != core.NoProject {
+			place = p.projects[t.Project]
+		}
+		if at >= b.expires || b.project != everywhere && (t.Global || b.project != place) {
+			continue
+		}
+		if slices.ContainsFunc(p.roles[b.role].grants, func(g *grant) bool {
+			return !g.deny && g.src.RememberDays > 0 && g.tools.has(i)
+		}) && p.reachIn(bounds, i, place, at) != ReachNo {
+			return true
+		}
+	}
+	return false
 }
 
 // boundsOf returns nothing for a subject that is allowed nothing at all.

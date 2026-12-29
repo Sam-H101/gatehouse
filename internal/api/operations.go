@@ -31,7 +31,7 @@ var tags = slices.Concat([]tag{
 	{"Account", "The caller's own account. This needs `account:manage` and the session of a browser. Tokens are refused, also those that act for the person."},
 	{"Audit log", "What happened. This needs `audit:read`; with a grant for one project, only its events are there. Reading the log is an event as well. " +
 		"Checking a day needs `admin:maintenance`."},
-	{"Approvals", "Calls that wait for a person. `admin:approvals` shows those of others. Deciding needs a person at a browser and is not possible here."},
+	{"Approvals", "Calls that wait for a person. `admin:approvals` shows those of others. Deciding needs a person at a browser and is not possible here. The same is true of standing permissions, with which a person lets an agent use a tool without asking each time: they are listed and ended here, and only made in the browser."},
 	{"System", "How the installation runs. Reading needs `admin:read`, or `admin:maintenance` for the keys. Starting something needs `admin:maintenance`. Without `admin:read`, the list of tools " +
 		"has those that the caller may use."},
 	{"OAuth clients", "Programs that people sign in with. Reading needs `admin:read` or `admin:clients`, changing `admin:clients`. A client acts as the agent that " +
@@ -633,6 +633,20 @@ func waiting() []operation {
 			out := approvalOf(w)
 			return &out, nil
 		}),
+		read(about{
+			at: "GET /approvals/standing", tag: "Approvals", calls: "Decisions.Standing",
+			summary: "List the tools that agents may use for you without asking each time",
+			answer:  "Your standing permissions that have not ended, the newest first.",
+			text:    "With an API token of an agent, only those that you gave to this agent. A person makes them in the browser, on the page of a call that waits for them.",
+		}, func(ctx context.Context, c caller, _ *nothing) (list[admin.Standing], error) {
+			return listOf(c.Decisions.Standing(ctx, c.p))
+		}),
+		act(about{
+			at: "DELETE /approvals/standing/{id}", tag: "Approvals", calls: "Decisions.EndStanding", fails: missing,
+			summary: "Be asked again about each call of a tool",
+			text: "Where the roles demand a confirmation, the next call asks. The call on whose page you made it is withdrawn if it has not run yet. One that has ended already " +
+				"stays as it is.",
+		}, func(ctx context.Context, c caller, in *byID) error { return c.Decisions.EndStanding(ctx, c.p, in.ID) }),
 	}
 }
 

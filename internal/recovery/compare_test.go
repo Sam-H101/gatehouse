@@ -476,6 +476,13 @@ func TestFinishAfterAFailover(t *testing.T) {
 	session := `INSERT INTO iam.sessions (id_hash, user_id, issuer, subject, expires_at) SELECT sha256('x'), id, 'x', 'x', now() + interval '1 hour' FROM iam.users`
 	b.exec(`INSERT INTO iam.users (display_name) VALUES ('x')`)
 	b.exec(session)
+	b.exec(`INSERT INTO iam.agents (slug, name) VALUES ('helper', 'Helper')`)
+	b.exec(`INSERT INTO tools.standing (user_id, agent_id, tool, bound_sha, created_at, expires_at, ended_at, approval_id)
+		SELECT u.id, a.id, 'tool ' || n, sha256('x'), now() - interval '2 days', now() + make_interval(days => n), CASE n WHEN 1 THEN now() END, uuidv7()
+		FROM iam.users u, iam.agents a, generate_series(-1, 2) n`) // 0 and -1 are over, 1 was taken back
+	if found, err := Look(t.Context(), b.Pool); err != nil || found.Standing != 1 {
+		t.Errorf("%+v, %v", found, err)
+	}
 	b.failover(2)
 	w.must(t)
 	if w.Doubt() == "" {
@@ -484,7 +491,7 @@ func TestFinishAfterAFailover(t *testing.T) {
 	o := FinishOptions{Pool: b.Pool, Keys: b.keys(), Replica: "test", Log: b.logger(), Choice: NothingLost}
 	before, _, _ := b.keys().Signer(keys.OAuthSigning)
 	done, err := Finish(t.Context(), o)
-	if err != nil || len(done.Keys) != 0 || done.Sessions != 0 || one[int](b, `SELECT count(*) FROM iam.sessions`) != 1 {
+	if err != nil || len(done.Keys) != 0 || done.Sessions != 0 || done.Standing != 0 || one[int](b, `SELECT count(*) FROM iam.sessions`) != 1 {
 		t.Errorf("%+v, %v", done, err)
 	}
 	if now, _, _ := b.keys().Signer(keys.OAuthSigning); now != before {
@@ -499,8 +506,11 @@ func TestFinishAfterAFailover(t *testing.T) {
 	}
 	b.exec(`DELETE FROM ops.replicas`)
 	o.Choice = KeepTokens
-	if done, err = Finish(t.Context(), o); err != nil || len(done.Keys) != 3 || done.Sessions != 1 || done.Tokens != 0 {
+	if done, err = Finish(t.Context(), o); err != nil || len(done.Keys) != 3 || done.Sessions != 1 || done.Tokens != 0 || done.Standing != 3 { // those whose time is over as well
 		t.Errorf("%+v, %v", done, err)
+	}
+	if n := one[int](b, `SELECT count(*) FROM tools.standing WHERE ended_at IS NULL AND expires_at > now()`); n != 0 {
+		t.Errorf("%d agents still do not have to ask", n)
 	}
 	for _, c := range []Choice{"", "x", FromCopy} {
 		o.Choice = c

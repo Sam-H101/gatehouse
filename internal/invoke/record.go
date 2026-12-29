@@ -32,6 +32,7 @@ type detail struct {
 	Grant       string          `json:"grant,omitzero"`
 	Client      string          `json:"client,omitzero"`
 	Approval    string          `json:"approval,omitzero"` // the decision that was used, or that is waited for
+	Standing    string          `json:"standing,omitzero"` // the standing permission because of which nobody was asked
 	Within      *within         `json:"within,omitzero"`
 	Through     string          `json:"through,omitzero"` // tool_invoke, when the app called the tool with it
 	Run         *catalog.Ran    `json:"run,omitzero"`     // of stored code
@@ -142,6 +143,9 @@ func (c *call) event(status audit.Status, failure *core.Error) audit.Event {
 	}
 	if c.taken != core.NoProject {
 		d.Approval = c.taken.String()
+	}
+	if c.stands != core.NoProject {
+		d.Standing = c.stands.String()
 	}
 	if failure != nil {
 		d.Error, d.Invalid = failure.Kind, c.invalid

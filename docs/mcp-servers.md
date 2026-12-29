@@ -281,8 +281,9 @@ whether Gatehouse can renew the access, and whether it has ended. `DELETE /conne
 
 [Suno](https://suno.com) makes songs, and has an MCP server of its own where a person signs in. This part shows what to look at when you attach a service that costs something.
 
-**It was not tried with a real account yet.** The address, the rights and the names of the tools are what Suno published in December 2026. What a tool does, and what it costs, you have to read on the pages
-and in the documentation of Suno. If something is different from what stands here, believe the pages.
+In December 2026 this was tried with a real account: signing in, reading the tools, and making a song. **That Gatehouse renews the access by itself was not tried there yet.** If the page of the connector says
+one day that nobody is signed in any more, sign in again. The address, the rights and the names of the tools are those of that time. What a tool does, and what it costs, you have to read on the pages and in
+the documentation of Suno. If something is different from what stands here, believe the pages.
 
 Before you begin:
 
@@ -359,13 +360,17 @@ The second one makes songs. Its name is `songs-maker`:
 [
   {
     "action": "tool:call", "resource": "tool/api_suno_audio_create",
-    "confirm": "user", "limits": { "per_day": 10 }
+    "confirm": "user", "remember_days": 30, "limits": { "per_day": 10 }
   },
   { "action": "tool:call", "resource": "tool/api_suno_audio_wait" }
 ]
 ```
 
 Before each song, the person sees what will be sent, and has to agree. There can be 10 calls in a day for each person with each agent, so choose the number with the credits of the plan in mind: one call can make more than one song.
+
+With `remember_days`, whoever does not want to be asked about each song can say so on the page of a call, under *Stop asking for this tool*, for up to 30 days. From then on the app makes songs with any title
+and any text, and only the limit holds it back. They find what they have allowed under *Approvals*, in the tab *Without asking*, and can take it back there. Leave `"remember_days": 30` out if everybody has
+to be asked about each song.
 
 Give the first role to everybody who may use the account, and to their agents. Give the second one, in addition, to those who may spend credits. As always, the token or the sign-in of the app needs the scope `api:call`.
 
